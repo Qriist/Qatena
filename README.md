@@ -49,7 +49,7 @@ server-controlled waylay dir; a three-step destroy) — the file location is the
   project.
 - Retrieval runs three ways: **precise** (fetch any entity by its UUID with `get`), **browsed**
   (list a space, filtered by intention, name, or state), and **chased** (`search` unions
-  probes across chains, blades, intentions, open items, rulings, and logs in one call).
+  probes across chains, blades, intentions, open items, rulings, and the write timeline in one call).
 - Context can also be followed instead of found: `follow` walks the reblade graph hop by hop
   from any note, so related material arrives through the connections you actually made.
 - Context can be protected at the edge of a summon: any read can be **counted** before
@@ -157,7 +157,7 @@ extensions:
 The 20 verbs are the only write surface; raw SQL is deliberately not exposed. The agent
 gets named, shape-checked operations instead: every write runs in one all-or-nothing
 transaction, the DB path is never advertised in any tool, and invariants (gapless blade
-order, endpoint validation, system logs) are enforced server-side — so a bypassed write
+order, endpoint validation, system history) are enforced server-side — so a bypassed write
 leaves detectable inconsistency rather than silent corruption. A failed content write is
 not lost: it parks in the per-vambrace `deflected_writes` cache (readable via `list`,
 erasable via `deflected_write`) — memory for the next session, never auto-replayed.
