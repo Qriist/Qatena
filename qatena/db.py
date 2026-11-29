@@ -27,6 +27,13 @@ def connect(path):
     return conn
 
 
+def sidecar_path(main_path):
+    """The per-vambrace history sidecar beside a main db: <key>.history.db
+    (SPEC 3.17). The stem <key>.history never matches the UUIDv7 routing-key
+    pattern, so the armory scan ignores it structurally."""
+    return main_path[:-3] + ".history.db"
+
+
 def now_ns() -> int:
     """Current time as Unix epoch nanoseconds (storage format, SPEC 1.2)."""
     return time.time_ns()

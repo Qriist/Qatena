@@ -379,14 +379,14 @@ class History(QatenaTestCase):
         self.verb("chain_put", id=cid, name="Gamma")
         res = self.verb("history", id=cid, limit=2)
         # bare-connection degradation: no sidecar attached, so nothing was
-        # minted -- genesis null, revisions empty; the trace still carries
-        # the FULL log rows for the uuid
+        # minted -- genesis the empty array, revisions empty; the trace
+        # still carries the FULL log rows for the uuid
         self.assertEqual(res["revisions"], [])
-        self.assertIsNone(res["genesis"])
+        self.assertEqual(res["genesis"], [])
         self.assertEqual(len(res["trace"]), 3)
         self.assertEqual(res["trace"][0]["title"], 'chain_put "Gamma"')
         self.assertEqual(res["trace"][0]["op"], "modified")
         empty = self.verb("history", id=new_uuid7())
         self.assertEqual(empty["revisions"], [])
         self.assertEqual(empty["trace"], [])
-        self.assertIsNone(empty["genesis"])
+        self.assertEqual(empty["genesis"], [])

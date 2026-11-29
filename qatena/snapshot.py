@@ -580,8 +580,11 @@ def import_mythos(vambrace_path, key, payload, source_path, saga=None):
     registers are EXTENDED from the imported rows (upserted: an unknown
     value is legal, never a failure). Timestamps (ISO-8601 UTC millis, the
     surface form) convert back with db.iso_to_ns. One genesis log row
-    (area 'acquire') is minted at the end: it is the action's record, not
-    part of the import, and is NOT counted in the returned counts.
+    (area 'acquire') is minted at the end: it is the birth write's log
+    row, not part of the import, and is NOT counted in the returned
+    counts; the sidecar is created eagerly at birth with the birth frame
+    (self-key ref + birth revision row + genesis row) in the same tx
+    (SPEC 3.17).
 
     Returns {"imported": {space: count}, "log_id": the genesis row id}."""
     if (not isinstance(payload, dict) or not isinstance(
@@ -596,6 +599,19 @@ def import_mythos(vambrace_path, key, payload, source_path, saga=None):
     conn = db.connect(vambrace_path)
     try:
         schema.bootstrap(conn)
+        # the sidecar is created eagerly at birth (SPEC 3.17): the birth
+        # frame (self-key ref + birth revision row + genesis row) lands in
+        # the same tx below
+        sidecar = db.sidecar_path(vambrace_path)
+        if not os.path.exists(sidecar):
+            sconn = db.connect(sidecar)
+            try:
+                schema.bootstrap_sidecar(sconn)
+            finally:
+                sconn.close()
+        conn.execute("ATTACH DATABASE ? AS hist", (sidecar,))
+        conn.execute("PRAGMA hist.journal_mode = WAL")
+        conn.execute("PRAGMA hist.synchronous = NORMAL")
         conn.execute("BEGIN IMMEDIATE")
         try:
             # a. the value registers are extended from the imported rows
@@ -742,9 +758,9 @@ def import_mythos(vambrace_path, key, payload, source_path, saga=None):
                     "INSERT INTO meta (k, v) VALUES ('saga', ?) "
                     "ON CONFLICT(k) DO UPDATE SET v = excluded.v",
                     (saga,))
-            # m. the genesis log row (the one db log row the action mints;
-            # no log_refs -- the imported counts + source path are its body,
-            # the house JSON-array convention)
+            # m. the genesis log row (the birth write's log row -- no refs
+            # of its own beyond the self-key ref below; the imported counts
+            # + source path are its body, the house JSON-array convention)
             cur = conn.execute(
                 "INSERT INTO logs (created, title, area, body) "
                 "VALUES (?, ?, ?, ?)",
@@ -754,6 +770,22 @@ def import_mythos(vambrace_path, key, payload, source_path, saga=None):
                        "op": "acquire", "path": source_path}],
                      sort_keys=True, separators=(",", ":"))))
             log_id = cur.lastrowid
+            # m2. the birth frame rides the same tx (SPEC 3.17): the
+            # self-key ref (the timeline is self-identifying: replay reads
+            # the key from row 1), the birth revision row (no values), and
+            # the genesis row (detail = the mythos source path)
+            conn.execute(
+                "INSERT OR IGNORE INTO log_refs (log_id, uuid, op) "
+                "VALUES (?, ?, 'created')", (log_id, key))
+            conn.execute(
+                "INSERT INTO hist.revisions (log_id, op, uuid, field, "
+                "old_val, new_val, created) "
+                "VALUES (?, 'acquire', ?, 'birth', NULL, NULL, ?)",
+                (log_id, key, db.now_ns()))
+            conn.execute(
+                "INSERT INTO hist.genesis (kind, detail, log_id, created) "
+                "VALUES ('acquire', ?, ?, ?)",
+                (source_path, log_id, db.now_ns()))
             conn.execute("COMMIT")
         except BaseException:
             try:

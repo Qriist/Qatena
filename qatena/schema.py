@@ -250,22 +250,28 @@ def bootstrap(conn):
 # separate SQLite file beside <key>.db, ATTACHed at every routed open so
 # a revision row and the write it record land or roll back in ONE
 # spanning BEGIN IMMEDIATE..COMMIT (SPEC 1.4). All-scalar, no JSON, no
-# reason column: the write's logs row joined by log_id is the "why".
+# reason column: the row carries its own event identity (the write's op),
+# and the write's logs row joined by log_id is still the "why" (the logs
+# table retires in a later phase).
 
 SIDECAR_STATEMENTS = [
+    # the append-only birth-frame index: one row per lineage birth
+    # (equip / acquire today; regenesis = the deferred rewind appends its
+    # own row without touching the earlier ones)
     """CREATE TABLE IF NOT EXISTS genesis (
-  kind    TEXT    NOT NULL CHECK (kind IN ('equip', 'acquire')),
-  detail  TEXT,               -- acquire: the mythos source path; equip: NULL
-  log_id  INTEGER,            -- acquire: the main db's genesis log row; equip: NULL
-  created INTEGER NOT NULL    -- Unix ns
+  kind     TEXT    NOT NULL CHECK (kind IN ('equip', 'acquire', 'regenesis')),
+  detail   TEXT,               -- acquire: the mythos source path; equip: NULL
+  log_id   INTEGER,            -- the birth write (1); the rows are the truth, this is the index
+  created  INTEGER NOT NULL    -- Unix ns
 )""",
     """CREATE TABLE IF NOT EXISTS revisions (
-  id      INTEGER PRIMARY KEY,  -- dense, append-only; never a reblade endpoint
+  id      INTEGER PRIMARY KEY,  -- dense per-row, append-only; never a reblade endpoint
+  log_id  INTEGER NOT NULL,     -- the write's dense per-write id (SPEC 1.5); rows sharing a log_id are atomic
+  op      TEXT    NOT NULL,     -- the write's op: the row carries its own event identity
   uuid    TEXT(36) NOT NULL,    -- the entity the field belongs to
   field   TEXT    NOT NULL,     -- the content field name ('intention' for membership)
   old_val TEXT,                 -- NULL = absent before
   new_val TEXT,                 -- NULL = absent after
-  log_id  INTEGER NOT NULL,     -- the write's logs row; joined, not duplicated
   created INTEGER NOT NULL      -- Unix ns
 )""",
     "CREATE INDEX IF NOT EXISTS idx_revisions_uuid ON revisions (uuid, field, created)",

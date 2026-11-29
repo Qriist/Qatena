@@ -242,7 +242,9 @@ class _Tx:
         self.now = now
         self.refs = {}
         self.records = []
-        self.revisions = []  # (uuid, field, old, new) tuples, mint order
+        # (uuid, field, old, new) tuples in mint order; the op is the
+        # write-level op, known at flush time (_run_write), not per row
+        self.revisions = []
 
     def ref(self, uuid, op):
         cur = self.refs.get(uuid)
@@ -304,15 +306,16 @@ def _run_write(handler, conn, args, name):
         result, title, area = handler(conn, args, tx)
         log_id = _mint_log(conn, tx, title, area)
         # revision rows (SPEC 3.17): the handler collected the content-field
-        # changes on tx.revisions; every row of a batch shares the batch's
-        # single log_id, and a rolled-back write rolls its rows back with it.
-        # A bare unit-level connection has no `hist` attached and mints none.
+        # changes on tx.revisions; each row carries the write's op (the row's
+        # own event identity — for a batch, the batch's op, like the log_id),
+        # and a rolled-back write rolls its rows back with it. A bare
+        # unit-level connection has no `hist` attached and mints none.
         if tx.revisions and _hist_attached(conn):
             for uuid, field, old, new in tx.revisions:
                 conn.execute(
-                    "INSERT INTO hist.revisions (uuid, field, old_val, new_val, "
-                    "log_id, created) VALUES (?, ?, ?, ?, ?, ?)",
-                    (uuid, field, old, new, log_id, tx.now))
+                    "INSERT INTO hist.revisions (log_id, op, uuid, field, "
+                    "old_val, new_val, created) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (log_id, name, uuid, field, old, new, tx.now))
         result = dict(result)
         result["log_id"] = log_id
         ops = result.get("ops")
@@ -1665,46 +1668,50 @@ def _h_follow(conn, args):
 def _h_history(conn, args):
     """history (SPEC 3.17): the full {genesis, revisions, trace} shape.
 
-    genesis = the sidecar's one-row birth frame (or null for a pre-build
-    vambrace; a frame, present even for dissolved entities, and never
-    counted by count / total). revisions = the limit-governed page of
-    field rows (default 20), newest first, each joined with its log's
-    resolved op + title; orphan rows (a log_id that no longer resolves)
-    are excluded by the inner join. trace = the FULL log rows (op, title,
-    created, body, refs) touching the UUID via log_refs: the same time
-    window as the revisions page when the page is non-empty, else default
-    20 -- a log row with no revisions in the window is a trace-only entry
-    (a gap). No live state in the response.
+    genesis = the sidecar's birth-frame index as an ordered array (one
+    frame per lineage birth; empty when the sidecar was bootstrapped at
+    open without a birth, or is not attached) — present even for
+    dissolved entities, and never counted by count / total. revisions =
+    the limit-governed page of field rows (default 20), newest first;
+    each row is self-describing — op is the write's op carried on the
+    row — with the title still joined from the write's log row (the
+    logs table retires in a later phase); orphan rows (a log_id that no
+    longer resolves) are excluded by the inner join on logs. trace = the
+    FULL log rows (op, title, created, body, refs) touching the UUID via
+    log_refs: the same time window as the revisions page when the page
+    is non-empty, else default 20 -- a log row with no revisions in the
+    window is a trace-only entry (a gap). No live state in the response.
 
-    Bare-connection degradation (P4): with the sidecar not attached,
-    genesis is null and revisions empty, and the trace is the plain
+    Bare-connection degradation: with the sidecar not attached, genesis
+    is the empty array, revisions are empty, and the trace is the plain
     log_refs query."""
     uid = args.get("id")
     if not isinstance(uid, str) or not uid:
         raise VerbError("validation_failed", "id is required")
     attached = _hist_attached(conn)
     if attached:
-        g = conn.execute(
-            "SELECT kind, detail, log_id, created FROM hist.genesis "
-            "ORDER BY created LIMIT 1").fetchone()
-        genesis = None if g is None else {
-            "kind": g["kind"],
-            "detail": g["detail"],
-            "log_id": g["log_id"],
-            "created": ns_to_iso(g["created"]),
-        }
+        genesis = [
+            {
+                "kind": g["kind"],
+                "detail": g["detail"],
+                "log_id": g["log_id"],
+                "created": ns_to_iso(g["created"]),
+            }
+            for g in conn.execute(
+                "SELECT kind, detail, log_id, created FROM hist.genesis "
+                "ORDER BY created").fetchall()
+        ]
     else:
-        genesis = None
+        genesis = []
 
     def _revisions(limit):
         if not attached:
             return []
         sql = (
             "SELECT r.field AS field, r.old_val AS old, r.new_val AS new, "
-            "r.created AS created, lr.op AS op, l.title AS title "
+            "r.created AS created, r.op AS op, l.title AS title "
             "FROM hist.revisions r "
             "JOIN logs l ON l.id = r.log_id "
-            "JOIN log_refs lr ON lr.log_id = l.id AND lr.uuid = r.uuid "
             "WHERE r.uuid = ? ORDER BY r.created DESC, r.id DESC")
         ps = [uid]
         if limit is not None:
@@ -1780,7 +1787,6 @@ def _h_history(conn, args):
             conn.execute(
                 "SELECT COUNT(*) c FROM hist.revisions r "
                 "JOIN logs l ON l.id = r.log_id "
-                "JOIN log_refs lr ON lr.log_id = l.id AND lr.uuid = r.uuid "
                 "WHERE r.uuid = ?",
                 (uid,)).fetchone()["c"]
             if attached else 0)

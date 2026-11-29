@@ -77,21 +77,13 @@ class Base(unittest.TestCase):
         finally:
             conn.close()
 
-    def revision_count(self, path):
-        conn = db.connect(path)
-        try:
-            return conn.execute(
-                "SELECT COUNT(*) c FROM revisions").fetchone()["c"]
-        finally:
-            conn.close()
-
     def rev_rows(self, path):
         """All revision rows of a sidecar (uuid, field, old_val,
-        new_val, log_id, created) in dense id order."""
+        new_val, log_id, created, op) in dense id order."""
         conn = db.connect(path)
         try:
             return [tuple(r) for r in conn.execute(
-                "SELECT uuid, field, old_val, new_val, log_id, created "
+                "SELECT uuid, field, old_val, new_val, log_id, created, op "
                 "FROM revisions ORDER BY id")]
         finally:
             conn.close()
@@ -139,17 +131,38 @@ class Birth(Base):
         self.assertEqual(len(rows), 1)
         kind, detail, log_id, created = rows[0]
         self.assertEqual(kind, "equip")
-        self.assertIsNone(detail)      # armory actions mint no db log rows
-        self.assertIsNone(log_id)
+        self.assertIsNone(detail)
+        self.assertEqual(log_id, 1)  # the birth write: log row 1
         self.assertIsInstance(created, int)
         self.assertGreater(created, 0)
-        # the main db itself mints no log row for the birth
+        # the birth write: log row 1 (area 'equip') + the self-key ref,
+        # and the birth revision row (op 'equip', field 'birth', no values)
         conn = db.connect(self.live_path(key))
         try:
-            self.assertEqual(conn.execute(
-                "SELECT COUNT(*) c FROM logs").fetchone()["c"], 0)
+            logs = conn.execute(
+                "SELECT id, title, area, body FROM logs ORDER BY id").fetchall()
+            self.assertEqual(len(logs), 1)
+            self.assertEqual(logs[0]["id"], 1)
+            self.assertEqual(logs[0]["title"], "equip")
+            self.assertEqual(logs[0]["area"], "equip")
+            self.assertEqual(
+                json.loads(logs[0]["body"]),
+                [{"key": key, "op": "equip"}])
+            refs = [(r["uuid"], r["op"]) for r in conn.execute(
+                "SELECT uuid, op FROM log_refs WHERE log_id = 1")]
+            self.assertEqual(refs, [(key, "created")])
         finally:
             conn.close()
+        birth = self.rev_rows(self.sidecar_path(key))
+        self.assertEqual(len(birth), 1)
+        uuid, field, old, new, row_log_id, row_created, op = birth[0]
+        self.assertEqual(uuid, key)
+        self.assertEqual(field, "birth")
+        self.assertIsNone(old)
+        self.assertIsNone(new)
+        self.assertEqual(row_log_id, 1)
+        self.assertIsInstance(row_created, int)
+        self.assertEqual(op, "equip")
 
     def test_equip_sidecar_schema_is_complete(self):
         key = self.make()
@@ -205,9 +218,9 @@ class Span(Base):
             "INSERT INTO logs (created, title, area, body) VALUES (?,?,?,?)",
             (db.now_ns(), "t", "a", "b"))
         conn.execute(
-            "INSERT INTO hist.revisions (uuid, field, old_val, new_val, "
-            "log_id, created) VALUES (?,?,?,?,?,?)",
-            (new_uuid7(), "text", None, "x", 1, db.now_ns()))
+            "INSERT INTO hist.revisions (log_id, op, uuid, field, "
+            "old_val, new_val, created) VALUES (?,?,?,?,?,?,?)",
+            (1, "span_test", new_uuid7(), "text", None, "x", db.now_ns()))
         return conn
 
     def test_rollback_covers_both_files(self):
@@ -216,9 +229,9 @@ class Span(Base):
         try:
             conn.execute("ROLLBACK")
             self.assertEqual(conn.execute(
-                "SELECT COUNT(*) c FROM logs").fetchone()["c"], 0)
+                "SELECT COUNT(*) c FROM logs").fetchone()["c"], 1)
             self.assertEqual(conn.execute(
-                "SELECT COUNT(*) c FROM hist.revisions").fetchone()["c"], 0)
+                "SELECT COUNT(*) c FROM hist.revisions").fetchone()["c"], 1)
         finally:
             conn.close()
 
@@ -228,9 +241,9 @@ class Span(Base):
         try:
             conn.execute("COMMIT")
             self.assertEqual(conn.execute(
-                "SELECT COUNT(*) c FROM logs").fetchone()["c"], 1)
+                "SELECT COUNT(*) c FROM logs").fetchone()["c"], 2)
             self.assertEqual(conn.execute(
-                "SELECT COUNT(*) c FROM hist.revisions").fetchone()["c"], 1)
+                "SELECT COUNT(*) c FROM hist.revisions").fetchone()["c"], 2)
         finally:
             conn.close()
 
@@ -300,7 +313,7 @@ class Lifecycle(Base):
         # the genesis frame survives the move intact
         rows = self.genesis_rows(self.waylay_sidecar(key))
         self.assertEqual((rows[0][0], rows[0][1], rows[0][2]),
-                         ("equip", None, None))
+                         ("equip", None, 1))  # the birth write: log row 1
         live, waylaid = armory.list_vambraces(self.armory)
         self.assertEqual(live, [])
         self.assertEqual(waylaid, [key])
@@ -315,7 +328,7 @@ class Lifecycle(Base):
         self.assertFalse(os.path.exists(self.waylay_sidecar(key)))
         rows = self.genesis_rows(self.sidecar_path(key))
         self.assertEqual((rows[0][0], rows[0][1], rows[0][2]),
-                         ("equip", None, None))
+                         ("equip", None, 1))  # the birth write: log row 1
         live, waylaid = armory.list_vambraces(self.armory)
         self.assertEqual(live, [key])
         self.assertEqual(waylaid, [])
@@ -620,11 +633,19 @@ class NeverMints(Base):
         key = self.make()
         a = self.w(key, "chain_put", name="A")["id"]
         b = self.w(key, "chain_put", name="B")["id"]
+        before = self.rev_rows(self.sidecar_path(key))
         self.w(key, "reblade_add", src=a, dst=b, kind="see", note="n")
         self.w(key, "reblade_remove", src=a, dst=b, kind="see")
+        after = self.rev_rows(self.sidecar_path(key))
+        # the reblade writes mint no revision rows: the delta across the
+        # two writes is empty (the sidecar holds only the birth frame and
+        # the two chain name rows, all minted pre-reblade)
+        self.assertEqual(after, before)
         self.assertEqual(
-            sorted(r[:4] for r in self.rev_rows(self.sidecar_path(key))),
-            sorted([(a, "name", None, "A"), (b, "name", None, "B")]))
+            sorted(r[:4] for r in after),
+            sorted([(key, "birth", None, None),
+                    (a, "name", None, "A"),
+                    (b, "name", None, "B")]))
 
     def test_failed_batch_mints_no_new_rows(self):
         key = self.make()
@@ -678,7 +699,7 @@ class BatchMinting(Base):
         finally:
             conn.close()
         for r in rows:
-            _uuid, field, old, new, log_id, row_created = r
+            _uuid, field, old, new, log_id, row_created, _op = r
             self.assertEqual(row_created, created[log_id])
 
     def test_revision_created_equals_its_log_created(self):
@@ -709,6 +730,8 @@ class BatchMinting(Base):
         ]))
         # every row of the batch carries the batch's one log_id
         self.assertTrue(all(r[4] == log_id for r in rows))
+        # and the batch's op (the row's own event identity), not the verbs
+        self.assertTrue(all(r[6] == "batch" for r in rows))
         self._assert_created_matches_log(key, rows)
 
 
@@ -724,12 +747,14 @@ class HistoryResponse(Base):
         payload, is_error = self.r(key, "history", id=cid)
         self.assertFalse(is_error, repr(payload))
         self.assertEqual(sorted(payload), ["genesis", "revisions", "trace"])
-        self.assertEqual(sorted(payload["genesis"]),
+        frames = payload["genesis"]
+        self.assertEqual(len(frames), 1)
+        self.assertEqual(sorted(frames[0]),
                          ["created", "detail", "kind", "log_id"])
-        self.assertEqual(payload["genesis"]["kind"], "equip")
-        self.assertIsNone(payload["genesis"]["detail"])
-        self.assertIsNone(payload["genesis"]["log_id"])
-        self.assertRegex(payload["genesis"]["created"], ISO_RE)
+        self.assertEqual(frames[0]["kind"], "equip")
+        self.assertIsNone(frames[0]["detail"])
+        self.assertEqual(frames[0]["log_id"], 1)  # the birth write
+        self.assertRegex(frames[0]["created"], ISO_RE)
 
     def test_revision_rows_carry_joined_op_and_title(self):
         key = self.make()
@@ -744,15 +769,16 @@ class HistoryResponse(Base):
                              ["created", "field", "new", "old", "op", "title"])
             self.assertRegex(row["created"], ISO_RE)
         newest, oldest = rows
-        # the log_refs join: op + title come from the write's log row
+        # op = the write's op carried on the row (the verb, not the role);
+        # the title is still joined from the write's log row
         self.assertEqual(
             (newest["field"], newest["old"], newest["new"],
              newest["op"], newest["title"]),
-            ("name", "A", "B", "modified", 'chain_put "B"'))
+            ("name", "A", "B", "chain_put", 'chain_put "B"'))
         self.assertEqual(
             (oldest["field"], oldest["old"], oldest["new"],
              oldest["op"], oldest["title"]),
-            ("name", None, "A", "created", 'chain_put "A"'))
+            ("name", None, "A", "chain_put", 'chain_put "A"'))
 
     def test_revisions_newest_first_and_limit_governs_the_page_only(self):
         key = self.make()
@@ -769,8 +795,10 @@ class HistoryResponse(Base):
         self.assertEqual(
             [(r["old"], r["new"]) for r in payload["revisions"]],
             [("B", "C"), ("A", "B")])
-        # the sidecar still holds all 3 rows — the limit governs the page
-        self.assertEqual(self.revision_count(self.sidecar_path(key)), 3)
+        # the sidecar still holds all 3 rows for the entity — the limit
+        # governs the page, not the store (the sidecar's birth row is
+        # keyed to the vambrace itself, not the entity)
+        self.assertEqual(len(self.rows_for(key, cid)), 3)
 
     def test_trace_full_row_shape_and_trace_only_gap(self):
         key = self.make()
@@ -870,8 +898,9 @@ class HistoryResponse(Base):
         conn = db.connect(self.sidecar_path(key))
         try:
             conn.execute(
-                "INSERT INTO revisions (uuid, field, old_val, new_val, "
-                "log_id, created) VALUES (?, 'name', 'B', 'ORPHAN', 999999, ?)",
+                "INSERT INTO revisions (log_id, op, uuid, field, old_val, "
+                "new_val, created) "
+                "VALUES (999999, 'chain_put', ?, 'name', 'B', 'ORPHAN', ?)",
                 (cid, db.now_ns()))
         finally:
             conn.close()
@@ -926,6 +955,24 @@ class HistoryResponse(Base):
         self.assertFalse(is_error, repr(payload))
         self.assertFalse(payload["truncated"])
         self.assertEqual(payload["count"], 3)
+
+    def test_history_on_the_vambraces_own_key_shows_the_birth(self):
+        key = self.make()
+        payload, is_error = self.r(key, "history", id=key)
+        self.assertFalse(is_error, repr(payload))
+        rows = payload["revisions"]
+        self.assertEqual(len(rows), 1)
+        row = rows[0]
+        self.assertEqual(row["field"], "birth")
+        self.assertIsNone(row["old"])
+        self.assertIsNone(row["new"])
+        self.assertEqual(row["op"], "equip")
+        self.assertEqual(row["title"], "equip")
+        self.assertRegex(row["created"], ISO_RE)
+        # the genesis array carries the birth frame at log_id 1
+        self.assertEqual(len(payload["genesis"]), 1)
+        self.assertEqual(payload["genesis"][0]["kind"], "equip")
+        self.assertEqual(payload["genesis"][0]["log_id"], 1)
 
 
 class ReadSurface(Base):

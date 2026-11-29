@@ -1,6 +1,10 @@
 """Schema bootstrap, seeded registers, UUIDv7 format/ordering (SPEC 1.1, 2)."""
 import os
+import shutil
+import sqlite3
+import tempfile
 import time
+import unittest
 
 from qatena import db, schema
 from qatena.uuid7 import new_uuid7
@@ -214,3 +218,47 @@ class OpenItemBodyOptional(QatenaTestCase):
         self.assertIsNone(rec["text"])
         hits = [h for h in self.verb("search", probes=["Counter"])["hits"] if h["id"] == oid]
         self.assertEqual([h["space"] for h in hits], ["open_item"])
+
+
+class SidecarDdl(unittest.TestCase):
+    """The per-vambrace history sidecar DDL (SPEC 3.17, P1 shape): the
+    revisions op column and the genesis kind CHECK gaining 'regenesis'
+    (the regenesis row itself is minted only by the deferred rewind)."""
+
+    def setUp(self):
+        self._tmp = tempfile.mkdtemp(prefix="qatena-schemasc-")
+        self.conn = db.connect(os.path.join(self._tmp, "k.history.db"))
+        schema.bootstrap_sidecar(self.conn)
+
+    def tearDown(self):
+        self.conn.close()
+        shutil.rmtree(self._tmp, ignore_errors=True)
+
+    def test_revisions_columns(self):
+        cols = {r["name"]: r["type"] for r in self.conn.execute(
+            "PRAGMA table_info(revisions)")}
+        self.assertEqual(
+            list(cols),
+            ["id", "log_id", "op", "uuid", "field", "old_val", "new_val",
+             "created"])
+        self.assertEqual(cols["op"], "TEXT")
+        notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
+            "PRAGMA table_info(revisions)")}
+        self.assertEqual(notnull["op"], 1)
+        self.assertEqual(notnull["log_id"], 1)
+        self.assertEqual(notnull["created"], 1)
+
+    def test_revisions_index_kept(self):
+        names = {r["name"] for r in self.conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'index'")}
+        self.assertIn("idx_revisions_uuid", names)
+
+    def test_genesis_check_accepts_the_three_birth_kinds(self):
+        for kind in ("equip", "acquire", "regenesis"):
+            self.conn.execute(
+                "INSERT INTO genesis (kind, detail, log_id, created) "
+                "VALUES (?, NULL, NULL, 1)", (kind,))
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.conn.execute(
+                "INSERT INTO genesis (kind, detail, log_id, created) "
+                "VALUES ('wibble', NULL, NULL, 1)")

@@ -132,6 +132,62 @@ class Base(unittest.TestCase):
         return f
 
 
+class ImportBirth(Base):
+    """P1: import_mythos creates the sidecar eagerly and mints the birth
+    frame (self-key ref + birth revision row + genesis row) inside its
+    single tx (SPEC 3.17)."""
+
+    def test_import_mints_the_birth_frame_in_tx(self):
+        f = self.plant()
+        path = os.path.join(self.armory, "mythos.json")
+        snapshot.write_mythos(self.db_path, self.key, path, "json")
+        new_key = new_uuid7()
+        dst = os.path.join(self.armory, new_key + ".db")
+        result = snapshot.import_mythos(
+            dst, new_key, snapshot.parse_mythos(self._read_text(path),
+                                                "json"), path)
+        # the source's equip birth write is log 1; the planted log is 2;
+        # the imported genesis row lands at max + 1
+        self.assertEqual(f["log_id"], 2)
+        self.assertEqual(result["log_id"], 3)
+        # the sidecar file exists (created eagerly in the import tx)
+        self.assertTrue(os.path.isfile(db.sidecar_path(dst)))
+        conn = db.connect(dst)
+        try:
+            gen = conn.execute(
+                "SELECT id, title, area FROM logs WHERE area = 'acquire'"
+            ).fetchall()
+            self.assertEqual(len(gen), 1)
+            self.assertEqual(gen[0]["id"], result["log_id"])
+            self.assertEqual(
+                [(r["uuid"], r["op"]) for r in conn.execute(
+                    "SELECT uuid, op FROM log_refs WHERE log_id = ?",
+                    (result["log_id"],))],
+                [(new_key, "created")])
+        finally:
+            conn.close()
+        sconn = db.connect(db.sidecar_path(dst))
+        try:
+            rev = sconn.execute(
+                "SELECT op, uuid, field, log_id, old_val, new_val "
+                "FROM revisions ORDER BY id").fetchall()
+            self.assertEqual(len(rev), 1)
+            self.assertEqual(rev[0]["op"], "acquire")
+            self.assertEqual(rev[0]["uuid"], new_key)
+            self.assertEqual(rev[0]["field"], "birth")
+            self.assertIsNone(rev[0]["old_val"])
+            self.assertIsNone(rev[0]["new_val"])
+            self.assertEqual(rev[0]["log_id"], result["log_id"])
+            gen2 = sconn.execute(
+                "SELECT kind, detail, log_id FROM genesis").fetchall()
+            self.assertEqual(len(gen2), 1)
+            self.assertEqual(gen2[0]["kind"], "acquire")
+            self.assertEqual(gen2[0]["detail"], path)
+            self.assertEqual(gen2[0]["log_id"], result["log_id"])
+        finally:
+            sconn.close()
+
+
 class ComputeMythos(Base):
     def test_shape_all_eight_spaces_and_meta(self):
         f = self.plant()
@@ -174,8 +230,17 @@ class ComputeMythos(Base):
         self.assertEqual((ru["number"], ru["name"]), ("R-001", "A Ruling"))
         self.assertEqual(ru["body"], "ruling body")
         lg = p["spaces"]["logs"]
-        self.assertEqual(len(lg), 1)
-        lg = lg[0]
+        # P1: the setUp equip mints the birth write (log row 1) next to
+        # the planted log; the space is in id order
+        self.assertEqual(len(lg), 2)
+        birth = lg[0]
+        self.assertEqual(birth["id"], 1)
+        self.assertEqual((birth["title"], birth["area"]),
+                         ("equip", "equip"))
+        self.assertEqual(
+            {(r["uuid"], r["op"]) for r in birth["refs"]},
+            {(self.key, "created")})
+        lg = lg[1]
         self.assertEqual(lg["id"], f["log_id"])
         self.assertEqual((lg["title"], lg["area"]), ("a log", "test"))
         self.assertEqual(
@@ -186,7 +251,10 @@ class ComputeMythos(Base):
         payload, is_error = self.call({"action": "equip"})
         self.assertFalse(is_error, payload)
         key = payload["vambrace"]
-        conn = db.connect(os.path.join(self.armory, key + ".db"))
+        main = os.path.join(self.armory, key + ".db")
+        # P1: the sidecar is created eagerly at birth (the birth frame)
+        self.assertTrue(os.path.isfile(db.sidecar_path(main)))
+        conn = db.connect(main)
         try:
             p = snapshot.compute_mythos(conn, key)
         finally:
@@ -194,7 +262,15 @@ class ComputeMythos(Base):
         self.assertEqual(list(p), ["exported_at", "key", "spaces"])
         self.assertNotIn("saga", p)
         for s in snapshot.SPACES:
-            self.assertEqual(p["spaces"][s], [])
+            if s == "logs":
+                # P1: a fresh equip mints the birth write — the logs
+                # space carries exactly that one row
+                self.assertEqual(
+                    [(g["id"], g["title"], g["area"])
+                     for g in p["spaces"]["logs"]],
+                    [(1, "equip", "equip")])
+            else:
+                self.assertEqual(p["spaces"][s], [])
 
 
 class Exclusions(Base):

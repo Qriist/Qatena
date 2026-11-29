@@ -932,7 +932,7 @@ TOOLS = [
     },
     {
         "name": "history",
-        "description": "Field-level old→new history for a UUID. Returns {genesis, revisions, trace}: genesis = the vambrace's sidecar birth record, or null; revisions = limit-governed field rows (default 20), each joined with its log's resolved op + title, orphan rows (unresolvable log_id) excluded; trace = the FULL log rows (op, title, created, body, refs) touching the UUID via log_refs — the coarse trace deepened, same time window as the revisions page when revisions exist, else default 20. Carries no live state (current state is get's job); no include_live. The read-surface keys (count / emit_path / emit_format) apply — the section after this one.",
+        "description": "Field-level old→new history for a UUID. Returns {genesis, revisions, trace}: genesis = the vambrace's sidecar birth-frame index as an ordered array (empty when no birth frame); revisions = limit-governed field rows (default 20), self-describing (op = the write's op carried on the row, title still joined from the write's log row), orphan rows (unresolvable log_id) excluded; trace = the FULL log rows (op, title, created, body, refs) touching the UUID via log_refs — the coarse trace deepened, same time window as the revisions page when revisions exist, else default 20. Carries no live state (current state is get's job); no include_live. The read-surface keys (count / emit_path / emit_format) apply — the section after this one.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -973,7 +973,7 @@ TOOLS = [
     },
     {
         "name": "vambrace",
-        "description": "Armory control. action=equip mints a UUIDv7, instantiates an empty Qatena database file named <UUIDv7>.db in the armory dir, bootstraps its schema, and returns exactly {\"vambrace\": \"<UUIDv7>\"} — the vambrace's key, required on every other verb's call; it takes an optional 'saga' (the human-facing name), conflict-checked case-insensitively against the known sags before anything is minted, and an optional 'seed' (an array of stratum intention names, each minted at birth with no_autolink=1 - excluded from the autolink alias registry entirely; the per-vambrace user's choice, no default set). inventory is key-less with no parameters: both populations (live and waylaid) with saga, size, mtime, and the waylay dismantle counts. saga is key-bearing (live or waylaid keys; an unknown key is not_found): 'label' is presence-masked — omitted = no-change, \"\" = clear, a name = set. acquire is key-less: REQUIRED 'path' (an existing readable file) + 'format' (md|csv|json|ndjson) import a whole-vambrace snapshot as a NEW vambrace - the mythos shape is required (stack-shaped files are rejected), entity UUIDs are preserved verbatim (reblades, log refs, and the graph land intact), value registers are upserted from the imported rows, one genesis log row (area 'acquire') is minted, and the effective saga (supplied > file-carried > none) conflict-checks before the mint. register_autoexport, deregister_autoexport, and furnish are key-bearing vambrace actions: alongside 'action' they take the vambrace's key as the 'vambrace' argument (validated fail-closed exactly like every routed verb — missing_vambrace / malformed_vambrace / unknown_vambrace), plus 'root' and 'emit_path', and 'emit_format' for register and furnish. furnish is one-shot: root = a live intention/chain/blade uuid exports that stack to emit_path immediately; root = the literal 'mythos' snapshots the whole vambrace (all eight spaces + meta). Both are read-only against the vambrace (no register row, no log, no stored signature). The lifecycle actions manage the file location, which IS the state: waylay is key-bearing, live keys only, with REQUIRED emit_path + emit_format — an inline whole-vambrace snapshot (root = 'mythos') to emit_path, verified non-empty, before the db moves to the server-controlled waylay dir; recover is key-bearing, waylaid keys only — moves the file back and resets the dismantle count; dismantle is key-bearing, waylaid keys only — requests 1-2 warn (dismantled: false) and request 3 destroys (a live key is rejected with 'waylay first'). Armory-level actions mint no db log rows (acquire's genesis row is the one exception). See SPEC 3.18.",
+        "description": "Armory control. action=equip mints a UUIDv7, instantiates an empty Qatena database file named <UUIDv7>.db in the armory dir, bootstraps its schema, and returns exactly {\"vambrace\": \"<UUIDv7>\"} — the vambrace's key, required on every other verb's call; it takes an optional 'saga' (the human-facing name), conflict-checked case-insensitively against the known sags before anything is minted, and an optional 'seed' (an array of stratum intention names, each minted at birth with no_autolink=1 - excluded from the autolink alias registry entirely; the per-vambrace user's choice, no default set). inventory is key-less with no parameters: both populations (live and waylaid) with saga, size, mtime, and the waylay dismantle counts. saga is key-bearing (live or waylaid keys; an unknown key is not_found): 'label' is presence-masked — omitted = no-change, \"\" = clear, a name = set. acquire is key-less: REQUIRED 'path' (an existing readable file) + 'format' (md|csv|json|ndjson) import a whole-vambrace snapshot as a NEW vambrace - the mythos shape is required (stack-shaped files are rejected), entity UUIDs are preserved verbatim (reblades, log refs, and the graph land intact), value registers are upserted from the imported rows, the birth write is minted (one genesis log row, area 'acquire', + the self-key ref, the birth revision row, and the genesis row), and the effective saga (supplied > file-carried > none) conflict-checks before the mint. register_autoexport, deregister_autoexport, and furnish are key-bearing vambrace actions: alongside 'action' they take the vambrace's key as the 'vambrace' argument (validated fail-closed exactly like every routed verb — missing_vambrace / malformed_vambrace / unknown_vambrace), plus 'root' and 'emit_path', and 'emit_format' for register and furnish. furnish is one-shot: root = a live intention/chain/blade uuid exports that stack to emit_path immediately; root = the literal 'mythos' snapshots the whole vambrace (all eight spaces + meta). Both are read-only against the vambrace (no register row, no log, no stored signature). The lifecycle actions manage the file location, which IS the state: waylay is key-bearing, live keys only, with REQUIRED emit_path + emit_format — an inline whole-vambrace snapshot (root = 'mythos') to emit_path, verified non-empty, before the db moves to the server-controlled waylay dir; recover is key-bearing, waylaid keys only — moves the file back and resets the dismantle count; dismantle is key-bearing, waylaid keys only — requests 1-2 warn (dismantled: false) and request 3 destroys (a live key is rejected with 'waylay first'). equip and acquire each mint the birth write (the birth log row + the self-key ref + the birth revision row + the genesis row, one spanning tx). See SPEC 3.18.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -991,7 +991,7 @@ TOOLS = [
                         "recover",
                         "dismantle"
                     ],
-                    "description": "equip: key-less — mints a new vambrace (optional 'saga'; optional 'seed' = stratum intention names minted at birth with no_autolink=1). inventory: key-less, no other parameters — lists both populations (live and waylaid). saga: key-bearing (live or waylaid key; unknown key -> not_found) — 'label' presence-masked: omitted = no-change, \"\" = clear, a name = set. acquire: key-less - REQUIRED 'path' + 'format', imports a whole-vambrace snapshot (the mythos shape; stack-shaped rejected) as a new vambrace with a genesis log row; the effective saga (supplied > file-carried > none) conflict-checks pre-mint. register_autoexport / deregister_autoexport / furnish: key-bearing — also pass 'vambrace' (the vambrace's key), 'root', and 'emit_path'; register_autoexport and furnish additionally require 'emit_format'. furnish is one-shot: root = a live intention/chain/blade uuid exports that stack to emit_path immediately, read-only against the vambrace (no register row, no log, no signature; reblade_fidelity selects the reblade layer for this render, default out); root = the literal 'mythos' snapshots the whole vambrace (reblade_fidelity is rejected if supplied). waylay: key-bearing, live keys only, REQUIRED 'emit_path' + 'emit_format' — the inline whole-vambrace snapshot (root = 'mythos') to emit_path, verified non-empty, before the db moves to the server-controlled waylay dir (the suspended autoexport register count is info, not rejection). recover: key-bearing, waylaid keys only — moves the file back and resets the dismantle count (the intent chain broke). dismantle: key-bearing, waylaid keys only — requests 1-2 succeed with escalating warnings (dismantled: false) naming recover as the escape hatch; request 3 destroys the waylaid database and its ledger entries (a live key is rejected with 'waylay first'). Armory-level actions mint no db log rows (acquire's genesis row is the one exception)."
+                    "description": "equip: key-less — mints a new vambrace (optional 'saga'; optional 'seed' = stratum intention names minted at birth with no_autolink=1). inventory: key-less, no other parameters — lists both populations (live and waylaid). saga: key-bearing (live or waylaid key; unknown key -> not_found) — 'label' presence-masked: omitted = no-change, \"\" = clear, a name = set. acquire: key-less - REQUIRED 'path' + 'format', imports a whole-vambrace snapshot (the mythos shape; stack-shaped rejected) as a new vambrace with the birth write (the genesis log row + the self-key ref + the birth revision row + the genesis row); the effective saga (supplied > file-carried > none) conflict-checks pre-mint. register_autoexport / deregister_autoexport / furnish: key-bearing — also pass 'vambrace' (the vambrace's key), 'root', and 'emit_path'; register_autoexport and furnish additionally require 'emit_format'. furnish is one-shot: root = a live intention/chain/blade uuid exports that stack to emit_path immediately, read-only against the vambrace (no register row, no log, no signature; reblade_fidelity selects the reblade layer for this render, default out); root = the literal 'mythos' snapshots the whole vambrace (reblade_fidelity is rejected if supplied). waylay: key-bearing, live keys only, REQUIRED 'emit_path' + 'emit_format' — the inline whole-vambrace snapshot (root = 'mythos') to emit_path, verified non-empty, before the db moves to the server-controlled waylay dir (the suspended autoexport register count is info, not rejection). recover: key-bearing, waylaid keys only — moves the file back and resets the dismantle count (the intent chain broke). dismantle: key-bearing, waylaid keys only — requests 1-2 succeed with escalating warnings (dismantled: false) naming recover as the escape hatch; request 3 destroys the waylaid database and its ledger entries (a live key is rejected with 'waylay first'). equip and acquire each mint the birth write (the birth log row + the self-key ref + the birth revision row + the genesis row, one spanning tx)."
                 },
                 "vambrace": {
                     "type": "string",
@@ -1130,7 +1130,7 @@ def _call_vambrace(armory_dir, arguments):
 
     Key-less: ``equip`` (mint a vambrace; optional ``saga``),
     ``acquire`` (import a whole-vambrace snapshot file as a NEW vambrace
-    -- the one action that mints a db log row: the genesis row), and
+    -- the birth write rides the import tx), and
     ``inventory`` (list both populations). KEY-BEARING, validated fail-closed
     exactly like a routed verb: ``saga`` (works on live AND waylaid keys; an
     unknown key is not_found), ``register_autoexport``,
@@ -1141,9 +1141,10 @@ def _call_vambrace(armory_dir, arguments):
     keys only: snapshot, verify, move the db to the waylay dir),
     ``recover`` (waylaid keys only: move it back; the dismantle count
     resets), ``dismantle`` (waylaid keys only: requests 1-2 warn, request 3
-    destroys). Armory-level actions mint no db log rows (acquire's genesis
-    row is the one exception); the ledger and the responses are their
-    record (draft, ratified 10.8).
+    destroys). equip and acquire each mint the birth write (the birth log
+    row + the self-key ref + the birth revision row + the genesis row, one
+    spanning tx); for the other actions the ledger and the responses are
+    the record (draft, ratified 10.8).
     """
     action = arguments.get("action")
     if action == "equip":
@@ -1178,7 +1179,7 @@ def _seed_strata(conn, names):
     stratum intentions (SPEC 5 item 2): each name becomes a chain_intentions
     row with the normal orientation default 'B' and no_autolink=1 (excluded
     from the autolink alias registry entirely). NO log rows are minted
-    (armory-level actions leave no db trace, as at equip); the db is fresh,
+    (the stratum rows mint no rows of their own); the db is fresh,
     so there is nothing to upsert against -- the rows are plain mints."""
     now = db.now_ns()
     conn.execute("BEGIN IMMEDIATE")
@@ -1207,8 +1208,9 @@ def _call_equip(armory_dir, arguments):
     The optional ``seed`` (stratum intention names) validates the same
     way: list of non-empty strings, unique case-insensitively, before
     anything is minted. Success: mint, bootstrap, the seeded stratum
-    intentions (no_autolink=1) when a seed is given, the history sidecar
-    with its one equip genesis row, one meta row (small RW tx, no log row),
+    intentions (no_autolink=1, no rows of their own) when a seed is given,
+    the history sidecar with the birth frame (the birth write: log row 1 +
+    self-key ref + birth revision row + genesis row, one spanning tx),
     then the ledger mirror (a failed mirror never fails the action -- the db
     is truth)."""
     saga = arguments.get("saga")
@@ -1250,7 +1252,38 @@ def _call_equip(armory_dir, arguments):
         _attach_history(conn, path)  # the sidecar: created eagerly at birth (SPEC 3.17)
         if saga:
             armory.set_db_saga(conn, saga)
-        _seed_sidecar_genesis(conn, "equip", None, None)
+        # the birth frame (SPEC 3.17): write 1 of a fresh db -- the birth
+        # log row (area 'equip', the house JSON-array body) + the self-key
+        # ref (the timeline is self-identifying: replay reads the key from
+        # row 1) + the birth revision row (no values) + the genesis row,
+        # one spanning tx over both files
+        now = db.now_ns()
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            cur = conn.execute(
+                "INSERT INTO logs (created, title, area, body) "
+                "VALUES (?, ?, ?, ?)",
+                (now, "equip", "equip", json.dumps(
+                    [{"key": key, "op": "equip"}],
+                    sort_keys=True, separators=(",", ":"))))
+            conn.execute(
+                "INSERT OR IGNORE INTO log_refs (log_id, uuid, op) "
+                "VALUES (?, ?, 'created')", (cur.lastrowid, key))
+            conn.execute(
+                "INSERT INTO hist.revisions (log_id, op, uuid, field, "
+                "old_val, new_val, created) "
+                "VALUES (?, 'equip', ?, 'birth', NULL, NULL, ?)",
+                (cur.lastrowid, key, now))
+            conn.execute(
+                "INSERT INTO hist.genesis (kind, detail, log_id, created) "
+                "VALUES ('equip', NULL, ?, ?)", (cur.lastrowid, now))
+            conn.execute("COMMIT")
+        except BaseException:
+            try:
+                conn.execute("ROLLBACK")
+            except sqlite3.Error:
+                pass
+            raise
     except sqlite3.Error as e:
         # no file litter: a failed equip leaves no partial vambrace behind
         for name in _vambrace_files(path):
@@ -1278,10 +1311,11 @@ def _call_acquire(armory_dir, arguments):
     export is rejected verbatim), and the effective saga (supplied >
     file-carried > none) conflict-checks case-insensitively across live +
     waylaid. Only then is the key minted and the snapshot imported in one
-    transaction (entity UUIDs verbatim; value registers upserted; one
-    genesis log row, area 'acquire' -- the one db log row this action
-    mints; the history sidecar gets its one acquire genesis row pointing
-    at it; the ledger and the response carry the rest). A rejected or
+    transaction (entity UUIDs verbatim; value registers upserted; the
+    history sidecar is created eagerly in the same tx, with one genesis
+    log row, area 'acquire' -- the birth write -- plus the self-key ref,
+    the birth revision row, and the genesis row riding the same commit;
+    the ledger and the response carry the rest). A rejected or
     failed acquire leaves nothing behind (equip's no-file-litter pattern)."""
     path = arguments.get("path")
     if not isinstance(path, str) or not path:
@@ -1347,20 +1381,6 @@ def _call_acquire(armory_dir, arguments):
             except OSError:
                 pass
         return _tool_error("db_error", str(e)), True
-    conn = db.connect(db_path)
-    try:
-        _attach_history(conn, db_path)  # the sidecar: created eagerly at birth
-        _seed_sidecar_genesis(conn, "acquire", path, result["log_id"])
-    except sqlite3.Error as e:
-        # no file litter: a failed birth leaves no partial vambrace behind
-        for name in _vambrace_files(db_path):
-            try:
-                os.remove(name)
-            except OSError:
-                pass
-        return _tool_error("db_error", str(e)), True
-    finally:
-        conn.close()
     response = {"key": key}
     if saga:
         response["saga"] = saga
@@ -1467,11 +1487,9 @@ def _validate_routing_key(key, armory_dir):
 
 
 def _sidecar_path(main_path):
-    """The history sidecar beside a main db: <key>.history.db (SPEC
-    3.17). The stem <key>.history never matches the UUIDv7 routing-key
-    pattern, so the armory scan ignores it structurally -- no
-    special-casing anywhere."""
-    return main_path[:-3] + ".history.db"
+    """The history sidecar beside a main db (db.sidecar_path; kept as the
+    module-local name the server's file helpers use)."""
+    return db.sidecar_path(main_path)
 
 
 def _sidecar_files(main_path):
@@ -1509,27 +1527,6 @@ def _attach_history(conn, main_path):
     conn.execute("ATTACH DATABASE ? AS hist", (sidecar,))
     conn.execute("PRAGMA hist.journal_mode = WAL")
     conn.execute("PRAGMA hist.synchronous = NORMAL")
-
-
-def _seed_sidecar_genesis(conn, kind, detail, log_id):
-    """The sidecar's one-row birth frame (SPEC 3.17): kind 'equip'
-    (detail/log_id NULL -- armory actions mint no db log rows) or
-    'acquire' (detail = the mythos source path, log_id = the main db's
-    genesis log row). One small RW tx on the open connection, after the
-    main-db work so the log id is known; the sidecar must already be
-    attached as 'hist'. A vambrace carries at most ONE genesis row."""
-    conn.execute("BEGIN IMMEDIATE")
-    try:
-        conn.execute(
-            "INSERT INTO hist.genesis (kind, detail, log_id, created) "
-            "VALUES (?, ?, ?, ?)", (kind, detail, log_id, db.now_ns()))
-        conn.execute("COMMIT")
-    except BaseException:
-        try:
-            conn.execute("ROLLBACK")
-        except sqlite3.Error:
-            pass
-        raise
 
 
 def _move_vambrace_pair(src_main, dst_main):

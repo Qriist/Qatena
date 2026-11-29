@@ -4,6 +4,7 @@ Drives qatena.server._call_vambrace / _call_routed directly against a temp
 armory dir; storage-level assertions go through qatena.db.connect. Restart
 persistence is a property of the stdio server and lives in tests/test_server.py.
 """
+import json
 import os
 import re
 import shutil
@@ -94,6 +95,47 @@ class Equip(VambraceTestCase):
             {"action": "equip", "vambrace": uuid7.new_uuid7()})
         self.assertFalse(is_error, "stray key must not block equip: %r" % payload)
         self.assertRegex(payload["vambrace"], KEY_RE)
+
+    def test_equip_mints_the_birth_write(self):
+        key = self.make_vambrace()
+        conn = db.connect(os.path.join(self.armory, key + ".db"))
+        try:
+            logs = conn.execute(
+                "SELECT id, title, area, body FROM logs ORDER BY id").fetchall()
+            self.assertEqual(len(logs), 1)
+            self.assertEqual(logs[0]["id"], 1)
+            self.assertEqual(logs[0]["title"], "equip")
+            self.assertEqual(logs[0]["area"], "equip")
+            self.assertEqual(
+                json.loads(logs[0]["body"]),
+                [{"key": key, "op": "equip"}])
+            self.assertEqual(
+                [(r["uuid"], r["op"]) for r in conn.execute(
+                    "SELECT uuid, op FROM log_refs WHERE log_id = 1")],
+                [(key, "created")])
+        finally:
+            conn.close()
+        sconn = db.connect(os.path.join(self.armory, key + ".history.db"))
+        try:
+            rev = sconn.execute(
+                "SELECT id, log_id, op, uuid, field, old_val, new_val "
+                "FROM revisions ORDER BY id").fetchall()
+            self.assertEqual(len(rev), 1)
+            self.assertEqual(rev[0]["id"], 1)
+            self.assertEqual(rev[0]["log_id"], 1)
+            self.assertEqual(rev[0]["op"], "equip")
+            self.assertEqual(rev[0]["uuid"], key)
+            self.assertEqual(rev[0]["field"], "birth")
+            self.assertIsNone(rev[0]["old_val"])
+            self.assertIsNone(rev[0]["new_val"])
+            gen = sconn.execute(
+                "SELECT kind, detail, log_id FROM genesis").fetchall()
+            self.assertEqual(len(gen), 1)
+            self.assertEqual(gen[0]["kind"], "equip")
+            self.assertIsNone(gen[0]["detail"])
+            self.assertEqual(gen[0]["log_id"], 1)
+        finally:
+            sconn.close()
 
 
 class Actions(VambraceTestCase):

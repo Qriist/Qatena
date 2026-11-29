@@ -165,7 +165,8 @@ class Saga(Base):
         self.assertEqual(self.db_saga(key), "The Forge")
         self.assertEqual(self.read_ledger(),
                          {"sagas": {key: "The Forge"}, "waylays": {}})
-        self.assertEqual(self.db_log_count(key), 0)  # no log row minted
+        # no log row minted by the set: only the birth row
+        self.assertEqual(self.db_log_count(key), 1)
 
     def test_clear_deletes_row_and_ledger_entry(self):
         key = self.make(saga="The Forge")
@@ -487,7 +488,8 @@ class Waylay(Base):
         entry = ledger["waylays"][key]
         self.assertRegex(entry["waylaid_at"], ISO_RE)
         self.assertEqual(entry["dismantle_requests"], [])
-        self.assertEqual(self.db_log_count(key), 0)  # no log row minted
+        # no log row minted by the move: only the birth row
+        self.assertEqual(self.db_log_count(key), 1)
 
     def test_suspended_registers_are_reported_with_note(self):
         key = self.make()
@@ -664,7 +666,8 @@ class Recover(Base):
         ledger = self.read_ledger()
         self.assertEqual(ledger["waylays"], {})      # count reset
         self.assertEqual(ledger["sagas"], {key: "Waylaid"})
-        self.assertEqual(self.db_log_count(key), 0)
+        # no log row minted by the move: only the birth row
+        self.assertEqual(self.db_log_count(key), 1)
 
     def test_no_requests_gives_count_reset_false(self):
         key = self.make()
@@ -1054,7 +1057,7 @@ class Acquire(Base):
             gen = extra[0]
             self.assertEqual(gen["area"], "acquire", fmt)
             self.assertEqual(gen["title"], "acquire: from " + file1, fmt)
-            self.assertEqual(gen["refs"], [], fmt)
+            self.assertEqual(gen["refs"], [{"op": "created", "uuid": key2}], fmt)
             self.assertEqual(gen["id"], max(l["id"] for l in logs1) + 1, fmt)
             self.assertRegex(p1["exported_at"], ISO_RE, fmt)
             self.assertRegex(p2["exported_at"], ISO_RE, fmt)
@@ -1252,13 +1255,33 @@ class Acquire(Base):
             self.assertEqual(gen["id"], p["log_id"])
             self.assertEqual(gen["title"], "acquire: from " + path)
             self.assertEqual(
-                conn.execute(
-                    "SELECT COUNT(*) c FROM log_refs WHERE log_id = ?",
-                    (gen["id"],)).fetchone()["c"], 0)
+                [(r["uuid"], r["op"]) for r in conn.execute(
+                    "SELECT uuid, op FROM log_refs WHERE log_id = ?",
+                    (gen["id"],))],
+                [(key2, "created")])
             self.assertEqual(json.loads(gen["body"]), [{
                 "imported": p["imported"], "op": "acquire", "path": path}])
         finally:
             conn.close()
+        # the birth frame rides the import tx: the sidecar's birth
+        # revision row (op 'acquire', field 'birth') + the genesis row
+        # (detail = the source path), both pointing at the genesis log row
+        sconn = db.connect(os.path.join(self.armory, key2 + ".history.db"))
+        try:
+            rev = sconn.execute(
+                "SELECT op, uuid, field, log_id, old_val, new_val "
+                "FROM revisions ORDER BY id").fetchall()
+            self.assertEqual(
+                [(r["op"], r["uuid"], r["field"], r["log_id"],
+                  r["old_val"], r["new_val"]) for r in rev],
+                [("acquire", key2, "birth", gen["id"], None, None)])
+            gen2 = sconn.execute(
+                "SELECT kind, detail, log_id FROM genesis").fetchall()
+            self.assertEqual(
+                [(r["kind"], r["detail"], r["log_id"]) for r in gen2],
+                [("acquire", path, gen["id"])])
+        finally:
+            sconn.close()
 
     def test_acquired_is_routable(self):
         key = self.make()
