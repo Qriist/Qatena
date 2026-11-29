@@ -264,7 +264,7 @@ class AutoLink(QatenaTestCase):
         # exact name mints no name-ref and surfaces in no candidate set
         cid = self.verb("chain_put", name="Alpha",
                         intentions=[{"name": "Vault"}])["id"]
-        res = self.verb("intention", action="flag", name="Vault", no_autolink=1)
+        res = self.verb("intention", action="put", name="Vault", no_autolink=1)
         self.assertEqual(res["no_autolink"], 1)
         res = insert(self, cid, "the vault opens")
         self.assertEqual(res["minted"], [])
@@ -280,12 +280,12 @@ class AutoLink(QatenaTestCase):
         self.assertEqual(res["minted"], [])
         self.assertIn({"name": "Vaults", "space": "intention", "token": "vault"},
                       res["candidates"])
-        self.verb("intention", action="flag", name="Vaults", no_autolink=1)
+        self.verb("intention", action="put", name="Vaults", no_autolink=1)
         res = self.verb("blade_edit", id=res["blade"]["id"],
                         text="the vault opens wide")
         self.assertEqual(res["minted"], [])
         self.assertEqual(res["candidates"], [])
-        self.verb("intention", action="flag", name="Vaults", no_autolink=0)
+        self.verb("intention", action="put", name="Vaults", no_autolink=0)
         res = self.verb("blade_edit", id=res["blade"]["id"],
                         text="the vault opens wider")
         self.assertIn({"name": "Vaults", "space": "intention", "token": "vault"},

@@ -195,7 +195,7 @@ CREATE TABLE reblades (
 CREATE INDEX idx_reblades_dst ON reblades (dst_uuid);
 ```
 
-**Intentions are the view layer.** Chains and intentions are many-to-many: a chain can belong to **any number of intentions** (including zero), and an intention can contain any number of chains — overlapping membership is the design, not an exception. Membership is written only via `chain_put` / `chain_split` (the supplied set replaces exactly) and cascade-deletes with the chain. Membership is chain-only: operational entities (open items, rulings) are not filed into intentions.
+**Intentions are the view layer.** Chains and intentions are many-to-many: a chain can belong to **any number of intentions** (including zero), and an intention can contain any number of chains — overlapping membership is the design, not an exception. Membership is written via `chain_put` (add-only merge), `chain_split` (initialize a fresh chain), and `intention` detach (remove one membership), with `batch` as the full-picture escape hatch, and cascade-deletes with the chain. Membership is chain-only: operational entities (open items, rulings) are not filed into intentions.
 
 ### Armory (per-vambrace meta)
 
@@ -357,7 +357,7 @@ an idempotent upsert, not an error.
 { "error": { "code": "duplicate_name", "message": "chain name 'The Forge' is taken (id 0192…)" } }
 ```
 
-**Error codes:** `not_found` · `duplicate_name` · `unresolvable_endpoint` · `invalid_index` ·
+**Error codes:** `not_found` · `duplicate_name` · `not_empty` · `unresolvable_endpoint` · `invalid_index` ·
 `validation_failed` · `missing_vambrace` · `malformed_vambrace` · `unknown_vambrace` ·
 `unsupported_action` · `not_implemented` · `db_error` (always fail-closed: rolled back, nothing written).
 
@@ -371,7 +371,7 @@ change. Renames and refiling are just this.
 ```json
 {
   "name": "chain_put",
-  "description": "Create or update a chain (note). Address by id or name; if neither matches, a fresh UUIDv7 is minted and the name is required. Presence-mask: only supplied fields change. Intentions, if present, replace membership with exactly this set and upsert each intention by name (absent intentions are created; orientation defaults to 'B', or the value given; an existing intention's orientation updates only if supplied). Returns the chain composite and the minted log id.",
+  "description": "Create or update a chain (note). Address by id or name; if neither matches, a fresh UUIDv7 is minted and the name is required. Presence-mask: only supplied fields change. Intentions, if present, merge membership add-only: each supplied entry is upserted by name (absent intentions are created - orientation defaults to 'B' and no_autolink to 0, or the values given; an existing intention's orientation / no_autolink updates only if supplied); memberships not in the list are preserved. Omit to leave membership unchanged. Returns the chain composite and the minted log id.",
   "inputSchema": {
     "type": "object",
     "properties": {
@@ -384,11 +384,12 @@ change. Renames and refiling are just this.
           "type": "object",
           "properties": {
             "name": { "type": "string", "minLength": 1 },
-            "orientation": { "type": "string", "enum": ["W", "B"] }
+            "orientation": { "type": "string", "enum": ["W", "B"] },
+            "no_autolink": { "type": "integer", "enum": [0, 1], "description": "Presence-masked; default 0 on mint. 1 = the intention is excluded from the autolink alias registry entirely (exact-mint AND candidate suggestions silenced)." }
           },
           "required": ["name"]
         },
-        "description": "If present, replaces the chain's intention membership with exactly this set. Intentions are upserted by name."
+        "description": "If present, merges membership add-only: each supplied entry is upserted by name (absent intentions are created - orientation defaults to 'B' and no_autolink to 0, or the values given; an existing intention's orientation / no_autolink updates only if supplied); memberships not in the list are preserved. Omit to leave membership unchanged."
       }
     },
     "minProperties": 1,
@@ -787,7 +788,7 @@ content field, `old_val` → `new_val` (NULL = absent):
   v→NULL.
 - **Chain headers** — field `name` (only when supplied and changed) + intention
   membership as ONE row per name changed (field `intention`: added NULL→name,
-  removed name→NULL). `chain_put`: both. `chain_split`: ONLY the new header's
+  removed name→NULL). `chain_put`: name + added names (merge/add-only); `intention` `detach`: removed names. `chain_split`: ONLY the new header's
   name NULL→name (moving blades is structural — nothing). `chain_delete`: the
   header name v→NULL **and every blade's** text v→NULL — the rows survive the
   entity (the forensic surface). `chain_merge`: ONLY the dissolved header's name
@@ -1313,16 +1314,67 @@ re-validated against the current state).
   entities; unidentifiable entries get no refs.
 - State registers are seeded as in §2; unknown source state strings are a migration error, not a silent passthrough.
 
-## 3.21 intention
-
-Flag an existing intention.
-
-- `action` (required): `flag` — the single action today (the set may grow).
-- Address an existing intention by `id` (takes precedence) or `name`; `id` and `name` must agree when both are supplied (there is no rename path — membership is keyed by name). An unknown name is `not_found`: this tool toggles, it never mints.
-- `no_autolink` (0|1, presence-masked): omitted = unchanged — a `flag` call without it is a no-op write (one log row, no revision; returns the current record + the log id). Present = set.
-
-A flagged intention is excluded from the autolink alias registry entirely (1.6): the exact-mint and the candidate suggestion are both silenced. The tool never touches any chain's intention membership. Returns the updated intention record + the minted log id.
-
+### 3.21 `intention`
+
+`intention` is the write surface for the intention space (SPEC 3.21). Actions: `put` /
+`rename` / `detach` / `delete`; only `put` mints; the other three address existing
+intentions. Every call mints one log row (area `intention`); a no-op `put` / `detach`
+refs nothing and bumps nothing, as a found `open_item` put does.
+
+- `put` — open_item-style presence-masked upsert by name. `id` takes precedence and must
+  agree with a supplied `name` (an id-addressed put is not a rename — rename is the
+  name-change path; disagreement is `validation_failed`). A missing/empty name plus an
+  id that does not resolve is `not_found`: a nameless put can never mint. A
+  name-addressed put whose name already resolves is idempotent (no clobber, no error)
+  and its response ALWAYS carries the `created` marker (true on a fresh mint, false on a
+  found one). Fields, both presence-masked: `orientation` (W|B, default B on mint) and
+  `no_autolink` (0|1, default 0 on mint). A minted or renamed no_autolink=0 intention
+  enters the autolink alias registry automatically (the registry reads live rows); a
+  no_autolink=1 intention is excluded entirely (exact-mint and candidate both silenced —
+  1.6). Returns the intention record + the minted log id.
+
+- `rename` — address by `id` (takes precedence) or `name`; `new_name` required.
+  Case-insensitive collision with ANOTHER intention is `duplicate_name` (self excluded —
+  a rename onto the current name is a no-op write). Only the name column changes: the
+  membership rows and the `no_autolink` flag travel (membership is keyed by intention
+  id); a no_autolink=0 intention aliases under the new name automatically. Returns the
+  record + log id.
+
+- `detach` — required `chain` (id or name string) + the intention addressed by `id` /
+  `name`. Deletes the membership row if present. Idempotent: the response carries
+  `detached: true|false`; a no-op still mints its log row. An actual removal moves the
+  owning chain's `updated` and mints a chain revision row (name→NULL, per 3.17). Unknown
+  intention or unresolvable chain is `not_found`. Returns the intention record + log id.
+
+- `delete` — address by `id` or `name`. While member chains exist, reject `not_empty`
+  (the message carries the member count + a few names) and delete nothing — emptiness
+  must be established by prior detaches, never asserted; there is no one-call path from
+  non-empty to gone. Otherwise delete the row; returns the deleted record + log id.
+
+The tool never touches any chain's content (blades, name); membership is its only
+chain-side effect.
+
+```json
+{
+  "name": "intention",
+  "description": "The write surface for the intention space (SPEC 3.21). action=put: open_item-style presence-masked upsert by name - the only action that mints; id takes precedence and must agree with a supplied name (an id-addressed put is not a rename - rename is the name-change path; disagreement is validation_failed); a missing/empty name plus an id that does not resolve is not_found - a nameless put can never mint; a name-addressed put whose name already resolves is idempotent (no clobber, no error) and its response always carries the created marker (true on a fresh mint, false on a found one); orientation (W|B) and no_autolink (0|1) are presence-masked, defaulting to B/0 on mint; a no_autolink=0 intention enters the autolink alias registry automatically, a no_autolink=1 intention is excluded entirely (1.6). action=rename: by id or name; new_name required; case-insensitive collision with another intention is duplicate_name (self excluded - a rename onto the current name is a no-op write); the membership rows and the no_autolink value travel (membership is keyed by intention id); a no_autolink=0 intention aliases under the new name automatically. action=detach: required chain (id or name) + the intention by id/name; deletes the membership row if present; idempotent - the response carries detached: true|false, a no-op still mints its log row; an actual removal moves the owning chain's updated and mints a chain revision row (name->NULL, per 3.17); unknown intention or unresolvable chain is not_found. action=delete: by id or name; while member chains exist, rejected not_empty (the message carries the count + a few names) and nothing is deleted - emptiness must be established by prior detaches, never asserted; there is no one-call path from non-empty to gone. The tool never touches any chain's content (blades, name); membership is its only chain-side effect. Returns the intention record with the minted log id (put / rename / detach) or the deleted record (delete).",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "vambrace": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$", "description": "Routing key: the UUIDv7 returned by vambrace (action=equip). Required - calls without a known key fail closed; there is no default vambrace." },
+      "action": { "type": "string", "enum": ["put", "rename", "detach", "delete"], "description": "put = open_item-style presence-masked upsert by name (the only action that mints; the created marker is always on the name-addressed response). rename = change the name; new_name required (membership and no_autolink travel). detach = delete one membership row; requires chain; idempotent. delete = delete the intention; not_empty while member chains exist." },
+      "id": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", "description": "Intention uuid. Takes precedence over name." },
+      "name": { "type": "string", "minLength": 1, "description": "Intention name. Creation key on a mint (put); addressing key for the other actions." },
+      "new_name": { "type": "string", "minLength": 1, "description": "rename only: the new name. Case-insensitive collision with another intention is duplicate_name (self excluded - a rename onto the current name is a no-op write)." },
+      "chain": { "type": "string", "minLength": 1, "description": "detach only: the chain (id or name) whose membership row is deleted. Unknown intention or unresolvable chain is not_found." },
+      "orientation": { "type": "string", "enum": ["W", "B"], "description": "put only (presence-masked; default B on mint)." },
+      "no_autolink": { "type": "integer", "enum": [0, 1], "description": "put only (presence-masked; default 0 on mint). 1 = the intention is excluded from the autolink alias registry entirely (exact-mint AND candidate suggestions silenced); 0 = registered as before." }
+    },
+    "required": ["vambrace", "action"]
+  }
+}
+```
+
 ## 5. Open items
 
 1. **UUID storage → `BLOB(16)`** — the project's finalizing step (storage-only; tool surface unchanged).

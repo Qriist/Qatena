@@ -1,4 +1,4 @@
-"""chain_put: create, presence-mask, rename, intention upsert/replace, uniqueness."""
+"""chain_put: create, presence-mask, rename, intention upsert/merge, uniqueness."""
 from helpers import QatenaTestCase, ISO_RE, UUID_RE
 
 
@@ -65,13 +65,13 @@ class Uniqueness(QatenaTestCase):
 
 
 class Intentions(QatenaTestCase):
-    def test_replace_semantics(self):
+    def test_merge_semantics_preserves_omitted_memberships(self):
         cid = self.verb("chain_put", name="Alpha",
                         intentions=[{"name": "A"}, {"name": "B"}])["id"]
         self.assertEqual(self.section_names(cid), ["A", "B"])
         res = self.verb("chain_put", id=cid, intentions=[{"name": "C"}])
-        self.assertEqual(res["intentions"], ["C"])
-        self.assertEqual(self.section_names(cid), ["C"])
+        self.assertEqual(res["intentions"], ["A", "B", "C"])
+        self.assertEqual(self.section_names(cid), ["A", "B", "C"])
 
     def test_absent_section_created_default_B(self):
         cid = self.verb("chain_put", name="Alpha",

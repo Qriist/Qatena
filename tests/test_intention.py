@@ -1,87 +1,311 @@
-"""intention tool (SPEC 3.21): the no_autolink flag surface for the alias
-registry. action=flag toggles an EXISTING intention (id or name), never
-mints, and never touches any chain's intention membership."""
-from helpers import QatenaTestCase
+"""intention tool (SPEC 3.21): the write surface for the intention space.
+Actions: put | rename | detach | delete. Only put mints; the other three
+address existing intentions. Every call mints exactly one log row (area
+'intention'); a no-op put/detach refs nothing and bumps nothing (like a
+found open_item put). The tool never touches any chain's content (blades,
+name); membership is its only chain-side effect."""
+import unittest
+
+from qatena.uuid7 import new_uuid7
+
+from helpers import QatenaTestCase, ISO_RE
 
 
-class Flag(QatenaTestCase):
-    def test_flag_by_name(self):
-        self.verb("chain_put", name="Alpha", intentions=[{"name": "Vault"}])
-        res = self.verb("intention", action="flag", name="Vault", no_autolink=1)
-        self.assertEqual(res["name"], "Vault")
-        self.assertEqual(res["no_autolink"], 1)
-        self.assertEqual(res["orientation"], "B")
-        self.assertIn("log_id", res)
-        self.assertEqual(self.section_no_autolink("Vault"), 1)
+def sid_of(case, name):
+    return case.conn.execute(
+        "SELECT id FROM chain_intentions WHERE name = ?", (name,)).fetchone()["id"]
 
-    def test_flag_by_id_takes_precedence(self):
-        sid = self.insert_section("Vault")
-        self.verb("chain_put", name="Alpha", intentions=[{"name": "Other"}])
-        res = self.verb("intention", action="flag", id=sid, no_autolink=1)
-        self.assertEqual(res["id"], sid)
-        self.assertEqual(res["no_autolink"], 1)
-        self.assertEqual(self.section_no_autolink("Vault"), 1)
-        self.assertEqual(self.section_no_autolink("Other"), 0)  # untouched
 
-    def test_flag_by_id_with_differing_name_validation_failed(self):
-        # intentions have no rename path: id + name must agree
-        sid = self.insert_section("Vault")
-        self.expect_error("validation_failed", "intention",
-                          action="flag", id=sid, name="Other", no_autolink=1)
-
-    def test_unknown_name_not_found_never_mints(self):
-        self.expect_error("not_found", "intention",
-                          action="flag", name="Nobody", no_autolink=1)
-        self.assertEqual(self.section_no_autolink("Nobody"), None)
-
-    def test_unknown_id_not_found(self):
-        self.expect_error("not_found", "intention",
-                          action="flag",
-                          id="00000000-0000-7000-8000-000000000000",
-                          no_autolink=1)
-
-    def test_omitted_no_autolink_is_noop_read(self):
-        # documented choice: omitted = unchanged. The call is a write verb
-        # (one log row minted) but changes nothing: no update, no log_refs
-        # row for the intention, so no revision row is minted either.
-        self.verb("chain_put", name="Alpha",
-                  intentions=[{"name": "Vault", "no_autolink": 1}])
-        sid = self.conn.execute(
-            "SELECT id FROM chain_intentions WHERE name = 'Vault'").fetchone()["id"]
+class Put(QatenaTestCase):
+    def test_mint_created_true_defaults_B_0(self):
         before = self.log_count()
-        res = self.verb("intention", action="flag", name="Vault")
-        self.assertEqual(res["no_autolink"], 1)
+        res = self.verb("intention", action="put", name="Vault")
+        self.assertTrue(res["created"])
+        self.assertEqual(res["name"], "Vault")
+        self.assertEqual(res["orientation"], "B")
+        self.assertEqual(res["no_autolink"], 0)
         self.assertIn("log_id", res)
+        self.assertRegex(res["updated"], ISO_RE)
+        self.assertEqual(self.log_count(), before + 1)
+        self.assertEqual(self.ref_ops(res["log_id"]),
+                         [(res["log_id"], res["id"], "created")])
+
+    def test_supplied_orientation_and_no_autolink_honored_at_mint(self):
+        res = self.verb("intention", action="put", name="Vault",
+                        orientation="W", no_autolink=1)
+        self.assertTrue(res["created"])
+        self.assertEqual(res["orientation"], "W")
+        self.assertEqual(res["no_autolink"], 1)
+
+    def test_found_created_false_idempotent_no_clobber(self):
+        sid = self.insert_section("Vault", orientation="W")
+        before = self.log_count()
+        res = self.verb("intention", action="put", name="Vault")
+        self.assertFalse(res["created"])  # the marker is ALWAYS on name-addressed
+        self.assertEqual(res["id"], sid)
+        self.assertEqual(res["orientation"], "W")  # not supplied: untouched
+        self.assertEqual(res["no_autolink"], 0)
+        # a no-op put is still a write: one log row, but it refs nothing
         self.assertEqual(self.log_count(), before + 1)
         self.assertEqual(self.ref_ops(res["log_id"]), [])
 
-    def test_same_value_flag_mints_no_revision(self):
-        sid = self.insert_section("Vault")
-        self.verb("intention", action="flag", name="Vault", no_autolink=1)
-        res = self.verb("intention", action="flag", id=sid, no_autolink=1)
+    def test_found_updates_only_supplied_fields(self):
+        sid = self.insert_section("Vault", orientation="W")
+        res = self.verb("intention", action="put", name="Vault", no_autolink=1)
+        self.assertFalse(res["created"])
         self.assertEqual(res["no_autolink"], 1)
+        self.assertEqual(res["orientation"], "W")  # presence-masked out
+        self.assertEqual(self.ref_ops(res["log_id"]),
+                         [(res["log_id"], sid, "modified")])
+
+    def test_same_value_update_is_noop(self):
+        self.insert_section("Vault", orientation="W")
+        res = self.verb("intention", action="put", name="Vault",
+                        orientation="W", no_autolink=0)
         self.assertEqual(self.ref_ops(res["log_id"]), [])
 
-    def test_changed_flag_records_revision_ref(self):
+    def test_id_takes_precedence_and_must_agree_with_name(self):
         sid = self.insert_section("Vault")
-        res = self.verb("intention", action="flag", id=sid, no_autolink=1)
-        self.assertEqual(
-            self.ref_ops(res["log_id"]), [(res["log_id"], sid, "modified")])
+        res = self.verb("intention", action="put", id=sid, name="Vault",
+                        no_autolink=1)
+        self.assertEqual(res["id"], sid)
+        self.assertEqual(res["no_autolink"], 1)
+        # the created marker rides the name-addressed response ONLY: an
+        # id-addressed put carries the ISO created timestamp, not the bool
+        self.assertIsInstance(res["created"], str)
+        self.assertRegex(res["created"], ISO_RE)
 
-    def test_flag_never_touches_membership(self):
+    def test_id_with_differing_name_validation_failed(self):
+        sid = self.insert_section("Vault")
+        self.expect_error("validation_failed", "intention",
+                          action="put", id=sid, name="Other", no_autolink=1)
+        self.assertEqual(self.section_no_autolink("Vault"), 0)  # untouched
+
+    def test_nameless_put_unknown_id_not_found_never_mints(self):
+        self.expect_error("not_found", "intention",
+                          action="put", id=new_uuid7())
+        self.assertEqual(self.conn.execute(
+            "SELECT COUNT(*) c FROM chain_intentions").fetchone()["c"], 0)
+
+    def test_no_id_no_name_validation_failed(self):
+        self.expect_error("validation_failed", "intention", action="put")
+
+    def test_bad_orientation_validation_failed(self):
+        self.expect_error("validation_failed", "intention",
+                          action="put", name="Vault", orientation="S")
+        self.assertEqual(self.section_orientation("Vault"), None)
+
+    def test_bad_no_autolink_validation_failed(self):
+        self.expect_error("validation_failed", "intention",
+                          action="put", name="Vault", no_autolink=2)
+        self.assertEqual(self.section_no_autolink("Vault"), None)
+
+    def test_no_autolink_1_excluded_from_alias_registry(self):
+        from qatena.autolink import load_aliases
+        self.verb("intention", action="put", name="Vault", no_autolink=1)
+        self.verb("intention", action="put", name="Depot")
+        names = {(a["alias"], a["space"]) for a in load_aliases(self.conn)}
+        self.assertNotIn(("Vault", "intention"), names)
+        self.assertIn(("Depot", "intention"), names)
+
+
+class Rename(QatenaTestCase):
+    def test_success_membership_and_flags_travel(self):
         cid = self.verb("chain_put", name="Alpha",
                         intentions=[{"name": "Vault"}])["id"]
-        self.verb("intention", action="flag", name="Vault", no_autolink=1)
-        self.assertEqual(self.section_names(cid), ["Vault"])
-        self.verb("intention", action="flag", name="Vault", no_autolink=0)
-        self.assertEqual(self.section_names(cid), ["Vault"])
+        self.verb("intention", action="put", name="Vault", no_autolink=1)
+        sid = sid_of(self, "Vault")
+        before = self.log_count()
+        res = self.verb("intention", action="rename", id=sid, new_name="Depot")
+        self.assertEqual(res["id"], sid)
+        self.assertEqual(res["name"], "Depot")
+        self.assertEqual(res["no_autolink"], 1)  # the flag travels
+        self.assertEqual(self.section_names(cid), ["Depot"])  # membership travels
+        self.assertEqual(self.chain_ids("Alpha"), [cid])  # chains never touched
+        self.assertEqual(self.log_count(), before + 1)
+        self.assertEqual(self.ref_ops(res["log_id"]),
+                         [(res["log_id"], sid, "modified")])
 
-    def test_bad_flag_validation_failed(self):
+    def test_by_name(self):
+        self.insert_section("Vault")
+        res = self.verb("intention", action="rename", name="Vault",
+                        new_name="Depot")
+        self.assertEqual(res["name"], "Depot")
+        self.assertEqual(self.section_orientation("Vault"), None)  # old name gone
+        self.assertEqual(self.section_orientation("Depot"), "B")
+
+    def test_duplicate_name_rejected(self):
+        self.insert_section("Vault")
+        self.insert_section("Depot")
+        err = self.expect_error("duplicate_name", "intention",
+                                action="rename", name="Vault", new_name="Depot")
+        self.assertIn("Depot", err.message)  # the collision is named
+        self.assertEqual(self.section_orientation("Vault"), "B")  # unchanged
+
+    def test_case_insensitive_collision_rejected(self):
+        self.insert_section("Vault")
+        self.insert_section("DEPOT")
+        self.expect_error("duplicate_name", "intention",
+                          action="rename", name="Vault", new_name="depot")
+
+    def test_onto_own_name_is_noop_write(self):
+        self.insert_section("Vault")
+        before = self.log_count()
+        res = self.verb("intention", action="rename", name="Vault",
+                        new_name="vault")
+        self.assertEqual(res["name"], "Vault")  # stored name unchanged
+        self.assertEqual(self.log_count(), before + 1)  # log row still mints
+        self.assertEqual(self.ref_ops(res["log_id"]), [])  # no-op refs nothing
+
+    def test_missing_new_name_validation_failed(self):
         self.insert_section("Vault")
         self.expect_error("validation_failed", "intention",
-                          action="flag", name="Vault", no_autolink=2)
+                          action="rename", name="Vault")
+
+    def test_unknown_not_found(self):
+        self.expect_error("not_found", "intention",
+                          action="rename", name="Nobody", new_name="X")
+        self.expect_error("not_found", "intention",
+                          action="rename", id=new_uuid7(), new_name="X")
+
+    def test_no_address_not_found(self):
+        self.expect_error("not_found", "intention",
+                          action="rename", new_name="X")
+
+
+class Detach(QatenaTestCase):
+    def test_member_detaches_and_moves_chain_updated(self):
+        cid = self.verb("chain_put", name="Alpha",
+                        intentions=[{"name": "Vault"}])["id"]
+        sid = sid_of(self, "Vault")
+        before = self.log_count()
+        res = self.verb("intention", action="detach", name="Vault",
+                        chain="Alpha")
+        self.assertTrue(res["detached"])
+        self.assertEqual(res["id"], sid)
+        self.assertEqual(self.section_names(cid), [])  # membership gone
+        self.assertEqual(self.log_count(), before + 1)
+        # an actual detach refs the owning chain (its updated moved); the
+        # name->NULL chain revision row mints on the routed surface, covered
+        # in test_history.ChainMinting.test_membership_add_and_remove
+        self.assertEqual(self.ref_ops(res["log_id"]),
+                         [(res["log_id"], cid, "modified")])
+        # the tool never touches chain content
+        self.assertEqual(self.verb("chain_put", name="Alpha")["id"], cid)
+
+    def test_by_ids(self):
+        cid = self.verb("chain_put", name="Alpha",
+                        intentions=[{"name": "Vault"}])["id"]
+        res = self.verb("intention", action="detach", id=sid_of(self, "Vault"),
+                        chain=cid)
+        self.assertTrue(res["detached"])
+        self.assertEqual(self.section_names(cid), [])
+
+    def test_nonmember_is_idempotent_noop(self):
+        self.insert_section("Vault")
+        cid = self.verb("chain_put", name="Alpha")["id"]
+        before = self.log_count()
+        res = self.verb("intention", action="detach", name="Vault",
+                        chain="Alpha")
+        self.assertFalse(res["detached"])
+        # a no-op still mints its log row; it refs nothing and bumps nothing
+        self.assertEqual(self.log_count(), before + 1)
+        self.assertEqual(self.ref_ops(res["log_id"]), [])
+        self.assertEqual(self.section_names(cid), [])
+
+    def test_missing_chain_validation_failed(self):
+        self.insert_section("Vault")
+        self.expect_error("validation_failed", "intention",
+                          action="detach", name="Vault")
+
+    def test_unknown_intention_not_found(self):
+        self.verb("chain_put", name="Alpha")
+        self.expect_error("not_found", "intention",
+                          action="detach", name="Nobody", chain="Alpha")
+
+    def test_unresolvable_chain_not_found(self):
+        self.insert_section("Vault")
+        self.expect_error("not_found", "intention",
+                          action="detach", name="Vault", chain="Nobody")
+
+
+class Delete(QatenaTestCase):
+    def test_empty_deleted(self):
+        sid = self.insert_section("Vault")
+        before = self.log_count()
+        res = self.verb("intention", action="delete", name="Vault")
+        self.assertEqual(res["id"], sid)
+        self.assertEqual(res["name"], "Vault")
+        self.assertIn("log_id", res)
+        self.assertEqual(self.log_count(), before + 1)
+        self.assertEqual(self.section_orientation("Vault"), None)
+        self.assertEqual(self.ref_ops(res["log_id"]),
+                         [(res["log_id"], sid, "deleted")])
+
+    def test_by_id(self):
+        sid = self.insert_section("Vault")
+        res = self.verb("intention", action="delete", id=sid)
+        self.assertEqual(res["id"], sid)
+        self.assertEqual(self.section_orientation("Vault"), None)
+
+    def test_not_empty_rejected_chains_intact(self):
+        cid1 = self.verb("chain_put", name="Alpha",
+                         intentions=[{"name": "Vault"}])["id"]
+        self.verb("chain_put", name="Beta", intentions=[{"name": "Vault"}])
+        err = self.expect_error("not_empty", "intention",
+                                action="delete", name="Vault")
+        self.assertIn("2 member chain(s)", err.message)
+        self.assertIn("'Alpha'", err.message)
+        self.assertIn("'Beta'", err.message)
+        # nothing was deleted: the intention and every member chain survive
+        self.assertEqual(self.section_orientation("Vault"), "B")
+        self.assertEqual(self.section_names(cid1), ["Vault"])
+        self.assertEqual(len(self.chain_ids()), 2)
+
+    def test_not_empty_message_lists_few_and_more(self):
+        for n in ("Alpha", "Beta", "Gamma", "Delta"):
+            self.verb("chain_put", name=n, intentions=[{"name": "Vault"}])
+        err = self.expect_error("not_empty", "intention",
+                                action="delete", name="Vault")
+        self.assertIn("4 member chain(s)", err.message)
+        self.assertIn("and 1 more", err.message)
+
+    def test_unknown_not_found(self):
+        self.expect_error("not_found", "intention", action="delete", name="Nobody")
+
+    def test_deleted_name_can_be_reminted(self):
+        self.verb("intention", action="put", name="Vault")
+        self.verb("intention", action="delete", name="Vault")
+        res = self.verb("intention", action="put", name="Vault")
+        self.assertTrue(res["created"])
+
+
+class LogSurface(QatenaTestCase):
+    def test_every_call_mints_one_log_row_area_intention(self):
+        self.insert_section("Vault")
+        self.verb("chain_put", name="Alpha")
+        calls = (
+            dict(action="put", name="Vault"),                     # no-op found
+            dict(action="put", name="Depot"),                     # mint
+            dict(action="rename", name="Depot", new_name="Coffer"),
+            dict(action="detach", name="Vault", chain="Alpha"),   # no-op
+            dict(action="delete", name="Vault"),
+        )
+        for args in calls:
+            before = self.log_count()
+            res = self.verb("intention", **args)
+            row = self.conn.execute(
+                "SELECT area FROM logs WHERE id = ?", (res["log_id"],)
+            ).fetchone()
+            self.assertEqual(row["area"], "intention", args)
+            self.assertEqual(self.log_count(), before + 1, args)
 
     def test_unsupported_action(self):
         self.insert_section("Vault")
-        self.expect_error("unsupported_action", "intention",
-                          action="rename", name="Vault")
+        for bad in (None, "flag", "putx"):
+            self.expect_error("unsupported_action", "intention",
+                              action=bad, name="Vault")
+
+
+if __name__ == "__main__":
+    unittest.main()

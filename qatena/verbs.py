@@ -3,7 +3,7 @@
     execute(conn, verb, args) -> dict   (pure JSON-serializable result)
 
 Raises VerbError(code, message) with code in:
-    not_found | duplicate_name | unresolvable_endpoint | invalid_index |
+    not_found | duplicate_name | not_empty | unresolvable_endpoint | invalid_index |
     validation_failed | not_implemented | db_error
 
 Structural rules implemented here (SPEC 1):
@@ -370,9 +370,12 @@ def _run_write(handler, conn, args, name):
 def _apply_intentions(conn, tx, chain_id, intentions):
     """chain_put.intentions / chain_split.intentions upsert semantics (SPEC 3.1).
 
-    Replace membership with exactly the given set; absent intentions are created
-    (orientation default "B", no_autolink default 0); an existing intention's
-    orientation / no_autolink update only if supplied (presence-masked).
+    Merge membership add-only: upsert each supplied entry by name (absent
+    intentions are created, orientation default "B", no_autolink default 0; an
+    existing intention's orientation / no_autolink update only if supplied,
+    presence-masked); memberships not in the supplied list are PRESERVED.
+
+
     The owning chain's updated moves in the same transaction.
     """
     if intentions is None:
@@ -417,7 +420,7 @@ def _apply_intentions(conn, tx, chain_id, intentions):
                 )
                 tx.ref(sid, "modified")
         ids.append(sid)
-    conn.execute("DELETE FROM chain_intention_map WHERE chain_id = ?", (chain_id,))
+
     for sid in ids:
         conn.execute(
             "INSERT OR IGNORE INTO chain_intention_map (chain_id, intention_id) VALUES (?, ?)",
@@ -489,8 +492,10 @@ def _h_chain_put(conn, args, tx):
         old_names = _intention_names(conn, cid)
         old_set = set(old_names)
         _apply_intentions(conn, tx, cid, intentions)
-        # SPEC 3.17: intention membership is one revision row per changed
-        # name (added NULL->name, removed name->NULL); an orientation-only
+        # SPEC 3.17: intention membership is one revision row per added name
+        # (NULL->name); merge is add-only, so nothing is removed here (a
+        # removal revision mints on intention detach); an orientation-only
+
         # change mints nothing (membership rows are by name).
         supplied_set = set()
         added = []
@@ -500,11 +505,11 @@ def _h_chain_put(conn, args, tx):
                 supplied_set.add(n)
                 if n not in old_set:
                     added.append(n)
-        removed = [n for n in old_names if n not in supplied_set]
+
         for n in added:
             _rev(tx, cid, "intention", None, n)
-        for n in removed:
-            _rev(tx, cid, "intention", n, None)
+
+
     rec = {"op": "chain_put", "chain": cid, "name": final_name}
     if intentions is not None:
         rec["intentions"] = [e.get("name") if isinstance(e, dict) else None for e in intentions]
@@ -1857,65 +1862,228 @@ def _h_deflected_write(conn, args, tx):
 
 
 def _h_intention(conn, args, tx):
-    """The intention tool (SPEC 3.21): the flag surface for the alias registry.
-
-    action=flag toggles an EXISTING intention's no_autolink. Presence-masked:
-    no_autolink omitted = unchanged (a no-op write - one log row, no revision
-    row, as for a found open_item put). Address by id (takes precedence) or
-    name; a name that does not resolve is not_found - this tool toggles, it
-    never mints. It never touches any chain's intention membership.
+    """The intention tool (SPEC 3.21): the write surface for the intention
+    space. Actions: put | rename | detach | delete. Only put mints; the other
+    three address existing intentions. Every call mints one log row (area
+    "intention"); a no-op put / detach refs nothing and bumps nothing, as a
+    found open_item put does.
     """
     action = args.get("action")
-    if action != "flag":
-        raise VerbError(
-            "unsupported_action",
-            f"unsupported intention action {action!r} - v1 supports: flag")
-    flag = args.get("no_autolink")
-    if flag is not None and flag not in (0, 1):
-        raise VerbError("validation_failed", f"no_autolink must be 0 or 1, got {flag!r}")
+    if action == "put":
+        return _h_intention_put(conn, args, tx)
+    if action == "rename":
+        return _h_intention_rename(conn, args, tx)
+    if action == "detach":
+        return _h_intention_detach(conn, args, tx)
+    if action == "delete":
+        return _h_intention_delete(conn, args, tx)
+    raise VerbError(
+        "unsupported_action",
+        f"unsupported intention action {action!r} - supported: put, rename, "
+        "detach, delete")
+
+
+def _find_intention(conn, args):
+    """Shared id/name addressing for the non-put intention actions. Both
+    missing is not_found; id takes precedence and must agree with a supplied
+    name (rename is the name-change path, not this guard)."""
     i = args.get("id")
-    if i is not None and not isinstance(i, str):
-        raise VerbError("validation_failed", "id must be a uuid string")
-    row = None
-    if i:
+    n = args.get("name")
+    if i is not None:
+        if not isinstance(i, str):
+            raise VerbError("validation_failed", "id must be a uuid string")
         row = conn.execute(
             "SELECT * FROM chain_intentions WHERE id = ?", (i,)).fetchone()
         if row is None:
             raise VerbError("not_found", f"intention {i} not found")
-        name = args.get("name")
-        if name is not None and row["name"].casefold() != str(name).casefold():
-            # the shared addressing rule: id + name must agree; intentions
-            # have no rename path (unlike chains and open items)
-            raise VerbError(
-                "validation_failed",
-                f"intention id {i} is named {row['name']!r}, not {name!r} "
-                "(intentions have no rename path)")
-    else:
-        name = args.get("name")
-        _need_str(name, "name")
+        if n is not None:
+            _need_str(n, "name")
+            if row["name"].casefold() != n.casefold():
+                raise VerbError(
+                    "validation_failed",
+                    f"intention id {i} is named {row['name']!r}, not {n!r}")
+        return row
+    if n is not None:
+        _need_str(n, "name")
         row = conn.execute(
-            "SELECT * FROM chain_intentions WHERE name = ?", (name,)).fetchone()
+            "SELECT * FROM chain_intentions WHERE name = ?", (n,)).fetchone()
+        if row is None:
+            raise VerbError("not_found", f"intention {n!r} not found")
+        return row
+    raise VerbError("not_found", "intention requires id or name")
+
+
+def _h_intention_put(conn, args, tx):
+    """put: open_item-style presence-masked upsert by name. A nameless put
+    can never mint: missing/empty name plus an unresolvable id is
+    not_found. The created marker rides the name-addressed response only
+    (true fresh mint / false found), as for open_item. orientation and
+    no_autolink change only if supplied; defaults on mint are B / 0. A no-op
+    put mints its log row but refs nothing and does not bump updated.
+    """
+    name = args.get("name")
+    if name is not None:
+        if not isinstance(name, str):
+            raise VerbError("validation_failed", "name must be a string")
+        if not name:
+            name = None
+    i = args.get("id")
+    if i is not None and not isinstance(i, str):
+        raise VerbError("validation_failed", "id must be a uuid string")
+    if name is None and i is None:
+        raise VerbError("validation_failed", "intention put requires id or name")
+    orientation = args.get("orientation")
+    if orientation is not None and orientation not in ("W", "B"):
+        raise VerbError(
+            "validation_failed",
+            f"orientation must be 'W' or 'B', got {orientation!r}")
+    no_autolink = args.get("no_autolink")
+    if no_autolink is not None and no_autolink not in (0, 1):
+        raise VerbError("validation_failed", f"no_autolink must be 0 or 1, got {no_autolink!r}")
+    row = None
+    if i is not None:
+        row = conn.execute(
+            "SELECT * FROM chain_intentions WHERE id = ?", (i,)).fetchone()
         if row is None:
             raise VerbError(
-                "not_found",
-                f"no intention named {name!r} (action=flag toggles, it never mints)")
-    sid = row["id"]
-    if flag is not None and row["no_autolink"] != flag:
+                "not_found", f"id {i} does not resolve to an intention")
+        if name is not None and row["name"].casefold() != name.casefold():
+            # an id-addressed put is not a rename: name is the name-change path
+            raise VerbError(
+                "validation_failed",
+                f"intention id {i} is named {row['name']!r}, not {name!r}")
+    elif name is not None:
+        row = conn.execute(
+            "SELECT * FROM chain_intentions WHERE name = ?", (name,)).fetchone()
+    if row is None:
+        sid = new_uuid7()
         conn.execute(
-            "UPDATE chain_intentions SET no_autolink = ?, updated = ? WHERE id = ?",
-            (flag, tx.now, sid),
+            "INSERT INTO chain_intentions (id, name, orientation, no_autolink, "
+            "created, updated) VALUES (?, ?, ?, ?, ?, ?)",
+            (sid, name, orientation or "B", no_autolink or 0, tx.now, tx.now),
+        )
+        tx.ref(sid, "created")
+        created = True
+    else:
+        sid = row["id"]
+        created = False
+        changed = []
+        if orientation is not None and row["orientation"] != orientation:
+            changed.append(("orientation", orientation))
+        if no_autolink is not None and row["no_autolink"] != no_autolink:
+            changed.append(("no_autolink", no_autolink))
+        if changed:
+            cols = ", ".join(c + " = ?" for c, _ in changed)
+            conn.execute(
+                f"UPDATE chain_intentions SET {cols}, updated = ? WHERE id = ?",
+                [v for _, v in changed] + [tx.now, sid],
+            )
+            tx.ref(sid, "modified")
+    fresh = conn.execute(
+        "SELECT * FROM chain_intentions WHERE id = ?", (sid,)).fetchone()
+    out = _bare(fresh)
+    if i is None:
+        out["created"] = created
+    tx.record({"op": "intention_put", "intention": sid, "name": fresh["name"],
+               "created": created})
+    return out, f'intention put "{fresh["name"]}"', "intention"
+
+
+def _h_intention_rename(conn, args, tx):
+    """rename: by id or name; new_name required. Case-insensitive collision
+    with ANOTHER intention is duplicate_name (self excluded). Only the name
+    column changes: the membership rows and the no_autolink flag travel
+    (membership is keyed by intention id), and a no_autolink=0 intention
+    aliases under the new name automatically (the registry reads live rows).
+    """
+    row = _find_intention(conn, args)
+    new_name = args.get("new_name")
+    if not isinstance(new_name, str) or not new_name:
+        raise VerbError(
+            "validation_failed", "new_name is required (non-empty string)")
+    sid = row["id"]
+    dup = conn.execute(
+        "SELECT id FROM chain_intentions WHERE name = ? AND id <> ?",
+        (new_name, sid)).fetchone()
+    if dup is not None:
+        raise VerbError(
+            "duplicate_name",
+            f"intention name {new_name!r} is taken (id {dup['id']})")
+    old = row["name"]
+    if old.casefold() != new_name.casefold():
+        conn.execute(
+            "UPDATE chain_intentions SET name = ?, updated = ? WHERE id = ?",
+            (new_name, tx.now, sid),
         )
         tx.ref(sid, "modified")
-    final = row["no_autolink"] if flag is None else flag
-    tx.record({"op": "intention_flag", "intention": sid, "name": row["name"],
-               "no_autolink": final})
-    rec = _bare(conn.execute(
-        "SELECT * FROM chain_intentions WHERE id = ?", (sid,)).fetchone())
-    return (
-        rec,
-        f"intention flag {row['name']} -> no_autolink={final}",
-        "intention",
-    )
+    fresh = conn.execute(
+        "SELECT * FROM chain_intentions WHERE id = ?", (sid,)).fetchone()
+    tx.record({"op": "intention_rename", "intention": sid, "name": new_name,
+               "old_name": old})
+    return _bare(fresh), f'intention rename "{old}" -> "{new_name}"', "intention"
+
+
+def _h_intention_detach(conn, args, tx):
+    """detach: delete one chain membership, if present. Idempotent: the
+    response carries detached true|false and a no-op still mints its log
+    row. An actual removal moves the owning chain's updated and mints a
+    chain revision row (SPEC 3.17) for the removed name.
+    """
+    row = _find_intention(conn, args)
+    sname, sid = row["name"], row["id"]
+    chain = args.get("chain")
+    if chain is None:
+        raise VerbError("validation_failed", "detach requires a chain")
+    crow = _resolve_chain_ref(conn, chain)
+    cid = crow["id"]
+    exists = conn.execute(
+        "SELECT 1 FROM chain_intention_map WHERE chain_id = ? AND intention_id = ?",
+        (cid, sid)).fetchone()
+    if exists is not None:
+        conn.execute(
+            "DELETE FROM chain_intention_map WHERE chain_id = ? AND intention_id = ?",
+            (cid, sid))
+        conn.execute(
+            "UPDATE chain_headers SET updated = ? WHERE id = ?", (tx.now, cid))
+        tx.ref(cid, "modified")
+        _rev(tx, cid, "intention", sname, None)
+        detached = True
+    else:
+        detached = False
+    out = _bare(row)
+    out["detached"] = detached
+    tx.record({"op": "intention_detach", "intention": sid, "chain": cid,
+               "detached": detached})
+    return out, f'intention detach "{sname}" from chain {cid}', "intention"
+
+
+def _h_intention_delete(conn, args, tx):
+    """delete: while member chains exist, reject not_empty (member count + a
+    few names; nothing is deleted); otherwise delete the row. Returns the
+    deleted record + the minted log id.
+    """
+    row = _find_intention(conn, args)
+    sid, sname = row["id"], row["name"]
+    members = [
+        r["name"] for r in conn.execute(
+            "SELECT c.name FROM chain_intention_map m "
+            "JOIN chain_headers c ON c.id = m.chain_id "
+            "WHERE m.intention_id = ? ORDER BY c.name COLLATE NOCASE",
+            (sid,))
+    ]
+    if members:
+        n = len(members)
+        few = ", ".join(repr(x) for x in members[:3])
+        more = f" and {n - 3} more" if n > 3 else ""
+        raise VerbError(
+            "not_empty",
+            f"intention {sname!r} is not empty: {n} member chain(s): "
+            f"{few}{more}")
+    rec = _bare(row)
+    conn.execute("DELETE FROM chain_intentions WHERE id = ?", (sid,))
+    tx.ref(sid, "deleted")
+    tx.record({"op": "intention_delete", "intention": sid, "name": sname})
+    return rec, f'intention delete "{sname}"', "intention"
 
 
 # ------------------------------------------------------------------ dispatch

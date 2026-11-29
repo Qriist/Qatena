@@ -309,14 +309,16 @@ class AutoexportTests(QatenaTestCase):
         self.assertIn("## Beta", self._read(out_sec))
         self.assertEqual(self._export_logs(), 4)
 
-        # refile Beta out of Arc: membership is content -> both stacks change
-        p, e = self._write("chain_put", id=c2, intentions=[])
+        # detach Beta from Arc: membership is content -> both stacks change
+        p, e = self._write("intention", action="detach", name="Arc", chain=c2)
+        self.assertTrue(p["detached"])
         self.assertFalse(e, p)
         sec = self._read(out_sec)
         self.assertIn("## Alpha", sec)
         self.assertNotIn("## Beta", sec)
         chain_doc = json.loads(self._read(out_chain))
-        self.assertEqual(chain_doc["stack"]["chains"][0]["intentions"], [])
+        self.assertEqual(chain_doc["stack"]["chains"][0]["intentions"],
+                         ["Side"])
         self.assertEqual(self._export_logs(), 6)  # one export per register
 
     # -- blade roots: signature is (uuid, text) only ------------------------------------

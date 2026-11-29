@@ -18,11 +18,11 @@ from .verbs import VerbError, _WRITE_DISPATCH, _resolve_endpoint, canon_args, ex
 
 # The 21 tools: 19 from SPEC.md 3.1-3.19 (same JSON, no rewording) + the
 # deflected_write cache eraser (SPEC deflected_writes 6) + the intention
-# flag surface (SPEC 3.21).
+# write surface (SPEC 3.21).
 TOOLS = [
     {
         "name": "chain_put",
-        "description": "Create or update a chain (note). Address by id or name; if neither matches, a fresh UUIDv7 is minted and the name is required. Presence-mask: only supplied fields change. Intentions, if present, replace membership with exactly this set and upsert each intention by name (absent intentions are created; orientation defaults to 'B', or the value given; an existing intention's orientation updates only if supplied). Returns the chain composite and the minted log id.",
+        "description": "Create or update a chain (note). Address by id or name; if neither matches, a fresh UUIDv7 is minted and the name is required. Presence-mask: only supplied fields change. Intentions, if present, merge membership add-only: each supplied entry is upserted by name (absent intentions are created - orientation defaults to 'B' and no_autolink to 0, or the values given; an existing intention's orientation / no_autolink updates only if supplied); memberships not in the list are preserved. Omit to leave membership unchanged. Returns the chain composite and the minted log id.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -56,13 +56,21 @@ TOOLS = [
                                     "W",
                                     "B"
                                 ]
+                            },
+                            "no_autolink": {
+                                "type": "integer",
+                                "enum": [
+                                    0,
+                                    1
+                                ],
+                                "description": "Presence-masked; default 0 on mint. 1 = excluded from the autolink alias registry entirely."
                             }
                         },
                         "required": [
                             "name"
                         ]
                     },
-                    "description": "If present, replaces the chain's intention membership with exactly this set. Intentions are upserted by name."
+                    "description": "If present, merges membership add-only: each supplied entry is upserted by name (absent intentions are created - orientation defaults to 'B' and no_autolink to 0, or the values given; an existing intention's orientation / no_autolink updates only if supplied); memberships not in the list are preserved. Omit to leave membership unchanged."
                 }
             },
             "minProperties": 1,
@@ -139,6 +147,14 @@ TOOLS = [
                                     "W",
                                     "B"
                                 ]
+                            },
+                            "no_autolink": {
+                                "type": "integer",
+                                "enum": [
+                                    0,
+                                    1
+                                ],
+                                "description": "Presence-masked; default 0 on mint. 1 = excluded from the autolink alias registry entirely."
                             }
                         },
                         "required": [
@@ -534,7 +550,7 @@ TOOLS = [
     },
     {
         "name": "intention",
-        "description": "The flag surface for the alias registry. action=flag toggles an EXISTING intention's no_autolink (0|1, presence-masked: omitted = unchanged - a no-op write that returns the current record with the minted log id and mints no revision row). Address by id (takes precedence) or name; a name that does not resolve is not_found - this tool toggles, it never mints; id + a differing name is validation_failed (intentions have no rename path). A flagged intention is excluded from the autolink alias registry entirely (SPEC 1.6): a blade text containing its name mints no name-ref and returns it in no candidate set. It never touches any chain's intention membership. Returns the updated intention record with the minted log id.",
+        "description": "The write surface for the intention space. Actions: put (presence-masked upsert by name; id takes precedence and must agree with a supplied name; a nameless put with an unresolvable id is not_found and can never mint; the name-addressed response carries the created marker; orientation W|B default B and no_autolink 0|1 default 0 on mint), rename (id/name + required new_name; case-insensitive collision with another intention is duplicate_name, self excluded; membership rows and the no_autolink flag travel), detach (required chain by id or name; deletes the membership row if present; idempotent - the response carries detached true|false and a no-op still mints its log row; unknown intention or unresolvable chain is not_found), delete (rejects not_empty while member chains exist; nothing is deleted). Only put mints. Returns the intention record and the minted log id.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -546,19 +562,39 @@ TOOLS = [
                 "action": {
                     "type": "string",
                     "enum": [
-                        "flag"
+                        "put",
+                        "rename",
+                        "detach",
+                        "delete"
                     ],
-                    "description": "flag = set an existing intention's no_autolink (presence-masked; omitted no_autolink = unchanged). The action set may grow later (deflected_write shipped clear-only)."
                 },
                 "id": {
                     "type": "string",
                     "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
-                    "description": "Intention uuid. Takes precedence over name. An id that does not resolve is not_found."
+                    "description": "Intention uuid. Takes precedence over name."
                 },
                 "name": {
                     "type": "string",
                     "minLength": 1,
-                    "description": "Intention name. Addressing key when id is absent; a name that does not resolve is not_found (this tool never mints)."
+                    "description": "Intention name (creation key on a put mint; addresses the intention otherwise).",
+                },
+                "new_name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "rename only: the new name."
+                },
+                "chain": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "detach only: the member chain, by id or name."
+                },
+                "orientation": {
+                    "type": "string",
+                    "enum": [
+                        "W",
+                        "B"
+                    ],
+                    "description": "put only: presence-masked; default B on mint."
                 },
                 "no_autolink": {
                     "type": "integer",
@@ -566,7 +602,7 @@ TOOLS = [
                         0,
                         1
                     ],
-                    "description": "The flag: 1 = the intention is excluded from the autolink alias registry entirely (exact-mint AND candidate suggestions silenced); 0 = registered as before. Omit to leave unchanged."
+                    "description": "put only: presence-masked; default 0 on mint. 1 = excluded from the autolink alias registry entirely."
                 }
             },
             "required": [

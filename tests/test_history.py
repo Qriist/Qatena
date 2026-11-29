@@ -432,8 +432,8 @@ class ChainMinting(Base):
         key = self.make()
         cid = self.w(key, "chain_put", name="A",
                      intentions=[{"name": "alpha"}, {"name": "beta"}])["id"]
-        self.w(key, "chain_put", id=cid,
-               intentions=[{"name": "beta"}, {"name": "gamma"}])
+        self.w(key, "chain_put", id=cid, intentions=[{"name": "gamma"}])
+        self.w(key, "intention", action="detach", name="alpha", chain=cid)
         self.assertEqual(
             [r[:4] for r in self.rows_for(key, cid)],
             [(cid, "name", None, "A"),

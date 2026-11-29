@@ -259,7 +259,7 @@ The armory verb `vambrace` (multi-vambrace routing, above) hosts **10 actions**:
   `acquire` each seed the sidecar's one genesis row (the `history` birth frame)
 
 **Chain writes**
-- `chain_put` — upsert by UUID or name; presence-mask fields (`name`, `intentions`, …); fresh UUIDv7 if absent. Renames and refiling are just this.
+- `chain_put` — upsert by UUID or name; presence-mask fields (`name`, `intentions`, …); fresh UUIDv7 if absent. Renames and refiling are just this. `intentions` merges membership add-only (supplied entries upserted by name; unlisted memberships preserved).
 - `chain_delete`
 - `chain_split` — move a named set of blades into a new chain; blade UUIDs (and their reblades) travel intact
 - `chain_merge` — fold one chain into another; blades appended in order, intentions unioned
@@ -276,7 +276,7 @@ The armory verb `vambrace` (multi-vambrace routing, above) hosts **10 actions**:
 - `reblade_remove`
 
 **Intentions**
-- `intention` — the flag-only verb for the intention space: `action: "flag"` sets `no_autolink` (0|1, presence-masked) on an existing intention addressed by `id` (takes precedence) or `name` — unknown name is `not_found`; it toggles, it never mints. Omitted `no_autolink` = no-op write (one log row, returns the current record). A flagged intention is excluded from the autolink alias registry entirely (exact-mint and candidate both silenced); the tool never touches any chain's intention membership (SPEC §3.21)
+- `intention` — the write surface for the intention space: `action: "put" | "rename" | "detach" | "delete"` (any other action fails `unsupported_action`; only `put` mints). `put` = presence-masked upsert by name (id precedence; hard nameless guard — a nameless put with an unresolvable id is `not_found` and can never mint; a name-addressed put is idempotent and carries the `created` marker on that path; `orientation` W|B default B / `no_autolink` 0|1 default 0 on mint; a no-op mints its log row). `rename` = by id/name + required `new_name`; case-insensitive collision with another intention is `duplicate_name` (self excluded); the membership rows and the `no_autolink` flag travel (keyed by intention id). `detach` = required `chain` (id or name); deletes the membership row if present; idempotent (`detached: true|false`; a no-op still mints its log row); unknown intention or unresolvable chain is `not_found`. `delete` = while member chains exist, rejects `not_empty` (count + a few names) and deletes nothing. A `no_autolink=1` intention is excluded from the autolink alias registry entirely (exact-mint and candidate both silenced); a minted or renamed no_autolink=0 intention enters/aliases automatically (SPEC §3.21)
 
 **Open items**
 - `open_item` — the single `action`-driven verb for the open_item space. `action: "put"`:
