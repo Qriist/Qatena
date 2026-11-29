@@ -61,6 +61,35 @@ class QatenaTestCase(unittest.TestCase):
             "SELECT pos FROM blade_order WHERE chain_id=? ORDER BY pos", (chain_id,))]
         self.assertEqual(pos, list(range(len(pos))))
 
+    def attach_sidecar(self):
+        """Opt-in (SPEC 3.17): create the history sidecar beside the main
+        db and ATTACH it as `hist` on the test conn -- the routed-open
+        path, so revision rows mint from this unit-level conn. Tests that
+        don't call it see the bare-conn degradation (no revision rows)."""
+        sidecar = db.sidecar_path(os.path.join(self._tmp, "qatena.db"))
+        sconn = db.connect(sidecar)
+        try:
+            schema.bootstrap_sidecar(sconn)
+        finally:
+            sconn.close()
+        self.conn.execute("ATTACH DATABASE ? AS hist", (sidecar,))
+        self._sidecar = sidecar
+
+    def sidecar_rev_rows(self, uuid=None):
+        """The sidecar's revision rows as (uuid, field, old, new, log_id,
+        op) in dense id order -- empty when attach_sidecar was never
+        called (the bare-conn degradation)."""
+        if getattr(self, "_sidecar", None) is None:
+            return []
+        sql = ("SELECT uuid, field, old_val, new_val, log_id, op "
+               "FROM hist.revisions")
+        if uuid is not None:
+            sql += " WHERE uuid = ?"
+        rows = self.conn.execute(
+            sql + " ORDER BY id",
+            (uuid,) if uuid is not None else ()).fetchall()
+        return [tuple(r) for r in rows]
+
     def log_count(self):
         """The stored-write count: DISTINCT log_id over log_refs. Every
         non-no-op write stores its refs here (the logs table retired in

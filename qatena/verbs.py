@@ -381,7 +381,10 @@ def _apply_intentions(conn, tx, chain_id, intentions):
     intentions are created, orientation default "B", no_autolink default 0; an
     existing intention's orientation / no_autolink update only if supplied,
     presence-masked); memberships not in the supplied list are PRESERVED.
-
+    Entity rows (SPEC 3.17): a created intention mints its name (NULL->name,
+    a first appearance is a change) plus orientation / no_autolink when
+    supplied; a changed existing intention mints one row per changed field --
+    all under the intention's own uuid, in the same write.
 
     The owning chain's updated moves in the same transaction.
     """
@@ -412,6 +415,15 @@ def _apply_intentions(conn, tx, chain_id, intentions):
                 (sid, name, orientation or "B", no_autolink or 0, tx.now, tx.now),
             )
             tx.ref(sid, "created")
+            # Entity rows (SPEC 3.17): a first appearance is a change -- the
+            # name always mints; orientation / no_autolink mint only when
+            # supplied (a default B/0 creation mints no row -- replay
+            # applies the defaults).
+            _rev(tx, sid, "name", None, name)
+            if orientation is not None:
+                _rev(tx, sid, "orientation", None, orientation)
+            if no_autolink is not None:
+                _rev(tx, sid, "no_autolink", None, no_autolink)
         else:
             sid = row["id"]
             if orientation is not None and row["orientation"] != orientation:
@@ -420,12 +432,14 @@ def _apply_intentions(conn, tx, chain_id, intentions):
                     (orientation, tx.now, sid),
                 )
                 tx.ref(sid, "modified")
+                _rev(tx, sid, "orientation", row["orientation"], orientation)
             if no_autolink is not None and row["no_autolink"] != no_autolink:
                 conn.execute(
                     "UPDATE chain_intentions SET no_autolink = ?, updated = ? WHERE id = ?",
                     (no_autolink, tx.now, sid),
                 )
                 tx.ref(sid, "modified")
+                _rev(tx, sid, "no_autolink", row["no_autolink"], no_autolink)
         ids.append(sid)
 
     for sid in ids:
@@ -2039,6 +2053,15 @@ def _h_intention_put(conn, args, tx):
             (sid, name, orientation or "B", no_autolink or 0, tx.now, tx.now),
         )
         tx.ref(sid, "created")
+        # Entity rows (SPEC 3.17): the name always mints on a fresh mint
+        # (a first appearance is a change); orientation / no_autolink mint
+        # only when supplied (a default B/0 creation mints no row -- replay
+        # applies the defaults).
+        _rev(tx, sid, "name", None, name)
+        if orientation is not None:
+            _rev(tx, sid, "orientation", None, orientation)
+        if no_autolink is not None:
+            _rev(tx, sid, "no_autolink", None, no_autolink)
         created = True
     else:
         sid = row["id"]
@@ -2055,6 +2078,9 @@ def _h_intention_put(conn, args, tx):
                 [v for _, v in changed] + [tx.now, sid],
             )
             tx.ref(sid, "modified")
+            # Entity rows: one per changed field (SPEC 3.17).
+            for col, v in changed:
+                _rev(tx, sid, col, row[col], v)
     fresh = conn.execute(
         "SELECT * FROM chain_intentions WHERE id = ?", (sid,)).fetchone()
     out = _bare(fresh)
@@ -2090,6 +2116,7 @@ def _h_intention_rename(conn, args, tx):
             (new_name, tx.now, sid),
         )
         tx.ref(sid, "modified")
+        _rev(tx, sid, "name", old, new_name)  # the name row (SPEC 3.17)
     fresh = conn.execute(
         "SELECT * FROM chain_intentions WHERE id = ?", (sid,)).fetchone()
     return _bare(fresh)
@@ -2099,8 +2126,9 @@ def _h_intention_detach(conn, args, tx):
     """detach: delete one chain membership, if present. Idempotent: the
     response carries detached true|false and a no-op still occupies its
     write id (mints no rows). An actual removal moves the owning chain's
-    updated and mints a chain revision row (SPEC 3.17) for the removed
-    name.
+    updated and mints the chain's membership revision row (field `intention`,
+    name -> NULL; SPEC 3.17) -- the intention entity itself mints nothing on
+    detach.
     """
     row = _find_intention(conn, args)
     sname, sid = row["name"], row["id"]

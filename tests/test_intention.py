@@ -311,5 +311,113 @@ class LogSurface(QatenaTestCase):
                               action=bad, name="Vault")
 
 
+class EntityRows(QatenaTestCase):
+    """P3 (SPEC 3.17 "Intentions (entity rows)"): the intention's own uuid
+    carries one row per changed field -- put mints the name on a fresh
+    mint (a first appearance is a change) and orientation / no_autolink
+    only when supplied (a default B/0 creation mints no row -- replay
+    applies the defaults; a no-op put mints nothing); rename mints the
+    name old->new row; the chain_put merge-upsert mints the same rows in
+    the same write (the chain's membership rows ride the chain's uuid);
+    detach mints ONLY the chain's membership row."""
+
+    def setUp(self):
+        super().setUp()
+        self.attach_sidecar()
+
+    def _sid(self, name):
+        return self.conn.execute(
+            "SELECT id FROM chain_intentions WHERE name = ?",
+            (name,)).fetchone()["id"]
+
+    def test_fresh_mint_mints_name_and_supplied_fields(self):
+        # default creation: only the name mints (B/0 are the defaults)
+        self.verb("intention", action="put", name="Vault")
+        sid = self._sid("Vault")
+        self.assertEqual(self.sidecar_rev_rows(sid),
+                         [(sid, "name", None, "Vault", 1, "intention")])
+        # supplied fields mint their rows on the same write
+        res = self.verb("intention", action="put", name="Depot",
+                        orientation="W", no_autolink=1)
+        sid2 = res["id"]
+        self.assertEqual(self.sidecar_rev_rows(sid2),
+                         [(sid2, "name", None, "Depot", 2, "intention"),
+                          (sid2, "orientation", None, "W", 2, "intention"),
+                          (sid2, "no_autolink", None, "1", 2, "intention")])
+
+    def test_update_mints_only_changed_supplied_fields(self):
+        self.verb("intention", action="put", name="Vault", orientation="W")
+        sid = self._sid("Vault")
+        before = self.sidecar_rev_rows(sid)
+        # a no-op put mints nothing
+        self.verb("intention", action="put", id=sid, name="Vault",
+                  orientation="W")
+        self.assertEqual(self.sidecar_rev_rows(sid), before)
+        # changed supplied fields: one row each (INTEGER stored as its
+        # decimal string, as the open_item freeform columns)
+        self.verb("intention", action="put", id=sid, orientation="B",
+                  no_autolink=1)
+        # the no-op stored no refs, so its id is re-derived: the change
+        # lands on log_id 2 (the stored sequence advances past 1)
+        self.assertEqual(self.sidecar_rev_rows(sid), before + [
+            (sid, "orientation", "W", "B", 2, "intention"),
+            (sid, "no_autolink", "0", "1", 2, "intention")])
+
+    def test_rename_mints_the_name_row(self):
+        self.verb("intention", action="put", name="Vault")
+        sid = self._sid("Vault")
+        self.verb("intention", action="rename", id=sid, new_name="Coffer")
+        self.assertEqual(self.sidecar_rev_rows(sid),
+                         [(sid, "name", None, "Vault", 1, "intention"),
+                          (sid, "name", "Vault", "Coffer", 2, "intention")])
+        # onto the own name (Coffer, post-rename): a no-op write, no row
+        before = self.sidecar_rev_rows(sid)
+        self.verb("intention", action="rename", id=sid, new_name="Coffer")
+        self.assertEqual(self.sidecar_rev_rows(sid), before)
+
+    def test_chain_put_upsert_mints_the_entity_rows(self):
+        # a fresh upsert mints the entity rows under the intention's uuid
+        # in the SAME write as the chain's name + membership rows
+        res = self.verb("chain_put", name="Alpha", intentions=[
+            {"name": "vault"},
+            {"name": "depot", "orientation": "W", "no_autolink": 1}])
+        cid, vsid, dsid = res["id"], self._sid("vault"), self._sid("depot")
+        self.assertEqual(self.sidecar_rev_rows(vsid),
+                         [(vsid, "name", None, "vault", 1, "chain_put")])
+        self.assertEqual(self.sidecar_rev_rows(dsid),
+                         [(dsid, "name", None, "depot", 1, "chain_put"),
+                          (dsid, "orientation", None, "W", 1, "chain_put"),
+                          (dsid, "no_autolink", None, "1", 1, "chain_put")])
+        self.assertEqual(self.sidecar_rev_rows(cid),
+                         [(cid, "name", None, "Alpha", 1, "chain_put"),
+                          (cid, "intention", None, "vault", 1, "chain_put"),
+                          (cid, "intention", None, "depot", 1, "chain_put")])
+        # an existing upsert mints the changed entity rows
+        self.verb("chain_put", id=cid,
+                  intentions=[{"name": "vault", "orientation": "W"}])
+        self.assertEqual(self.sidecar_rev_rows(vsid),
+                         [(vsid, "name", None, "vault", 1, "chain_put"),
+                          (vsid, "orientation", "B", "W", 2, "chain_put")])
+        # a no-op upsert (equal orientation) mints nothing new
+        before = self.sidecar_rev_rows()
+        self.verb("chain_put", id=cid,
+                  intentions=[{"name": "vault", "orientation": "W"}])
+        self.assertEqual(self.sidecar_rev_rows(), before)
+
+    def test_detach_mints_only_the_chain_membership_row(self):
+        self.verb("chain_put", name="Alpha", intentions=[{"name": "vault"}])
+        cid = self.chain_ids("Alpha")[0]
+        vsid = self._sid("vault")
+        res = self.verb("intention", action="detach", id=vsid, chain=cid)
+        self.assertTrue(res["detached"])
+        self.assertEqual(self.sidecar_rev_rows(cid),
+                         [(cid, "name", None, "Alpha", 1, "chain_put"),
+                          (cid, "intention", None, "vault", 1, "chain_put"),
+                          (cid, "intention", "vault", None, 2, "intention")])
+        # the intention entity itself mints nothing on detach
+        self.assertEqual(self.sidecar_rev_rows(vsid),
+                         [(vsid, "name", None, "vault", 1, "chain_put")])
+
+
 if __name__ == "__main__":
     unittest.main()

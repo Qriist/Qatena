@@ -56,9 +56,14 @@ class Base(unittest.TestCase):
 
     def waylaid(self, key):
         """Phase 3 moves the file via the waylay action; phase 1 tests need
-        the file-location state directly."""
+        the file-location state directly (the sidecar travels with it, as
+        the waylay action does)."""
         os.makedirs(os.path.join(self.armory, armory.WAYLAY_DIR), exist_ok=True)
         os.replace(self.live_path(key), self.waylay_path(key))
+        live_sidecar = os.path.join(self.armory, key + ".history.db")
+        if os.path.exists(live_sidecar):
+            os.replace(live_sidecar, os.path.join(
+                self.armory, armory.WAYLAY_DIR, key + ".history.db"))
 
     def db_files(self):
         return sorted(n for n in os.listdir(self.armory) if n.endswith(".db"))
@@ -96,6 +101,38 @@ class Base(unittest.TestCase):
 
     def emit_path(self, name="snap.json"):
         return os.path.join(self.armory, name)
+
+    def sidecar_path(self, key):
+        path = os.path.join(self.armory, key + ".history.db")
+        if os.path.exists(path):
+            return path
+        return os.path.join(self.armory, armory.WAYLAY_DIR,
+                            key + ".history.db")
+
+    def rev_rows(self, key):
+        """All sidecar revision rows (uuid, field, old, new, log_id, op)."""
+        sconn = db.connect(self.sidecar_path(key))
+        try:
+            return [tuple(r) for r in sconn.execute(
+                "SELECT uuid, field, old_val, new_val, log_id, op "
+                "FROM revisions ORDER BY id")]
+        finally:
+            sconn.close()
+
+    def db_refs(self, key, log_id):
+        conn = db.connect(self._dbpath(key))
+        try:
+            return [(r["uuid"], r["op"]) for r in conn.execute(
+                "SELECT uuid, op FROM log_refs WHERE log_id = ?",
+                (log_id,))]
+        finally:
+            conn.close()
+
+    def routed_write(self, key, verb, **args):
+        payload, is_error = server._call_routed(
+            self.armory, verb, dict({"vambrace": key}, **args))
+        self.assertFalse(is_error, repr(payload))
+        return payload
 
     def plant_register(self, key):
         """One autoexport register row (no write verb covers it): the
@@ -164,40 +201,74 @@ class Saga(Base):
         payload, is_error = self.call({"action": "saga", "vambrace": key,
                                        "label": "The Forge"})
         self.assertFalse(is_error, repr(payload))
-        self.assertEqual(payload, {"key": key, "saga": "The Forge"})
+        self.assertEqual(payload, {"key": key, "saga": "The Forge",
+                                   "log_id": 2})
         self.assertEqual(self.db_saga(key), "The Forge")
         self.assertEqual(self.read_ledger(),
                          {"sagas": {key: "The Forge"}, "waylays": {}})
-        # no timeline row minted by the set: only the birth write
-        # (the saga's own revision row lands with the P3 mint-map pass)
-        self.assertEqual(self.db_log_count(key), 1)
+        # P3: the set mints the field-saga row under the vambrace's own
+        # key + a modified ref, on its own write id (after the birth)
+        self.assertEqual(self.db_log_count(key), 2)
+        self.assertEqual(
+            self.rev_rows(key),
+            [(key, "birth", None, None, 1, "equip"),
+             (key, "saga", None, "The Forge", 2, "saga")])
+        self.assertEqual(self.db_refs(key, 2), [(key, "modified")])
 
     def test_clear_deletes_row_and_ledger_entry(self):
         key = self.make(saga="The Forge")
         payload, is_error = self.call({"action": "saga", "vambrace": key,
                                        "label": ""})
         self.assertFalse(is_error, repr(payload))
-        self.assertEqual(payload, {"key": key, "saga": None})
+        self.assertEqual(payload, {"key": key, "saga": None, "log_id": 2})
         self.assertIsNone(self.db_saga(key))
         self.assertEqual(self.read_ledger(), {"sagas": {}, "waylays": {}})
+        # the clear mints the mirror row (name -> NULL) under the key
+        self.assertEqual(
+            self.rev_rows(key),
+            [(key, "birth", None, None, 1, "equip"),
+             (key, "saga", "The Forge", None, 2, "saga")])
+        self.assertEqual(self.db_refs(key, 2), [(key, "modified")])
 
-    def test_omitted_label_is_no_change(self):
+    def test_omitted_label_is_no_change_and_not_a_write(self):
         key = self.make(saga="The Forge")
         payload, is_error = self.call({"action": "saga", "vambrace": key})
         self.assertFalse(is_error, repr(payload))
         self.assertEqual(payload, {"key": key, "saga": "The Forge"})
         self.assertEqual(self.db_saga(key), "The Forge")
+        # NOT a write: no write id, no row, no ref -- only the birth
+        self.assertEqual(self.db_log_count(key), 1)
+        self.assertEqual(
+            self.rev_rows(key), [(key, "birth", None, None, 1, "equip")])
         bare = self.make()
         payload, is_error = self.call({"action": "saga", "vambrace": bare})
         self.assertFalse(is_error)
         self.assertEqual(payload, {"key": bare, "saga": None})
+
+    def test_label_equal_to_current_occupies_the_id_without_a_row(self):
+        key = self.make(saga="The Forge")
+        payload, is_error = self.call({"action": "saga", "vambrace": key,
+                                       "label": "The Forge"})
+        self.assertFalse(is_error, repr(payload))
+        self.assertEqual(payload["log_id"], 2)
+        # a no-op write: the id advances (with its modified ref) but no
+        # revision row mints (the axis is total; a change is not an event)
+        self.assertEqual(self.db_log_count(key), 2)
+        self.assertEqual(
+            self.rev_rows(key), [(key, "birth", None, None, 1, "equip")])
+        self.assertEqual(self.db_refs(key, 2), [(key, "modified")])
 
     def test_self_is_excluded_from_the_conflict_check(self):
         key = self.make(saga="The Forge")
         payload, is_error = self.call({"action": "saga", "vambrace": key,
                                        "label": "the FORGE"})
         self.assertFalse(is_error, repr(payload))
-        self.assertEqual(payload, {"key": key, "saga": "the FORGE"})
+        # a case change IS a change: the row mints old -> new
+        self.assertEqual(payload, {"key": key, "saga": "the FORGE",
+                                   "log_id": 2})
+        self.assertEqual(
+            [r for r in self.rev_rows(key) if r[1] == "saga"],
+            [(key, "saga", "The Forge", "the FORGE", 2, "saga")])
 
     def test_conflict_names_the_offender(self):
         offender = self.make(saga="The Forge")
@@ -237,9 +308,15 @@ class Saga(Base):
         payload, is_error = self.call({"action": "saga", "vambrace": key,
                                        "label": "Reinstated"})
         self.assertFalse(is_error, repr(payload))
-        self.assertEqual(payload, {"key": key, "saga": "Reinstated"})
+        self.assertEqual(payload, {"key": key, "saga": "Reinstated",
+                                   "log_id": 2})
         self.assertEqual(self.db_saga(key), "Reinstated")
         self.assertEqual(self.read_ledger()["sagas"], {key: "Reinstated"})
+        # the row lands on the waylaid sidecar (the sidecar travels)
+        self.assertEqual(
+            self.rev_rows(key),
+            [(key, "birth", None, None, 1, "equip"),
+             (key, "saga", "Retired Story", "Reinstated", 2, "saga")])
 
     def test_unknown_key_is_not_found(self):
         payload, is_error = self.call(
@@ -289,6 +366,86 @@ class Saga(Base):
         self.assertIn("ledger_warning", payload)
         self.assertEqual(self.read_ledger(),
                          {"sagas": {key: "New Name"}, "waylays": {}})
+
+
+class AutoexportMinting(Base):
+    """P3 (SPEC 3.17 "Autoexport"): register / deregister mint one
+    field-`autoexport` row under the ROOT (register: the previously
+    registered emit_path -> this emit_path, NULL on a first registration;
+    deregister: emit_path -> NULL) + a modified root ref, on their own
+    write ids. A format/fidelity replace (old == new) occupies its id
+    without a row; a sig-gated re-export and furnish mint nothing."""
+
+    def _register(self, key, root, emit_path, **extra):
+        args = {"action": "register_autoexport", "vambrace": key,
+                "root": root, "emit_path": emit_path, "emit_format": "md"}
+        args.update(extra)
+        return self.call(args)
+
+    def _deregister(self, key, root, emit_path):
+        return self.call({"action": "deregister_autoexport",
+                          "vambrace": key, "root": root,
+                          "emit_path": emit_path})
+
+    def test_register_mints_null_to_path(self):
+        key = self.make()
+        cid = self.routed_write(key, "chain_put", name="A")["id"]
+        out = self.emit_path("reg.md")
+        payload, is_error = self._register(key, cid, out)
+        self.assertFalse(is_error, repr(payload))
+        # the birth write is 1, chain_put occupies 2
+        self.assertEqual(payload["log_id"], 3)
+        self.assertEqual(
+            [r for r in self.rev_rows(key) if r[0] == cid and r[1] == "autoexport"],
+            [(cid, "autoexport", None, out, 3, "register_autoexport")])
+        self.assertEqual(self.db_refs(key, 3), [(cid, "modified")])
+
+    def test_replace_same_path_mints_no_row(self):
+        key = self.make()
+        cid = self.routed_write(key, "chain_put", name="A")["id"]
+        out = self.emit_path("reg.md")
+        p1, e1 = self._register(key, cid, out)
+        self.assertFalse(e1, repr(p1))
+        p2, e2 = self._register(key, cid, out, emit_format="json")
+        self.assertFalse(e2, repr(p2))
+        self.assertTrue(p2["replaced"])
+        # old == new (same emit_path): no revision row, but the write
+        # occupies its id with the modified ref
+        self.assertEqual(
+            [r for r in self.rev_rows(key) if r[0] == cid and r[1] == "autoexport"],
+            [(cid, "autoexport", None, out, p1["log_id"],
+              "register_autoexport")])
+        # the replace stores its modified ref (the register row changed
+        # on-disk), so the stored count is birth + chain + two registers
+        self.assertEqual(self.db_log_count(key), 4)
+        self.assertEqual(self.db_refs(key, p2["log_id"]), [(cid, "modified")])
+
+    def test_second_path_carries_the_previously_registered_path(self):
+        key = self.make()
+        cid = self.routed_write(key, "chain_put", name="A")["id"]
+        out1 = self.emit_path("one.md")
+        out2 = self.emit_path("two.md")
+        self._register(key, cid, out1)
+        p2, e2 = self._register(key, cid, out2)
+        self.assertFalse(e2, repr(p2))
+        self.assertEqual(
+            [r for r in self.rev_rows(key) if r[0] == cid and r[1] == "autoexport"],
+            [(cid, "autoexport", None, out1, 3, "register_autoexport"),
+             (cid, "autoexport", out1, out2, 4, "register_autoexport")])
+
+    def test_deregister_mints_the_mirror(self):
+        key = self.make()
+        cid = self.routed_write(key, "chain_put", name="A")["id"]
+        out = self.emit_path("reg.md")
+        self._register(key, cid, out)
+        payload, is_error = self._deregister(key, cid, out)
+        self.assertFalse(is_error, repr(payload))
+        self.assertEqual(payload["log_id"], 4)
+        self.assertEqual(
+            [r for r in self.rev_rows(key) if r[0] == cid and r[1] == "autoexport"],
+            [(cid, "autoexport", None, out, 3, "register_autoexport"),
+             (cid, "autoexport", out, None, 4, "deregister_autoexport")])
+        self.assertEqual(self.db_refs(key, 4), [(cid, "modified")])
 
 
 class Inventory(Base):

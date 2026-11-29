@@ -132,6 +132,49 @@ class Equip(VambraceTestCase):
             sconn.close()
 
 
+    def test_equip_with_seed_mints_the_seed_rows_on_the_birth_write(self):
+        # P3: the strata are born ON the timeline -- entity rows (name
+        # + no_autolink; orientation is the default 'B' and mints no row)
+        # + created refs, all on the birth write (write 1)
+        payload, is_error = self.equip(
+            {"action": "equip", "seed": ["Stratum A", "Stratum B"]})
+        self.assertFalse(is_error, repr(payload))
+        key = payload["vambrace"]
+        conn = db.connect(os.path.join(self.armory, key + ".db"))
+        try:
+            sids = {r["name"]: r["id"] for r in conn.execute(
+                "SELECT id, name FROM chain_intentions")}
+            self.assertEqual(set(sids), {"Stratum A", "Stratum B"})
+            for sid in sids.values():
+                row = conn.execute(
+                    "SELECT orientation, no_autolink FROM chain_intentions "
+                    "WHERE id = ?", (sid,)).fetchone()
+                self.assertEqual(row["orientation"], "B")
+                self.assertEqual(row["no_autolink"], 1)
+            refs = sorted((r["uuid"], r["op"]) for r in conn.execute(
+                "SELECT uuid, op FROM log_refs WHERE log_id = 1"))
+            self.assertEqual(
+                refs,
+                sorted([(key, "created"), (sids["Stratum A"], "created"),
+                        (sids["Stratum B"], "created")]))
+        finally:
+            conn.close()
+        sconn = db.connect(os.path.join(self.armory, key + ".history.db"))
+        try:
+            rev = [tuple(r) for r in sconn.execute(
+                "SELECT log_id, op, uuid, field, old_val, new_val "
+                "FROM revisions ORDER BY id")]
+            self.assertEqual(
+                rev,
+                [(1, "equip", key, "birth", None, None),
+                 (1, "equip", sids["Stratum A"], "name", None, "Stratum A"),
+                 (1, "equip", sids["Stratum A"], "no_autolink", None, "1"),
+                 (1, "equip", sids["Stratum B"], "name", None, "Stratum B"),
+                 (1, "equip", sids["Stratum B"], "no_autolink", None, "1")])
+        finally:
+            sconn.close()
+
+
 class Actions(VambraceTestCase):
     def test_unsupported_action_variants(self):
         for action in ("list", "destroy", "CREATE"):

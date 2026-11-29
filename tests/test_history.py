@@ -452,14 +452,28 @@ class ChainMinting(Base):
              (cid, "intention", None, "gamma"),    # added
              (cid, "intention", "alpha", None)])   # removed; beta unchanged
 
-    def test_orientation_only_change_mints_nothing(self):
+    def test_orientation_change_mints_only_the_entity_row(self):
+        # P3: an orientation-only change adds no membership (add-only), so
+        # the CHAIN mints nothing -- but the intention entity's
+        # orientation row lands on the intention's own uuid
         key = self.make()
         cid = self.w(key, "chain_put", name="A",
                      intentions=[{"name": "alpha"}])["id"]
-        before = self.rev_rows(self.sidecar_path(key))
+        conn = db.connect(self.live_path(key))
+        try:
+            sid = conn.execute(
+                "SELECT id FROM chain_intentions WHERE name = 'alpha'"
+            ).fetchone()["id"]
+        finally:
+            conn.close()
+        before = self.rows_for(key, cid)
         self.w(key, "chain_put", id=cid,
                intentions=[{"name": "alpha", "orientation": "W"}])
-        self.assertEqual(self.rev_rows(self.sidecar_path(key)), before)
+        self.assertEqual(self.rows_for(key, cid), before)
+        self.assertEqual(
+            [r[:4] for r in self.rows_for(key, sid)],
+            [(sid, "name", None, "alpha"),
+             (sid, "orientation", "B", "W")])
 
     def test_split_mints_only_the_new_header_name(self):
         key = self.make()
@@ -516,6 +530,68 @@ class ChainMinting(Base):
                 "SELECT 1 FROM chain_blades WHERE id = ?", (b1,)).fetchone())
         finally:
             conn.close()
+
+
+class SeedBirth(Base):
+    """P3: the equip seed strata are born ON the timeline -- their entity
+    rows (name NULL->name, no_autolink NULL->1; orientation is the default
+    'B' and mints no row) + their 'created' log_refs ride the birth write
+    (write 1), so a seeded birth shows on the intention's history while
+    the vambrace key's history still shows only the birth row."""
+
+    def test_seed_rows_carry_the_birth_log_id(self):
+        key = self.make(seed=["Alpha", "Beta"])
+        conn = db.connect(self.live_path(key))
+        try:
+            ids = {r["name"]: r["id"] for r in conn.execute(
+                "SELECT id, name FROM chain_intentions")}
+            refs = sorted((r["uuid"], r["op"]) for r in conn.execute(
+                "SELECT uuid, op FROM log_refs WHERE log_id = 1"))
+            self.assertEqual(
+                refs,
+                sorted([(key, "created"), (ids["Alpha"], "created"),
+                        (ids["Beta"], "created")]))
+        finally:
+            conn.close()
+        a, b = ids["Alpha"], ids["Beta"]
+        # (uuid, field, old, new, log_id, op) -- created (idx 5) omitted
+        self.assertEqual(
+            [r[:5] + (r[6],) for r in self.rev_rows(self.sidecar_path(key))],
+            [(key, "birth", None, None, 1, "equip"),
+             (a, "name", None, "Alpha", 1, "equip"),
+             (a, "no_autolink", None, "1", 1, "equip"),
+             (b, "name", None, "Beta", 1, "equip"),
+             (b, "no_autolink", None, "1", 1, "equip")])
+
+    def test_history_on_the_seeded_intention_and_the_key(self):
+        key = self.make(seed=["Alpha"])
+        conn = db.connect(self.live_path(key))
+        try:
+            aid = conn.execute(
+                "SELECT id FROM chain_intentions WHERE name = 'Alpha'"
+            ).fetchone()["id"]
+        finally:
+            conn.close()
+        h, is_error = self.r(key, "history", id=aid)
+        self.assertFalse(is_error, repr(h))
+        # newest first (same created -> id DESC)
+        self.assertEqual(
+            [(row["field"], row["old"], row["new"], row["op"])
+             for row in h["revisions"]],
+            [("no_autolink", None, "1", "equip"),
+             ("name", None, "Alpha", "equip")])
+        # the trace deepens with the write's rows across every uuid: the
+        # birth write touched the vambrace key too
+        self.assertEqual(h["trace"][0]["log_id"], 1)
+        self.assertEqual(
+            sorted((row["uuid"], row["field"]) for row in h["trace"][0]["rows"]),
+            sorted([(key, "birth"), (aid, "name"), (aid, "no_autolink")]))
+        # the vambrace's own key still shows only the birth row
+        h2, is_error = self.r(key, "history", id=key)
+        self.assertFalse(is_error, repr(h2))
+        self.assertEqual(
+            [(row["field"], row["old"], row["new"]) for row in h2["revisions"]],
+            [("birth", None, None)])
 
 
 class OpenItemMinting(Base):
