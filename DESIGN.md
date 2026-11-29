@@ -45,7 +45,7 @@ Themed after a chain weapon system in the project that prompted this design. The
 
 ## Identity and addressing
 
-- Immutable **UUIDv7 key IDs** are the identity for all tracked entities: chains, blades, intentions, open items, rulings, terms. `logs` and internal lookup registers are the exceptions.
+- Immutable **UUIDv7 key IDs** are the identity for all tracked entities: chains, blades, intentions, open items, rulings. `logs` and internal lookup registers are the exceptions.
 - UUIDv7 gives creation-time ordering and global uniqueness without a central counter.
 - **Names are aliases, not identity**: every named entity carries a human-facing name that is queryable and renameable. Nothing structural references a name.
 - Reblades reference immutable UUIDs only, so renames, splits, merges, and blade rewrites are **reference-neutral**.
@@ -121,7 +121,7 @@ its UUID in the file until the reblade row itself changes.
 
 **The mythos root.** `root` may instead be the literal `mythos`: the whole-vambrace
 snapshot, payload `{exported_at, key, saga?, spaces: {chains, blades, reblades, intentions,
-open_items, rulings, terms, logs}}` — all eight entity spaces in the bare-record vocabulary
+open_items, rulings, logs}}` — all seven entity spaces in the bare-record vocabulary
 (NULLs omitted), plus the meta: the `key` is the source vambrace's key (provenance, not
 identity — `acquire` mints a new one) and the `saga` from meta (omitted when unset).
 Excluded by design: `deflected_writes` (declared memory, not truth) and
@@ -202,7 +202,7 @@ never reused.
 **Invariants**
 
 - `blade_order` indices are **gapless per chain**, re-established in the same transaction as any blade insert/delete/move.
-- `reblades` endpoints are any UUID in the tracked-entity space (chains, blades, intentions, open items, rulings, terms); endpoint *type* is implicit in the UUID, never stored as a column.
+- `reblades` endpoints are any UUID in the tracked-entity space (chains, blades, intentions, open items, rulings); endpoint *type* is implicit in the UUID, never stored as a column.
 - Intention membership is **chain-only** — intentions are the view layer of the note space; operational entities are not filed into intentions. Membership is unconstrained in degree: a chain can belong to any number of intentions (including zero), and an intention can contain any number of chains — groups are independent and overlapping by design.
 
 ### Non-core tables (creative-project tracking)
@@ -214,14 +214,13 @@ never reused.
 | `open_item_states` | name (small seeded register) | e.g. open / shelved / resolved |
 | `rulings` | id (UUIDv7), number (human-facing alias), name, state, body?, created, updated | state → `ruling_states` |
 | `ruling_states` | name (small seeded register) | load-bearing markers (active / retracted / corrected / final) are **state values, not prose** |
-| `terms` | id (UUIDv7), term (name), text?, created, updated | naming register (PARKED — SPEC 5 item 4) |
 | `log_refs` | log_id, uuid, op | system-minted junction (never prose): write verbs record their transaction's own footprint in the same transaction; op ∈ created / modified / deleted / referenced |
 
 The unified UUID/reblade space dissolves the source system's `ruling_tags` and `open_items.refs` prose-reference columns: those relationships become ordinary reblade rows. Likewise `log_refs` replaces any free-text "affected items" list: logs are queryable by UUID, and the rows are minted by the system from the transaction's own footprint, so they cannot drift.
 
 `open_items` carries seven NULL-defaulted freeform tracking columns — `freeform_current` / `freeform_pending` / `freeform_total` (INTEGER) and `freeform_next` / `freeform_last` / `freeform_due` / `freeform_priority` (TEXT) — for quantity / key-position / due / priority tracking. The future open_item contract exposes them as seven OPTIONAL fields without the `freeform_` prefix (see SPEC open_items note).
 
-**The terms entity is PARKED (SPEC 5 item 4).** Provenance: agent-inherited from the reference's `terms` table (a 71-row sectioned glossary), never ratified — no recorded decision. The user's rationale for concepts-as-chains: this is not a dictionary — every concept is a messy multi-fact closure, and the agent needs the full closure or it invents from statistically likely priors. A chain carries that shape (facet per blade, relations as reblades, `follow` is the closure traversal, name-ref autolink targets the chain by name); a term record can only hold an undifferentiated blob. Disposition (drop / demote to import-shape / keep; a term write verb) waits for hands-on use of the system.
+**The terms entity is dropped (SPEC 5 item 4, RESOLVED).** Provenance: agent-inherited from the reference's `terms` table (a 71-row sectioned glossary), never ratified — no recorded decision. The user's rationale for concepts-as-chains: this is not a dictionary — every concept is a messy multi-fact closure, and the agent needs the full closure or it invents from statistically likely priors. A chain carries that shape (facet per blade, relations as reblades, `follow` is the closure traversal, name-ref autolink targets the chain by name); a term record can only hold an undifferentiated blob. Replacement, three layers: chains crystallise one idea; intentions are context views — seeded permanent strata (chosen per-vambrace at equip) plus ad-hoc working sets minted on first filing, the many-to-many membership with chains *being* the strata mechanism; reblades connect. A name with no body of its own is an entryless chain (`chain_put` with a name only) — registered name and reblade endpoint; the shallow registry view is `list(space="chain", filter={"intention": <stratum>})`. Names are globally unique (one string = one referent); the autolink alias union is flat and wide (five tables), exact matches mint automatically, candidates are never linked, every non-name-ref kind is an explicit `reblade_add`; cross-stratum homonyms are the recorded boundary (stratum-scoped matching is the future option, not built).
 
 ## Reblade semantics
 
@@ -233,7 +232,7 @@ Seeded kinds: `name-ref` (mentions by name; the kind auto-linking mints at write
 
 ## Revision tracking
 
-Settled, built this pass: every content write mints **revision rows** (field, old → new, timestamp) into a per-vambrace sidecar `<key>.history.db`, joined to the write's `logs` row — which is the why, one truth. `history` returns the revision rows with the entity's FULL log trace (op / title / created / body / refs), so field-level old→new and the coarse per-entity trace arrive in one response. Content fields only — blade `text`; chain `name` + intention membership (one row per name); open item fields; ruling / term fields when their write verbs land. Machine columns, moves, and reblades mint nothing; a no-op write mints nothing. Revision rows never cascade with the entity — a dissolved header stays recoverable via history. Mechanism, minting map, retention, response shape: SPEC §3.17.
+Settled, built this pass: every content write mints **revision rows** (field, old → new, timestamp) into a per-vambrace sidecar `<key>.history.db`, joined to the write's `logs` row — which is the why, one truth. `history` returns the revision rows with the entity's FULL log trace (op / title / created / body / refs), so field-level old→new and the coarse per-entity trace arrive in one response. Content fields only — blade `text`; chain `name` + intention membership (one row per name); open item fields; ruling fields when the ruling write verb lands. Machine columns, moves, and reblades mint nothing; a no-op write mints nothing. Revision rows never cascade with the entity — a dissolved header stays recoverable via history. Mechanism, minting map, retention, response shape: SPEC §3.17.
 
 ## Verb surface (20 tools)
 

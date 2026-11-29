@@ -2,7 +2,7 @@
 
 Fresh temp-DB fixture per test class (setUp/tearDown, temp dir cleaned up).
 Direct SQL is used only for (a) setup of spaces that have no v1 write verb
-(open items, rulings, terms — SPEC 3 has none) and (b) asserting storage-level
+(open items, rulings — SPEC 3 has none) and (b) asserting storage-level
 invariants (blade_order gaplessness, log counts) — never to drive behavior
 under test.
 """
@@ -100,13 +100,6 @@ class QatenaTestCase(unittest.TestCase):
     # -- direct inserts for spaces with no v1 write verb ---------------------
     def _now(self):
         return db.now_ns()
-
-    def insert_term(self, term, text=None):
-        tid, now = new_uuid7(), self._now()
-        self.conn.execute(
-            "INSERT INTO terms (id,term,text,created,updated) VALUES (?,?,?,?,?)",
-            (tid, term, text, now, now))
-        return tid
 
     def insert_open_item(self, name, state="open", text=None):
         oid, now = new_uuid7(), self._now()

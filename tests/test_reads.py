@@ -39,9 +39,9 @@ class Get(QatenaTestCase):
         self.assertRegex(g["updated"], ISO_RE)
 
     def test_bare_records_for_other_spaces(self):
-        tid = self.insert_term("anvil", "a heavy anvil")
-        g = self.verb("get", id=tid)
-        self.assertEqual(g["term"], "anvil")
+        aid = self.insert_open_item("anvil", "open", "a heavy anvil")
+        g = self.verb("get", id=aid)
+        self.assertEqual(g["name"], "anvil")
         self.assertEqual(g["text"], "a heavy anvil")
         self.assertRegex(g["created"], ISO_RE)
         oid = self.insert_open_item("Task One", "open")
@@ -68,7 +68,7 @@ class Search(QatenaTestCase):
     def test_multi_probe_or_across_spaces(self):
         cid = self.verb("chain_put", name="The Forge")["id"]
         bid = insert(self, cid, "hammer strikes")["blade"]["id"]
-        self.insert_term("anvil", "a heavy anvil")
+        self.insert_open_item("anvil", text="a heavy anvil")
         res = self.verb("search", probes=["forge", "hammer"],
                         spaces=["chain", "blade"])
         self.assertEqual(sorted((h["space"], h["id"]) for h in res["hits"]),
@@ -114,13 +114,13 @@ class Search(QatenaTestCase):
 
     def test_ruling_number_body_and_term_definition(self):
         self.insert_ruling("R-014", "The Verdict", "active", "body prose here")
-        self.insert_term("quorum", "the quorum rule")
+        self.insert_open_item("quorum", text="the quorum rule")
         self.assertEqual(len(self.verb(
             "search", probes=["R-014"], spaces=["ruling"])["hits"]), 1)
         self.assertEqual(len(self.verb(
             "search", probes=["body prose"], spaces=["ruling"])["hits"]), 1)
         self.assertEqual(len(self.verb(
-            "search", probes=["quorum rule"], spaces=["term"])["hits"]), 1)
+            "search", probes=["quorum rule"], spaces=["open_item"])["hits"]), 1)
 
     def test_no_hits_and_validation(self):
         self.verb("chain_put", name="Alpha")
@@ -238,7 +238,7 @@ class ListLogs(QatenaTestCase):
 class RebladesOf(QatenaTestCase):
     def test_in_out_both_with_resolved_endpoint_names(self):
         cid = self.verb("chain_put", name="The Forge")["id"]
-        tid = self.insert_term("anvil")
+        tid = self.insert_open_item("anvil")
         self.verb("reblade_add", src=cid, dst=tid, kind="source", note="prov")
         self.verb("reblade_add", src=tid, dst=cid, kind="see")
         out = self.verb("reblades_of", id=cid, direction="out")["edges"]
@@ -247,7 +247,7 @@ class RebladesOf(QatenaTestCase):
         self.assertEqual((e["src"], e["dst"], e["kind"], e["note"]),
                          (cid, tid, "source", "prov"))
         self.assertEqual((e["src_space"], e["src_name"]), ("chain", "The Forge"))
-        self.assertEqual((e["dst_space"], e["dst_name"]), ("term", "anvil"))
+        self.assertEqual((e["dst_space"], e["dst_name"]), ("open_item", "anvil"))
         self.assertRegex(e["created"], ISO_RE)
         inn = self.verb("reblades_of", id=cid, direction="in")["edges"]
         self.assertEqual(len(inn), 1)
@@ -257,7 +257,7 @@ class RebladesOf(QatenaTestCase):
 
     def test_kind_filter(self):
         cid = self.verb("chain_put", name="The Forge")["id"]
-        tid = self.insert_term("anvil")
+        tid = self.insert_open_item("anvil")
         self.verb("reblade_add", src=cid, dst=tid, kind="source")
         self.verb("reblade_add", src=cid, dst=tid, kind="see")
         edges = self.verb("reblades_of", id=cid, kind="see")["edges"]
@@ -267,7 +267,7 @@ class RebladesOf(QatenaTestCase):
     def test_blade_endpoint_named_by_its_chain(self):
         cid = self.verb("chain_put", name="The Forge")["id"]
         bid = insert(self, cid, "first line")["blade"]["id"]
-        tid = self.insert_term("anvil")
+        tid = self.insert_open_item("anvil")
         self.verb("reblade_add", src=tid, dst=bid, kind="source")
         e = self.verb("reblades_of", id=bid, direction="in")["edges"][0]
         self.assertEqual((e["dst_space"], e["dst_name"]), ("blade", "The Forge"))

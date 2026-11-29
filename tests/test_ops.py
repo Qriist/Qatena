@@ -18,7 +18,7 @@ class Split(QatenaTestCase):
         b1 = insert(self, sid, "first line")["blade"]["id"]
         b2 = insert(self, sid, "second line")["blade"]["id"]
         b3 = insert(self, sid, "third line")["blade"]["id"]
-        tid = self.insert_term("anvil")
+        tid = self.insert_open_item("anvil")
         self.verb("reblade_add", src=b1, dst=b3, kind="see")      # src stays, dst travels
         self.verb("reblade_add", src=tid, dst=b2, kind="source")  # dst travels
         before = self.pkeys()
@@ -100,7 +100,7 @@ class Merge(QatenaTestCase):
         v1 = insert(self, vid, "first line")["blade"]["id"]
         f1 = insert(self, did, "second line")["blade"]["id"]
         f2 = insert(self, did, "third line")["blade"]["id"]
-        tid = self.insert_term("anvil")
+        tid = self.insert_open_item("anvil")
         self.verb("reblade_add", src=tid, dst=did, kind="source")  # aimed at dissolved
         self.verb("reblade_add", src=did, dst=tid, kind="see")     # dissolved's outgoing
         res = self.verb("chain_merge", into=vid, fold=did)
@@ -134,7 +134,7 @@ class Merge(QatenaTestCase):
     def test_merge_dedupe_when_target_reblade_exists(self):
         vid = self.verb("chain_put", name="Main")["id"]
         did = self.verb("chain_put", name="Fold")["id"]
-        tid = self.insert_term("anvil")
+        tid = self.insert_open_item("anvil")
         self.verb("reblade_add", src=tid, dst=vid, kind="source")  # already exists
         self.verb("reblade_add", src=tid, dst=did, kind="source")  # would clash
         res = self.verb("chain_merge", into=vid, fold=did)
@@ -154,7 +154,7 @@ class ChainDelete(QatenaTestCase):
     def test_delete_cascades_blades_and_reports_incoming(self):
         cid = self.verb("chain_put", name="Doomed")["id"]
         b = insert(self, cid, "first line")["blade"]["id"]
-        tid = self.insert_term("anvil")
+        tid = self.insert_open_item("anvil")
         self.verb("reblade_add", src=cid, dst=tid, kind="see")      # outgoing
         self.verb("reblade_add", src=tid, dst=cid, kind="source")   # incoming
         res = self.verb("chain_delete", id=cid)
@@ -222,7 +222,7 @@ class Batch(QatenaTestCase):
         self.assertEqual(self.chain_ids("Voyager"), [vid])
 
     def test_three_ops_all_results_single_log_id(self):
-        tid = self.insert_term("anvil")
+        tid = self.insert_open_item("anvil")
         cid = self.verb("chain_put", name="Alpha")["id"]
         bid = insert(self, cid, "first line")["blade"]["id"]
         self.verb("reblade_add", src=cid, dst=tid, kind="see")
@@ -261,11 +261,11 @@ class SystemLogs(QatenaTestCase):
         self.verb("blade_insert", chain="Alpha", text="first line")
         self.assertEqual(self.log_count(), before + 2)
         self.verb("reblade_add", src=self.chain_ids("Alpha")[0],
-                  dst=self.insert_term("anvil"), kind="see")
+                  dst=self.insert_open_item("anvil"), kind="see")
         self.assertEqual(self.log_count(), before + 3)
 
     def test_titles_start_with_verb_name(self):
-        tid = self.insert_term("anvil")
+        tid = self.insert_open_item("anvil")
         cid = self.verb("chain_put", name="Alpha")["id"]
         self.verb("reblade_add", src=cid, dst=tid, kind="see")
         bid = insert(self, cid, "first line")["blade"]["id"]
@@ -296,7 +296,7 @@ class SystemLogs(QatenaTestCase):
         self.assertEqual(self.log_count(), n)
 
     def test_ref_ops_all_valid_and_each_write_has_refs(self):
-        tid = self.insert_term("anvil")
+        tid = self.insert_open_item("anvil")
         cid = self.verb("chain_put", name="Alpha")["id"]
         self.verb("blade_insert", chain=cid, text="first line")
         self.verb("reblade_add", src=cid, dst=tid, kind="see")

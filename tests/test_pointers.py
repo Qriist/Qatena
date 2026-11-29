@@ -7,7 +7,7 @@ from helpers import QatenaTestCase, ISO_RE
 def entities(case):
     cid = case.verb("chain_put", name="The Forge")["id"]
     bid = case.verb("blade_insert", chain=cid, text="plain line")["blade"]["id"]
-    tid = case.insert_term("anvil")
+    tid = case.insert_open_item("anvil")
     return cid, bid, tid
 
 
@@ -21,7 +21,7 @@ class Add(QatenaTestCase):
         self.assertRegex(p["created"], ISO_RE)
         self.assertIn("log_id", res)
         self.assertIn((bid, cid, "part-of"), self.pkeys())
-        # endpoints are polymorphic: chain -> term also resolves server-side
+        # endpoints are polymorphic: chain -> open item also resolves server-side
         res2 = self.verb("reblade_add", src=cid, dst=tid, kind="source")
         self.assertIn((cid, tid, "source"), self.pkeys())
         self.assertIsNone(res2["reblade"]["note"])
@@ -95,14 +95,14 @@ class Remove(QatenaTestCase):
 class LogRefs(QatenaTestCase):
     def test_add_stamps_referenced_on_both_endpoints(self):
         cid = self.verb("chain_put", name="The Forge")["id"]
-        tid = self.insert_term("anvil")
+        tid = self.insert_open_item("anvil")
         res = self.verb("reblade_add", src=cid, dst=tid, kind="see")
         ops = {u: o for _, u, o in self.ref_ops(res["log_id"])}
         self.assertEqual(ops, {cid: "referenced", tid: "referenced"})
 
     def test_remove_stamps_referenced_on_both_endpoints(self):
         cid = self.verb("chain_put", name="The Forge")["id"]
-        tid = self.insert_term("anvil")
+        tid = self.insert_open_item("anvil")
         self.verb("reblade_add", src=cid, dst=tid, kind="see")
         res = self.verb("reblade_remove", src=cid, dst=tid, kind="see")
         ops = {u: o for _, u, o in self.ref_ops(res["log_id"])}

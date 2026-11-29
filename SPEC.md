@@ -48,7 +48,7 @@ Every write transaction mints, in the same transaction:
 
 - **One `logs` row**: `title` = short summary (e.g. `chain_put "The Forge"`),
   `area` = primary space (`chain` | `intention` | `blade` | `reblade` | `open_item` |
-  `ruling` | `term` | `mixed` | `autoexport`), `body` = canonical JSON describing the change
+  `ruling` | `mixed` | `autoexport`), `body` = canonical JSON describing the change
   (per-op records: op, target UUID/name, fields changed with old→new where available).
 - **`log_refs` rows**: one per UUID whose row was created / modified / deleted, or that new
   data in the transaction references without changing it:
@@ -71,13 +71,13 @@ system's own footprint.
   **Never linked silently.**
 - **Reconciliation** (`blade_edit`): the blade's outgoing `name-ref` reblades are recomputed
   from scratch; stale ones are deleted, new ones minted. Both lists appear in the response.
-- Registered alias set = the name columns of all six entity tables (chain names, intention names,
-  open item names, ruling names, ruling numbers, terms).
+- Registered alias set = the name columns of all five entity tables (chain names, intention names,
+  open item names, ruling names, ruling numbers).
 
 ### 1.7 Reblade endpoints
 
 - A valid endpoint is any UUID resolving in `chain_headers`, `chain_blades`, `chain_intentions`,
-  `open_items`, `rulings`, or `terms`. Reblades, logs, and state registers are **not** endpoints.
+  `open_items`, or `rulings`. Reblades, logs, and state registers are **not** endpoints.
 - `reblades.src_uuid` / `dst_uuid` are validated **by the server**, not by foreign keys —
   the endpoint space is polymorphic.
 - Reblades carry **no UUID of their own**; identity is `(src_uuid, dst_uuid, kind)` — the edge is a
@@ -195,7 +195,7 @@ CREATE TABLE reblades (
 CREATE INDEX idx_reblades_dst ON reblades (dst_uuid);
 ```
 
-**Intentions are the view layer.** Chains and intentions are many-to-many: a chain can belong to **any number of intentions** (including zero), and an intention can contain any number of chains — overlapping membership is the design, not an exception. Membership is written only via `chain_put` / `chain_split` (the supplied set replaces exactly) and cascade-deletes with the chain. Membership is chain-only: operational entities (open items, rulings, terms) are not filed into intentions.
+**Intentions are the view layer.** Chains and intentions are many-to-many: a chain can belong to **any number of intentions** (including zero), and an intention can contain any number of chains — overlapping membership is the design, not an exception. Membership is written only via `chain_put` / `chain_split` (the supplied set replaces exactly) and cascade-deletes with the chain. Membership is chain-only: operational entities (open items, rulings) are not filed into intentions.
 
 ### Armory (per-vambrace meta)
 
@@ -265,17 +265,9 @@ CREATE TABLE rulings (
   created INTEGER NOT NULL,
   updated INTEGER NOT NULL
 );
-
-CREATE TABLE terms (
-  id      TEXT(36) NOT NULL PRIMARY KEY,
-  term    TEXT    NOT NULL UNIQUE COLLATE NOCASE,  -- the term *is* its name
-  text    TEXT,
-  created INTEGER NOT NULL,
-  updated INTEGER NOT NULL
-);
 ```
 
-*Terms are PARKED (5 item 4): agent-inherited from the reference, never ratified; concepts are chains, not dictionary rows — disposition waits for hands-on use.*
+*The `terms` space is dropped (5 item 4, RESOLVED): entryless chains + stratum intentions replace it — see §5 item 4.*
 
 **Freeform tracking.** `open_items` carries seven NULL-defaulted
 freeform tracking columns, exposed by the verb surface as seven OPTIONAL fields with the
@@ -336,7 +328,7 @@ open) applies it to whatever db files are present — no separate migration code
   pattern `^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`
 - **iso** — `string`, ISO-8601 UTC with milliseconds (`2026-11-27T06:31:00.123Z`)
 - **kind enum** — `["name-ref", "supersedes", "part-of", "source", "see", "conflict", "depends-on"]`
-- **entity spaces** — `chain | intention | blade | open_item | ruling | term | log`
+- **entity spaces** — `chain | intention | blade | open_item | ruling | log`
 - **vambrace** — `string`, the routing key: the UUIDv7 returned by `vambrace`
   (`action: "equip"`, §3.18); pattern
   `^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$`. Required on every verb
@@ -623,7 +615,7 @@ change. Renames and refiling are just this.
 ```json
 {
   "name": "get",
-  "description": "Fetch any tracked entity by UUID. Chains return the composite: header, ordered blades (UUID, index, text), and intention names. Blades return the blade plus its chain's name. Intentions, open items, rulings, and terms return their bare records. A dissolved (merged) UUID returns not_found; the dissolving merge is recoverable via history on that UUID.",
+  "description": "Fetch any tracked entity by UUID. Chains return the composite: header, ordered blades (UUID, index, text), and intention names. Blades return the blade plus its chain's name. Intentions, open items, and rulings return their bare records. A dissolved (merged) UUID returns not_found; the dissolving merge is recoverable via history on that UUID.",
   "inputSchema": {
     "type": "object",
     "properties": {
@@ -640,7 +632,7 @@ change. Renames and refiling are just this.
 ```json
 {
   "name": "search",
-  "description": "Multi-probe union search across entity spaces: chain names, blade text, intention names, open item names/text, ruling numbers/names/bodies, term names/definitions, log titles/bodies. Probes are OR'd (substring, case-insensitive). Results are unioned, each with its entity space, UUID, name, and a context window around the match. Returns up to limit hits.",
+  "description": "Multi-probe union search across entity spaces: chain names, blade text, intention names, open item names/text, ruling numbers/names/bodies, log titles/bodies. Probes are OR'd (substring, case-insensitive). Results are unioned, each with its entity space, UUID, name, and a context window around the match. Returns up to limit hits.",
   "inputSchema": {
     "type": "object",
     "properties": {
@@ -653,7 +645,7 @@ change. Renames and refiling are just this.
       },
       "spaces": {
         "type": "array",
-        "items": { "type": "string", "enum": ["chain", "blade", "intention", "open_item", "ruling", "term", "log"] },
+        "items": { "type": "string", "enum": ["chain", "blade", "intention", "open_item", "ruling", "log"] },
         "description": "Restrict to these entity spaces; omitted = all."
       },
       "context": { "type": "integer", "minimum": 0, "description": "Characters of context on each side of a match. Default 120." },
@@ -674,7 +666,7 @@ change. Renames and refiling are just this.
     "type": "object",
     "properties": {
       "vambrace": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$", "description": "Routing key: the UUIDv7 returned by vambrace (action=equip). Required — calls without a known key fail closed; there is no default vambrace." },
-      "space": { "type": "string", "enum": ["chain", "intention", "open_item", "ruling", "term", "log", "deflected_write"] },
+      "space": { "type": "string", "enum": ["chain", "intention", "open_item", "ruling", "log", "deflected_write"] },
       "filter": {
         "type": "object",
         "properties": {
@@ -808,9 +800,8 @@ content field, `old_val` → `new_val` (NULL = absent):
   `freeform_next` / `freeform_last` / `freeform_due` / `freeform_priority`
   (TEXT) — one row per changed column, `field` = the column name.
   `open_item` `delete`: every non-null field → NULL.
-- **Rulings / terms** — `state` + `body` and `term` + `definition` respectively.
-  The tables exist (UUID ids) and `revisions` supports them; their write verbs
-  land later (§5) — nothing mints today.
+- **Rulings** — `state` + `body`. The table exists (UUID id) and `revisions`
+  supports it; its write verb lands later (§5) — nothing mints today.
 - **Nothing mints** — reblade rows (tuple-identified `PK(src, dst, kind)`, no
   UUID anchor to name a row by; a note write is already covered by its `logs`
   row + the trace) · machine columns (`created` / `updated`, ids,
@@ -954,7 +945,7 @@ area `acquire`, title `acquire: from <path>`, house JSON body, no `log_refs`. Th
 (when any) is written to meta. A failed import removes the new `<key>.db` + sidecars (zero file
 litter) → `validation_failed` or `db_error`; then a best-effort ledger mirror (failure →
 `ledger_warning`; never fails the action — the in-db saga is truth). Response:
-`{"key", "saga"?, "imported": {chains, blades, reblades, intentions, open_items, rulings, terms,
+`{"key", "saga"?, "imported": {chains, blades, reblades, intentions, open_items, rulings,
 logs — each a count}, "log_id"}` + `ledger_warning?`.
 
 **Autoexport.** A register names a *stack* — root + descendants, over intention → chain → blade
@@ -1057,7 +1048,7 @@ File-write failure → `export_failed`; sqlite → `db_error`.
 
 **Mythos (the whole-vambrace snapshot).** A mythos file is the payload
 `{exported_at, key, saga?, spaces: {chains, blades, reblades, intentions, open_items, rulings,
-terms, logs}}` — all eight entity spaces in the bare-record vocabulary (NULLs omitted), plus
+logs}}` — all seven entity spaces in the bare-record vocabulary (NULLs omitted), plus
 the meta: the `key` is the source vambrace's key (provenance, not identity — `acquire` mints
 a new one) and the `saga` from meta (omitted when unset); `exported_at` is ISO-8601 UTC.
 Excluded by design: `deflected_writes` (declared memory, not truth) and
@@ -1327,4 +1318,4 @@ re-validated against the current state).
 1. **UUID storage → `BLOB(16)`** — the project's finalizing step (storage-only; tool surface unchanged).
 2. **Agent-authored entries** — pattern resolved (decisions-as-blades under a designated intention — not a verb, not a `vambrace` action); open: the possibility of seeding the intention space with a few useful agent-specific entries (e.g. a designated agent-notes intention). v1's `logs` are system-minted only.
 3. **FTS5 for `search`** — only if LIKE-probe latency ever matters at this scale; if built, as a vambrace toggle (index tables in each `<key>.db`, maintained by the write verbs).
-4. **`terms` entity disposition** — PARKED: the space is built and inert (agent-inherited from the reference, never ratified); the user's concepts are chains, not dictionary rows — a concept is a messy multi-fact closure the agent needs whole, or it invents from statistically likely priors; disposition (drop / demote to import-shape / keep) and any term write verb wait for hands-on use of the system.
+4. **`terms` entity disposition** — RESOLVED: the space is dropped (DDL, autolink union, space enums, mythos eight → seven spaces); a concept is a messy multi-fact closure the agent needs whole, or it invents from statistically likely priors, and that shape is a chain's (facet per blade, relations as reblades, `follow` traverses the closure, name-ref autolink targets the chain by name). Replacement, three layers: **chains** crystallise one idea; **intentions** are context views — seeded permanent strata (chosen per-vambrace at equip) plus ad-hoc working sets minted on first filing, the many-to-many membership with chains *being* the strata mechanism; **reblades** connect. A name with no body of its own is an **entryless chain** (`chain_put` with a name only) — registered name and reblade endpoint; the shallow registry view is `list(space="chain", filter={"intention": <stratum>})`. Matching: names are globally unique (one string = one referent), the alias union is flat and wide, exact matches mint name-refs automatically inside `blade_insert` / `blade_edit`, candidates are returned never linked, every non-name-ref kind is an explicit `reblade_add`; a cross-stratum homonym (one string, different referents) is the recorded boundary — stratum-scoped matching is the future option, not built.

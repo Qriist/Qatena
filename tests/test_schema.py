@@ -16,7 +16,7 @@ class Bootstrap(QatenaTestCase):
         expected = {
             "chain_headers", "chain_intentions", "chain_intention_map", "chain_blades",
             "blade_order", "reblades", "reblade_kinds", "logs", "log_refs",
-            "open_item_states", "open_items", "ruling_states", "rulings", "terms"}
+            "open_item_states", "open_items", "ruling_states", "rulings"}
         self.assertTrue(expected.issubset(tables))
         self.assertEqual(
             self.conn.execute("SELECT COUNT(*) c FROM chain_headers").fetchone()["c"], 0)

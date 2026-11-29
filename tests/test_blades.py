@@ -82,7 +82,7 @@ class Edit(QatenaTestCase):
         # SPEC 1.6: reconciliation returns BOTH lists — stale refs as `deleted`
         # reblade dicts (same shape as `minted`), new refs as `minted`.
         cid = self.verb("chain_put", name="Alpha")["id"]
-        tid = self.insert_term("anvil")
+        tid = self.insert_open_item("anvil")
         bid = insert(self, cid, "the anvil glows")["blade"]["id"]
         self.assertEqual(self.pkeys(), {(bid, tid, "name-ref")})
         res = self.verb("blade_edit", id=bid, text="the hammer glows")
@@ -148,7 +148,7 @@ class Delete(QatenaTestCase):
         a = insert(self, cid, "first line")["blade"]["id"]
         b = insert(self, cid, "second line")["blade"]["id"]
         c = insert(self, cid, "third line")["blade"]["id"]
-        tid = self.insert_term("anvil")
+        tid = self.insert_open_item("anvil")
         self.verb("reblade_add", src=a, dst=b, kind="see")       # outgoing from a
         self.verb("reblade_add", src=tid, dst=a, kind="source")  # incoming to a
         res = self.verb("blade_delete", id=a)
@@ -187,17 +187,17 @@ class AutoLink(QatenaTestCase):
         self.assertEqual(self.pkeys(), set())
 
     def test_prefix_of_alias_is_candidate(self):
-        self.insert_term("blacksmith")
+        self.insert_open_item("blacksmith")
         cid = self.verb("chain_put", name="Alpha")["id"]
         res = insert(self, cid, "set the black on stone")
         self.assertEqual(res["minted"], [])
-        self.assertIn({"name": "blacksmith", "space": "term", "token": "black"},
+        self.assertIn({"name": "blacksmith", "space": "open_item", "token": "black"},
                       res["candidates"])
         self.assertEqual(self.pkeys(), set())
 
     def test_cross_space_exact_mints_one_per_space(self):
         cid = self.verb("chain_put", name="The Forge")["id"]
-        tid = self.insert_term("the forge")
+        tid = self.insert_open_item("the forge")
         res = insert(self, cid, "the forge is open")
         self.assertEqual(len(res["minted"]), 2)
         self.assertEqual({m["dst"] for m in res["minted"]}, {cid, tid})
@@ -207,7 +207,7 @@ class AutoLink(QatenaTestCase):
 
     def test_edit_reconciliation_stale_gone_new_minted(self):
         cid = self.verb("chain_put", name="Alpha")["id"]
-        tid = self.insert_term("anvil")
+        tid = self.insert_open_item("anvil")
         bid = insert(self, cid, "the anvil glows")["blade"]["id"]
         self.assertEqual(self.pkeys(), {(bid, tid, "name-ref")})
         # old match drops out -> stale ref deleted
@@ -222,14 +222,14 @@ class AutoLink(QatenaTestCase):
 
     def test_edit_same_text_keeps_ref_without_remint(self):
         cid = self.verb("chain_put", name="Alpha")["id"]
-        tid = self.insert_term("anvil")
+        tid = self.insert_open_item("anvil")
         bid = insert(self, cid, "the anvil glows")["blade"]["id"]
         res = self.verb("blade_edit", id=bid, text="the anvil glows")
         self.assertEqual(res["minted"], [])
         self.assertEqual(self.pkeys(), {(bid, tid, "name-ref")})
 
     def test_chain_put_does_not_autolink(self):
-        self.insert_term("anvil")
+        self.insert_open_item("anvil")
         res = self.verb("chain_put", name="Anvil")
         self.assertNotIn("minted", res)
         self.assertNotIn("candidates", res)
@@ -238,7 +238,7 @@ class AutoLink(QatenaTestCase):
     def test_candidate_cap_five(self):
         cid = self.verb("chain_put", name="Alpha")["id"]
         for i in range(6):
-            self.insert_term("base%d" % i)
+            self.insert_open_item("base%d" % i)
         res = insert(self, cid, "a base of operations")
         self.assertEqual(res["minted"], [])
         self.assertEqual(len(res["candidates"]), 5)  # 6 near-misses, capped at 5

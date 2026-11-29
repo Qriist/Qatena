@@ -120,7 +120,7 @@ class Delete(QatenaTestCase):
         b = self.verb("blade_insert", chain=cid, text="second line")["blade"]["id"]
         self.verb("reblade_add", src=a, dst=other, kind="source")   # outgoing from a blade
         self.verb("reblade_add", src=cid, dst=b, kind="part-of")    # outgoing from header
-        tid = self.insert_term("anvil")
+        tid = self.insert_open_item("anvil")
         self.verb("reblade_add", src=tid, dst=cid, kind="see")      # incoming: preserved
         res = self.verb("chain_delete", id=cid)
         self.assertEqual(len(res["incoming"]), 1)

@@ -49,7 +49,7 @@ server-controlled waylay dir; a three-step destroy) — the file location is the
   project.
 - Retrieval runs three ways: **precise** (fetch any entity by its UUID with `get`), **browsed**
   (list a space, filtered by intention, name, or state), and **chased** (`search` unions
-  probes across chains, blades, intentions, open items, rulings, terms, and logs in one call).
+  probes across chains, blades, intentions, open items, rulings, and logs in one call).
 - Context can also be followed instead of found: `follow` walks the reblade graph hop by hop
   from any note, so related material arrives through the connections you actually made.
 - Context can be protected at the edge of a summon: any read can be **counted** before
@@ -60,10 +60,9 @@ server-controlled waylay dir; a three-step destroy) — the file location is the
 
 ## Creative-project tracking
 
-- The note space is joined by three tracking spaces: **open items** (the project's running list
+- The note space is joined by two tracking spaces: **open items** (the project's running list
   of loose ends — each with a state, an optional body, and freeform fields like due and
-  priority), **rulings** (settled judgments, with their own state), and **terms** (the
-  project's glossary).
+  priority), **rulings** (settled judgments, with their own state).
 - Open items are human-driven by design: the agent is a caretaker, and it works one item per
   call, no batch — the surface that must not get mangled gets no mangle path.
 - Agent notes ride the same rails as everything else: a decision or a journal entry is just

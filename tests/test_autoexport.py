@@ -106,7 +106,6 @@ class AutoexportTests(QatenaTestCase):
     # -- validation ------------------------------------------------------------
     def test_register_validation_errors(self):
         cid = self._make_chain("Alpha", ("first",))
-        tid = self.insert_term("Some Term")
         rid = self.insert_ruling("R-001", "A Ruling")
         out = os.path.join(self._tmp, "out.json")
 
@@ -137,11 +136,10 @@ class AutoexportTests(QatenaTestCase):
             self.assertTrue(e)
             self.assertEqual(self._code(p), "not_found")
 
-        with self.subTest("non-stackable root spaces"):
-            for root in (tid, rid):
-                p, e = self._register(root, out)
-                self.assertTrue(e)
-                self.assertEqual(self._code(p), "validation_failed")
+        with self.subTest("non-stackable root space"):
+            p, e = self._register(rid, out)
+            self.assertTrue(e)
+            self.assertEqual(self._code(p), "validation_failed")
 
         with self.subTest("missing routing key -> missing_vambrace"):
             p, e = self._register(cid, out, with_key=False)

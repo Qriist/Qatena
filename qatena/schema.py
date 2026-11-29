@@ -106,13 +106,7 @@ STATEMENTS = [
   created INTEGER NOT NULL,
   updated INTEGER NOT NULL
 )""",
-    """CREATE TABLE IF NOT EXISTS terms (
-  id      TEXT(36) NOT NULL PRIMARY KEY,
-  term    TEXT    NOT NULL UNIQUE COLLATE NOCASE,  -- the term *is* its name
-  text    TEXT,
-  created INTEGER NOT NULL,
-  updated INTEGER NOT NULL
-)""",
+
     """CREATE TABLE IF NOT EXISTS autoexport_registers (
   root_uuid        TEXT(36) NOT NULL,
   emit_path        TEXT     NOT NULL,

@@ -533,7 +533,7 @@ TOOLS = [
     },
     {
         "name": "get",
-        "description": "Fetch any tracked entity by UUID. Chains return the composite: header, ordered blades (UUID, index, text), and intention names. Blades return the blade plus its chain's name. Intentions, open items, rulings, and terms return their bare records. A dissolved (merged) UUID returns not_found; the dissolving merge is recoverable via history on that UUID.",
+        "description": "Fetch any tracked entity by UUID. Chains return the composite: header, ordered blades (UUID, index, text), and intention names. Blades return the blade plus its chain's name. Intentions, open items, and rulings return their bare records. A dissolved (merged) UUID returns not_found; the dissolving merge is recoverable via history on that UUID.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -569,7 +569,7 @@ TOOLS = [
     },
     {
         "name": "search",
-        "description": "Multi-probe union search across entity spaces: chain names, blade text, intention names, open item names/text, ruling numbers/names/bodies, term names/definitions, log titles/bodies. Probes are OR'd (substring, case-insensitive). Results are unioned, each with its entity space, UUID, name, and a context window around the match. Returns up to limit hits.",
+        "description": "Multi-probe union search across entity spaces: chain names, blade text, intention names, open item names/text, ruling numbers/names/bodies, log titles/bodies. Probes are OR'd (substring, case-insensitive). Results are unioned, each with its entity space, UUID, name, and a context window around the match. Returns up to limit hits.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -597,7 +597,6 @@ TOOLS = [
                             "intention",
                             "open_item",
                             "ruling",
-                            "term",
                             "log"
                         ]
                     },
@@ -652,7 +651,6 @@ TOOLS = [
                         "intention",
                         "open_item",
                         "ruling",
-                        "term",
                         "log",
                         "deflected_write"
                     ]

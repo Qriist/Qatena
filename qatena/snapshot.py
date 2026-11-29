@@ -39,9 +39,9 @@ from .verbs import _bare, _intention_names
 
 ALLOWED_FORMATS = autoexport.ALLOWED_FORMATS
 
-# The eight entity spaces, canonical order (draft 6.2).
+# The seven entity spaces, canonical order (draft 6.2).
 SPACES = ("chains", "blades", "reblades", "intentions",
-          "open_items", "rulings", "terms", "logs")
+          "open_items", "rulings", "logs")
 
 NOT_MYTHOS = (
     "not a whole-vambrace snapshot: missing meta key/exported_at -- "
@@ -115,9 +115,6 @@ def compute_mythos(conn, key):
     ]
     spaces["rulings"] = [
         _rec(r) for r in conn.execute("SELECT * FROM rulings ORDER BY created, id")
-    ]
-    spaces["terms"] = [
-        _rec(r) for r in conn.execute("SELECT * FROM terms ORDER BY created, id")
     ]
     logs = []
     for r in conn.execute("SELECT * FROM logs ORDER BY id"):
@@ -205,10 +202,6 @@ def _render_md(payload):
     for r in spaces["rulings"]:
         out.append(f"- {r['name']} <!-- uuid: {r['id']} -->")
         out.extend(_field_lines(r, ("number", "state", "body", "created", "updated")))
-    out += ["", "## terms"]
-    for t in spaces["terms"]:
-        out.append(f"- {t['term']} <!-- uuid: {t['id']} -->")
-        out.extend(_field_lines(t, ("text", "created", "updated")))
     out += ["", "## logs"]
     for lg in spaces["logs"]:
         out.append(f"- {lg.get('title', '')} <!-- id: {lg['id']} -->")
@@ -252,9 +245,6 @@ def _render_csv(payload):
     for r in spaces["rulings"]:
         w.writerow(["ruling", r["id"], r["name"], "", "", "", "",
                     r.get("body", ""), "", _canon(r)])
-    for t in spaces["terms"]:
-        w.writerow(["term", t["id"], t["term"], "", "", "", "",
-                    t.get("text", ""), "", _canon(t)])
     for lg in spaces["logs"]:
         w.writerow(["log", str(lg["id"]), lg.get("title", ""), "", "", "", "",
                     lg.get("body", ""), "", _canon(lg)])
@@ -375,12 +365,6 @@ def _md_record(section, cur):
         if "body" in f:
             rec["body"] = f["body"]
         return rec
-    if section == "terms":
-        rec = {"id": f["uuid"], "term": cur["name"],
-               "created": f["created"], "updated": f["updated"]}
-        if "text" in f:
-            rec["text"] = f["text"]
-        return rec
     if section == "logs":
         rec = {"id": int(f["id"]), "title": cur["name"],
                "created": f["created"], "refs": json.loads(f["refs"])}
@@ -456,7 +440,6 @@ _CSV_SPACE = {
     "intention": "intentions",
     "open_item": "open_items",
     "ruling": "rulings",
-    "term": "terms",
     "log": "logs",
 }
 
@@ -716,15 +699,6 @@ def import_mythos(vambrace_path, key, payload, source_path, saga=None):
                     "created, updated) VALUES (?, ?, ?, ?, ?, ?, ?)",
                     (rec["id"], rec["number"], rec["name"], rec["state"],
                      rec.get("body"), db.iso_to_ns(rec["created"]),
-                     db.iso_to_ns(rec["updated"])))
-            # i. terms (text optional)
-            for rec in spaces["terms"]:
-                _need(rec, "terms", "id", "term", "created", "updated")
-                conn.execute(
-                    "INSERT INTO terms (id, term, text, created, updated) "
-                    "VALUES (?, ?, ?, ?, ?)",
-                    (rec["id"], rec["term"], rec.get("text"),
-                     db.iso_to_ns(rec["created"]),
                      db.iso_to_ns(rec["updated"])))
             # j. logs: the EXPLICIT source id (the ids are dense from 1, so
             # the genesis row below lands at max + 1)

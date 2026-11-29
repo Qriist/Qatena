@@ -6,7 +6,6 @@ Loaded alias registry (name column of every entity space):
   open_items.name     -> space "open_item"
   rulings.name        -> space "ruling"
   rulings.number      -> space "ruling"
-  terms.term          -> space "term"
 
 Exact match: the alias (casefolded) appears in the casefolded text at word
 boundaries — works for multi-word aliases like "The Forge".
@@ -31,7 +30,6 @@ def load_aliases(conn) -> list:
         UNION ALL SELECT name,   id, 'open_item' FROM open_items
         UNION ALL SELECT name,   id, 'ruling'    FROM rulings
         UNION ALL SELECT number, id, 'ruling'    FROM rulings
-        UNION ALL SELECT term,   id, 'term'      FROM terms
         """
     ).fetchall()
     return [{"alias": r["alias"], "id": r["id"], "space": r["space"]} for r in rows]

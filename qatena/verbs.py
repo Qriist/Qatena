@@ -54,7 +54,6 @@ _ENDPOINTS = (
     ("blade", "chain_blades", None),   # no name column; reported as its chain's name
     ("open_item", "open_items", "name"),
     ("ruling", "rulings", "name"),
-    ("term", "terms", "term"),
 )
 
 
@@ -1282,7 +1281,7 @@ def _h_get(conn, args):
             rec, size = _bare(row), 1
         else:
             rec, size = None, 0
-            for table in ("chain_intentions", "open_items", "rulings", "terms"):
+            for table in ("chain_intentions", "open_items", "rulings"):
                 row = conn.execute(f"SELECT * FROM {table} WHERE id = ?", (uid,)).fetchone()
                 if row is not None:
                     rec, size = _bare(row), 1
@@ -1301,7 +1300,7 @@ def _h_get(conn, args):
                          ndjson_records=False)
 
 
-_SEARCH_SPACES = ("chain", "blade", "intention", "open_item", "ruling", "term", "log")
+_SEARCH_SPACES = ("chain", "blade", "intention", "open_item", "ruling", "log")
 # space -> (table, value column, name column) probes
 _SEARCH_SOURCES = {
     "chain": [("chain_headers", "name", "name")],
@@ -1309,7 +1308,6 @@ _SEARCH_SOURCES = {
     "intention": [("chain_intentions", "name", "name")],
     "open_item": [("open_items", "name", "name"), ("open_items", "text", "name")],
     "ruling": [("rulings", "number", "name"), ("rulings", "name", "name"), ("rulings", "body", "name")],
-    "term": [("terms", "term", "term"), ("terms", "text", "term")],
     "log": [("logs", "title", "title"), ("logs", "body", "title")],
 }
 
@@ -1400,13 +1398,12 @@ def _h_search(conn, args):
                          lambda p: {"hits": p}, ndjson_records=True)
 
 
-_LIST_SPACES = ("chain", "intention", "open_item", "ruling", "term", "log", "deflected_write")
+_LIST_SPACES = ("chain", "intention", "open_item", "ruling", "log", "deflected_write")
 _LIST_APPLICABLE = {
     "chain": {"intention", "name_prefix"},
     "intention": {"orientation", "name_prefix"},
     "open_item": {"state", "name_prefix"},
     "ruling": {"state", "name_prefix"},
-    "term": {"name_prefix"},
     "log": {"uuid", "since", "until"},
     "deflected_write": {"state", "since", "until"},
 }
@@ -1461,14 +1458,6 @@ def _h_list(conn, args):
             params.append(filt["state"])
         if "name_prefix" in filt:
             where_parts.append("lower(name) LIKE lower(?) ESCAPE '\\'")
-            params.append(_like_escaped(str(filt["name_prefix"])) + "%")
-        render = _bare
-    elif space == "term":
-        select = "SELECT * FROM terms WHERE "
-        from_where = "FROM terms WHERE "
-        order = "ORDER BY created, id"
-        if "name_prefix" in filt:
-            where_parts.append("lower(term) LIKE lower(?) ESCAPE '\\'")
             params.append(_like_escaped(str(filt["name_prefix"])) + "%")
         render = _bare
     elif space == "deflected_write":

@@ -481,7 +481,7 @@ class Waylay(Base):
         self.assertEqual(snap["saga"], "The Forge")
         self.assertEqual(set(snap["spaces"]),
                          {"chains", "blades", "reblades", "intentions",
-                          "open_items", "rulings", "terms", "logs"})
+                          "open_items", "rulings", "logs"})
         ledger = self.read_ledger()
         self.assertEqual(ledger["sagas"], {key: "The Forge"})
         entry = ledger["waylays"][key]
@@ -942,9 +942,9 @@ class Acquire(Base):
         finally:
             conn.close()
 
-    def seed_ruling_term(self, key):
-        """One ruling + one term (no routed verb covers those spaces): the
-        register-upsert paths."""
+    def seed_ruling(self, key):
+        """One ruling (no routed verb covers that space): the
+        register-upsert path."""
         conn = db.connect(self.live_path(key))
         try:
             now = db.now_ns()
@@ -954,16 +954,12 @@ class Acquire(Base):
                 "created, updated) VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (new_uuid7(), "R-001", "First Ruling", "active",
                  "ruling body", now, now))
-            conn.execute(
-                "INSERT INTO terms (id, term, text, created, updated) "
-                "VALUES (?, ?, ?, ?, ?)",
-                (new_uuid7(), "Vambrace", "the key", now, now))
             conn.execute("COMMIT")
         finally:
             conn.close()
 
     def seed_content(self, key):
-        """All eight spaces via routed verbs + the ruling/term seeds;
+        """All seven spaces via routed verbs + the ruling seed;
         returns the chain uuid (a stack root)."""
         chain = self.routed(key, "chain_put", name="A",
                             intentions=[{"name": "I1"}])[0]["id"]
@@ -972,7 +968,7 @@ class Acquire(Base):
                     note="n")
         self.routed(key, "open_item", action="put", name="oi1",
                     state="open", text="t")
-        self.seed_ruling_term(key)
+        self.seed_ruling(key)
         return chain
 
     def furnish_mythos(self, key, fmt="json", name=None):
@@ -1020,7 +1016,6 @@ class Acquire(Base):
                     "id": new_uuid7(), "number": "R-X", "name": "Stale One",
                     "state": rstate, "created": iso, "updated": iso,
                 }],
-                "terms": [],
                 "logs": [],
             },
         })
@@ -1040,7 +1035,7 @@ class Acquire(Base):
                 p["imported"],
                 {s: len(p1["spaces"][s]) for s in snapshot.SPACES}, fmt)
             for s in ("chains", "blades", "reblades", "intentions",
-                      "open_items", "rulings", "terms"):
+                      "open_items", "rulings"):
                 self.assertEqual(p["imported"][s], 1, fmt)
             self.assertIsInstance(p["log_id"], int, fmt)
             # the acquired vambrace re-snapshots identically (the genesis

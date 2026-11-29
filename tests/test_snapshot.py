@@ -71,7 +71,6 @@ class Base(unittest.TestCase):
             "blade2": new_uuid7(),
             "open_item": new_uuid7(),
             "ruling": new_uuid7(),
-            "term": new_uuid7(),
         }
         conn = self.conn
         conn.execute(
@@ -116,10 +115,6 @@ class Base(unittest.TestCase):
             "INSERT INTO rulings (id, number, name, state, body, created, "
             "updated) VALUES (?,?,?,?,?,?,?)",
             (f["ruling"], "R-001", "A Ruling", "active", "ruling body",
-             now, now))
-        conn.execute(
-            "INSERT INTO terms (id, term, text, created, updated) "
-            "VALUES (?,?,?,?,?)", (f["term"], "Some Term", "term body",
              now, now))
         conn.execute(
             "INSERT INTO logs (created, title, area, body) "
@@ -178,8 +173,6 @@ class ComputeMythos(Base):
         ru = p["spaces"]["rulings"][0]
         self.assertEqual((ru["number"], ru["name"]), ("R-001", "A Ruling"))
         self.assertEqual(ru["body"], "ruling body")
-        t = p["spaces"]["terms"][0]
-        self.assertEqual((t["term"], t["text"]), ("Some Term", "term body"))
         lg = p["spaces"]["logs"]
         self.assertEqual(len(lg), 1)
         lg = lg[0]

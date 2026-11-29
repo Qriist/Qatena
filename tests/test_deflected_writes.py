@@ -252,8 +252,9 @@ class AutoClear(DeflectedTestCase):
         self.assertEqual(len(self.rows(state="pending")), 1)
         now = db.now_ns()
         self.conn.execute(
-            "INSERT INTO terms (id, term, text, created, updated) VALUES (?, ?, ?, ?, ?)",
-            (tid, "A term", None, now, now))
+            "INSERT INTO open_items (id, name, state, text, created, updated) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (tid, "An item", "open", None, now, now))
         self.conn.commit()
         self.route("reblade_add", kind="see", dst=tid, src=chain["id"])  # succeeds; key order differs
         self.assertEqual(len(self.rows(state="pending")), 0)
@@ -321,14 +322,15 @@ class AutoClear(DeflectedTestCase):
 
     def test_idempotent_success_write_clears_and_stays(self):
         chain = self._mk_chain("C1")
-        tid = new_uuid7()  # pre-minted: a term will be inserted under this id
+        tid = new_uuid7()  # pre-minted: an open item will be inserted under this id
         self.route("reblade_add", src=chain["id"], dst=tid, kind="see")  # fails: unresolvable
         self.assertEqual(len(self.rows(state="pending")), 1)
         # make the endpoint resolve (direct SQL, like the open_item/ruling fixtures)
         now = db.now_ns()
         self.conn.execute(
-            "INSERT INTO terms (id, term, text, created, updated) VALUES (?, ?, ?, ?, ?)",
-            (tid, "A term", None, now, now))
+            "INSERT INTO open_items (id, name, state, text, created, updated) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (tid, "An item", "open", None, now, now))
         self.conn.commit()
         # identical re-issue now succeeds and pays off the row
         p1, e1 = self.route("reblade_add", src=chain["id"], dst=tid, kind="see")
