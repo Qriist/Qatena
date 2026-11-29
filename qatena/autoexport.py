@@ -10,7 +10,8 @@ re-reads committed truth and atomically rewrites the file (SPEC 3.18).
 The child always exports the latest committed state — no data passes over
 IPC. It opens the vambrace READ-ONLY, renders to a temp file, os.replace()s it
 into place, then runs exactly one small read-write transaction (store
-last_sig/last_emitted + mint the export log row). A failed export leaves
+last_sig/last_emitted — a sig-gated re-export mints no timeline row: the
+register row + the file are the record). A failed export leaves
 last_sig stale, so the next changed write re-triggers: self-healing with no
 queue or retry bookkeeping.
 
@@ -214,7 +215,7 @@ def stack_signature(payload):
     (root uuid, root space, root name, MODE) + per chain (uuid, name, sorted
     intention names, [(blade uuid, text)] in pos order) + the sorted reblade
     rows. The mode is deliberately signed so that changing the mode on a
-    re-register re-exports. Excluded: timestamps, logs, intention
+    re-register re-exports. Excluded: timestamps, the timeline, intention
     orientation/note.
     """
     root = payload["root"]
@@ -446,10 +447,11 @@ def export(vambrace_path, root_uuid, emit_path, emit_format):
     2. write_export: re-derive the same committed stack, render, and
        atomically write <emit_path>.tmp-<random> -> os.replace (no DB
        writes in that step);
-    3. one small RW transaction: store last_sig/last_emitted + mint the
-       export log row (area "autoexport", root ref op "referenced").
+    3. one small RW transaction: store last_sig/last_emitted (a sig-gated
+       re-export mints no timeline row — the register row + the file are
+       the record, SPEC 3.17).
 
-    Returns {"exported_at": iso, "sig": str, "log_id": int} or a no-op
+    Returns {"exported_at": iso, "sig": str, "log_id": None} or a no-op
     {"exported_at": None, "sig": None, "log_id": None, "noop": ...}.
     """
     if emit_format not in ALLOWED_FORMATS:
@@ -486,7 +488,9 @@ def export(vambrace_path, root_uuid, emit_path, emit_format):
     sig = stack_signature(payload)
     now = db.now_ns()
 
-    # exactly one small read-write transaction (SPEC 3.18)
+    # exactly one small read-write transaction (SPEC 3.18): the sig store
+    # only -- a sig-gated re-export mints no timeline row (the register
+    # row + the file are the record; SPEC 3.17)
     conn = db.connect(vambrace_path)
     try:
         conn.execute("BEGIN IMMEDIATE")
@@ -496,35 +500,13 @@ def export(vambrace_path, root_uuid, emit_path, emit_format):
                 "WHERE root_uuid = ? AND emit_path = ?",
                 (sig, now, root_uuid, emit_path),
             )
-            title = f"autoexport {payload['root']['space']} {root_uuid} -> {emit_path}"
-            body = json.dumps(
-                {
-                    "op": "autoexport",
-                    "root": root_uuid,
-                    "space": payload["root"]["space"],
-                    "emit_path": emit_path,
-                    "emit_format": emit_format,
-                    "sig": sig,
-                },
-                sort_keys=True,
-                separators=(",", ":"),
-            )
-            cur = conn.execute(
-                "INSERT INTO logs (created, title, area, body) VALUES (?, ?, ?, ?)",
-                (now, title, "autoexport", body),
-            )
-            log_id = cur.lastrowid
-            conn.execute(
-                "INSERT OR IGNORE INTO log_refs (log_id, uuid, op) VALUES (?, ?, ?)",
-                (log_id, root_uuid, "referenced"),
-            )
             conn.execute("COMMIT")
         except BaseException:
             conn.execute("ROLLBACK")
             raise
     finally:
         conn.close()
-    return {"exported_at": exported_at, "sig": sig, "log_id": log_id}
+    return {"exported_at": exported_at, "sig": sig, "log_id": None}
 
 
 def spawn_exporter(vambrace_path, root_uuid, emit_path, emit_format):

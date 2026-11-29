@@ -79,12 +79,14 @@ class Search(QatenaTestCase):
         self.assertEqual(by_space["blade"]["name"], "The Forge")  # blade = its chain's name
         self.assertIn("hammer", by_space["blade"]["context"].casefold())
 
-    def test_default_spaces_include_logs(self):
+    def test_default_spaces_no_log_probe_on_bare_conn(self):
+        # the timeline probe is sidecar-backed: a bare unit-level conn
+        # (no sidecar) yields no log hits (SPEC 3.17 "Timeline access")
         self.verb("chain_put", name="Zephyr")
         res = self.verb("search", probes=["zephyr"])
         spaces = {h["space"] for h in res["hits"]}
         self.assertIn("chain", spaces)
-        self.assertIn("log", spaces)  # the chain_put log title mentions the name
+        self.assertNotIn("log", spaces)
 
     def test_case_insensitive_substring(self):
         self.verb("chain_put", name="The Forge")
@@ -211,25 +213,24 @@ class List(QatenaTestCase):
 
 class ListLogs(QatenaTestCase):
     def test_log_space_by_uuid_since_until(self):
-        # Boundaries one full millisecond outside the write's millisecond so
-        # the inclusion/exclusion is strict (the tool surface is ms-granular).
-        t_before = ns_to_iso(now_ns() - 1_000_000)
+        # bare conn (no sidecar): the write carries no created, so
+        # since/until (NULL never compares) exclude it (SPEC 3.17)
         cid = self.verb("chain_put", name="Zephyr")["id"]
-        t_after = ns_to_iso(now_ns() + 1_000_000)
         res = self.verb("list", space="log", filter={"uuid": cid})
         self.assertEqual(res["count"], 1)
-        self.assertEqual(res["items"][0]["id"], 1)  # first log in a fresh DB
-        # until before the write: excluded (log created strictly after)
+        item = res["items"][0]
+        self.assertEqual(item["log_id"], 1)  # first write in a fresh DB
+        self.assertIsNone(item["op"])
+        self.assertIsNone(item["created"])
+        self.assertEqual(item["refs"], [{"uuid": cid, "op": "created"}])
+        # since/until both exclude a NULL created
         res = self.verb("list", space="log",
-                        filter={"uuid": cid, "until": t_before})
+                        filter={"uuid": cid,
+                                "until": ns_to_iso(now_ns() + 1_000_000)})
         self.assertEqual(res["count"], 0)
-        # since before the write: included
         res = self.verb("list", space="log",
-                        filter={"uuid": cid, "since": t_before})
-        self.assertEqual(res["count"], 1)
-        # since after the write: excluded
-        res = self.verb("list", space="log",
-                        filter={"uuid": cid, "since": t_after})
+                        filter={"uuid": cid,
+                                "since": ns_to_iso(now_ns() - 1_000_000)})
         self.assertEqual(res["count"], 0)
         self.expect_error("validation_failed", "list", space="log",
                           filter={"since": "yesterday"})
@@ -358,20 +359,22 @@ class Follow(QatenaTestCase):
 
 class History(QatenaTestCase):
     def test_full_rows_newest_first(self):
+        # bare conn (no sidecar): genesis/revisions empty; the trace is the
+        # plain log_refs query -- log_id + refs only, newest (highest id)
+        # first (SPEC 3.17 degradation)
         cid = self.verb("chain_put", name="Alpha")["id"]
         self.verb("chain_put", id=cid, name="Beta")  # rename
         res = self.verb("history", id=cid)
         self.assertEqual(sorted(res), ["genesis", "revisions", "trace"])
+        self.assertEqual(res["genesis"], [])
+        self.assertEqual(res["revisions"], [])
         self.assertEqual(len(res["trace"]), 2)
         e0, e1 = res["trace"]
-        # newest first; same-millisecond writes render identical ISO stamps,
-        # so the strict ordering is pinned by the ops below (log id is not
-        # surfaced in the trace row shape)
-        self.assertGreaterEqual(e0["created"], e1["created"])
-        self.assertEqual(e1["op"], "created")
-        self.assertEqual(e0["op"], "modified")
-        self.assertTrue(e0["title"].startswith("chain_put"))
-        self.assertRegex(e0["created"], ISO_RE)
+        self.assertGreater(e0["log_id"], e1["log_id"])
+        self.assertNotIn("op", e0)  # no sidecar: no op/created/rows
+        self.assertNotIn("created", e0)
+        self.assertEqual(e1["refs"], [{"uuid": cid, "op": "created"}])
+        self.assertEqual(e0["refs"], [{"uuid": cid, "op": "modified"}])
 
     def test_limit_and_unknown_uuid_empty(self):
         cid = self.verb("chain_put", name="Alpha")["id"]
@@ -379,13 +382,13 @@ class History(QatenaTestCase):
         self.verb("chain_put", id=cid, name="Gamma")
         res = self.verb("history", id=cid, limit=2)
         # bare-connection degradation: no sidecar attached, so nothing was
-        # minted -- genesis the empty array, revisions empty; the trace
-        # still carries the FULL log rows for the uuid
+        # minted -- genesis the empty array, revisions empty; the trace is
+        # the plain log_refs query (log_id + refs only)
         self.assertEqual(res["revisions"], [])
         self.assertEqual(res["genesis"], [])
         self.assertEqual(len(res["trace"]), 3)
-        self.assertEqual(res["trace"][0]["title"], 'chain_put "Gamma"')
-        self.assertEqual(res["trace"][0]["op"], "modified")
+        self.assertEqual(res["trace"][0]["refs"],
+                         [{"uuid": cid, "op": "modified"}])
         empty = self.verb("history", id=new_uuid7())
         self.assertEqual(empty["revisions"], [])
         self.assertEqual(empty["trace"], [])

@@ -19,7 +19,7 @@ class Bootstrap(QatenaTestCase):
             "SELECT name FROM sqlite_master WHERE type='table'")}
         expected = {
             "chain_headers", "chain_intentions", "chain_intention_map", "chain_blades",
-            "blade_order", "reblades", "reblade_kinds", "logs", "log_refs",
+            "blade_order", "reblades", "reblade_kinds", "log_refs",
             "open_item_states", "open_items", "ruling_states", "rulings"}
         self.assertTrue(expected.issubset(tables))
         self.assertEqual(
@@ -252,6 +252,7 @@ class SidecarDdl(unittest.TestCase):
         names = {r["name"] for r in self.conn.execute(
             "SELECT name FROM sqlite_master WHERE type = 'index'")}
         self.assertIn("idx_revisions_uuid", names)
+        self.assertIn("idx_revisions_write", names)
 
     def test_genesis_check_accepts_the_three_birth_kinds(self):
         for kind in ("equip", "acquire", "regenesis"):

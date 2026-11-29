@@ -20,7 +20,7 @@ KEY_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]
 REBLADE_KINDS = {"name-ref", "supersedes", "part-of", "source", "see", "conflict", "depends-on"}
 VAMBRACE_TABLES = {
     "chain_headers", "chain_intentions", "chain_intention_map", "chain_blades",
-    "blade_order", "reblades", "reblade_kinds", "logs", "log_refs",
+    "blade_order", "reblades", "reblade_kinds", "log_refs",
 }
 
 
@@ -100,15 +100,9 @@ class Equip(VambraceTestCase):
         key = self.make_vambrace()
         conn = db.connect(os.path.join(self.armory, key + ".db"))
         try:
-            logs = conn.execute(
-                "SELECT id, title, area, body FROM logs ORDER BY id").fetchall()
-            self.assertEqual(len(logs), 1)
-            self.assertEqual(logs[0]["id"], 1)
-            self.assertEqual(logs[0]["title"], "equip")
-            self.assertEqual(logs[0]["area"], "equip")
-            self.assertEqual(
-                json.loads(logs[0]["body"]),
-                [{"key": key, "op": "equip"}])
+            # no logs row exists anymore (the raw body died with the logs
+            # table): the birth write is the self-key ref + the birth
+            # revision row + the genesis row (SPEC 3.17)
             self.assertEqual(
                 [(r["uuid"], r["op"]) for r in conn.execute(
                     "SELECT uuid, op FROM log_refs WHERE log_id = 1")],

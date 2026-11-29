@@ -8,7 +8,7 @@ it to and from a file in the four formats (json / md / csv / ndjson);
 open read-only, compute, render, atomic temp + os.replace (the autoexport
 pattern). The vambrace is never written.
 
-The mythos carries all eight entity spaces in the bare-record vocabulary
+The mythos carries all six entity spaces in the bare-record vocabulary
 (NULLs omitted, the list rendering) plus the meta: ``key`` (the vambrace
 key, passed in -- never read from the db), ``saga`` (meta table, omitted
 when unset), ``exported_at`` (ISO-8601 UTC). Excluded by design:
@@ -39,9 +39,11 @@ from .verbs import _bare, _intention_names
 
 ALLOWED_FORMATS = autoexport.ALLOWED_FORMATS
 
-# The seven entity spaces, canonical order (draft 6.2).
+# The six entity spaces, canonical order (draft 6.2). The history layer
+# (the sidecar file + log_refs) is NOT a space: the mythos carries no
+# timeline (SPEC 3.17 -- provenance of the source file, not imported).
 SPACES = ("chains", "blades", "reblades", "intentions",
-          "open_items", "rulings", "logs")
+          "open_items", "rulings")
 
 NOT_MYTHOS = (
     "not a whole-vambrace snapshot: missing meta key/exported_at -- "
@@ -116,20 +118,6 @@ def compute_mythos(conn, key):
     spaces["rulings"] = [
         _rec(r) for r in conn.execute("SELECT * FROM rulings ORDER BY created, id")
     ]
-    logs = []
-    for r in conn.execute("SELECT * FROM logs ORDER BY id"):
-        rec = _rec(r)
-        # the ref UUIDs inline (log_refs deliberately outlive deleted
-        # entities, so the refs land intact in an acquired vambrace)
-        rec["refs"] = [
-            {"uuid": rr["uuid"], "op": rr["op"]}
-            for rr in conn.execute(
-                "SELECT uuid, op FROM log_refs WHERE log_id = ? ORDER BY uuid, op",
-                (r["id"],),
-            )
-        ]
-        logs.append(rec)
-    spaces["logs"] = logs
 
     payload["spaces"] = spaces
     return payload
@@ -203,11 +191,6 @@ def _render_md(payload):
     for r in spaces["rulings"]:
         out.append(f"- {r['name']} <!-- uuid: {r['id']} -->")
         out.extend(_field_lines(r, ("number", "state", "body", "created", "updated")))
-    out += ["", "## logs"]
-    for lg in spaces["logs"]:
-        out.append(f"- {lg.get('title', '')} <!-- id: {lg['id']} -->")
-        out.extend(_field_lines(lg, ("area", "body", "created")))
-        out.append(f"<!-- refs: {_canon(lg['refs'])} -->")
     return "\n".join(out) + "\n"
 
 
@@ -246,9 +229,6 @@ def _render_csv(payload):
     for r in spaces["rulings"]:
         w.writerow(["ruling", r["id"], r["name"], "", "", "", "",
                     r.get("body", ""), "", _canon(r)])
-    for lg in spaces["logs"]:
-        w.writerow(["log", str(lg["id"]), lg.get("title", ""), "", "", "", "",
-                    lg.get("body", ""), "", _canon(lg)])
     return buf.getvalue()
 
 
@@ -370,14 +350,6 @@ def _md_record(section, cur):
         if "body" in f:
             rec["body"] = f["body"]
         return rec
-    if section == "logs":
-        rec = {"id": int(f["id"]), "title": cur["name"],
-               "created": f["created"], "refs": json.loads(f["refs"])}
-        if "area" in f:
-            rec["area"] = f["area"]
-        if "body" in f:
-            rec["body"] = f["body"]
-        return rec
     raise ValueError(f"corrupt md snapshot: unknown section {section!r}")
 
 
@@ -445,7 +417,6 @@ _CSV_SPACE = {
     "intention": "intentions",
     "open_item": "open_items",
     "ruling": "rulings",
-    "log": "logs",
 }
 
 
@@ -538,7 +509,7 @@ def _atomic_write(rendered, emit_path):
 def write_mythos(vambrace_path, key, emit_path, emit_format):
     """The inline whole-vambrace furnish (draft 5.5): open the vambrace
     READ-ONLY, compute, render, atomic write. Zero mutation -- no register
-    row, no log row, no stored signature: the file is opened read-only and
+    row, no timeline row, no stored signature: the file is opened read-only and
     never written. Returns the bytes written. This is the exact function
     phase 3's waylay calls (draft 5.6, step 1)."""
     if emit_format not in ALLOWED_FORMATS:
@@ -553,10 +524,6 @@ def write_mythos(vambrace_path, key, emit_path, emit_format):
 
 
 # ------------------------------------------------------------ import path
-
-# The log_refs op check (SPEC 2) -- a ref outside these ops is a corrupt
-# snapshot, never a silent drop.
-_LOG_REF_OPS = ("created", "modified", "deleted", "referenced")
 
 
 def _need(rec, space, *keys):
@@ -575,24 +542,25 @@ def import_mythos(vambrace_path, key, payload, source_path, saga=None):
 
     One transaction: every row lands or nothing does (on any failure
     ROLLBACK and re-raise; the caller removes the file). Entity UUIDs are
-    preserved verbatim -- reblades, log refs, and the graph land intact
-    (reblade endpoints are NOT resolved: polymorphic by design). Value
-    registers are EXTENDED from the imported rows (upserted: an unknown
-    value is legal, never a failure). Timestamps (ISO-8601 UTC millis, the
-    surface form) convert back with db.iso_to_ns. One genesis log row
-    (area 'acquire') is minted at the end: it is the birth write's log
-    row, not part of the import, and is NOT counted in the returned
-    counts; the sidecar is created eagerly at birth with the birth frame
+    preserved verbatim -- reblades and the graph land intact (reblade
+    endpoints are NOT resolved: polymorphic by design). The source's
+    timeline/refs are NOT imported: the mythos payload carries no history
+    layer -- it is provenance of the source file. Value registers are
+    EXTENDED from the imported rows (upserted: an unknown value is legal,
+    never a failure). Timestamps (ISO-8601 UTC millis, the surface form)
+    convert back with db.iso_to_ns. The birth write (write 1) is minted at
+    the end: the sidecar is created eagerly at birth with the birth frame
     (self-key ref + birth revision row + genesis row) in the same tx
-    (SPEC 3.17).
+    (SPEC 3.17); it is not part of the import and is NOT counted in the
+    returned counts.
 
-    Returns {"imported": {space: count}, "log_id": the genesis row id}."""
+    Returns {"imported": {space: count}, "log_id": the birth write id}."""
     if (not isinstance(payload, dict) or not isinstance(
             payload.get("spaces"), dict)
             or any(not isinstance(payload["spaces"].get(s), list)
                    for s in SPACES)):
         raise ValueError(
-            "corrupt mythos snapshot: the payload must carry all eight "
+            "corrupt mythos snapshot: the payload must carry all six "
             f"spaces as lists: {list(SPACES)}")
     spaces = payload["spaces"]
 
@@ -729,51 +697,26 @@ def import_mythos(vambrace_path, key, payload, source_path, saga=None):
                     (rec["id"], rec["number"], rec["name"], rec["state"],
                      rec.get("body"), db.iso_to_ns(rec["created"]),
                      db.iso_to_ns(rec["updated"])))
-            # j. logs: the EXPLICIT source id (the ids are dense from 1, so
-            # the genesis row below lands at max + 1)
-            for rec in spaces["logs"]:
-                _need(rec, "logs", "id", "created", "body")
-                conn.execute(
-                    "INSERT INTO logs (id, created, title, area, body) "
-                    "VALUES (?, ?, ?, ?, ?)",
-                    (int(rec["id"]), db.iso_to_ns(rec["created"]),
-                     rec.get("title"), rec.get("area"), rec["body"]))
-            # k. log refs (they outlive their entities; validated against
-            # the CHECK constraint)
-            for rec in spaces["logs"]:
-                for ref in rec.get("refs", []):
-                    if (not isinstance(ref, dict) or "uuid" not in ref
-                            or "op" not in ref
-                            or ref["op"] not in _LOG_REF_OPS):
-                        raise ValueError(
-                            "corrupt mythos snapshot: bad log ref "
-                            f"{ref!r} in log {rec.get('id')!r}")
-                    conn.execute(
-                        "INSERT OR IGNORE INTO log_refs "
-                        "(log_id, uuid, op) VALUES (?, ?, ?)",
-                        (int(rec["id"]), ref["uuid"], ref["op"]))
+            # (the source's timeline/refs are NOT imported: the mythos
+            # payload carries no history layer -- provenance of the source
+            # file, not truth; the new vambrace's timeline starts fresh at
+            # the birth write below)
             # l. the saga: the same upsert as armory.set_db_saga
             if saga:
                 conn.execute(
                     "INSERT INTO meta (k, v) VALUES ('saga', ?) "
                     "ON CONFLICT(k) DO UPDATE SET v = excluded.v",
                     (saga,))
-            # m. the genesis log row (the birth write's log row -- no refs
-            # of its own beyond the self-key ref below; the imported counts
-            # + source path are its body, the house JSON-array convention)
-            cur = conn.execute(
-                "INSERT INTO logs (created, title, area, body) "
-                "VALUES (?, ?, ?, ?)",
-                (db.now_ns(), "acquire: from " + source_path, "acquire",
-                 json.dumps(
-                     [{"imported": {s: len(spaces[s]) for s in SPACES},
-                       "op": "acquire", "path": source_path}],
-                     sort_keys=True, separators=(",", ":"))))
-            log_id = cur.lastrowid
-            # m2. the birth frame rides the same tx (SPEC 3.17): the
-            # self-key ref (the timeline is self-identifying: replay reads
-            # the key from row 1), the birth revision row (no values), and
-            # the genesis row (detail = the mythos source path)
+            # m. the birth write (SPEC 3.17): a fresh db has no imported
+            # refs, so the id mints at 1 -- MAX(log_id)+1 over the main
+            # log_refs, before the ref inserts. The self-key ref (the
+            # timeline is self-identifying: replay reads the key from row
+            # 1), the birth revision row (no values), and the genesis row
+            # (detail = the mythos source path) ride the same tx. No logs
+            # row exists anymore -- the write IS the why.
+            log_id = conn.execute(
+                "SELECT COALESCE(MAX(log_id), 0) + 1 FROM log_refs"
+            ).fetchone()[0]
             conn.execute(
                 "INSERT OR IGNORE INTO log_refs (log_id, uuid, op) "
                 "VALUES (?, ?, 'created')", (log_id, key))

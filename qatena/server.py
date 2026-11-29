@@ -366,7 +366,7 @@ TOOLS = [
     },
     {
         "name": "reblade_add",
-        "description": "Create an explicit typed link between two UUIDs. kind is the semantic relationship, never the endpoint type (that is implicit in the UUID). Endpoints must resolve in the tracked entity space (logs and registers are not endpoints). Idempotent on (src, dst, kind): an existing reblade is returned, not duplicated. Returns the reblade and the minted log id.",
+        "description": "Create an explicit typed link between two UUIDs. kind is the semantic relationship, never the endpoint type (that is implicit in the UUID). Endpoints must resolve in the tracked entity space (the timeline and registers are not endpoints). Idempotent on (src, dst, kind): an existing reblade is returned, not duplicated. Returns the reblade and the minted log id.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -550,7 +550,7 @@ TOOLS = [
     },
     {
         "name": "intention",
-        "description": "The write surface for the intention space. Actions: put (presence-masked upsert by name; id takes precedence and must agree with a supplied name; a nameless put with an unresolvable id is not_found and can never mint; the name-addressed response carries the created marker; orientation W|B default B and no_autolink 0|1 default 0 on mint), rename (id/name + required new_name; case-insensitive collision with another intention is duplicate_name, self excluded; membership rows and the no_autolink flag travel), detach (required chain by id or name; deletes the membership row if present; idempotent - the response carries detached true|false and a no-op still mints its log row; unknown intention or unresolvable chain is not_found), delete (rejects not_empty while member chains exist; nothing is deleted). Only put mints. Returns the intention record and the minted log id.",
+        "description": "The write surface for the intention space. Actions: put (presence-masked upsert by name; id takes precedence and must agree with a supplied name; a nameless put with an unresolvable id is not_found and can never mint; the name-addressed response carries the created marker; orientation W|B default B and no_autolink 0|1 default 0 on mint), rename (id/name + required new_name; case-insensitive collision with another intention is duplicate_name, self excluded; membership rows and the no_autolink flag travel), detach (required chain by id or name; deletes the membership row if present; idempotent - the response carries detached true|false and a no-op still occupies its write id; unknown intention or unresolvable chain is not_found), delete (rejects not_empty while member chains exist; nothing is deleted). Only put mints. Returns the intention record and the minted log id.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -633,7 +633,7 @@ TOOLS = [
                 "emit_path": {
                     "type": "string",
                     "minLength": 1,
-                    "description": "Optional. Emit the result set to this file instead of returning it (parent directory must exist; atomic temp + os.replace); read-only against the armory — no log row, no signature, no register, no vambrace mutation. Not with count. Read-surface keys — the section after this one."
+                    "description": "Optional. Emit the result set to this file instead of returning it (parent directory must exist; atomic temp + os.replace); read-only against the armory — no timeline row, no signature, no register, no vambrace mutation. Not with count. Read-surface keys — the section after this one."
                 },
                 "emit_format": {
                     "type": "string",
@@ -649,7 +649,7 @@ TOOLS = [
     },
     {
         "name": "search",
-        "description": "Multi-probe union search across entity spaces: chain names, blade text, intention names, open item names/text, ruling numbers/names/bodies, log titles/bodies. Probes are OR'd (substring, case-insensitive). Results are unioned, each with its entity space, UUID, name, and a context window around the match. Returns up to limit hits.",
+        "description": "Multi-probe union search across entity spaces: chain names, blade text, intention names, open item names/text, ruling numbers/names/bodies, the write timeline (op, field, values). Probes are OR'd (substring, case-insensitive). Results are unioned, each with its entity space, UUID, name, and a context window around the match. Returns up to limit hits.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -699,7 +699,7 @@ TOOLS = [
                 "emit_path": {
                     "type": "string",
                     "minLength": 1,
-                    "description": "Optional. Emit the result set to this file instead of returning it (parent directory must exist; atomic temp + os.replace); read-only against the armory — no log row, no signature, no register, no vambrace mutation. Not with count. Read-surface keys — the section after this one."
+                    "description": "Optional. Emit the result set to this file instead of returning it (parent directory must exist; atomic temp + os.replace); read-only against the armory — no timeline row, no signature, no register, no vambrace mutation. Not with count. Read-surface keys — the section after this one."
                 },
                 "emit_format": {
                     "type": "string",
@@ -715,7 +715,7 @@ TOOLS = [
     },
     {
         "name": "list",
-        "description": "List an entity space with filters. Returns bare records (chains as headers plus intention names; blade bodies only if include_blades). Filters are space-specific keys, ignored (with a warning in the response) where inapplicable: chains: intention (name), name_prefix; intentions: orientation; open items / rulings: state; logs: uuid (via log_refs), since, until (iso); deflected writes: state, since, until (iso); any space: name_prefix where the space has a name/alias field.",
+        "description": "List an entity space with filters. Returns bare records (chains as headers plus intention names; blade bodies only if include_blades). Filters are space-specific keys, ignored (with a warning in the response) where inapplicable: chains: intention (name), name_prefix; intentions: orientation; open items / rulings: state; the write timeline (`log`): uuid (via log_refs), since, until (iso); deflected writes: state, since, until (iso); any space: name_prefix where the space has a name/alias field.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -789,7 +789,7 @@ TOOLS = [
                 "emit_path": {
                     "type": "string",
                     "minLength": 1,
-                    "description": "Optional. Emit the result set to this file instead of returning it (parent directory must exist; atomic temp + os.replace); read-only against the armory — no log row, no signature, no register, no vambrace mutation. Not with count. Read-surface keys — the section after this one."
+                    "description": "Optional. Emit the result set to this file instead of returning it (parent directory must exist; atomic temp + os.replace); read-only against the armory — no timeline row, no signature, no register, no vambrace mutation. Not with count. Read-surface keys — the section after this one."
                 },
                 "emit_format": {
                     "type": "string",
@@ -846,7 +846,7 @@ TOOLS = [
                 "emit_path": {
                     "type": "string",
                     "minLength": 1,
-                    "description": "Optional. Emit the result set to this file instead of returning it (parent directory must exist; atomic temp + os.replace); read-only against the armory — no log row, no signature, no register, no vambrace mutation. Not with count. Read-surface keys — the section after this one."
+                    "description": "Optional. Emit the result set to this file instead of returning it (parent directory must exist; atomic temp + os.replace); read-only against the armory — no timeline row, no signature, no register, no vambrace mutation. Not with count. Read-surface keys — the section after this one."
                 },
                 "emit_format": {
                     "type": "string",
@@ -916,7 +916,7 @@ TOOLS = [
                 "emit_path": {
                     "type": "string",
                     "minLength": 1,
-                    "description": "Optional. Emit the result set to this file instead of returning it (parent directory must exist; atomic temp + os.replace); read-only against the armory — no log row, no signature, no register, no vambrace mutation. Not with count. Read-surface keys — the section after this one."
+                    "description": "Optional. Emit the result set to this file instead of returning it (parent directory must exist; atomic temp + os.replace); read-only against the armory — no timeline row, no signature, no register, no vambrace mutation. Not with count. Read-surface keys — the section after this one."
                 },
                 "emit_format": {
                     "type": "string",
@@ -932,7 +932,7 @@ TOOLS = [
     },
     {
         "name": "history",
-        "description": "Field-level old→new history for a UUID. Returns {genesis, revisions, trace}: genesis = the vambrace's sidecar birth-frame index as an ordered array (empty when no birth frame); revisions = limit-governed field rows (default 20), self-describing (op = the write's op carried on the row, title still joined from the write's log row), orphan rows (unresolvable log_id) excluded; trace = the FULL log rows (op, title, created, body, refs) touching the UUID via log_refs — the coarse trace deepened, same time window as the revisions page when revisions exist, else default 20. Carries no live state (current state is get's job); no include_live. The read-surface keys (count / emit_path / emit_format) apply — the section after this one.",
+        "description": "Field-level old→new history for a UUID. Returns {genesis, revisions, trace}: genesis = the vambrace's sidecar birth-frame index as an ordered array (empty when no birth frame); revisions = limit-governed field rows (default 20), each self-describing (field, old, new, op, log_id, created) — no join, no body; trace = every write touching the UUID via log_refs, each deepened with that write's revision rows (the field deltas across every uuid the write touched) — the write is the why, one truth, same time window as the revisions page when revisions exist, else default 20. Carries no live state (current state is get's job); no include_live. The read-surface keys (count / emit_path / emit_format) apply — the section after this one.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -957,7 +957,7 @@ TOOLS = [
                 "emit_path": {
                     "type": "string",
                     "minLength": 1,
-                    "description": "Optional. Emit the result set to this file instead of returning it (parent directory must exist; atomic temp + os.replace); read-only against the armory — no log row, no signature, no register, no vambrace mutation. Not with count. Read-surface keys — the section after this one."
+                    "description": "Optional. Emit the result set to this file instead of returning it (parent directory must exist; atomic temp + os.replace); read-only against the armory — no timeline row, no signature, no register, no vambrace mutation. Not with count. Read-surface keys — the section after this one."
                 },
                 "emit_format": {
                     "type": "string",
@@ -973,7 +973,7 @@ TOOLS = [
     },
     {
         "name": "vambrace",
-        "description": "Armory control. action=equip mints a UUIDv7, instantiates an empty Qatena database file named <UUIDv7>.db in the armory dir, bootstraps its schema, and returns exactly {\"vambrace\": \"<UUIDv7>\"} — the vambrace's key, required on every other verb's call; it takes an optional 'saga' (the human-facing name), conflict-checked case-insensitively against the known sags before anything is minted, and an optional 'seed' (an array of stratum intention names, each minted at birth with no_autolink=1 - excluded from the autolink alias registry entirely; the per-vambrace user's choice, no default set). inventory is key-less with no parameters: both populations (live and waylaid) with saga, size, mtime, and the waylay dismantle counts. saga is key-bearing (live or waylaid keys; an unknown key is not_found): 'label' is presence-masked — omitted = no-change, \"\" = clear, a name = set. acquire is key-less: REQUIRED 'path' (an existing readable file) + 'format' (md|csv|json|ndjson) import a whole-vambrace snapshot as a NEW vambrace - the mythos shape is required (stack-shaped files are rejected), entity UUIDs are preserved verbatim (reblades, log refs, and the graph land intact), value registers are upserted from the imported rows, the birth write is minted (one genesis log row, area 'acquire', + the self-key ref, the birth revision row, and the genesis row), and the effective saga (supplied > file-carried > none) conflict-checks before the mint. register_autoexport, deregister_autoexport, and furnish are key-bearing vambrace actions: alongside 'action' they take the vambrace's key as the 'vambrace' argument (validated fail-closed exactly like every routed verb — missing_vambrace / malformed_vambrace / unknown_vambrace), plus 'root' and 'emit_path', and 'emit_format' for register and furnish. furnish is one-shot: root = a live intention/chain/blade uuid exports that stack to emit_path immediately; root = the literal 'mythos' snapshots the whole vambrace (all eight spaces + meta). Both are read-only against the vambrace (no register row, no log, no stored signature). The lifecycle actions manage the file location, which IS the state: waylay is key-bearing, live keys only, with REQUIRED emit_path + emit_format — an inline whole-vambrace snapshot (root = 'mythos') to emit_path, verified non-empty, before the db moves to the server-controlled waylay dir; recover is key-bearing, waylaid keys only — moves the file back and resets the dismantle count; dismantle is key-bearing, waylaid keys only — requests 1-2 warn (dismantled: false) and request 3 destroys (a live key is rejected with 'waylay first'). equip and acquire each mint the birth write (the birth log row + the self-key ref + the birth revision row + the genesis row, one spanning tx). See SPEC 3.18.",
+        "description": "Armory control. action=equip mints a UUIDv7, instantiates an empty Qatena database file named <UUIDv7>.db in the armory dir, bootstraps its schema, and returns exactly {\"vambrace\": \"<UUIDv7>\"} — the vambrace's key, required on every other verb's call; it takes an optional 'saga' (the human-facing name), conflict-checked case-insensitively against the known sags before anything is minted, and an optional 'seed' (an array of stratum intention names, each minted at birth with no_autolink=1 - excluded from the autolink alias registry entirely; the per-vambrace user's choice, no default set). inventory is key-less with no parameters: both populations (live and waylaid) with saga, size, mtime, and the waylay dismantle counts. saga is key-bearing (live or waylaid keys; an unknown key is not_found): 'label' is presence-masked — omitted = no-change, \"\" = clear, a name = set. acquire is key-less: REQUIRED 'path' (an existing readable file) + 'format' (md|csv|json|ndjson) import a whole-vambrace snapshot as a NEW vambrace - the mythos shape is required (stack-shaped files are rejected), entity UUIDs are preserved verbatim (reblades and the graph land intact; the source's timeline is NOT imported — the mythos carries no history layer), value registers are upserted from the imported rows, the birth write (write 1) is minted (the self-key ref + the birth revision row + the genesis row), and the effective saga (supplied > file-carried > none) conflict-checks before the mint. register_autoexport, deregister_autoexport, and furnish are key-bearing vambrace actions: alongside 'action' they take the vambrace's key as the 'vambrace' argument (validated fail-closed exactly like every routed verb — missing_vambrace / malformed_vambrace / unknown_vambrace), plus 'root' and 'emit_path', and 'emit_format' for register and furnish. furnish is one-shot: root = a live intention/chain/blade uuid exports that stack to emit_path immediately; root = the literal 'mythos' snapshots the whole vambrace (all six spaces + meta). Both are read-only against the vambrace (no register row, no timeline row, no stored signature). The lifecycle actions manage the file location, which IS the state: waylay is key-bearing, live keys only, with REQUIRED emit_path + emit_format — an inline whole-vambrace snapshot (root = 'mythos') to emit_path, verified non-empty, before the db moves to the server-controlled waylay dir; recover is key-bearing, waylaid keys only — moves the file back and resets the dismantle count; dismantle is key-bearing, waylaid keys only — requests 1-2 warn (dismantled: false) and request 3 destroys (a live key is rejected with 'waylay first'). equip and acquire each mint the birth write (the self-key ref + the birth revision row + the genesis row, one spanning tx). See SPEC 3.18.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -991,7 +991,7 @@ TOOLS = [
                         "recover",
                         "dismantle"
                     ],
-                    "description": "equip: key-less — mints a new vambrace (optional 'saga'; optional 'seed' = stratum intention names minted at birth with no_autolink=1). inventory: key-less, no other parameters — lists both populations (live and waylaid). saga: key-bearing (live or waylaid key; unknown key -> not_found) — 'label' presence-masked: omitted = no-change, \"\" = clear, a name = set. acquire: key-less - REQUIRED 'path' + 'format', imports a whole-vambrace snapshot (the mythos shape; stack-shaped rejected) as a new vambrace with the birth write (the genesis log row + the self-key ref + the birth revision row + the genesis row); the effective saga (supplied > file-carried > none) conflict-checks pre-mint. register_autoexport / deregister_autoexport / furnish: key-bearing — also pass 'vambrace' (the vambrace's key), 'root', and 'emit_path'; register_autoexport and furnish additionally require 'emit_format'. furnish is one-shot: root = a live intention/chain/blade uuid exports that stack to emit_path immediately, read-only against the vambrace (no register row, no log, no signature; reblade_fidelity selects the reblade layer for this render, default out); root = the literal 'mythos' snapshots the whole vambrace (reblade_fidelity is rejected if supplied). waylay: key-bearing, live keys only, REQUIRED 'emit_path' + 'emit_format' — the inline whole-vambrace snapshot (root = 'mythos') to emit_path, verified non-empty, before the db moves to the server-controlled waylay dir (the suspended autoexport register count is info, not rejection). recover: key-bearing, waylaid keys only — moves the file back and resets the dismantle count (the intent chain broke). dismantle: key-bearing, waylaid keys only — requests 1-2 succeed with escalating warnings (dismantled: false) naming recover as the escape hatch; request 3 destroys the waylaid database and its ledger entries (a live key is rejected with 'waylay first'). equip and acquire each mint the birth write (the birth log row + the self-key ref + the birth revision row + the genesis row, one spanning tx)."
+                    "description": "equip: key-less — mints a new vambrace (optional 'saga'; optional 'seed' = stratum intention names minted at birth with no_autolink=1). inventory: key-less, no other parameters — lists both populations (live and waylaid). saga: key-bearing (live or waylaid key; unknown key -> not_found) — 'label' presence-masked: omitted = no-change, \"\" = clear, a name = set. acquire: key-less - REQUIRED 'path' + 'format', imports a whole-vambrace snapshot (the mythos shape; stack-shaped rejected) as a new vambrace with the birth write (write 1: the self-key ref + the birth revision row + the genesis row; the source's timeline is not imported); the effective saga (supplied > file-carried > none) conflict-checks pre-mint. register_autoexport / deregister_autoexport / furnish: key-bearing — also pass 'vambrace' (the vambrace's key), 'root', and 'emit_path'; register_autoexport and furnish additionally require 'emit_format'. furnish is one-shot: root = a live intention/chain/blade uuid exports that stack to emit_path immediately, read-only against the vambrace (no register row, no log, no signature; reblade_fidelity selects the reblade layer for this render, default out); root = the literal 'mythos' snapshots the whole vambrace (reblade_fidelity is rejected if supplied). waylay: key-bearing, live keys only, REQUIRED 'emit_path' + 'emit_format' — the inline whole-vambrace snapshot (root = 'mythos') to emit_path, verified non-empty, before the db moves to the server-controlled waylay dir (the suspended autoexport register count is info, not rejection). recover: key-bearing, waylaid keys only — moves the file back and resets the dismantle count (the intent chain broke). dismantle: key-bearing, waylaid keys only — requests 1-2 succeed with escalating warnings (dismantled: false) naming recover as the escape hatch; request 3 destroys the waylaid database and its ledger entries (a live key is rejected with 'waylay first'). equip and acquire each mint the birth write (the self-key ref + the birth revision row + the genesis row, one spanning tx)."
                 },
                 "vambrace": {
                     "type": "string",
@@ -1136,15 +1136,15 @@ def _call_vambrace(armory_dir, arguments):
     unknown key is not_found), ``register_autoexport``,
     ``deregister_autoexport``, and ``furnish`` (the renamed one-shot export:
     root = a live uuid renders that stack, root = 'mythos' snapshots the
-    whole vambrace; read-only against the vambrace -- no register row, no log
-    row, no stored signature), and the lifecycle actions -- ``waylay`` (live
+    whole vambrace; read-only against the vambrace -- no register row, no
+    timeline row, no stored signature), and the lifecycle actions -- ``waylay`` (live
     keys only: snapshot, verify, move the db to the waylay dir),
     ``recover`` (waylaid keys only: move it back; the dismantle count
     resets), ``dismantle`` (waylaid keys only: requests 1-2 warn, request 3
-    destroys). equip and acquire each mint the birth write (the birth log
-    row + the self-key ref + the birth revision row + the genesis row, one
-    spanning tx); for the other actions the ledger and the responses are
-    the record (draft, ratified 10.8).
+    destroys). equip and acquire each mint the birth write (the self-key ref
+    + the birth revision row + the genesis row, one spanning tx); for the
+    other actions the ledger and the responses are the record (draft,
+    ratified 10.8).
     """
     action = arguments.get("action")
     if action == "equip":
@@ -1178,7 +1178,7 @@ def _seed_strata(conn, names):
     """One small RW transaction on an OPEN connection: mint the seeded
     stratum intentions (SPEC 5 item 2): each name becomes a chain_intentions
     row with the normal orientation default 'B' and no_autolink=1 (excluded
-    from the autolink alias registry entirely). NO log rows are minted
+    from the autolink alias registry entirely). NO timeline rows are minted
     (the stratum rows mint no rows of their own); the db is fresh,
     so there is nothing to upsert against -- the rows are plain mints."""
     now = db.now_ns()
@@ -1209,8 +1209,8 @@ def _call_equip(armory_dir, arguments):
     way: list of non-empty strings, unique case-insensitively, before
     anything is minted. Success: mint, bootstrap, the seeded stratum
     intentions (no_autolink=1, no rows of their own) when a seed is given,
-    the history sidecar with the birth frame (the birth write: log row 1 +
-    self-key ref + birth revision row + genesis row, one spanning tx),
+    the history sidecar with the birth frame (the birth write: the self-key
+    ref + birth revision row + genesis row at write id 1, one spanning tx),
     then the ledger mirror (a failed mirror never fails the action -- the db
     is truth)."""
     saga = arguments.get("saga")
@@ -1248,35 +1248,34 @@ def _call_equip(armory_dir, arguments):
     try:
         schema.bootstrap(conn)
         if seed:
-            _seed_strata(conn, seed)  # stratum intentions, no_autolink=1, no log rows
+            _seed_strata(conn, seed)  # stratum intentions, no_autolink=1, no timeline rows
         _attach_history(conn, path)  # the sidecar: created eagerly at birth (SPEC 3.17)
         if saga:
             armory.set_db_saga(conn, saga)
-        # the birth frame (SPEC 3.17): write 1 of a fresh db -- the birth
-        # log row (area 'equip', the house JSON-array body) + the self-key
-        # ref (the timeline is self-identifying: replay reads the key from
-        # row 1) + the birth revision row (no values) + the genesis row,
-        # one spanning tx over both files
+        # the birth frame (SPEC 3.17): write 1 of a fresh db -- the write
+        # id is minted as MAX(log_id)+1 over the main log_refs (no rows
+        # yet, so 1), then the self-key ref (the timeline is
+        # self-identifying: replay reads the key from row 1) + the birth
+        # revision row (no values) + the genesis row, one spanning tx over
+        # both files. No logs row exists anymore (the raw body died with
+        # the logs table -- the write IS the why).
         now = db.now_ns()
         conn.execute("BEGIN IMMEDIATE")
         try:
-            cur = conn.execute(
-                "INSERT INTO logs (created, title, area, body) "
-                "VALUES (?, ?, ?, ?)",
-                (now, "equip", "equip", json.dumps(
-                    [{"key": key, "op": "equip"}],
-                    sort_keys=True, separators=(",", ":"))))
+            log_id = conn.execute(
+                "SELECT COALESCE(MAX(log_id), 0) + 1 FROM log_refs"
+            ).fetchone()[0]
             conn.execute(
                 "INSERT OR IGNORE INTO log_refs (log_id, uuid, op) "
-                "VALUES (?, ?, 'created')", (cur.lastrowid, key))
+                "VALUES (?, ?, 'created')", (log_id, key))
             conn.execute(
                 "INSERT INTO hist.revisions (log_id, op, uuid, field, "
                 "old_val, new_val, created) "
                 "VALUES (?, 'equip', ?, 'birth', NULL, NULL, ?)",
-                (cur.lastrowid, key, now))
+                (log_id, key, now))
             conn.execute(
                 "INSERT INTO hist.genesis (kind, detail, log_id, created) "
-                "VALUES ('equip', NULL, ?, ?)", (cur.lastrowid, now))
+                "VALUES ('equip', NULL, ?, ?)", (log_id, now))
             conn.execute("COMMIT")
         except BaseException:
             try:
@@ -1312,10 +1311,11 @@ def _call_acquire(armory_dir, arguments):
     file-carried > none) conflict-checks case-insensitively across live +
     waylaid. Only then is the key minted and the snapshot imported in one
     transaction (entity UUIDs verbatim; value registers upserted; the
-    history sidecar is created eagerly in the same tx, with one genesis
-    log row, area 'acquire' -- the birth write -- plus the self-key ref,
-    the birth revision row, and the genesis row riding the same commit;
-    the ledger and the response carry the rest). A rejected or
+    source's timeline is NOT imported -- the mythos carries no history
+    layer; the history sidecar is created eagerly in the same tx, with
+    the birth write (write 1: the self-key ref + the birth revision row
+    + the genesis row) riding the same commit; the ledger and the
+    response carry the rest). A rejected or
     failed acquire leaves nothing behind (equip's no-file-litter pattern)."""
     path = arguments.get("path")
     if not isinstance(path, str) or not path:
@@ -1430,7 +1430,7 @@ def _call_saga(armory_dir, arguments):
     Presence-masked ``label``: omitted = no-change, "" = clear, a name = set
     -- the set path runs a case-insensitive conflict check against the OTHER
     known sags (self excluded). Write order: one small RW tx on the db (meta
-    row, no log row) -> ledger mirror; a failed mirror does not fail the
+    row, no timeline row) -> ledger mirror; a failed mirror does not fail the
     action (the db is the source of truth) -- the response carries
     ledger_warning instead."""
     key = arguments.get("vambrace")
@@ -1549,11 +1549,14 @@ _STACKABLE_ROOTS = ("intention", "chain", "blade")
 
 
 def _register_tx(conn, now, root, space, emit_path, emit_format, reblade_fidelity=None):
-    """Upsert the register row and mint its log row, one transaction.
+    """Upsert the register row and occupy its write id, one transaction.
 
     Identity (root_uuid, emit_path); re-registering with a different format
     OR reblade_fidelity replaces it. reblade_fidelity is presence-masked:
-    None = keep the stored value ('out' on creation).
+    None = keep the stored value ('out' on creation). The write id is
+    minted MAX(log_id)+1 over the main log_refs, before the root ref insert
+    (SPEC 1.5); the audit revision row (field 'autoexport' under the root)
+    lands with a later mint-map pass -- until then this write is ref-only.
     Returns (replaced, log_id, effective_fidelity).
     """
     conn.execute("BEGIN IMMEDIATE")
@@ -1584,25 +1587,13 @@ def _register_tx(conn, now, root, space, emit_path, emit_format, reblade_fidelit
                     "WHERE root_uuid = ? AND emit_path = ?",
                     (emit_format, fidelity, root, emit_path),
                 )
-        body = json.dumps(
-            {
-                "op": "register_autoexport",
-                "root": root,
-                "root_space": space,
-                "emit_path": emit_path,
-                "emit_format": emit_format,
-                "reblade_fidelity": fidelity,
-                "replaced": replaced,
-            },
-            sort_keys=True, separators=(",", ":"),
-        )
-        cur = conn.execute(
-            "INSERT INTO logs (created, title, area, body) VALUES (?, ?, ?, ?)",
-            (now, f"autoexport register {space} {root} -> {emit_path}", "autoexport", body),
-        )
+        # one write: mint the id, then the root ref (the raw body died with
+        # the logs table; the revision row follows with the P3 mint-map pass)
+        log_id = conn.execute(
+            "SELECT COALESCE(MAX(log_id), 0) + 1 FROM log_refs").fetchone()[0]
         conn.execute(
             "INSERT OR IGNORE INTO log_refs (log_id, uuid, op) VALUES (?, ?, ?)",
-            (cur.lastrowid, root, "referenced"),
+            (log_id, root, "referenced"),
         )
         conn.execute("COMMIT")
     except BaseException:
@@ -1611,28 +1602,24 @@ def _register_tx(conn, now, root, space, emit_path, emit_format, reblade_fidelit
         except sqlite3.Error:
             pass
         raise
-    return replaced, cur.lastrowid, fidelity
+    return replaced, log_id, fidelity
 
 
 def _deregister_tx(conn, now, root, emit_path):
-    """Delete the register row and mint its log row, one transaction."""
+    """Delete the register row and occupy its write id, one transaction
+    (same shape as _register_tx: the id minted first, then the root ref;
+    the audit revision row follows with the P3 mint-map pass)."""
     conn.execute("BEGIN IMMEDIATE")
     try:
         conn.execute(
             "DELETE FROM autoexport_registers WHERE root_uuid = ? AND emit_path = ?",
             (root, emit_path),
         )
-        body = json.dumps(
-            {"op": "deregister_autoexport", "root": root, "emit_path": emit_path},
-            sort_keys=True, separators=(",", ":"),
-        )
-        cur = conn.execute(
-            "INSERT INTO logs (created, title, area, body) VALUES (?, ?, ?, ?)",
-            (now, f"autoexport deregister {root} -> {emit_path}", "autoexport", body),
-        )
+        log_id = conn.execute(
+            "SELECT COALESCE(MAX(log_id), 0) + 1 FROM log_refs").fetchone()[0]
         conn.execute(
             "INSERT OR IGNORE INTO log_refs (log_id, uuid, op) VALUES (?, ?, ?)",
-            (cur.lastrowid, root, "referenced"),
+            (log_id, root, "referenced"),
         )
         conn.execute("COMMIT")
     except BaseException:
@@ -1641,7 +1628,7 @@ def _deregister_tx(conn, now, root, emit_path):
         except sqlite3.Error:
             pass
         raise
-    return cur.lastrowid
+    return log_id
 
 
 def _call_register_autoexport(armory_dir, arguments):
@@ -1762,7 +1749,7 @@ def _furnish_mythos(path, arguments):
     """furnish root='mythos' (draft 5.5/6): the whole-vambrace snapshot.
 
     Zero mutation: snapshot.write_mythos opens the vambrace READ-ONLY and
-    never writes it -- no register row, no log row, no stored signature.
+    never writes it -- no register row, no timeline row, no stored signature.
     reblade_fidelity is inapplicable (the whole db is the scope; no reblade
     layers) and is rejected if supplied. emit_path/emit_format are
     pre-validated by _call_furnish before the root dispatch."""
@@ -1797,12 +1784,12 @@ def _call_furnish(armory_dir, arguments):
         one-shot export (mirrors the register_autoexport validation chain,
         then renders and writes the stack file immediately);
       * the literal "mythos" -- the whole-vambrace snapshot
-        (qatena.snapshot.write_mythos: all eight spaces + the meta);
+        (qatena.snapshot.write_mythos: all six spaces + the meta);
       * anything else -- malformed, rejected immediately (a malformed root
         must never silently degrade into a wider scope).
 
     Deliberately read-only against the vambrace in both modes: no register
-    row, no log row, no log_refs, no stored signature -- and so no
+    row, no timeline row, no log_refs, no stored signature -- and so no
     schema.bootstrap on this path (the key check above already guarantees
     the vambrace file exists).
     """
@@ -1921,7 +1908,7 @@ def _call_waylay(armory_dir, arguments):
     on disk — a valid snapshot, kept; the server never deletes user files).
     The ledger records waylays[key] = {waylaid_at, dismantle_requests: []}
     (a failed mirror never fails the action — the file location is truth).
-    No db log row (the db is never written). The suspended autoexport
+    No db timeline row (the db is never written). The suspended autoexport
     register count is info, not rejection: the registers ride with the
     file, inert while waylaid, resuming on the next relevant write after
     recover (deregistering requires recover first — it is a routed action).
@@ -2010,7 +1997,7 @@ def _call_recover(armory_dir, arguments):
     (os.replace; the
     armory location must be unoccupied — refusing to overwrite). The
     ledger deletes waylays[key]: the dismantle count RESETS (the intent
-    chain broke; a later re-waylay starts fresh at 0). No db log row. The
+    chain broke; a later re-waylay starts fresh at 0). No db timeline row. The
     autoexport register count is info: the registers ride back, exports
     resume on the next relevant write. A missing ledger entry never blocks
     the move — the file location is truth."""
@@ -2068,7 +2055,7 @@ def _call_dismantle(armory_dir, arguments):
     N reads waylays[key].dismantle_requests STRICTLY (a list of non-empty
     strings); any malformed shape, and a tampered list of >=
     DISMANTLE_TOTAL, zero out fail-closed — uncertainty never destroys, it
-    only delays. No db log row."""
+    only delays. No db timeline row."""
     key = arguments.get("vambrace")
     err = _lifecycle_key_check(key)
     if err is not None:
@@ -2150,10 +2137,12 @@ def _cache_deflection(path, name, verb_args, code, message, op_index=None):
     """Park a failed content write in the deflected_writes cache.
 
     The failed write tx has already rolled back, so the row cannot live inside
-    a dying tx: this is one small separate RW tx on the same file, minting its
-    own log row (area deflected_writes, no log_refs). Observational only —
-    the failed call's response is unchanged. NEVER raises into the caller: a
-    cache failure prints a stderr warning and returns (exact _autoexport_check
+    a dying tx: this is one small separate RW tx on the same file, writing the
+    deflected_writes row(s) only. The deflection cache mints no timeline row
+    and occupies no write id (SPEC 3.17 "Nothing mints"): memory, not truth --
+    the cache's own space is the record. Observational only — the failed
+    call's response is unchanged. NEVER raises into the caller: a cache
+    failure prints a stderr warning and returns (exact _autoexport_check
     precedent). Single verb -> one row (group_id NULL); failed batch -> one
     row per op under one minted UUIDv7 group_id, the error on the failing op's
     row (op_index) or on EVERY row when op_index is None (tx-level failure).
@@ -2175,27 +2164,16 @@ def _cache_deflection(path, name, verb_args, code, message, op_index=None):
                     oargs = {}
                 row_err = err if (op_index is None or i == op_index) else None
                 rows.append((group_id, oname, canon_args(oargs), row_err))
-            title = f"deflected_write cache: {len(rows)} op(s) failed batch, group {group_id[:13]}"
         else:
             rows = [(None, name, canon_args(verb_args), err)]
-            title = f"deflected_write cache: 1 op(s) {name}"
         conn.execute("BEGIN IMMEDIATE")
         try:
-            inserted = []
             for gid, op, args_json, row_err in rows:
-                cur = conn.execute(
+                conn.execute(
                     "INSERT INTO deflected_writes (created, group_id, op, args, error, state) "
                     "VALUES (?, ?, ?, ?, ?, 'pending')",
                     (now, gid, op, args_json, row_err),
                 )
-                inserted.append((cur.lastrowid, op, row_err))
-            body = json.dumps(
-                [{"id": i, "op": op, "error": e} for i, op, e in inserted],
-                sort_keys=True, separators=(",", ":"))
-            conn.execute(
-                "INSERT INTO logs (created, title, area, body) VALUES (?, ?, ?, ?)",
-                (now, title, "deflected_writes", body),
-            )
             conn.execute("COMMIT")
         except Exception:
             try:

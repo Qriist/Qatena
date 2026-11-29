@@ -1,7 +1,7 @@
 """One-shot furnish action (SPEC 3.18) -- the vambrace ``furnish`` action (the renamed export).
 
 Unlike register_autoexport, furnish performs NO database mutations: no
-register row, no log row, no log_refs, no stored signature. The real
+register row, no timeline row, no log_refs, no stored signature. The real
 server handlers drive a real vambrace file (same in-process pattern as
 test_autoexport.py); QATENA_EXPORT_SYNC=1 is set so the sig-gated
 register re-export path in one test also runs inline and deterministically.
@@ -78,17 +78,22 @@ class OneShotExportTests(QatenaTestCase):
         return self.conn.execute(sql + " ORDER BY id LIMIT 1", args).fetchone()["id"]
 
     def _db_counts(self):
-        """(logs, log_refs, autoexport_registers) row counts."""
+        """(stored writes, log_refs rows, autoexport_registers) counts."""
         return (
-            self.conn.execute("SELECT COUNT(*) c FROM logs").fetchone()["c"],
+            self.conn.execute(
+                "SELECT COUNT(DISTINCT log_id) c FROM log_refs").fetchone()["c"],
             self.conn.execute("SELECT COUNT(*) c FROM log_refs").fetchone()["c"],
             self.conn.execute(
                 "SELECT COUNT(*) c FROM autoexport_registers").fetchone()["c"],
         )
 
-    def _autoexport_logs(self):
+    def _root_writes(self, root):
+        # writes that stored a ref on this uuid: the register/deregister
+        # refs + content writes that touch it; a sig-gated re-export or a
+        # one-shot furnish mints nothing
         return self.conn.execute(
-            "SELECT COUNT(*) c FROM logs WHERE area = 'autoexport'").fetchone()["c"]
+            "SELECT COUNT(DISTINCT log_id) c FROM log_refs WHERE uuid = ?",
+            (root,)).fetchone()["c"]
 
     def _register_row(self, root, emit_path):
         return self.conn.execute(
@@ -135,16 +140,16 @@ class OneShotExportTests(QatenaTestCase):
         self.assertFalse(e, p)
         self.assertEqual(self._db_counts(), before)
         self.assertIsNone(self._register_row(cid, out))
-        self.assertEqual(self._autoexport_logs(), 0)
+        self.assertEqual(self._root_writes(cid), 2)  # content only: furnish mints nothing
 
     def test_export_sig_untouched(self):
         cid = self._make_chain("Alpha", ("first",))
         out = os.path.join(self._tmp, "sig.json")
         p, e = self._register(cid, out)
         self.assertFalse(e, p)
-        # registration mints TWO autoexport log rows: the register row
-        # (_register_tx) and the synchronous first export (child export())
-        self.assertEqual(self._autoexport_logs(), 2)
+        # registration occupies ONE ref-only write; the synchronous first
+        # export mints nothing (the register row + the file are the record)
+        self.assertEqual(self._root_writes(cid), 3)
         row = self._register_row(cid, out)
         self.assertIsNotNone(row["last_sig"])
         sig_before = row["last_sig"]
@@ -158,7 +163,7 @@ class OneShotExportTests(QatenaTestCase):
             row = self._register_row(cid, out)
             self.assertEqual(row["last_sig"], sig_before)
             self.assertEqual(row["last_emitted"], emitted_before)
-            self.assertEqual(self._autoexport_logs(), 2)  # one-shot mints none
+            self.assertEqual(self._root_writes(cid), 3)  # one-shot mints nothing
         with self.subTest("a write re-exports via the register normally"):
             self._write("blade_insert", chain=cid, text="second")
             row = self._register_row(cid, out)
@@ -166,7 +171,7 @@ class OneShotExportTests(QatenaTestCase):
             self.assertIsNotNone(row["last_emitted"])
             doc = json.loads(self._read(out))
             self.assertEqual(len(doc["stack"]["chains"][0]["blades"]), 2)
-            self.assertEqual(self._autoexport_logs(), 3)  # + re-export row
+            self.assertEqual(self._root_writes(cid), 4)  # the content write only; the re-export mints nothing
 
     def test_export_fidelity_modes(self):
         inside = self._make_chain("Inside", ("i one", "i two"))
@@ -239,7 +244,8 @@ class OneShotExportTests(QatenaTestCase):
             self.assertEqual(self._code(p), "missing_vambrace")
         self.assertFalse(os.path.exists(out))
         self.assertIsNone(self._register_row(cid, out))
-        self.assertEqual(self._autoexport_logs(), 0)
+        # failed validations mint nothing
+        self.assertEqual(self._root_writes(cid), 2)
 
     def test_export_root_errors(self):
         out = os.path.join(self._tmp, "err.json")

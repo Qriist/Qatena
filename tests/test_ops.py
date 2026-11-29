@@ -139,10 +139,12 @@ class Merge(QatenaTestCase):
         self.expect_error("not_found", "get", id=did)
         self.assertEqual(self.pkeys(src_uuid=did), set())
         self.assertEqual(self.pkeys(dst_uuid=did), set())
-        # ...but its log_refs trace survives in history
+        # ...but its refs trace survives in history (bare conn: log_id +
+        # refs only — op/created live in the sidecar, which a unit-level
+        # conn has no access to)
         h = self.verb("history", id=did)
-        self.assertTrue(any(e["op"] == "deleted" for e in h["trace"]))
-        self.assertTrue(any(e["title"].startswith("chain_merge") for e in h["trace"]))
+        self.assertTrue(any(
+            {"uuid": did, "op": "deleted"} in e["refs"] for e in h["trace"]))
         ops = {u: o for _, u, o in self.ref_ops(res["log_id"])}
         self.assertEqual(ops[vid], "modified")
         self.assertEqual(ops[did], "deleted")
@@ -281,19 +283,22 @@ class SystemLogs(QatenaTestCase):
                   dst=self.insert_open_item("anvil"), kind="see")
         self.assertEqual(self.log_count(), before + 3)
 
-    def test_titles_start_with_verb_name(self):
+    def test_write_ref_sets_in_strict_order(self):
+        # no titles anymore (the raw body died with the logs table): the
+        # timeline is the per-write ref sets under strictly increasing ids
         tid = self.insert_open_item("anvil")
         cid = self.verb("chain_put", name="Alpha")["id"]
         self.verb("reblade_add", src=cid, dst=tid, kind="see")
         bid = insert(self, cid, "first line")["blade"]["id"]
         self.verb("blade_edit", id=bid, text="second line")
-        titles = [r["title"] for r in self.conn.execute(
-            "SELECT title FROM logs ORDER BY id")]
-        self.assertEqual(len(titles), 4)
-        self.assertTrue(titles[0].startswith("chain_put"))
-        self.assertTrue(titles[1].startswith("reblade_add"))
-        self.assertTrue(titles[2].startswith("blade_insert"))
-        self.assertTrue(titles[3].startswith("blade_edit"))
+        per_write = {}
+        for lid, u, o in self.ref_ops():
+            per_write.setdefault(lid, set()).add((u, o))
+        l1, l2, l3, l4 = sorted(per_write)
+        self.assertEqual(per_write[l1], {(cid, "created")})
+        self.assertEqual(per_write[l2], {(cid, "referenced"), (tid, "referenced")})
+        self.assertEqual(per_write[l3], {(bid, "created"), (cid, "modified")})
+        self.assertEqual(per_write[l4], {(bid, "modified"), (cid, "modified")})
 
     def test_log_ids_strictly_increasing(self):
         ids = [self.verb("chain_put", name="Chain %d" % i)["log_id"] for i in range(3)]
@@ -322,14 +327,14 @@ class SystemLogs(QatenaTestCase):
         logs_with_refs = {r[0] for r in self.ref_ops()}
         self.assertEqual(len(logs_with_refs), 3)
 
-    def test_log_row_shape_and_area(self):
+    def test_log_record_shape(self):
+        # the write-timeline record: {log_id, op, created, refs} (SPEC 3.17
+        # "Timeline access"); bare conn (no sidecar) -> op/created null
         cid = self.verb("chain_put", name="The Forge")["id"]
         res = self.verb("list", space="log", filter={"uuid": cid})
         self.assertEqual(res["count"], 1)
         item = res["items"][0]
-        self.assertIsInstance(item["id"], int)
-        self.assertRegex(item["created"], ISO_RE)
-        self.assertEqual(item["area"], "chain")
-        self.assertTrue(item["title"].startswith("chain_put"))
-        import json as _json
-        _json.loads(item["body"])  # canonical JSON
+        self.assertIsInstance(item["log_id"], int)
+        self.assertIsNone(item["op"])
+        self.assertIsNone(item["created"])
+        self.assertEqual(item["refs"], [{"uuid": cid, "op": "created"}])

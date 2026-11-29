@@ -2,8 +2,8 @@
 
 Deflection lives in the SERVER layer (_call_routed): any tool-level failure of
 a content-write verb parks {op, canonical args, error} in the per-vambrace
-deflected_writes table, one log row (area deflected_writes, no log_refs), and
-the failed response stays byte-identical. Auto-clear lives in the VERB layer
+deflected_writes table, mints no timeline row (the cache's own space is the
+record), and the failed response stays byte-identical. Auto-clear lives in the VERB layer
 (_run_write): a later identical successful write (same op + canonical args)
 flips matching pending rows to cleared inside its own tx. Erase is the new
 deflected_write verb (action=clear, exactly one of id/group_id).
@@ -47,8 +47,12 @@ class DeflectedTestCase(QatenaTestCase):
             params.append(v)
         return self.conn.execute(sql + " ORDER BY id", params).fetchall()
 
-    def dw_logs(self):
-        return [r for r in self.conn.execute("SELECT * FROM logs WHERE area = 'deflected_writes'")]
+    def stored_writes(self):
+        # deflection mints no timeline row and occupies no write id
+        # (SPEC 3.17 "Nothing mints"): the stored-write count is the only
+        # timeline surface here
+        return self.conn.execute(
+            "SELECT COUNT(DISTINCT log_id) c FROM log_refs").fetchone()["c"]
 
     def refs_for(self, log_id):
         return self.conn.execute(
@@ -64,6 +68,7 @@ class SingleVerbDeflection(DeflectedTestCase):
     """Draft 8.1/8.2: a row per failed content write, response unchanged."""
 
     def _deflect(self, name, bad_args):
+        before = self.stored_writes()
         payload, is_err = self.route(name, **bad_args)
         assert is_err, f"expected failure: {payload}"
         self.assertEqual(set(payload), {"error"}, "response shape must stay unchanged")
@@ -79,13 +84,9 @@ class SingleVerbDeflection(DeflectedTestCase):
         self.assertEqual(row["state"], "pending")
         self.assertIsNone(row["cleared_at"])
         self.assertIsInstance(row["created"], int)
-        # one log row, area deflected_writes, no log_refs
-        logs = self.dw_logs()
-        self.assertEqual(len(logs), 1)
-        self.assertEqual(logs[0]["title"], f"deflected_write cache: 1 op(s) {name}")
-        body = json.loads(logs[0]["body"])
-        self.assertEqual(body, [{"id": row["id"], "op": name, "error": row["error"]}])
-        self.assertEqual(self.refs_for(logs[0]["id"]), 0)
+        # the deflection cache mints no timeline row and occupies no write
+        # id (SPEC 3.17 "Nothing mints"): no new stored write, no refs
+        self.assertEqual(self.stored_writes(), before)
         return row
 
     def test_chain_put_bad_orientation(self):
@@ -124,7 +125,7 @@ class NoDeflection(DeflectedTestCase):
     def test_successful_write_not_cached(self):
         self._mk_chain("Fine")
         self.assertEqual(len(self.rows()), 0)
-        self.assertEqual(len(self.dw_logs()), 0)
+        self.assertEqual(self.stored_writes(), 1)  # only the chain_put
 
     def test_read_verb_failure_not_cached(self):
         payload, is_err = self.route("get", id=new_uuid7())
@@ -194,11 +195,8 @@ class BatchDeflection(DeflectedTestCase):
         self.assertEqual(rows[0]["args"], canon_args({"name": "A"}))
         self.assertEqual(rows[1]["args"], canon_args({"chain": "C1", "index": 9, "text": "b"}))
         self.assertEqual(rows[2]["args"], canon_args({"name": "B"}))
-        # batch = one deflection tx = one log row, no refs
-        logs = self.dw_logs()
-        self.assertEqual(len(logs), 1)
-        self.assertIn("failed batch, group", logs[0]["title"])
-        self.assertEqual(self.refs_for(logs[0]["id"]), 0)
+        # batch = one deflection tx = no timeline row, no refs
+        self.assertEqual(self.stored_writes(), 1)  # only the _mk_chain write
 
     def test_failed_batch_absent_op_args_default_to_empty(self):
         ops = [{"op": "chain_put", "args": {"name": "A"}},
@@ -345,17 +343,17 @@ class AutoClear(DeflectedTestCase):
         self.assertEqual(len(self.rows()), 1)
         self.assertEqual(len(self.rows(state="pending")), 0)
 
-    def test_no_extra_log_row_on_auto_clear(self):
+    def test_no_extra_write_on_auto_clear(self):
         self._mk_chain("C1")
-        self.route("blade_insert", chain="C1", text="b", index=1)  # fails -> 1 deflection log
-        self.assertEqual(len(self.dw_logs()), 1)
-        total_before = self.conn.execute("SELECT COUNT(*) c FROM logs").fetchone()["c"]
+        self.route("blade_insert", chain="C1", text="b", index=1)  # fails -> 1 deflected row
+        self.assertEqual(len(self.rows()), 1)
+        before = self.stored_writes()
         self.route("blade_insert", chain="C1", text="filler")
         self.route("blade_insert", chain="C1", text="b", index=1)  # lands + auto-clears
-        total_after = self.conn.execute("SELECT COUNT(*) c FROM logs").fetchone()["c"]
-        # satisfying write mints its ONE log row; the clear rides inside it
-        self.assertEqual(total_after - total_before, 2)
-        self.assertEqual(len(self.dw_logs()), 1)  # no second deflection log
+        # each satisfying write mints exactly one stored write; the clear
+        # rides inside it (no separate write for the clear)
+        self.assertEqual(self.stored_writes(), before + 2)
+        self.assertEqual(len(self.rows()), 1)  # no second deflection row
 
 
 class ListSpace(DeflectedTestCase):
@@ -449,9 +447,9 @@ class ClearTool(DeflectedTestCase):
         self.assertEqual(res["cleared"][0]["state"], "cleared")
         self.assertRegex(res["cleared"][0]["cleared_at"], ISO_RE)
         self.assertEqual(len(self.rows(state="pending")), 0)
-        log = self.dw_logs()[-1]
-        self.assertEqual(log["title"], "deflected_write clear 1 row(s)")
-        self.assertEqual(self.refs_for(log["id"]), 0)
+        # clear touches no entity: no ref, no stored write (the response
+        # still carries its write id); the deflected row is the record
+        self.assertEqual(self.stored_writes(), 1)  # only the _mk_chain write
 
     def test_clear_by_group_id(self):
         self._mk_chain("C1")
@@ -525,8 +523,9 @@ class BootstrapMigration(DeflectedTestCase):
         for stmt in schema.STATEMENTS[:-3]:
             conn.execute(stmt)
         now = db.now_ns()
-        conn.execute("INSERT INTO logs (created, title, area, body) VALUES (?, ?, ?, ?)",
-                     (now, "pre-existing", "chain", "[]"))
+        conn.execute(
+            "INSERT INTO chain_headers (id, name, created, updated) "
+            "VALUES (?,?,?,?)", (new_uuid7(), "pre-existing", now, now))
         conn.close()
         self.assertIsNone(db.connect(path).execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='deflected_writes'"
@@ -539,7 +538,7 @@ class BootstrapMigration(DeflectedTestCase):
             "SELECT name FROM sqlite_master WHERE type='table' AND name='deflected_writes'"
         ).fetchone())
         self.assertEqual(c2.execute(
-            "SELECT COUNT(*) c FROM logs").fetchone()["c"], 1)
+            "SELECT COUNT(*) c FROM chain_headers").fetchone()["c"], 1)
         # and the new space is immediately usable on the migrated vambrace
         res = server._call_routed(self.armory, "list",
                                   {"vambrace": old_key, "space": "deflected_write"})[0]

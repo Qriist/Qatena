@@ -33,7 +33,7 @@ class Add(QatenaTestCase):
         r2 = self.verb("reblade_add", src=bid, dst=cid, kind="see")
         self.assertEqual(r1["reblade"], r2["reblade"])  # returned, not duplicated
         self.assertEqual(len(self.reblades(src_uuid=bid)), 1)
-        self.assertEqual(self.log_count(), logs + 1)  # still a write transaction
+        self.assertEqual(self.log_count(), logs)  # no-op: no ref, no stored id
 
     def test_add_unresolvable_src(self):
         cid, bid, tid = entities(self)

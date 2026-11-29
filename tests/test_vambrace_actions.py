@@ -85,9 +85,12 @@ class Base(unittest.TestCase):
         return row["v"] if row is not None else None
 
     def db_log_count(self, key):
+        # stored writes: DISTINCT log_id over log_refs (the logs table
+        # retired in P2; every non-no-op write stores its refs here)
         conn = db.connect(self._dbpath(key))
         try:
-            return conn.execute("SELECT COUNT(*) c FROM logs").fetchone()["c"]
+            return conn.execute(
+                "SELECT COUNT(DISTINCT log_id) c FROM log_refs").fetchone()["c"]
         finally:
             conn.close()
 
@@ -165,7 +168,8 @@ class Saga(Base):
         self.assertEqual(self.db_saga(key), "The Forge")
         self.assertEqual(self.read_ledger(),
                          {"sagas": {key: "The Forge"}, "waylays": {}})
-        # no log row minted by the set: only the birth row
+        # no timeline row minted by the set: only the birth write
+        # (the saga's own revision row lands with the P3 mint-map pass)
         self.assertEqual(self.db_log_count(key), 1)
 
     def test_clear_deletes_row_and_ledger_entry(self):
@@ -482,13 +486,13 @@ class Waylay(Base):
         self.assertEqual(snap["saga"], "The Forge")
         self.assertEqual(set(snap["spaces"]),
                          {"chains", "blades", "reblades", "intentions",
-                          "open_items", "rulings", "logs"})
+                          "open_items", "rulings"})
         ledger = self.read_ledger()
         self.assertEqual(ledger["sagas"], {key: "The Forge"})
         entry = ledger["waylays"][key]
         self.assertRegex(entry["waylaid_at"], ISO_RE)
         self.assertEqual(entry["dismantle_requests"], [])
-        # no log row minted by the move: only the birth row
+        # no timeline row minted by the move: only the birth write
         self.assertEqual(self.db_log_count(key), 1)
 
     def test_suspended_registers_are_reported_with_note(self):
@@ -666,7 +670,7 @@ class Recover(Base):
         ledger = self.read_ledger()
         self.assertEqual(ledger["waylays"], {})      # count reset
         self.assertEqual(ledger["sagas"], {key: "Waylaid"})
-        # no log row minted by the move: only the birth row
+        # no timeline row minted by the move: only the birth write
         self.assertEqual(self.db_log_count(key), 1)
 
     def test_no_requests_gives_count_reset_false(self):
@@ -1041,36 +1045,26 @@ class Acquire(Base):
                       "open_items", "rulings"):
                 self.assertEqual(p["imported"][s], 1, fmt)
             self.assertIsInstance(p["log_id"], int, fmt)
-            # the acquired vambrace re-snapshots identically (the genesis
-            # row is the only difference, at the max log id + 1)
+            self.assertEqual(p["log_id"], 1, fmt)  # birth write: no imported refs
+            # the acquired vambrace re-snapshots identically (six spaces;
+            # the source's timeline is NOT imported, so file2 carries the
+            # acquire birth write only)
             file2 = self.furnish_mythos(key2, fmt, f"file2.{fmt}")
             p2 = self.parse(file2, fmt)
             for s in snapshot.SPACES:
-                if s != "logs":
-                    self.assertEqual(p2["spaces"][s], p1["spaces"][s],
-                                     (fmt, s))
-            logs1 = p1["spaces"]["logs"]
-            logs2 = p2["spaces"]["logs"]
-            self.assertEqual(logs2[:len(logs1)], logs1, fmt)
-            extra = logs2[len(logs1):]
-            self.assertEqual(len(extra), 1, fmt)
-            gen = extra[0]
-            self.assertEqual(gen["area"], "acquire", fmt)
-            self.assertEqual(gen["title"], "acquire: from " + file1, fmt)
-            self.assertEqual(gen["refs"], [{"op": "created", "uuid": key2}], fmt)
-            self.assertEqual(gen["id"], max(l["id"] for l in logs1) + 1, fmt)
+                self.assertEqual(p2["spaces"][s], p1["spaces"][s], (fmt, s))
+            self.assertNotIn("logs", p2["spaces"], fmt)
             self.assertRegex(p1["exported_at"], ISO_RE, fmt)
             self.assertRegex(p2["exported_at"], ISO_RE, fmt)
             self.assertEqual(p1["key"], key, fmt)
             self.assertEqual(p2["key"], key2, fmt)
             # pop exported_at before the whole-payload comparison: file2 is
-            # file1 + the genesis row, re-keyed
+            # file1 re-keyed (the legacy logs key, if any, is ignored)
             p1.pop("exported_at")
             p2.pop("exported_at")
+            p1["spaces"].pop("logs", None)
             expected2 = dict(p1)
             expected2["key"] = key2
-            expected2["spaces"] = dict(p1["spaces"])
-            expected2["spaces"]["logs"] = logs1 + [gen]
             self.assertEqual(p2, expected2, fmt)
 
     def test_round_trip_preserves_saga(self):
@@ -1247,20 +1241,15 @@ class Acquire(Base):
         key2 = p["key"]
         conn = db.connect(self.live_path(key2))
         try:
-            rows = conn.execute(
-                "SELECT id, title, area, body FROM logs "
-                "WHERE area = 'acquire'").fetchall()
-            self.assertEqual(len(rows), 1)
-            gen = rows[0]
-            self.assertEqual(gen["id"], p["log_id"])
-            self.assertEqual(gen["title"], "acquire: from " + path)
+            # no logs row: the acquire birth write is the self-key ref +
+            # the birth revision row + the genesis row (write 1; the
+            # source's timeline is not imported)
+            self.assertEqual(p["log_id"], 1)
             self.assertEqual(
                 [(r["uuid"], r["op"]) for r in conn.execute(
                     "SELECT uuid, op FROM log_refs WHERE log_id = ?",
-                    (gen["id"],))],
+                    (p["log_id"],))],
                 [(key2, "created")])
-            self.assertEqual(json.loads(gen["body"]), [{
-                "imported": p["imported"], "op": "acquire", "path": path}])
         finally:
             conn.close()
         # the birth frame rides the import tx: the sidecar's birth
@@ -1274,12 +1263,12 @@ class Acquire(Base):
             self.assertEqual(
                 [(r["op"], r["uuid"], r["field"], r["log_id"],
                   r["old_val"], r["new_val"]) for r in rev],
-                [("acquire", key2, "birth", gen["id"], None, None)])
+                [("acquire", key2, "birth", p["log_id"], None, None)])
             gen2 = sconn.execute(
                 "SELECT kind, detail, log_id FROM genesis").fetchall()
             self.assertEqual(
                 [(r["kind"], r["detail"], r["log_id"]) for r in gen2],
-                [("acquire", path, gen["id"])])
+                [("acquire", path, p["log_id"])])
         finally:
             sconn.close()
 

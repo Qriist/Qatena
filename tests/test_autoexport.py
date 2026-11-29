@@ -90,9 +90,19 @@ class AutoexportTests(QatenaTestCase):
             args.append(text)
         return self.conn.execute(sql + " ORDER BY id LIMIT 1", args).fetchone()["id"]
 
-    def _export_logs(self):
+    def _stored_writes(self):
+        # P2 timeline surface: stored writes (the raw-body logs table is
+        # retired); register/deregister occupy a ref-only write id, a
+        # sig-gated re-export mints nothing (SPEC 3.17 "Nothing mints")
         return self.conn.execute(
-            "SELECT COUNT(*) c FROM logs WHERE area = 'autoexport'").fetchone()["c"]
+            "SELECT COUNT(DISTINCT log_id) c FROM log_refs").fetchone()["c"]
+
+    def _root_writes(self, root):
+        # writes that stored a ref on this uuid (content writes + the
+        # register/deregister refs); a sig-gated re-export mints nothing
+        return self.conn.execute(
+            "SELECT COUNT(DISTINCT log_id) c FROM log_refs WHERE uuid = ?",
+            (root,)).fetchone()["c"]
 
     def _register_row(self, root, emit_path):
         return self.conn.execute(
@@ -147,10 +157,13 @@ class AutoexportTests(QatenaTestCase):
             self.assertEqual(self._code(p), "missing_vambrace")
 
         self.assertIsNone(self._register_row(cid, out))  # nothing was stored
-        self.assertEqual(self._export_logs(), 0)
+        # content writes only: the validation failures mint nothing
+        # (birth + Alpha chain + blade + the dissolved-root subtest's
+        # chain + merge)
+        self.assertEqual(self._stored_writes(), 5)
 
     # -- register: file, state, logs -------------------------------------------
-    def test_register_file_state_and_logs(self):
+    def test_register_file_state_and_timeline(self):
         cid = self._make_chain("Alpha", ("first line", "second line"))
         out = os.path.join(self._tmp, "out.json")
         p, e = self._register(cid, out)
@@ -175,8 +188,9 @@ class AutoexportTests(QatenaTestCase):
         self.assertIsNotNone(row)
         self.assertIsNotNone(row["last_sig"])
         self.assertIsNotNone(row["last_emitted"])
-        # register log + first-export log
-        self.assertEqual(self._export_logs(), 2)
+        # register occupies its ref-only write; the first export mints
+        # nothing: birth + chain + 2 blades + register
+        self.assertEqual(self._stored_writes(), 5)
         # no torn/temp file left behind
         self.assertEqual([f for f in os.listdir(self._tmp) if ".tmp-" in f], [])
 
@@ -187,7 +201,7 @@ class AutoexportTests(QatenaTestCase):
         p, e = self._register(cid, out)
         self.assertFalse(e, p)
         sig_before = self._register_row(cid, out)["last_sig"]
-        logs_before = self._export_logs()
+        writes_before = self._stored_writes()
 
         p, e = self._write("blade_insert", chain=cid, text="second line")
         self.assertFalse(e, p)
@@ -195,7 +209,9 @@ class AutoexportTests(QatenaTestCase):
         self.assertEqual(
             [b["text"] for b in doc["stack"]["chains"][0]["blades"]],
             ["first line", "second line"])
-        self.assertEqual(self._export_logs(), logs_before + 1)
+        # the re-export mints nothing (the register row + the file are
+        # the record): the only new stored write is the content write
+        self.assertEqual(self._stored_writes(), writes_before + 1)
         self.assertNotEqual(self._register_row(cid, out)["last_sig"], sig_before)
 
     def test_unchanged_write_no_export(self):
@@ -207,7 +223,7 @@ class AutoexportTests(QatenaTestCase):
         self.assertFalse(e, p)
         file_before = self._read(out)
         sig_before = self._register_row(cid, out)["last_sig"]
-        logs_before = self._export_logs()
+        writes_before = self._root_writes(cid)
 
         with self.subTest("no-op upsert of the registered chain"):
             p, e = self._write("chain_put", name="Alpha")
@@ -223,7 +239,9 @@ class AutoexportTests(QatenaTestCase):
 
         self.assertEqual(self._read(out), file_before)
         self.assertEqual(self._register_row(cid, out)["last_sig"], sig_before)
-        self.assertEqual(self._export_logs(), logs_before)
+        # the reblade write stored a ref on the root; the re-export
+        # mints nothing
+        self.assertEqual(self._root_writes(cid), writes_before + 1)
 
     # -- deregister ---------------------------------------------------------------
     def test_deregister(self):
@@ -238,14 +256,18 @@ class AutoexportTests(QatenaTestCase):
                              "log_id": p["log_id"]})
         self.assertIsNone(self._register_row(cid, out))
         self.assertTrue(os.path.exists(out))  # the server never deletes files
-        self.assertEqual(self._export_logs(), 3)  # register + export + deregister
+        # 2 content writes + register + deregister (the export mints
+        # nothing): each register/deregister occupies a ref-only write
+        self.assertEqual(self._root_writes(cid), 4)
 
         file_before = self._read(out)
-        logs_before = self._export_logs()
+        writes_before = self._root_writes(cid)
         p, e = self._write("blade_insert", chain=cid, text="after dereg")
         self.assertFalse(e, p)
         self.assertEqual(self._read(out), file_before)
-        self.assertEqual(self._export_logs(), logs_before)
+        # no register row -> no re-export; the only new write on the
+        # root is the content write
+        self.assertEqual(self._root_writes(cid), writes_before + 1)
 
         p, e = self._deregister(cid, out)  # twice -> not_found
         self.assertTrue(e)
@@ -260,7 +282,9 @@ class AutoexportTests(QatenaTestCase):
         for out in (out1, out2):
             p, e = self._register(cid if out is out1 else bid, out)
             self.assertFalse(e, p)
-        self.assertEqual(self._export_logs(), 4)
+        # birth + chain + blade + the two register refs (first exports
+        # mint nothing)
+        self.assertEqual(self._stored_writes(), 5)
 
         p, e = self._write("chain_delete", id=cid)
         self.assertFalse(e, p)
@@ -275,7 +299,7 @@ class AutoexportTests(QatenaTestCase):
         out = os.path.join(self._tmp, "out.json")
         p, e = self._register(cid, out)
         self.assertFalse(e, p)
-        logs_before = self._export_logs()
+        writes_before = self._stored_writes()
 
         p, e = self._write("batch", ops=[
             {"op": "blade_insert", "args": {"chain": cid, "text": "b1"}},
@@ -286,8 +310,9 @@ class AutoexportTests(QatenaTestCase):
         doc = json.loads(self._read(out))
         self.assertEqual(
             [b["text"] for b in doc["stack"]["chains"][0]["blades"]], ["b1", "b2"])
-        # one transaction -> one sig check -> exactly one export
-        self.assertEqual(self._export_logs(), logs_before + 1)
+        # one transaction -> one stored write -> one sig check; the
+        # export itself mints nothing
+        self.assertEqual(self._stored_writes(), writes_before + 1)
 
     # -- intention roots: membership is content -----------------------------------------
     def test_section_root_membership_reexport(self):
@@ -307,7 +332,9 @@ class AutoexportTests(QatenaTestCase):
 
         self.assertIn("## Alpha", self._read(out_sec))
         self.assertIn("## Beta", self._read(out_sec))
-        self.assertEqual(self._export_logs(), 4)
+        # birth + 2 chain writes + 2 blade writes + 2 register refs (the
+        # first exports mint nothing)
+        self.assertEqual(self._stored_writes(), 7)
 
         # detach Beta from Arc: membership is content -> both stacks change
         p, e = self._write("intention", action="detach", name="Arc", chain=c2)
@@ -319,7 +346,9 @@ class AutoexportTests(QatenaTestCase):
         chain_doc = json.loads(self._read(out_chain))
         self.assertEqual(chain_doc["stack"]["chains"][0]["intentions"],
                          ["Side"])
-        self.assertEqual(self._export_logs(), 6)  # one export per register
+        # the detach write only: the re-exports mint nothing (the
+        # register rows + the files are the record)
+        self.assertEqual(self._stored_writes(), 8)
 
     # -- blade roots: signature is (uuid, text) only ------------------------------------
     def test_blade_root_semantics(self):
@@ -335,22 +364,25 @@ class AutoexportTests(QatenaTestCase):
 
         with self.subTest("blade_edit re-exports (text is in the signature)"):
             file_before = self._read(out)
-            logs_before = self._export_logs()
+            writes_before = self._root_writes(bid)
             p, e = self._write("blade_edit", id=bid, text="new text")
             self.assertFalse(e, p)
             doc = json.loads(self._read(out))
             self.assertEqual(doc["root"]["name"], "new text")
             self.assertNotEqual(self._read(out), file_before)
-            self.assertEqual(self._export_logs(), logs_before + 1)
+            # the content write; the re-export mints nothing
+            self.assertEqual(self._root_writes(bid), writes_before + 1)
 
         with self.subTest("cross-chain blade_move does NOT re-export"):
             c2 = self._make_chain("Beta")
             file_before = self._read(out)
-            logs_before = self._export_logs()
+            writes_before = self._root_writes(bid)
             p, e = self._write("blade_move", id=bid, to_chain=c2)
             self.assertFalse(e, p)
             self.assertEqual(self._read(out), file_before)
-            self.assertEqual(self._export_logs(), logs_before)
+            # the move stored refs on the blade; no re-export ran (the
+            # blade root's signature is uuid+text only)
+            self.assertEqual(self._root_writes(bid), writes_before + 1)
 
     # -- re-register: format replacement -------------------------------------------------
     def test_reregister_replaces_format(self):
@@ -409,7 +441,7 @@ class AutoexportTests(QatenaTestCase):
         out = os.path.join(self._tmp, "child.csv")
         p, e = self._register(cid, out, emit_format="csv")
         self.assertFalse(e, p)
-        logs_after_register = self._export_logs()  # register log + first-export log
+        writes_after_register = self._stored_writes()
         env = dict(os.environ)
         env["PYTHONPATH"] = REPO_ROOT
         env.pop("QATENA_EXPORT_SYNC", None)
@@ -421,8 +453,9 @@ class AutoexportTests(QatenaTestCase):
         self.assertIn("a gamma line", body)
         self.assertTrue(body.startswith(
             "space,uuid,name,src,dst,kind,pos,text,note\n"))
-        # the child's one small write tx minted exactly one MORE log row
-        self.assertEqual(self._export_logs(), logs_after_register + 1)
+        # the child's small tx stores the sig only: a sig-gated
+        # re-export mints no timeline row
+        self.assertEqual(self._stored_writes(), writes_after_register)
 
     def test_child_noop_without_register(self):
         # no register row for (root, path) -> the child exits 0, writes
@@ -436,7 +469,7 @@ class AutoexportTests(QatenaTestCase):
             capture_output=True, text=True, cwd=REPO_ROOT, env=env, timeout=60)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertFalse(os.path.exists(out))
-        self.assertEqual(self._export_logs(), 0)
+        self.assertEqual(self._stored_writes(), 3)  # birth + chain + blade
 
     def test_child_main_usage_error(self):
         self.assertEqual(autoexport.main([]), 2)

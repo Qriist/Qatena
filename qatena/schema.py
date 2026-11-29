@@ -60,16 +60,12 @@ STATEMENTS = [
   PRIMARY KEY (src_uuid, dst_uuid, kind)
 )""",
     "CREATE INDEX IF NOT EXISTS idx_reblades_dst ON reblades (dst_uuid)",
-    """CREATE TABLE IF NOT EXISTS logs (
-  id      INTEGER PRIMARY KEY AUTOINCREMENT,  -- dense, monotonic, append-only; never a reblade endpoint
-  created INTEGER NOT NULL,
-  title   TEXT,
-  area    TEXT,
-  body    TEXT NOT NULL
-)""",
-    "CREATE INDEX IF NOT EXISTS idx_logs_created ON logs (created)",
+    # No `logs` table: the timeline lives in the sidecar <key>.history.db
+    # (revisions + genesis, SPEC 3.17). The main db carries the live
+    # projection plus the join index below.
     """CREATE TABLE IF NOT EXISTS log_refs (
-  log_id INTEGER   NOT NULL REFERENCES logs(id) ON DELETE CASCADE,
+  log_id INTEGER   NOT NULL,  -- the write's dense per-write id (SPEC 1.5); deliberately NOT a foreign key:
+                              -- it points at the sidecar timeline, not this db
   uuid   TEXT(36) NOT NULL,   -- deliberately NOT a foreign key: must outlive deleted entities
   op     TEXT      NOT NULL CHECK (op IN ('created', 'modified', 'deleted', 'referenced')),
   PRIMARY KEY (log_id, uuid, op)
@@ -119,7 +115,7 @@ STATEMENTS = [
   PRIMARY KEY (root_uuid, emit_path)
 )""",
     """CREATE TABLE IF NOT EXISTS deflected_writes (
-  id          INTEGER PRIMARY KEY AUTOINCREMENT,  -- dense trace like logs; NOT a UUID; never a reblade endpoint
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,  -- dense id, like the timeline's write id; NOT a UUID; never a reblade endpoint
   created     INTEGER NOT NULL,                   -- Unix ns
   group_id    TEXT(36),                           -- UUIDv7; shared by the ops of one failed batch; NULL for a single call
   op          TEXT    NOT NULL,                   -- verb name; for batch rows: the op's name
@@ -183,10 +179,10 @@ def _migrate_terminology(conn):
     """Idempotent terminology-tightening migration for pre-existing vambraces
     (the 2026-11-27 rename: intention/reblade/armory vocabulary).
 
-    Renames the four tables (dropping their old-named indexes), renames the
-    two affected columns, and carries the stored values along (register
-    root_space, log areas). Each step is guarded, so fresh vambraces (the DDL
-    in STATEMENTS already carries the new names) and already-migrated ones
+    Renames the four tables (dropping their old-named indexes) and renames
+    the two affected columns, carrying the stored values along (register
+    root_space). Each step is guarded, so fresh vambraces (the DDL in
+    STATEMENTS already carries the new names) and already-migrated ones
     no-op. Table/column identifiers are static code constants; no
     user-supplied value ever reaches the SQL text.
     """
@@ -220,13 +216,6 @@ def _migrate_terminology(conn):
     if "root_space" in cols:
         conn.execute("UPDATE autoexport_registers "
                      "SET root_space = 'intention' WHERE root_space = 'section'")
-    if "logs" in tables:
-        conn.execute(
-            "UPDATE logs SET area = 'reblade_add' WHERE area = 'pointer_add'")
-        conn.execute(
-            "UPDATE logs SET area = 'reblade_remove' WHERE area = 'pointer_remove'")
-        # log areas store the entity name ('pointer') for reblade writes
-        conn.execute("UPDATE logs SET area = 'reblade' WHERE area = 'pointer'")
 
 
 def bootstrap(conn):
@@ -251,8 +240,8 @@ def bootstrap(conn):
 # a revision row and the write it record land or roll back in ONE
 # spanning BEGIN IMMEDIATE..COMMIT (SPEC 1.4). All-scalar, no JSON, no
 # reason column: the row carries its own event identity (the write's op),
-# and the write's logs row joined by log_id is still the "why" (the logs
-# table retires in a later phase).
+# and there is no raw body anywhere -- the write IS the why (the logs
+# table retired with P2 of the proper-logs build).
 
 SIDECAR_STATEMENTS = [
     # the append-only birth-frame index: one row per lineage birth
@@ -275,6 +264,7 @@ SIDECAR_STATEMENTS = [
   created INTEGER NOT NULL      -- Unix ns
 )""",
     "CREATE INDEX IF NOT EXISTS idx_revisions_uuid ON revisions (uuid, field, created)",
+    "CREATE INDEX IF NOT EXISTS idx_revisions_write ON revisions (log_id)",
 ]
 
 

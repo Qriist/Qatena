@@ -46,7 +46,8 @@ class Base(unittest.TestCase):
     def _counts(self):
         c = self.conn
         return (
-            c.execute("SELECT COUNT(*) c FROM logs").fetchone()["c"],
+            c.execute(
+                "SELECT COUNT(DISTINCT log_id) c FROM log_refs").fetchone()["c"],
             c.execute("SELECT COUNT(*) c FROM log_refs").fetchone()["c"],
             c.execute(
                 "SELECT COUNT(*) c FROM autoexport_registers").fetchone()["c"],
@@ -116,10 +117,10 @@ class Base(unittest.TestCase):
             "updated) VALUES (?,?,?,?,?,?,?)",
             (f["ruling"], "R-001", "A Ruling", "active", "ruling body",
              now, now))
-        conn.execute(
-            "INSERT INTO logs (created, title, area, body) "
-            "VALUES (?,?,?,?)", (now, "a log", "test", "log body"))
-        f["log_id"] = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+        # the planted write: the equip birth write is 1, so this is 2 --
+        # refs only (hand-planted data mints no sidecar rows; the
+        # source's timeline is provenance, not imported)
+        f["log_id"] = 2
         conn.execute(
             "INSERT INTO log_refs (log_id, uuid, op) VALUES (?,?,?)",
             (f["log_id"], f["chain"], "created"))
@@ -146,19 +147,16 @@ class ImportBirth(Base):
         result = snapshot.import_mythos(
             dst, new_key, snapshot.parse_mythos(self._read_text(path),
                                                 "json"), path)
-        # the source's equip birth write is log 1; the planted log is 2;
-        # the imported genesis row lands at max + 1
+        # the source's timeline is NOT imported (the mythos carries no
+        # history layer): the acquire birth write always lands at 1
         self.assertEqual(f["log_id"], 2)
-        self.assertEqual(result["log_id"], 3)
+        self.assertEqual(result["log_id"], 1)
         # the sidecar file exists (created eagerly in the import tx)
         self.assertTrue(os.path.isfile(db.sidecar_path(dst)))
         conn = db.connect(dst)
         try:
-            gen = conn.execute(
-                "SELECT id, title, area FROM logs WHERE area = 'acquire'"
-            ).fetchall()
-            self.assertEqual(len(gen), 1)
-            self.assertEqual(gen[0]["id"], result["log_id"])
+            # no logs row: the birth write is the self-key ref + the
+            # birth revision row + the genesis row (SPEC 3.17)
             self.assertEqual(
                 [(r["uuid"], r["op"]) for r in conn.execute(
                     "SELECT uuid, op FROM log_refs WHERE log_id = ?",
@@ -189,7 +187,7 @@ class ImportBirth(Base):
 
 
 class ComputeMythos(Base):
-    def test_shape_all_eight_spaces_and_meta(self):
+    def test_shape_all_six_spaces_and_meta(self):
         f = self.plant()
         p = snapshot.compute_mythos(self.conn, self.key)
         self.assertEqual(list(p), ["exported_at", "key", "saga", "spaces"])
@@ -229,23 +227,6 @@ class ComputeMythos(Base):
         ru = p["spaces"]["rulings"][0]
         self.assertEqual((ru["number"], ru["name"]), ("R-001", "A Ruling"))
         self.assertEqual(ru["body"], "ruling body")
-        lg = p["spaces"]["logs"]
-        # P1: the setUp equip mints the birth write (log row 1) next to
-        # the planted log; the space is in id order
-        self.assertEqual(len(lg), 2)
-        birth = lg[0]
-        self.assertEqual(birth["id"], 1)
-        self.assertEqual((birth["title"], birth["area"]),
-                         ("equip", "equip"))
-        self.assertEqual(
-            {(r["uuid"], r["op"]) for r in birth["refs"]},
-            {(self.key, "created")})
-        lg = lg[1]
-        self.assertEqual(lg["id"], f["log_id"])
-        self.assertEqual((lg["title"], lg["area"]), ("a log", "test"))
-        self.assertEqual(
-            {(r["uuid"], r["op"]) for r in lg["refs"]},
-            {(f["chain"], "created"), (f["blade1"], "referenced")})
 
     def test_bare_db_omits_saga_and_has_empty_spaces(self):
         payload, is_error = self.call({"action": "equip"})
@@ -261,16 +242,10 @@ class ComputeMythos(Base):
             conn.close()
         self.assertEqual(list(p), ["exported_at", "key", "spaces"])
         self.assertNotIn("saga", p)
+        # all six spaces empty on a fresh equip: the birth write is a
+        # timeline entry, not a space row
         for s in snapshot.SPACES:
-            if s == "logs":
-                # P1: a fresh equip mints the birth write — the logs
-                # space carries exactly that one row
-                self.assertEqual(
-                    [(g["id"], g["title"], g["area"])
-                     for g in p["spaces"]["logs"]],
-                    [(1, "equip", "equip")])
-            else:
-                self.assertEqual(p["spaces"][s], [])
+            self.assertEqual(p["spaces"][s], [])
 
 
 class Exclusions(Base):

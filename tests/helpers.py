@@ -62,7 +62,11 @@ class QatenaTestCase(unittest.TestCase):
         self.assertEqual(pos, list(range(len(pos))))
 
     def log_count(self):
-        return self.conn.execute("SELECT COUNT(*) c FROM logs").fetchone()["c"]
+        """The stored-write count: DISTINCT log_id over log_refs. Every
+        non-no-op write stores its refs here (the logs table retired in
+        P2); a no-op write occupies no id, so it leaves the count flat."""
+        return self.conn.execute(
+            "SELECT COUNT(DISTINCT log_id) c FROM log_refs").fetchone()["c"]
 
     def ref_ops(self, log_id=None):
         sql, args = "SELECT log_id, uuid, op FROM log_refs", ()

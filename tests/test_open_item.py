@@ -192,8 +192,9 @@ class PutNoOp(QatenaTestCase):
         after = self.conn.execute(
             "SELECT updated FROM open_items WHERE id=?", (oid,)).fetchone()["updated"]
         self.assertEqual(before, after)
-        # the put is still recorded (one log row), but with no log_refs rows
-        self.assertEqual(self.log_count(), 2)
+        # the put still carries its write id, but a no-op stores no refs:
+        # the stored-write count stays flat
+        self.assertEqual(self.log_count(), 1)
         self.assertEqual(self.ref_ops(res["log_id"]), [])
 
     def test_field_change_bumps_updated_and_refs_modified(self):
@@ -255,20 +256,12 @@ class Logs(QatenaTestCase):
         self.assertEqual(self.log_count(), before + 1)
         log_id = res["log_id"]
         self.assertEqual(self.ref_ops(log_id), [(log_id, res["id"], "created")])
-        row = self.conn.execute(
-            "SELECT title, area FROM logs WHERE id=?", (log_id,)).fetchone()
-        self.assertEqual(row["title"], 'open_item put "Alpha"')
-        self.assertEqual(row["area"], "open_item")
 
     def test_delete_log_refs_deleted(self):
         oid = self.verb("open_item", action="put", name="Alpha")["id"]
         res = self.verb("open_item", action="delete", id=oid)
         self.assertEqual(self.ref_ops(res["log_id"]),
                          [(res["log_id"], oid, "deleted")])
-        row = self.conn.execute(
-            "SELECT title, area FROM logs WHERE id=?", (res["log_id"],)).fetchone()
-        self.assertEqual(row["title"], 'open_item delete "Alpha"')
-        self.assertEqual(row["area"], "open_item")
 
 
 class ReadsRoundTrip(QatenaTestCase):

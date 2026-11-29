@@ -45,8 +45,10 @@ class Put(QatenaTestCase):
         self.assertEqual(res["id"], sid)
         self.assertEqual(res["orientation"], "W")  # not supplied: untouched
         self.assertEqual(res["no_autolink"], 0)
-        # a no-op put is still a write: one log row, but it refs nothing
-        self.assertEqual(self.log_count(), before + 1)
+        # a no-op put still carries its write id, but stores no refs: the
+        # stored-write count stays flat
+        self.assertIn("log_id", res)
+        self.assertEqual(self.log_count(), before)
         self.assertEqual(self.ref_ops(res["log_id"]), [])
 
     def test_found_updates_only_supplied_fields(self):
@@ -154,8 +156,8 @@ class Rename(QatenaTestCase):
         res = self.verb("intention", action="rename", name="Vault",
                         new_name="vault")
         self.assertEqual(res["name"], "Vault")  # stored name unchanged
-        self.assertEqual(self.log_count(), before + 1)  # log row still mints
-        self.assertEqual(self.ref_ops(res["log_id"]), [])  # no-op refs nothing
+        self.assertEqual(self.log_count(), before)  # no-op stores no refs
+        self.assertEqual(self.ref_ops(res["log_id"]), [])
 
     def test_missing_new_name_validation_failed(self):
         self.insert_section("Vault")
@@ -208,8 +210,9 @@ class Detach(QatenaTestCase):
         res = self.verb("intention", action="detach", name="Vault",
                         chain="Alpha")
         self.assertFalse(res["detached"])
-        # a no-op still mints its log row; it refs nothing and bumps nothing
-        self.assertEqual(self.log_count(), before + 1)
+        # a no-op still carries its write id; it refs nothing, stores no
+        # stored write, and bumps nothing
+        self.assertEqual(self.log_count(), before)
         self.assertEqual(self.ref_ops(res["log_id"]), [])
         self.assertEqual(self.section_names(cid), [])
 
@@ -281,24 +284,25 @@ class Delete(QatenaTestCase):
 
 
 class LogSurface(QatenaTestCase):
-    def test_every_call_mints_one_log_row_area_intention(self):
+    def test_every_call_mints_a_write_id_noop_stores_nothing(self):
         self.insert_section("Vault")
         self.verb("chain_put", name="Alpha")
         calls = (
-            dict(action="put", name="Vault"),                     # no-op found
-            dict(action="put", name="Depot"),                     # mint
-            dict(action="rename", name="Depot", new_name="Coffer"),
-            dict(action="detach", name="Vault", chain="Alpha"),   # no-op
-            dict(action="delete", name="Vault"),
+            (dict(action="put", name="Vault"), True),          # no-op found
+            (dict(action="put", name="Depot"), False),         # mint
+            (dict(action="rename", name="Depot",
+                  new_name="Coffer"), False),
+            (dict(action="detach", name="Vault", chain="Alpha"), True),  # no-op
+            (dict(action="delete", name="Vault"), False),
         )
-        for args in calls:
+        for args, noop in calls:
             before = self.log_count()
             res = self.verb("intention", **args)
-            row = self.conn.execute(
-                "SELECT area FROM logs WHERE id = ?", (res["log_id"],)
-            ).fetchone()
-            self.assertEqual(row["area"], "intention", args)
-            self.assertEqual(self.log_count(), before + 1, args)
+            self.assertIn("log_id", res, args)
+            # a no-op call stores no refs (count flat); a real write stores
+            # exactly one
+            self.assertEqual(self.log_count(),
+                             before if noop else before + 1, args)
 
     def test_unsupported_action(self):
         self.insert_section("Vault")
