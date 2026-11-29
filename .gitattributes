@@ -1,0 +1,6 @@
+# Pin working-tree line endings to LF for every text file, on every checkout.
+# Git stores LF blobs (core.autocrlf=true); without eol=lf, checkouts on this
+# machine come back CRLF and tooling that sends LF-only anchors (the goose
+# edit tool, which does no newline normalization) fails multi-line matches
+# silently. Two build attempts were already lost to that mixed state.
+* text=auto eol=lf
