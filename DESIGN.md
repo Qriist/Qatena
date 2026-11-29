@@ -275,6 +275,9 @@ The armory verb `vambrace` (multi-vambrace routing, above) hosts **10 actions**:
 - `reblade_add` — explicit src/dst UUID + `kind` + optional note
 - `reblade_remove`
 
+**Intentions**
+- `intention` — the flag-only verb for the intention space: `action: "flag"` sets `no_autolink` (0|1, presence-masked) on an existing intention addressed by `id` (takes precedence) or `name` — unknown name is `not_found`; it toggles, it never mints. Omitted `no_autolink` = no-op write (one log row, returns the current record). A flagged intention is excluded from the autolink alias registry entirely (exact-mint and candidate both silenced); the tool never touches any chain's intention membership (SPEC §3.21)
+
 **Open items**
 - `open_item` — the single `action`-driven verb for the open_item space. `action: "put"`:
   presence-masked create-or-update; `id` takes precedence over `name` (id + different name =
@@ -325,7 +328,7 @@ The armory verb `vambrace` (multi-vambrace routing, above) hosts **10 actions**:
 
 - `history` mechanism — settled, built this pass: the field-level old→new audit is SPEC §3.17 (per-vambrace sidecar `<key>.history.db`: `revisions` rows joined to the write's log row + a `genesis` frame at equip/acquire); the companion read-surface keys (`count` / `emit_path` / `emit_format`) on the six Reads-group verbs are the section after it.
 - UUID storage → `BLOB(16)` (finalizing step).
-- Seeding agent-specific intentions: the possibility of seeding the intention space with a few useful agent-specific entries (e.g. a designated agent-notes intention) so the notes-as-blades pattern is available from the start.
+- Seeding agent-specific intentions — RESOLVED (2026-11-28): `vambrace equip` takes an optional `seed` (a per-vambrace list of intention names, no hard-coded set) and mints each as a stratum intention with `no_autolink=1` (SPEC 5 item 2).
 - Autoexport root clarification (docs): state explicitly that `register_autoexport` / `furnish` may be rooted at any part of the stack — a live intention, a chain within it, or a single blade — with the exported stack extending downward from the root (currently only implicit: SPEC 3.18 names the validation rule, the DESIGN autoexport intro just says "rooted at a live UUID").
 - Autoexport use case example (docs): add a use case example to the Autoexport section — core worldbuilding information kept up to date via a register, immediately available for agent orientation.
 - Make setup pip-able: package Qatena so it installs via pip (no `setup.py`/`pyproject.toml` yet — it currently runs as `python -m qatena` from the repo checkout).
