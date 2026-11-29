@@ -2,7 +2,9 @@
 
 Loaded alias registry (name column of every entity space):
   chain_headers.name  -> space "chain"
-  chain_intentions.name -> space "intention"
+  chain_intentions.name -> space "intention"  (no_autolink = 1 rows excluded
+  entirely - a flagged intention silences BOTH the exact-mint and the
+  candidate suggestion, not merely minting)
   open_items.name     -> space "open_item"
   rulings.name        -> space "ruling"
   rulings.number      -> space "ruling"
@@ -27,6 +29,7 @@ def load_aliases(conn) -> list:
         """
         SELECT name AS alias, id, 'chain'     AS space FROM chain_headers
         UNION ALL SELECT name,   id, 'intention'   FROM chain_intentions
+        WHERE no_autolink = 0
         UNION ALL SELECT name,   id, 'open_item' FROM open_items
         UNION ALL SELECT name,   id, 'ruling'    FROM rulings
         UNION ALL SELECT number, id, 'ruling'    FROM rulings

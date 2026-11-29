@@ -20,6 +20,7 @@ STATEMENTS = [
   name        TEXT    NOT NULL UNIQUE COLLATE NOCASE,
   orientation TEXT    NOT NULL CHECK (orientation IN ('W', 'B')),
     -- W = mirrored (fast re-orientation), B = pulled on demand
+  no_autolink INTEGER NOT NULL DEFAULT 0,          -- 1 = excluded from the alias registry
   created     INTEGER NOT NULL,
   updated     INTEGER NOT NULL
 )""",
@@ -166,6 +167,18 @@ def _migrate_open_items_freeform(conn):
             conn.execute("ALTER TABLE open_items ADD COLUMN %s %s" % (name, decl))
 
 
+def _migrate_chain_intentions_autolink(conn):
+    """Idempotent migration for vambraces bootstrapped before no_autolink
+    existed: the table above was created without the column, so add it.
+    SQLite allows ADD COLUMN with NOT NULL when the default is a constant."""
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(chain_intentions)")}
+    if "no_autolink" not in cols:
+        conn.execute(
+            "ALTER TABLE chain_intentions "
+            "ADD COLUMN no_autolink INTEGER NOT NULL DEFAULT 0"
+        )
+
+
 def _migrate_terminology(conn):
     """Idempotent terminology-tightening migration for pre-existing vambraces
     (the 2026-11-27 rename: intention/reblade/armory vocabulary).
@@ -222,13 +235,15 @@ def bootstrap(conn):
     Idempotent: safe to run on every server start. Pre-existing vambraces are
     migrated in place (terminology rename first, then autoexport_registers
     gains reblade_fidelity if it predates that column too, then open_items
-    gains the seven freeform tracking columns if it predates any of them).
+    gains the seven freeform tracking columns if it predates any of them,
+    then chain_intentions gains no_autolink if it predates the flag).
     """
     _migrate_terminology(conn)
     for stmt in STATEMENTS:
         conn.execute(stmt)
     _migrate_autoexport_registers(conn)
     _migrate_open_items_freeform(conn)
+    _migrate_chain_intentions_autolink(conn)
 
 
 # The per-vambrace history sidecar <key>.history.db (SPEC 3.17): a

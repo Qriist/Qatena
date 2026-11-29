@@ -9,6 +9,7 @@ import json
 import os
 import queue
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -23,7 +24,7 @@ ROUTED_TOOLS = {
     "chain_put", "chain_delete", "chain_split", "chain_merge",
     "blade_insert", "blade_edit", "blade_move", "blade_delete",
     "batch", "reblade_add", "reblade_remove", "open_item",
-    "deflected_write",
+    "intention", "deflected_write",
     "get", "search", "list", "reblades_of", "follow", "history",
 }
 EXPECTED_TOOLS = ROUTED_TOOLS | {"vambrace"}
@@ -175,10 +176,10 @@ class ServerSmoke(unittest.TestCase):
             self.assertIsNone(self._peek_deadlined(1.0),
                               "notifications/initialized produced a response line")
 
-        with self.subTest("tools/list returns 20 tools; 19 routed tools require vambrace"):
+        with self.subTest("tools/list returns 21 tools; 20 routed tools require vambrace"):
             res = self._request("tools/list")
             tools = res["result"]["tools"]
-            self.assertEqual(len(tools), 20)
+            self.assertEqual(len(tools), 21)
             self.assertEqual({t["name"] for t in tools}, EXPECTED_TOOLS)
             for t in tools:
                 self.assertIn("inputSchema", t)
@@ -215,6 +216,32 @@ class ServerSmoke(unittest.TestCase):
             self.assertRegex(key, UUID7_RE)
             self.assertEqual(key[14], "7")
             self.assertTrue(os.path.exists(os.path.join(self._armory, key + ".db")))
+
+        with self.subTest("equip seed mints stratum intentions with no_autolink=1"):
+            r = self._call_tool("vambrace", {"action": "equip",
+                                             "seed": ["Strata B", "Strata A"]})
+            self.assertFalse(r["isError"], "equip seed failed: %r" % r)
+            key = json.loads(r["content"][0]["text"])["vambrace"]
+            con = sqlite3.connect(os.path.join(self._armory, key + ".db"))
+            con.row_factory = sqlite3.Row
+            rows = con.execute(
+                "SELECT name, orientation, no_autolink FROM chain_intentions "
+                "ORDER BY name COLLATE NOCASE").fetchall()
+            con.close()
+            self.assertEqual(
+                [(x["name"], x["orientation"], x["no_autolink"]) for x in rows],
+                [("Strata A", "B", 1), ("Strata B", "B", 1)])
+
+        with self.subTest("equip seed validates before minting (no file litter)"):
+            files = set(os.listdir(self._armory))
+            r = self._call_tool("vambrace", {"action": "equip", "seed": "Nope"})
+            self.assertTrue(r["isError"])
+            self.assertEqual(self._code(r), "validation_failed")
+            r = self._call_tool("vambrace", {"action": "equip",
+                                             "seed": ["Strata", "strata"]})
+            self.assertTrue(r["isError"])
+            self.assertEqual(self._code(r), "duplicate_name")
+            self.assertEqual(set(os.listdir(self._armory)), files)
 
         with self.subTest("routed chain_put then get round-trips"):
             r1 = self._call_tool("chain_put", {"vambrace": key, "name": "The Forge"})

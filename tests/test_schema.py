@@ -145,6 +145,51 @@ class OpenItemsFreeform(QatenaTestCase):
         con.close()
 
 
+class ChainIntentionsNoAutolink(QatenaTestCase):
+    """chain_intentions.no_autolink (SPEC 5 item 2): the fresh DDL carries
+    the column, and bootstrap migrates pre-flag vambraces in place."""
+
+    # Pre-flag chain_intentions DDL, verbatim from git show 945299d:qatena/schema.py
+    LEGACY_CHAIN_INTENTIONS = """CREATE TABLE chain_intentions (
+  id          TEXT(36) NOT NULL PRIMARY KEY,
+  name        TEXT    NOT NULL UNIQUE COLLATE NOCASE,
+  orientation TEXT    NOT NULL CHECK (orientation IN ('W', 'B')),
+  created     INTEGER NOT NULL,
+  updated     INTEGER NOT NULL
+)"""
+
+    def _columns(self, conn):
+        return {r["name"]: r["type"] for r in conn.execute(
+            "PRAGMA table_info(chain_intentions)")}
+
+    def test_fresh_vambrace_has_column_default_zero(self):
+        cols = self._columns(self.conn)
+        self.assertEqual(cols.get("no_autolink"), "INTEGER")
+        self.insert_section("X")
+        self.assertEqual(self.section_no_autolink("X"), 0)
+
+    def test_legacy_db_migrates_in_place(self):
+        # A db whose chain_intentions predates the flag: bootstrap adds the
+        # column in place, existing rows default to 0, and a second run no-ops.
+        con = db.connect(os.path.join(self._tmp, "legacy.db"))
+        con.execute(self.LEGACY_CHAIN_INTENTIONS)
+        now = time.time_ns()
+        con.execute(
+            "INSERT INTO chain_intentions "
+            "(id, name, orientation, created, updated) "
+            "VALUES ('00000000-0000-7000-8000-000000000001', 'Old', 'B', ?, ?)",
+            (now, now))
+        self.assertNotIn("no_autolink", self._columns(con))
+        schema.bootstrap(con)
+        cols = self._columns(con)
+        self.assertEqual(cols.get("no_autolink"), "INTEGER")
+        self.assertEqual(con.execute(
+            "SELECT no_autolink FROM chain_intentions").fetchone()[0], 0)
+        schema.bootstrap(con)  # second run: idempotent, no error
+        self.assertEqual(self._columns(con), cols)
+        con.close()
+
+
 class OpenItemBodyOptional(QatenaTestCase):
     """The open item body (text) is OPTIONAL (SPEC freeform note, user-directed):
     a pure tracking row (name + state + freeform fields, no body) is a legitimate

@@ -244,3 +244,50 @@ class AutoLink(QatenaTestCase):
         self.assertEqual(len(res["candidates"]), 5)  # 6 near-misses, capped at 5
         for c in res["candidates"]:
             self.assertIn(c["name"], {"base%d" % i for i in range(6)})
+
+    def test_unflagged_intention_still_autolinks(self):
+        # a freshly minted intention defaults no_autolink to 0: its exact
+        # name in blade text mints a name-ref as before (SPEC 1.6)
+        cid = self.verb("chain_put", name="Alpha",
+                        intentions=[{"name": "Vault"}])["id"]
+        sid = self.conn.execute(
+            "SELECT id FROM chain_intentions WHERE name = 'Vault'").fetchone()["id"]
+        res = insert(self, cid, "the vault opens")
+        self.assertEqual(
+            res["minted"],
+            [{"src": res["blade"]["id"], "dst": sid, "kind": "name-ref"}])
+        self.assertEqual(res["candidates"], [])
+        self.assertIn((res["blade"]["id"], sid, "name-ref"), self.pkeys())
+
+    def test_flagged_intention_silenced_exact_mint(self):
+        # a no_autolink=1 intention is absent from the alias registry: the
+        # exact name mints no name-ref and surfaces in no candidate set
+        cid = self.verb("chain_put", name="Alpha",
+                        intentions=[{"name": "Vault"}])["id"]
+        res = self.verb("intention", action="flag", name="Vault", no_autolink=1)
+        self.assertEqual(res["no_autolink"], 1)
+        res = insert(self, cid, "the vault opens")
+        self.assertEqual(res["minted"], [])
+        self.assertEqual(res["candidates"], [])
+        self.assertEqual(self.pkeys(), set())
+
+    def test_flagged_intention_silenced_candidates(self):
+        # the flag silences candidate suggestions too, and clearing it
+        # restores them
+        cid = self.verb("chain_put", name="Alpha",
+                        intentions=[{"name": "Vaults"}])["id"]
+        res = insert(self, cid, "the vault opens")
+        self.assertEqual(res["minted"], [])
+        self.assertIn({"name": "Vaults", "space": "intention", "token": "vault"},
+                      res["candidates"])
+        self.verb("intention", action="flag", name="Vaults", no_autolink=1)
+        res = self.verb("blade_edit", id=res["blade"]["id"],
+                        text="the vault opens wide")
+        self.assertEqual(res["minted"], [])
+        self.assertEqual(res["candidates"], [])
+        self.verb("intention", action="flag", name="Vaults", no_autolink=0)
+        res = self.verb("blade_edit", id=res["blade"]["id"],
+                        text="the vault opens wider")
+        self.assertIn({"name": "Vaults", "space": "intention", "token": "vault"},
+                      res["candidates"])
+        self.assertEqual(self.pkeys(), set())

@@ -371,8 +371,9 @@ def _apply_intentions(conn, tx, chain_id, intentions):
     """chain_put.intentions / chain_split.intentions upsert semantics (SPEC 3.1).
 
     Replace membership with exactly the given set; absent intentions are created
-    (orientation default "B"); an existing intention's orientation updates only
-    if supplied. The owning chain's updated moves in the same transaction.
+    (orientation default "B", no_autolink default 0); an existing intention's
+    orientation / no_autolink update only if supplied (presence-masked).
+    The owning chain's updated moves in the same transaction.
     """
     if intentions is None:
         return
@@ -387,15 +388,18 @@ def _apply_intentions(conn, tx, chain_id, intentions):
         orientation = entry.get("orientation")
         if orientation is not None and orientation not in ("W", "B"):
             raise VerbError("validation_failed", f"intention orientation must be 'W' or 'B', got {orientation!r}")
+        no_autolink = entry.get("no_autolink")
+        if no_autolink is not None and no_autolink not in (0, 1):
+            raise VerbError("validation_failed", f"intention no_autolink must be 0 or 1, got {no_autolink!r}")
         row = conn.execute(
-            "SELECT id, orientation FROM chain_intentions WHERE name = ?", (name,)
+            "SELECT id, orientation, no_autolink FROM chain_intentions WHERE name = ?", (name,)
         ).fetchone()
         if row is None:
             sid = new_uuid7()
             conn.execute(
-                "INSERT INTO chain_intentions (id, name, orientation, created, updated) "
-                "VALUES (?, ?, ?, ?, ?)",
-                (sid, name, orientation or "B", tx.now, tx.now),
+                "INSERT INTO chain_intentions (id, name, orientation, no_autolink, created, updated) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (sid, name, orientation or "B", no_autolink or 0, tx.now, tx.now),
             )
             tx.ref(sid, "created")
         else:
@@ -404,6 +408,12 @@ def _apply_intentions(conn, tx, chain_id, intentions):
                 conn.execute(
                     "UPDATE chain_intentions SET orientation = ?, updated = ? WHERE id = ?",
                     (orientation, tx.now, sid),
+                )
+                tx.ref(sid, "modified")
+            if no_autolink is not None and row["no_autolink"] != no_autolink:
+                conn.execute(
+                    "UPDATE chain_intentions SET no_autolink = ?, updated = ? WHERE id = ?",
+                    (no_autolink, tx.now, sid),
                 )
                 tx.ref(sid, "modified")
         ids.append(sid)
@@ -1843,6 +1853,71 @@ def _h_deflected_write(conn, args, tx):
     )
 
 
+# --------------------------------------------------------------- intention
+
+
+def _h_intention(conn, args, tx):
+    """The intention tool (SPEC 3.21): the flag surface for the alias registry.
+
+    action=flag toggles an EXISTING intention's no_autolink. Presence-masked:
+    no_autolink omitted = unchanged (a no-op write - one log row, no revision
+    row, as for a found open_item put). Address by id (takes precedence) or
+    name; a name that does not resolve is not_found - this tool toggles, it
+    never mints. It never touches any chain's intention membership.
+    """
+    action = args.get("action")
+    if action != "flag":
+        raise VerbError(
+            "unsupported_action",
+            f"unsupported intention action {action!r} - v1 supports: flag")
+    flag = args.get("no_autolink")
+    if flag is not None and flag not in (0, 1):
+        raise VerbError("validation_failed", f"no_autolink must be 0 or 1, got {flag!r}")
+    i = args.get("id")
+    if i is not None and not isinstance(i, str):
+        raise VerbError("validation_failed", "id must be a uuid string")
+    row = None
+    if i:
+        row = conn.execute(
+            "SELECT * FROM chain_intentions WHERE id = ?", (i,)).fetchone()
+        if row is None:
+            raise VerbError("not_found", f"intention {i} not found")
+        name = args.get("name")
+        if name is not None and row["name"].casefold() != str(name).casefold():
+            # the shared addressing rule: id + name must agree; intentions
+            # have no rename path (unlike chains and open items)
+            raise VerbError(
+                "validation_failed",
+                f"intention id {i} is named {row['name']!r}, not {name!r} "
+                "(intentions have no rename path)")
+    else:
+        name = args.get("name")
+        _need_str(name, "name")
+        row = conn.execute(
+            "SELECT * FROM chain_intentions WHERE name = ?", (name,)).fetchone()
+        if row is None:
+            raise VerbError(
+                "not_found",
+                f"no intention named {name!r} (action=flag toggles, it never mints)")
+    sid = row["id"]
+    if flag is not None and row["no_autolink"] != flag:
+        conn.execute(
+            "UPDATE chain_intentions SET no_autolink = ?, updated = ? WHERE id = ?",
+            (flag, tx.now, sid),
+        )
+        tx.ref(sid, "modified")
+    final = row["no_autolink"] if flag is None else flag
+    tx.record({"op": "intention_flag", "intention": sid, "name": row["name"],
+               "no_autolink": final})
+    rec = _bare(conn.execute(
+        "SELECT * FROM chain_intentions WHERE id = ?", (sid,)).fetchone())
+    return (
+        rec,
+        f"intention flag {row['name']} -> no_autolink={final}",
+        "intention",
+    )
+
+
 # ------------------------------------------------------------------ dispatch
 
 _WRITE_DISPATCH = {
@@ -1858,6 +1933,7 @@ _WRITE_DISPATCH = {
     "reblade_remove": _h_reblade_remove,
     "batch": _h_batch,
     "open_item": _h_open_item,
+    "intention": _h_intention,
     "deflected_write": _h_deflected_write,
 }
 
@@ -1870,12 +1946,12 @@ _READ_HANDLERS = {
     "history": _h_history,
 }
 
-# 13 write + 6 read = 19 verbs
+# 14 write + 6 read = 20 verbs
 ALL_VERBS = tuple(_WRITE_DISPATCH) + tuple(_READ_HANDLERS)
 
 
 def execute(conn, verb, args):
-    """Dispatch one of the 19 SPEC 3 verbs. Pure JSON-serializable dict, or VerbError."""
+    """Dispatch one of the 20 SPEC 3 verbs. Pure JSON-serializable dict, or VerbError."""
     if not isinstance(args, dict):
         args = {}
     read = _READ_HANDLERS.get(verb)

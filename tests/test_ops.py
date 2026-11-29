@@ -56,6 +56,23 @@ class Split(QatenaTestCase):
         self.assertEqual(self.section_orientation("Core"), "W")
         self.assertEqual(res["source"]["intentions"], [])
 
+    def test_split_no_autolink_presence_masked(self):
+        # chain_split.intentions takes no_autolink with the same
+        # presence-masking as chain_put (SPEC 3.3)
+        sid = self.verb("chain_put", name="Source")["id"]
+        b = insert(self, sid, "first line")["blade"]["id"]
+        self.verb("chain_split", source=sid, blades=[b], name="Offcut",
+                  intentions=[{"name": "Core", "no_autolink": 1}])
+        self.assertEqual(self.section_no_autolink("Core"), 1)
+        b2 = insert(self, sid, "second line")["blade"]["id"]
+        self.verb("chain_split", source=sid, blades=[b2], name="Offcut 2",
+                  intentions=[{"name": "Core"}])
+        self.assertEqual(self.section_no_autolink("Core"), 1)  # omitted
+        b3 = insert(self, sid, "third line")["blade"]["id"]
+        self.verb("chain_split", source=sid, blades=[b3], name="Offcut 3",
+                  intentions=[{"name": "Core", "no_autolink": 0}])
+        self.assertEqual(self.section_no_autolink("Core"), 0)
+
     def test_split_unknown_blade_not_found_nothing_persisted(self):
         sid = self.verb("chain_put", name="Source")["id"]
         insert(self, sid, "first line")

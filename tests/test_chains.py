@@ -105,6 +105,36 @@ class Intentions(QatenaTestCase):
         self.expect_error("validation_failed", "chain_put", name="Alpha",
                           intentions=[{"name": "X", "orientation": "S"}])
 
+    def test_fresh_intention_no_autolink_defaults_zero(self):
+        self.verb("chain_put", name="Alpha", intentions=[{"name": "Smithy"}])
+        self.assertEqual(self.section_no_autolink("Smithy"), 0)
+
+    def test_supplied_no_autolink_honored_at_creation(self):
+        self.verb("chain_put", name="Alpha",
+                  intentions=[{"name": "Smithy", "no_autolink": 1}])
+        self.assertEqual(self.section_no_autolink("Smithy"), 1)
+
+    def test_existing_no_autolink_updates_only_if_supplied(self):
+        # presence-masked exactly like orientation: omitted leaves the flag
+        # unchanged, present sets it
+        cid = self.verb("chain_put", name="Alpha",
+                        intentions=[{"name": "Smithy", "no_autolink": 1}])["id"]
+        self.verb("chain_put", id=cid, intentions=[{"name": "Smithy"}])
+        self.assertEqual(self.section_no_autolink("Smithy"), 1)
+        self.verb("chain_put", id=cid,
+                  intentions=[{"name": "Smithy", "no_autolink": 0}])
+        self.assertEqual(self.section_no_autolink("Smithy"), 0)
+
+    def test_shared_intention_no_autolink_untouched(self):
+        self.verb("chain_put", name="A",
+                  intentions=[{"name": "Shared", "no_autolink": 1}])
+        self.verb("chain_put", name="B", intentions=[{"name": "Shared"}])
+        self.assertEqual(self.section_no_autolink("Shared"), 1)
+
+    def test_bad_no_autolink_validation_failed(self):
+        self.expect_error("validation_failed", "chain_put", name="Alpha",
+                          intentions=[{"name": "X", "no_autolink": 2}])
+
     def test_sections_only_validation_failed(self):
         self.expect_error("validation_failed", "chain_put",
                           intentions=[{"name": "X"}])

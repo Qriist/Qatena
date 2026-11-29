@@ -320,7 +320,7 @@ CREATE INDEX IF NOT EXISTS idx_deflected_writes_state ON deflected_writes (state
 Added to `schema.STATEMENTS`, so `schema.bootstrap` (idempotent, runs on every routed
 open) applies it to whatever db files are present — no separate migration code. Behavior: §3.20.
 
-## 3. Verb surface (20 MCP tools)
+## 3. Verb surface (21 MCP tools)
 
 **Shared field definitions** (used throughout the schemas below):
 
@@ -856,7 +856,7 @@ shape carries no `include_live`.
 trace is the deepened per-entity read; `list` (space `log`) stays the vault-wide
 audit, unchanged; `search` probes log titles/bodies, unchanged. There is NO `get`
 for logs — `logs.id` stays a dense integer join key, not an address. No new verbs:
-the tool surface stays 20.
+the tool surface stays 21.
 
 ### Read-surface keys (`count` / `emit_path` / `emit_format`)
 
@@ -864,7 +864,7 @@ All SIX read verbs (`get`, `search`, `list`, `reblades_of`, `follow`, `history` 
 the Reads group; `inventory` is a key-less `vambrace` action and OUT of scope)
 gain two optional keys. Agent context protection: a result can be counted before
 it is fetched, or spilled to a file instead of the agent's context. No new verbs —
-the tool surface stays 20.
+the tool surface stays 21.
 
 - **`count`** (optional). When present, the response carries `count` + `total`
   **instead of the record set**. `count` is window-honest — "would have shown
@@ -1313,9 +1313,19 @@ re-validated against the current state).
   entities; unidentifiable entries get no refs.
 - State registers are seeded as in §2; unknown source state strings are a migration error, not a silent passthrough.
 
+## 3.21 intention
+
+Flag an existing intention.
+
+- `action` (required): `flag` — the single action today (the set may grow).
+- Address an existing intention by `id` (takes precedence) or `name`; `id` and `name` must agree when both are supplied (there is no rename path — membership is keyed by name). An unknown name is `not_found`: this tool toggles, it never mints.
+- `no_autolink` (0|1, presence-masked): omitted = unchanged — a `flag` call without it is a no-op write (one log row, no revision; returns the current record + the log id). Present = set.
+
+A flagged intention is excluded from the autolink alias registry entirely (1.6): the exact-mint and the candidate suggestion are both silenced. The tool never touches any chain's intention membership. Returns the updated intention record + the minted log id.
+
 ## 5. Open items
 
 1. **UUID storage → `BLOB(16)`** — the project's finalizing step (storage-only; tool surface unchanged).
-2. **Agent-authored entries** — pattern resolved (decisions-as-blades under a designated intention — not a verb, not a `vambrace` action); open: the possibility of seeding the intention space with a few useful agent-specific entries (e.g. a designated agent-notes intention). v1's `logs` are system-minted only.
+2. **Agent-authored entries — RESOLVED (2026-11-28)**: settled as the strata/context-view model. Entryless chains are the registered-name layer: reblade endpoints with globally unique names (one surface string = one referent; strata are memberships, not separate referents). Stratum intentions are seeded context views: `vambrace equip` takes an optional `seed` — a per-vambrace list of intention names, no hard-coded default set — and mints each with `no_autolink=1`, excluding it from the autolink alias registry entirely (the exact-mint and the candidate suggestion are both silenced). Ad-hoc working sets are plain intentions minted lazily on first filing. Autolink stays flat and wide: an exact name match mints a name-ref reblade automatically inside blade_insert/blade_edit; candidates are returned but never linked; every non-name-ref kind requires an explicit reblade_add. Known boundary: cross-stratum homonyms (the same string carrying a different referent per stratum) are not representable under global name uniqueness; the named future option is stratum-scoped matching (recorded, not built). v1's `logs` are system-minted only.
 3. **FTS5 for `search`** — only if LIKE-probe latency ever matters at this scale; if built, as a vambrace toggle (index tables in each `<key>.db`, maintained by the write verbs).
 4. **`terms` entity disposition** — RESOLVED: the space is dropped (DDL, autolink union, space enums, mythos eight → seven spaces); a concept is a messy multi-fact closure the agent needs whole, or it invents from statistically likely priors, and that shape is a chain's (facet per blade, relations as reblades, `follow` traverses the closure, name-ref autolink targets the chain by name). Replacement, three layers: **chains** crystallise one idea; **intentions** are context views — seeded permanent strata (chosen per-vambrace at equip) plus ad-hoc working sets minted on first filing, the many-to-many membership with chains *being* the strata mechanism; **reblades** connect. A name with no body of its own is an **entryless chain** (`chain_put` with a name only) — registered name and reblade endpoint; the shallow registry view is `list(space="chain", filter={"intention": <stratum>})`. Matching: names are globally unique (one string = one referent), the alias union is flat and wide, exact matches mint name-refs automatically inside `blade_insert` / `blade_edit`, candidates are returned never linked, every non-name-ref kind is an explicit `reblade_add`; a cross-stratum homonym (one string, different referents) is the recorded boundary — stratum-scoped matching is the future option, not built.

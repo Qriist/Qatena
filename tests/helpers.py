@@ -97,6 +97,11 @@ class QatenaTestCase(unittest.TestCase):
             "SELECT orientation FROM chain_intentions WHERE name=?", (name,)).fetchone()
         return r["orientation"] if r else None
 
+    def section_no_autolink(self, name):
+        r = self.conn.execute(
+            "SELECT no_autolink FROM chain_intentions WHERE name=?", (name,)).fetchone()
+        return r["no_autolink"] if r else None
+
     # -- direct inserts for spaces with no v1 write verb ---------------------
     def _now(self):
         return db.now_ns()
