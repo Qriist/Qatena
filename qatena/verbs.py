@@ -894,21 +894,10 @@ def _h_batch(conn, args, tx):
 # leaves it unchanged. Column map: contract field -> storage column.
 _OI_INT_FIELDS = ("current", "pending", "total")      # freeform_<f> INTEGER
 _OI_STR_FIELDS = ("next", "last", "due", "priority")  # freeform_<f> TEXT
-_OI_INT_COLUMNS = tuple("freeform_" + f for f in _OI_INT_FIELDS)
 
 
 def _oi_column(field):
     return field if field == "text" else f"freeform_{field}"
-
-
-def _oi_rev(tx, oid, col, old, new):
-    """One open_item revision row (SPEC 3.17): INTEGER freeform columns
-    normalize to their decimal string form so old/new compare and store
-    consistently; a no-op change mints nothing (via _rev)."""
-    if col in _OI_INT_COLUMNS:
-        old = None if old is None else str(int(old))
-        new = None if new is None else str(int(new))
-    _rev(tx, oid, col, old, new)
 
 
 def _oi_check_state(conn, state):
@@ -1027,11 +1016,12 @@ def _h_open_item_put(conn, args, tx):
              sets.get("current"), sets.get("pending"), sets.get("total"),
              sets.get("next"), sets.get("last"), sets.get("due"), sets.get("priority")),
         )
-        # A first appearance is a change: every supplied field mints (SPEC 3.17).
+        # Row-grain event (per-row ruling 2026-11-30): a mint is ONE
+        # modified row -> exactly ONE history_id, whatever the optional
+        # fields carry -- the row's identity field (name, NULL -> name).
+        # Per-field detail (the state default, supplied columns) is
+        # phase-2 side-table material.
         _rev(tx, oid, "name", None, name)
-        _rev(tx, oid, "state", None, final_state)
-        for f, v in sets.items():
-            _oi_rev(tx, oid, _oi_column(f), None, v)
         final_name, created = name, True
     else:
         oid = row["id"]
@@ -1057,9 +1047,15 @@ def _h_open_item_put(conn, args, tx):
                 f"UPDATE open_items SET {cols}, updated = ? WHERE id = ?",
                 [v for _, v in changed] + [tx.now, oid],
             )
-            for col, v in changed:
-                _oi_rev(tx, oid, col, row[col], v)
-        # A no-op put changes nothing: no 'modified' ref, updated untouched.
+            # Row-grain event: the modified row mints exactly ONE
+            # history_id, stamped with the identity field (name old ->
+            # new; unchanged on a non-rename update -- old == new, so
+            # appended directly rather than through the deduping _rev).
+            # Per-field deltas are phase-2 side-table material.
+            tx.revisions.append(
+                (tx.op, oid, "name", row["name"],
+                 name if renamed else row["name"]))
+        # A no-op put changes nothing: no row event, updated untouched.
         final_name = name if renamed else row["name"]
 
     fresh = conn.execute("SELECT * FROM open_items WHERE id = ?", (oid,)).fetchone()
@@ -1107,14 +1103,10 @@ def _h_open_item_delete(conn, args, tx):
     conn.execute("DELETE FROM reblades WHERE src_uuid = ?", (oid,))  # outgoing
     conn.execute("DELETE FROM open_items WHERE id = ?", (oid,))
     tx.deleted.add(oid)
-    # every non-null content field -> NULL; machine columns (id, created,
-    # updated) mint nothing. The rows survive the entity (SPEC 3.17).
-    for col in row.keys():
-        if col in ("id", "created", "updated"):
-            continue
-        v = row[col]
-        if v is not None:
-            _oi_rev(tx, oid, col, v, None)
+    # Row-grain event: the deleted row mints exactly ONE forensic
+    # history_id -- the identity field (name -> NULL). Per-field
+    # NULL-ings are phase-2 side-table material.
+    _rev(tx, oid, "name", oname, None)
     return (
         {"id": oid, "name": oname, "incoming": [_reblade_dict(r) for r in incoming]}
     )

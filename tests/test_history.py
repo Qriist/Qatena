@@ -559,13 +559,17 @@ class ChainMinting(Base):
 
 
 class OpenItemMinting(Base):
-    """SPEC 3.17 open_item rows: a put mints every supplied field on a
-    mint (a first appearance is a change) and each changed field on an
-    update — one row per changed freeform column, INTEGER columns as
-    decimal strings; a delete mints every non-null content field to
-    NULL (machine columns never)."""
+    """SPEC 3.17 open_item rows (per-row grain): a modified open_items
+    row mints exactly ONE event, whatever the optional fields carry --
+    the row's identity field (name). A mint: (name, NULL -> name); a
+    rename: (name, old -> new); a non-rename update (any fields
+    changing, incl. explicit-null clears): (name, name -> name); a
+    no-op put: nothing; a delete: one forensic (name, name -> NULL).
+    Per-field deltas are phase-2 side-table material; the full 2^10
+    optional-field permutation is covered in
+    tests/test_open_item.py::RowGrainPermutation."""
 
-    def test_creation_mints_supplied_fields(self):
+    def test_creation_mints_exactly_one_row_event(self):
         key = self.make()
         res = self.w_args(key, "open_item", {
             "action": "put", "name": "buy milk", "state": "shelved",
@@ -573,90 +577,69 @@ class OpenItemMinting(Base):
             "next": "a", "last": "b", "due": "2026-12-01",
             "priority": "low"})
         oid = res["id"]
+        # row grain: a mint is ONE modified row -> exactly ONE event,
+        # whatever the optional fields carry
         self.assertEqual(
             [r[:4] for r in self.rows_for(key, oid)],
-            [(oid, "name", None, "buy milk"),
-             (oid, "state", None, "shelved"),
-             (oid, "text", None, "do it"),
-             (oid, "freeform_current", None, "1"),
-             (oid, "freeform_pending", None, "2"),
-             (oid, "freeform_total", None, "3"),
-             (oid, "freeform_next", None, "a"),
-             (oid, "freeform_last", None, "b"),
-             (oid, "freeform_due", None, "2026-12-01"),
-             (oid, "freeform_priority", None, "low")])
+            [(oid, "name", None, "buy milk")])
 
-    def test_creation_defaults_state_to_open(self):
+    def test_creation_with_default_state_mints_only_the_name_row(self):
         key = self.make()
         oid = self.w(key, "open_item", action="put", name="A")["id"]
+        # the state default applies on the row but mints nothing
         self.assertEqual(
             [r[:4] for r in self.rows_for(key, oid)],
-            [(oid, "name", None, "A"), (oid, "state", None, "open")])
+            [(oid, "name", None, "A")])
 
     def test_rename_state_and_text_changes(self):
         key = self.make()
         oid = self.w(key, "open_item", action="put", name="A")["id"]
         self.w(key, "open_item", action="put", id=oid, name="B",
                state="shelved", text="t")
+        # the rename + field changes are ONE row event carrying the
+        # name delta
         self.assertEqual(
             [r[:4] for r in self.rows_for(key, oid)],
             [(oid, "name", None, "A"),
-             (oid, "state", None, "open"),
-             (oid, "name", "A", "B"),
-             (oid, "state", "open", "shelved"),
-             (oid, "text", None, "t")])
+             (oid, "name", "A", "B")])
 
-    def test_one_row_per_changed_freeform_column(self):
+    def test_update_mints_one_row_event_whatever_the_columns(self):
         key = self.make()
         oid = self.w(key, "open_item", action="put", name="A",
                      current=1, total=2)["id"]
         self.w_args(key, "open_item",
                     {"action": "put", "id": oid, "current": 2, "next": "x"})
+        # a non-rename update is ONE row event stamped with the
+        # identity field (old == new); per-column deltas mint nothing
         self.assertEqual(
             [r[:4] for r in self.rows_for(key, oid)],
             [(oid, "name", None, "A"),
-             (oid, "state", None, "open"),
-             (oid, "freeform_current", None, "1"),
-             (oid, "freeform_total", None, "2"),
-             # the INTEGER column lands as its decimal string; one row
-             # per changed column; the untouched columns mint nothing
-             (oid, "freeform_current", "1", "2"),
-             (oid, "freeform_next", None, "x")])
+             (oid, "name", "A", "A")])
 
-    def test_clearing_a_field_mints_to_null(self):
+    def test_clearing_fields_mints_the_row_event(self):
         key = self.make()
         oid = self.w(key, "open_item", action="put", name="A",
                      text="t", current=1)["id"]
         self.w(key, "open_item", action="put", id=oid,
                text=None, current=None)
+        # clearing is a row modification: ONE row event (the per-field
+        # NULL-ings mint nothing)
         self.assertEqual(
             [r[:4] for r in self.rows_for(key, oid)],
             [(oid, "name", None, "A"),
-             (oid, "state", None, "open"),
-             (oid, "text", None, "t"),
-             (oid, "freeform_current", None, "1"),
-             (oid, "text", "t", None),
-             (oid, "freeform_current", "1", None)])
+             (oid, "name", "A", "A")])
 
-    def test_delete_mints_every_non_null_field_to_null(self):
+    def test_delete_mints_one_forensic_event(self):
         key = self.make()
         oid = self.w(key, "open_item", action="put", name="A",
                      state="shelved", text="t", current=5)["id"]
         self.w(key, "open_item", action="delete", id=oid)
-        rows = [r[:4] for r in self.rows_for(key, oid)]
+        # the deleted row is ONE forensic event -- the identity field
+        # (name -> NULL); the per-field NULL-ings mint nothing
         self.assertEqual(
-            rows,
+            [r[:4] for r in self.rows_for(key, oid)],
             [(oid, "name", None, "A"),
-             (oid, "state", None, "shelved"),
-             (oid, "text", None, "t"),
-             (oid, "freeform_current", None, "5"),
-             (oid, "name", "A", None),
-             (oid, "state", "shelved", None),
-             (oid, "text", "t", None),
-             (oid, "freeform_current", "5", None)])
-        # machine columns (id / created / updated) never mint
-        self.assertTrue({r[1] for r in rows} <=
-                        {"name", "state", "text", "freeform_current"})
+             (oid, "name", "A", None)])
 
 
 class NeverMints(Base):

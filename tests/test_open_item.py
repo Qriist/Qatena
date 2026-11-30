@@ -7,6 +7,7 @@ name), explicit-null-clears, state validated against the open_item_states
 register. delete = by id or name; the row is deleted and its incoming
 reblades are preserved and reported.
 """
+import itertools
 import time
 
 from qatena.uuid7 import new_uuid7
@@ -199,7 +200,7 @@ class PutNoOp(QatenaTestCase):
         self.assertEqual(self.log_count(), 1)
         self.assertEqual(self.history_ref_rows(res["write_id"]), [])
 
-    def test_field_change_bumps_updated_and_mints_the_changed_field(self):
+    def test_field_change_bumps_updated_and_mints_the_row_event(self):
         self.attach_sidecar()
         oid = self.verb("open_item", action="put", name="Alpha")["id"]
         before = self.conn.execute(
@@ -209,10 +210,13 @@ class PutNoOp(QatenaTestCase):
         after = self.conn.execute(
             "SELECT updated FROM open_items WHERE id=?", (oid,)).fetchone()["updated"]
         self.assertGreater(after, before)
-        # a field change mints one row for the changed field (old -> new)
+        # a field change mints ONE event for the modified row -- stamped
+        # with the identity field (name unchanged on a non-rename update:
+        # old == new on the row event; the per-field delta is phase-2
+        # side-table material)
         self.assertEqual(
             self.sidecar_rev_rows(oid)[-1],
-            ("open_item", oid, "state", "open", "shelved"))
+            ("open_item", oid, "name", "Alpha", "Alpha"))
 
 
 class Delete(QatenaTestCase):
@@ -255,57 +259,254 @@ class Delete(QatenaTestCase):
 
 
 class Timeline(QatenaTestCase):
-    """open_item events (SPEC 3.17 event map): a fresh mint mints the
-    name row plus the state row (the default 'open' included) plus one
-    row per supplied content field; an update mints one row per changed
-    field; a no-op put mints nothing; a delete mints one row per
-    NON-NULL content field (field -> NULL; the rows survive the
-    entity)."""
+    """open_item events (SPEC 3.17, per-row grain): a modified open_items
+    row mints exactly ONE history_id, whatever the optional fields carry
+    -- the row's identity field (name). A mint: (name, NULL -> name); a
+    rename: (name, old -> new); a non-rename update: (name, name -> name)
+    (the row changed, the name didn't); a no-op put: nothing; a delete:
+    one forensic (name, name -> NULL). Per-field deltas are phase-2
+    side-table material; the full 2^10 optional-field permutation is
+    covered by RowGrainPermutation."""
 
     def setUp(self):
         super().setUp()
         self.attach_sidecar()
 
-    def test_mint_mints_name_state_and_each_supplied_field(self):
+    def test_mint_mints_exactly_one_row_event(self):
         before = self.log_count()
         res = self.verb("open_item", action="put", name="Alpha")
         self.assertEqual(self.log_count(), before + 1)
-        # a name-only mint mints exactly the name row and the state row
-        # (the 'open' default is a first appearance too); both events
-        # share the one write_id, write_index 1..2
+        # a name-only mint mints exactly the one row event (the identity
+        # field, NULL -> name); the state default and per-field detail
+        # mint nothing in phase 1
         self.assertEqual(
             self.sidecar_rev_rows(res["id"]),
-            [("open_item", res["id"], "name", None, "Alpha"),
-             ("open_item", res["id"], "state", None, "open")])
+            [("open_item", res["id"], "name", None, "Alpha")])
         self.assertEqual(
             self.history_ref_rows(res["write_id"]),
-            [(1, res["write_id"], 1, res["id"]),
-             (2, res["write_id"], 2, res["id"])])
-        # a mint with freeform fields mints one row per supplied field,
-        # INTEGER fields normalized to their decimal string
+            [(1, res["write_id"], 1, res["id"])])
+        # a mint with freeform fields is still exactly one event
         res2 = self.verb("open_item", action="put", name="Track",
                          text="body", state="shelved", current=3)
+        self.assertEqual(self.log_count(), before + 2)
         self.assertEqual(
             self.sidecar_rev_rows(res2["id"]),
-            [("open_item", res2["id"], "name", None, "Track"),
-             ("open_item", res2["id"], "state", None, "shelved"),
-             ("open_item", res2["id"], "text", None, "body"),
-             ("open_item", res2["id"], "freeform_current", None, "3")])
+            [("open_item", res2["id"], "name", None, "Track")])
 
-    def test_delete_mints_every_non_null_content_field_to_null(self):
+    def test_update_mints_exactly_one_row_event(self):
+        oid = self.verb("open_item", action="put", name="Alpha")["id"]
+        before = self.log_count()
+        # a non-rename update (several fields changing at once) is still
+        # ONE event for the row -- stamped with the identity field
+        res = self.verb("open_item", action="put", id=oid, state="shelved",
+                        text="body", current=3)
+        self.assertEqual(self.log_count(), before + 1)
+        self.assertEqual(
+            self.sidecar_rev_rows(oid)[-1],
+            ("open_item", oid, "name", "Alpha", "Alpha"))
+        self.assertEqual(
+            self.history_ref_rows(res["write_id"]),
+            [(2, res["write_id"], 1, oid)])
+        # a rename (with a second field changing) is the same one row
+        # event carrying the name delta
+        res2 = self.verb("open_item", action="put", id=oid, name="Beta",
+                         total=7)
+        self.assertEqual(self.log_count(), before + 2)
+        self.assertEqual(
+            self.sidecar_rev_rows(oid)[-1],
+            ("open_item", oid, "name", "Alpha", "Beta"))
+
+    def test_delete_mints_one_forensic_event(self):
         oid = self.verb("open_item", action="put", name="Alpha",
                         text="body", current=3)["id"]
         before = self.log_count()
         res = self.verb("open_item", action="delete", id=oid)
         self.assertEqual(self.log_count(), before + 1)
-        # name, state, text, freeform_current -> NULL (the NULL content
-        # fields and the machine columns mint nothing), in column order
+        # the deleted row is ONE forensic event -- the identity field
+        # (name -> NULL); the per-field NULL-ings mint nothing in phase 1
         self.assertEqual(
-            self.sidecar_rev_rows(oid)[-4:],
-            [("open_item", oid, "name", "Alpha", None),
-             ("open_item", oid, "state", "open", None),
-             ("open_item", oid, "text", "body", None),
-             ("open_item", oid, "freeform_current", "3", None)])
+            self.sidecar_rev_rows(oid)[-1],
+            ("open_item", oid, "name", "Alpha", None))
+        self.assertEqual(
+            self.history_ref_rows(res["write_id"]),
+            [(2, res["write_id"], 1, oid)])
+
+
+class RowGrainPermutation(QatenaTestCase):
+    """The per-row ruling, exhaustively: for EVERY presence/absence
+    permutation of the open_item optional fields (name, state, text,
+    current, pending, total, next, last, due, priority -- 2^10), a
+    successful open_item write request that modifies a row mints exactly
+    ONE history_id; a rejected or no-op request mints none. open_item is
+    excluded from batching, so this is the whole combinatorial surface.
+    Invariant asserted globally per test: history rows minted == the
+    count of successful write requests that actually wrote (a put that
+    mints or changes, a delete). Two passes: a simple walk down the
+    optional fields one at a time (test_*_field_walk) verifies the basic
+    shape; the full 2^10 permutation (test_*_permutation) extends it."""
+
+    FIELDS = ("name", "state", "text", "current", "pending", "total",
+              "next", "last", "due", "priority")
+
+    def setUp(self):
+        super().setUp()
+        self.attach_sidecar()
+
+    def _values(self, i):
+        """Per-combination values: every present field is a guaranteed
+        change against whatever is stored (unique per combination index;
+        state alternates so each supplier differs from its predecessor)."""
+        return {
+            "name": f"perm-{i:04d}",
+            "state": "shelved" if i % 2 == 0 else "resolved",
+            "text": f"t-{i:04d}",
+            "current": 100 + i,
+            "pending": 200 + i,
+            "total": 300 + i,
+            "next": f"n-{i:04d}",
+            "last": f"l-{i:04d}",
+            "due": f"d-{i:04d}",
+            "priority": f"p-{i:04d}",
+        }
+
+    def _combos(self):
+        for i, present in enumerate(itertools.product(
+                (False, True), repeat=len(self.FIELDS))):
+            yield i, dict(zip(self.FIELDS, present))
+
+    def test_mint_field_walk(self):
+        # pass 1: a simple walk down the optional fields, one at a time
+        # -- every mint is exactly ONE row event, whatever the single
+        # supplied field is
+        for i, f in enumerate(f for f in self.FIELDS if f != "name"):
+            name = f"walk-{i:02d}"
+            oid = self.verb("open_item", action="put", name=name,
+                            **{f: self._values(i)[f]})["id"]
+            self.assertEqual(
+                [tuple(r[3:8]) for r in self.sidecar_history_rows(oid)],
+                [("open_item", oid, "name", None, name)])
+        self.assertEqual(len(self.sidecar_history_rows()),
+                         len(self.FIELDS) - 1)
+
+    def test_update_field_walk(self):
+        # pass 1: seed one row, then change ONE optional field at a
+        # time -- every modifying update is exactly ONE row event
+        oid = self.insert_open_item("walk")  # direct SQL: no timeline rows
+        for i, f in enumerate(f for f in self.FIELDS if f != "name"):
+            res = self.verb("open_item", action="put", id=oid,
+                            **{f: self._values(i)[f]})
+            rows = self.sidecar_history_rows(oid)
+            self.assertEqual(len(rows), i + 1)
+            self.assertEqual(
+                (rows[-1][3], rows[-1][4], rows[-1][5], rows[-1][6],
+                 rows[-1][7]),
+                ("open_item", oid, "name", "walk", "walk"))
+        self.assertEqual(len(self.sidecar_history_rows()),
+                         len(self.FIELDS) - 1)
+
+    def test_mint_permutation(self):
+        successful = 0
+        for i, present in self._combos():
+            vals = self._values(i)
+            args = {f: vals[f] for f in self.FIELDS if present[f]}
+            before = len(self.sidecar_history_rows())
+            if not present["name"]:
+                # hard guard: a nameless put (no id) never mints
+                self.expect_error("validation_failed", "open_item",
+                                  action="put", **args)
+                self.assertEqual(len(self.sidecar_history_rows()), before)
+            else:
+                res = self.verb("open_item", action="put", **args)
+                self.assertIs(res["created"], True)
+                # exactly one row event, whatever the optional fields
+                # carry: the identity field, NULL -> name
+                rows = self.sidecar_history_rows(res["id"])
+                self.assertEqual(
+                    [tuple(r[3:8]) for r in rows],
+                    [("open_item", res["id"], "name", None, args["name"])])
+                # the 1:1 mirror: one ref for the request's write_id
+                self.assertEqual(
+                    self.history_ref_rows(res["write_id"]),
+                    [(rows[0][0], res["write_id"], 1, res["id"])])
+                successful += 1
+        # the invariant: history rows == successful writing requests
+        # (512 name-carrying permutations; the 512 nameless ones are
+        # rejected)
+        self.assertEqual(successful, 2 ** (len(self.FIELDS) - 1))
+        self.assertEqual(len(self.sidecar_history_rows()), successful)
+        self.assertEqual(len(self.history_ref_rows()), successful)
+        self.assertEqual(self.log_count(), successful)
+
+    def test_update_permutation(self):
+        oid = self.insert_open_item("seed")  # direct SQL: no timeline rows
+        cur_name = "seed"
+        successful = 0
+        for i, present in self._combos():
+            vals = self._values(i)
+            args = {f: vals[f] for f in self.FIELDS if present[f]}
+            before = len(self.sidecar_history_rows())
+            res = self.verb("open_item", action="put", id=oid, **args)
+            if not any(present.values()):
+                # the empty combination: a true no-op -- success, zero
+                # events (the write_id is minted-but-unrecorded)
+                self.assertEqual(len(self.sidecar_history_rows()), before)
+                self.assertEqual(self.history_ref_rows(res["write_id"]), [])
+            else:
+                rows = self.sidecar_history_rows(oid)
+                # exactly one row event per modified row -- the identity
+                # field (a rename carries the name delta; a non-rename
+                # update has old == new)
+                self.assertEqual(len(rows), before + 1)
+                self.assertEqual(
+                    (rows[-1][3], rows[-1][4], rows[-1][5], rows[-1][6],
+                     rows[-1][7]),
+                    ("open_item", oid, "name", cur_name,
+                     vals["name"] if present["name"] else cur_name))
+                self.assertEqual(
+                    self.history_ref_rows(res["write_id"]),
+                    [(rows[-1][0], res["write_id"], 1, oid)])
+                if present["name"]:
+                    cur_name = vals["name"]
+                successful += 1
+        # the invariant: 1023 of the 1024 permutations modify the row
+        # (only the empty one is a no-op)
+        self.assertEqual(successful, 2 ** len(self.FIELDS) - 1)
+        self.assertEqual(len(self.sidecar_history_rows()), successful)
+        self.assertEqual(len(self.history_ref_rows()), successful)
+        self.assertEqual(self.log_count(), successful)
+
+    def test_delete_permutation(self):
+        # a fully-populated row (every field present on the mint): one
+        # event for the mint, one forensic event for the delete
+        res = self.verb("open_item", action="put", **self._values(0))
+        self.assertEqual(len(self.sidecar_history_rows(res["id"])), 1)
+        resd = self.verb("open_item", action="delete", id=res["id"])
+        rows = self.sidecar_history_rows(res["id"])
+        self.assertEqual(
+            [tuple(r[3:8]) for r in rows],
+            [("open_item", res["id"], "name", None, "perm-0000"),
+             ("open_item", res["id"], "name", "perm-0000", None)])
+        self.assertEqual(
+            self.history_ref_rows(resd["write_id"]),
+            [(rows[-1][0], resd["write_id"], 1, res["id"])])
+        # delete by name: the same one-event grain
+        oid2 = self.verb("open_item", action="put", name="Vestige")["id"]
+        resd2 = self.verb("open_item", action="delete", name="Vestige")
+        rows2 = self.sidecar_history_rows(oid2)
+        self.assertEqual(
+            [tuple(r[3:8]) for r in rows2],
+            [("open_item", oid2, "name", None, "Vestige"),
+             ("open_item", oid2, "name", "Vestige", None)])
+        self.assertEqual(
+            self.history_ref_rows(resd2["write_id"]),
+            [(rows2[-1][0], resd2["write_id"], 1, oid2)])
+        # absent targets: rejected, no rows
+        before = len(self.sidecar_history_rows())
+        self.expect_error("not_found", "open_item", action="delete",
+                          id=new_uuid7())
+        self.expect_error("not_found", "open_item", action="delete",
+                          name="Nobody")
+        self.assertEqual(len(self.sidecar_history_rows()), before)
 
 
 class ReadsRoundTrip(QatenaTestCase):
