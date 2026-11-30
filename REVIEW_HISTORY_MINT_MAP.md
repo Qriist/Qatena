@@ -55,19 +55,18 @@ current history logging mechanics. Notation: `(uuid, field, old→new)`; `∅` =
 | 39 | PENDING | `acquire` | `(key, birth, ∅, ∅)` — `op` = `acquire` |
 | 40 | PENDING | `acquire` | **aggregate** — + a genesis row (`kind='acquire'`, detail = the mythos source path); **no per-entity import rows** (the source's timeline is provenance, not truth) |
 | 41 | PENDING | `saga` | `(key, saga, old→new)` — `op` = `saga`, when the label changes the stored value (∅→name on set, name→∅ on clear) |
-| 42 | RULING | `saga` | **aggregate** — label == current → *currently* a zero-event write (write_id minted but unrecorded, returned dangling); label omitted → not a write at all. **Ruling 1 (2026-11-30):** a zero-event write is a write that didn't happen — a rejection: when no row is recorded, no write_id is minted or returned |
+| 42 | RULING | `saga` | **aggregate** — label == current → *currently* a zero-event write (write_id minted but unrecorded, returned dangling); label omitted → not a write at all. **Ruling 1 (2026-11-30, saga-specific):** `saga` clear (`label: ""`) on a vambrace with **no stored saga** must be **rejected** — saga is the human-facing name of the vambrace; there is nothing to clear. Error code + set-identical treatment: open (see Rulings) |
 | 43 | PENDING | `register_autoexport` | `(root, autoexport, old→path)` — `op` = `register_autoexport`, when the registered path changes (old = the root's most recent still-present registered path; ∅ on first) |
 | 44 | PENDING | `register_autoexport` | **aggregate** — a same-path replace (format/fidelity change) is a zero-event write |
 | 45 | PENDING | `deregister_autoexport` | `(root, autoexport, path→∅)` — `op` = `deregister_autoexport` |
 | 46 | PENDING | `deregister_autoexport` | **aggregate** — the caller pre-checks register existence → `not_found` |
 
-## Zero-event writes (write_id minted + returned, no rows) — CHANGEREQ per Ruling 1
+## Zero-event writes (write_id minted + returned, no rows)
 
 *Current behavior:* `blade_move` · duplicate `reblade_add` · no-op `open_item`/`chain_put`/`intention` put
 (refining-only changes) · `saga` label == current · same-path `register_autoexport` ·
-`deflected_write` clear. *Ruling 1:* none of these may mint or return a write_id — a
-write that records no row is a write that didn't happen. Boundary cases open: see
-Rulings below.
+`deflected_write` clear. CHANGEREQ (per Ruling 1): the `saga` ∅-clear case. The general
+question — should *any* row-less write return a write_id at all? — is OPEN, not ruled.
 
 ## No write_id, no rows
 
@@ -77,16 +76,15 @@ deflection-cache insert on a failed write.
 
 ## Rulings (2026-11-30 review)
 
-1. **A zero-event write is a write that didn't happen — it is a rejection.** When a
-   request records zero history rows, no `write_id` is minted and none is returned; the
-   response carries no `write_id` key. (Observed live: `saga` clear of a never-set saga
-   returned a dangling write_id present in neither file.) Open boundary cases:
-   (a) deferred-event writes that really did change state but mint no rows in this
-   framework pass (`blade_move`, refining-only `intention` update) — same treatment?
-   (b) same-path `register_autoexport` replace (the register row changes, no event) —
-   same treatment? (c) response shape: omit the `write_id` key (recommended — keeps the
-   idempotent no-error contract) vs. an explicit error code? A batch in which every op
-   records nothing follows the same rule at request level.
+1. **Saga clear of a never-set saga is a rejection, not a silent no-op.** Saga is the
+   HUMAN-FACING name of the vambrace (the original design intent): with no stored saga
+   there is nothing to clear, so `saga` with `label: ""` on such a vambrace must be
+   rejected. Observed live: the current build ran it as a zero-event write and returned
+   a dangling write_id present in neither file. Open: (a) error code — `not_found`
+   recommended (mirrors the armory's unknown-key vocabulary); (b) does the same intent
+   extend to set-identical (`label` == the current stored value)?
+   NOTE: the intermediate generalization (no row → no write_id for ALL verbs) was
+   over-read; it is RE-OPENED as a standing question, not a ruling.
 
 ## Findings worth an eye as we go
 
