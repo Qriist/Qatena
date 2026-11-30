@@ -112,6 +112,15 @@ deflection-cache insert on a failed write.
    own event identity. The user's confirmation extended it: the seeded stratum rows are
    intention creations and must carry `op='intention'` — they currently carry `equip`
    (CHANGEREQ, row 37).
+
+3. **Stratum seeding is server default behavior, not a request parameter.** The `seed`
+   parameter on equip was a mangling: equip should prefill the intention layer with a
+   handful of pre-defined common creative terms (e.g. "Locations", "Characters"), each
+   `no_autolink=1` — so user content never auto-links to the backbone groupings; this is
+   how the dedicated `terms` space was dropped developmentally. CHANGEREQ: `seed` leaves
+   the tool schema; `_call_equip` always mints a constant default set. Row 37's birth
+   mechanics stand (names now come from the server constant). Default term list:
+   user-pending.
 4. **`acquire`'s imported entities appear on the timeline only via the birth row** (the P3
    per-entity map was superseded by the locked shape — confirming that's the intended
    reading).
