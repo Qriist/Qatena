@@ -49,9 +49,9 @@ current history logging mechanics. Notation: `(uuid, field, old→new)`; `∅` =
 | 33 | PENDING | `intention` delete | **none** — no forensic row (`tx.deleted` updated for the autoexport cascade) |
 | 34 | PENDING | `deflected_write` clear | **none** — write_id minted-but-unrecorded; deflection sits off the axis |
 | 35 | OK | `equip` | `(key, birth, ∅, ∅)` — event 1, `op` = `equip` — observed live on `01a22b5c` |
-| 36 | PENDING | `equip` | `(key, saga, ∅→saga)` — if a saga was supplied; `op` = `saga` |
+| 36 | OK | `equip` | `(key, saga, ∅→saga)` — if a saga was supplied; `op` = `saga` — observed live on `01a22b99` |
 | 37 | RULING | `equip` | `(sid, name, ∅→name)` — per seeded stratum. Tuple shape confirmed OK live on `01a22b99`; **CHANGEREQ: the op must be `intention`, not `equip`** — these rows are intention creations and each row carries its own event identity (the same principle under which the saga row keeps `op='saga'`) |
-| 38 | PENDING | `equip` | **aggregate** — + a genesis row (`kind='equip'`, points at event 1); the genesis row is not a history row; `no_autolink=1` is stored but mints nothing |
+| 38 | OK | `equip` | **aggregate** — + a genesis row (`kind='equip'`, points at event 1); the genesis row is not a history row; `no_autolink=1` is stored but mints nothing — observed live on `01a22b99` |
 | 39 | OK | `acquire` | `(key, birth, ∅, ∅)` — `op` = `acquire` — observed live on `01a22b7b` |
 | 40 | OK | `acquire` | **aggregate** — + a genesis row (`kind='acquire'`, detail = the mythos source path); **no per-entity import rows** (the source's timeline is provenance, not truth) — observed live on `01a22b7b`; design rationale: Ruling 2 |
 | 41 | OK | `saga` | `(key, saga, old→new)` — `op` = `saga`, when the label changes the stored value (∅→name on first set, name→name′ on change) — both shapes observed live on `01a22b5c`. **CHANGEREQ (Ruling 1):** the `name→∅` clear event is removed — a saga can never be cleared |
