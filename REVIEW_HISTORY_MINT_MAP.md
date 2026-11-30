@@ -54,8 +54,8 @@ current history logging mechanics. Notation: `(uuid, field, old→new)`; `∅` =
 | 38 | PENDING | `equip` | **aggregate** — + a genesis row (`kind='equip'`, points at event 1); the genesis row is not a history row; `no_autolink=1` is stored but mints nothing |
 | 39 | PENDING | `acquire` | `(key, birth, ∅, ∅)` — `op` = `acquire` |
 | 40 | PENDING | `acquire` | **aggregate** — + a genesis row (`kind='acquire'`, detail = the mythos source path); **no per-entity import rows** (the source's timeline is provenance, not truth) |
-| 41 | PENDING | `saga` | `(key, saga, old→new)` — `op` = `saga`, when the label changes the stored value (∅→name on set, name→∅ on clear) |
-| 42 | RULING | `saga` | **aggregate** — label == current → *currently* a zero-event write (write_id minted but unrecorded, returned dangling); label omitted → not a write at all. **Ruling 1 (2026-11-30, saga-specific):** `saga` clear (`label: ""`) on a vambrace with **no stored saga** must be **rejected** — saga is the human-facing name of the vambrace; there is nothing to clear. Error code + set-identical treatment: open (see Rulings) |
+| 41 | PENDING | `saga` | `(key, saga, old→new)` — `op` = `saga`, when the label changes the stored value (∅→name on first set, name→name′ on change). **CHANGEREQ (Ruling 1):** the `name→∅` clear event is removed — a saga can never be cleared |
+| 42 | RULING | `saga` | **aggregate** — **CHANGEREQ (Ruling 1):** `label: ""` is NOT a clear path — it is rejected (`validation_failed`); a saga, once set, can never be cleared to ∅. Remaining: label == current → *currently* a zero-event write (set-identical; open item); label omitted → not a write at all |
 | 43 | PENDING | `register_autoexport` | `(root, autoexport, old→path)` — `op` = `register_autoexport`, when the registered path changes (old = the root's most recent still-present registered path; ∅ on first) |
 | 44 | PENDING | `register_autoexport` | **aggregate** — a same-path replace (format/fidelity change) is a zero-event write |
 | 45 | PENDING | `deregister_autoexport` | `(root, autoexport, path→∅)` — `op` = `deregister_autoexport` |
@@ -64,9 +64,10 @@ current history logging mechanics. Notation: `(uuid, field, old→new)`; `∅` =
 ## Zero-event writes (write_id minted + returned, no rows)
 
 *Current behavior:* `blade_move` · duplicate `reblade_add` · no-op `open_item`/`chain_put`/`intention` put
-(refining-only changes) · `saga` label == current · same-path `register_autoexport` ·
-`deflected_write` clear. CHANGEREQ (per Ruling 1): the `saga` ∅-clear case. The general
-question — should *any* row-less write return a write_id at all? — is OPEN, not ruled.
+(refining-only changes) · `saga` set-identical · same-path `register_autoexport` ·
+`deflected_write` clear. CHANGEREQ (per Ruling 1): `saga` ∅-clear is removed from the
+mechanism (rejected, not a write). The general question — should *any* row-less write
+return a write_id at all? — is OPEN, not ruled.
 
 ## No write_id, no rows
 
@@ -76,13 +77,19 @@ deflection-cache insert on a failed write.
 
 ## Rulings (2026-11-30 review)
 
-1. **Saga clear of a never-set saga is a rejection, not a silent no-op.** Saga is the
-   HUMAN-FACING name of the vambrace (the original design intent): with no stored saga
-   there is nothing to clear, so `saga` with `label: ""` on such a vambrace must be
-   rejected. Observed live: the current build ran it as a zero-event write and returned
-   a dangling write_id present in neither file. Open: (a) error code — `not_found`
-   recommended (mirrors the armory's unknown-key vocabulary); (b) does the same intent
-   extend to set-identical (`label` == the current stored value)?
+1. **Saga can never be cleared.** A saga may start NULL and may be changed, but once set
+   it can NEVER be cleared to an empty string or NULL. `label: ""` is not a member of
+   the label vocabulary (omitted = no-change; non-empty name = set/change) and must be
+   rejected (`validation_failed`). Design intent: a saga existing AT ALL implies a human
+   in the loop who cared to set it — the saga exists to keep the file findable; clearing
+   it would strand the file under a raw UUID. Consequences: the clear path is removed
+   (`_call_saga` / `_saga_tx`); the `name→∅` saga event leaves the event map (row 41);
+   saga timeline events are ∅→name (first set) and name→name′ (change) only. Observed
+   live: the current build accepted `""` as a clear and, on an unset saga, returned a
+   dangling write_id present in neither file. Open: (a) error-code confirmation —
+   `validation_failed` (a vocabulary violation, not a missing entity); (b)
+   set-identical (`label` == the current stored value) — stays a zero-event write, or
+   rejected as well?
    NOTE: the intermediate generalization (no row → no write_id for ALL verbs) was
    over-read; it is RE-OPENED as a standing question, not a ruling.
 
