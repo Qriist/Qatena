@@ -1,4 +1,5 @@
-"""reblades: endpoint resolution, idempotency, removal, log_refs (SPEC 1.5, 1.7, 3.10-3.11)."""
+"""reblades: endpoint resolution, idempotency, removal, timeline minting
+(SPEC 1.5, 1.7, 3.10-3.11)."""
 from qatena.uuid7 import new_uuid7
 
 from helpers import QatenaTestCase, ISO_RE
@@ -19,7 +20,7 @@ class Add(QatenaTestCase):
         self.assertEqual((p["src"], p["dst"], p["kind"], p["note"]),
                          (bid, cid, "part-of", "n"))
         self.assertRegex(p["created"], ISO_RE)
-        self.assertIn("log_id", res)
+        self.assertIn("write_id", res)
         self.assertIn((bid, cid, "part-of"), self.pkeys())
         # endpoints are polymorphic: chain -> open item also resolves server-side
         res2 = self.verb("reblade_add", src=cid, dst=tid, kind="source")
@@ -27,13 +28,20 @@ class Add(QatenaTestCase):
         self.assertIsNone(res2["reblade"]["note"])
 
     def test_add_idempotent_on_src_dst_kind(self):
+        self.attach_sidecar()
         cid, bid, tid = entities(self)
         r1 = self.verb("reblade_add", src=bid, dst=cid, kind="see")
-        logs = self.log_count()
+        n = self.log_count()
         r2 = self.verb("reblade_add", src=bid, dst=cid, kind="see")
         self.assertEqual(r1["reblade"], r2["reblade"])  # returned, not duplicated
         self.assertEqual(len(self.reblades(src_uuid=bid)), 1)
-        self.assertEqual(self.log_count(), logs)  # no-op: no ref, no stored id
+        # the repeat mints its own write_id but stores no event rows: the
+        # no-op write occupies no stored id, so the count stays flat and
+        # r2's id never lands in the mirror
+        self.assertNotEqual(r1["write_id"], r2["write_id"])
+        self.assertEqual(self.log_count(), n)
+        self.assertNotIn(r2["write_id"],
+                         {r[1] for r in self.history_ref_rows()})
 
     def test_add_unresolvable_src(self):
         cid, bid, tid = entities(self)
@@ -41,8 +49,8 @@ class Add(QatenaTestCase):
                           src=new_uuid7(), dst=cid, kind="see")
 
     def test_add_unresolvable_dst_fresh_uuid7(self):
-        # logs ids are integers, not UUIDs at all; a fresh never-registered uuid7
-        # is the cleanest unresolvable endpoint (SPEC 1.7)
+        # write ids are UUIDv7, not entity ids: a fresh never-registered
+        # uuid7 is the cleanest unresolvable endpoint (SPEC 1.7)
         cid, bid, tid = entities(self)
         self.expect_error("unresolvable_endpoint", "reblade_add",
                           src=cid, dst=new_uuid7(), kind="see")
@@ -79,7 +87,7 @@ class Remove(QatenaTestCase):
         p = res["reblade"]
         self.assertEqual((p["src"], p["dst"], p["kind"], p["note"]),
                          (bid, cid, "see", "keep"))
-        self.assertIn("log_id", res)
+        self.assertIn("write_id", res)
         self.assertEqual(self.pkeys(), {(bid, cid, "part-of")})
         self.expect_error("not_found", "reblade_remove",
                           src=bid, dst=cid, kind="see")
@@ -92,18 +100,44 @@ class Remove(QatenaTestCase):
                           src=cid, dst=new_uuid7(), kind="see")
 
 
-class LogRefs(QatenaTestCase):
-    def test_add_stamps_referenced_on_both_endpoints(self):
-        cid = self.verb("chain_put", name="The Forge")["id"]
+class TimelineMinting(QatenaTestCase):
+    """reblade events (SPEC 3.17 three-id model): the kind IS the field;
+    the event's uuid is the SRC endpoint and the dst lives in the event's
+    value (NULL <-> dst) -- history_refs carries the subject uuid only,
+    never both endpoints (the mirror is 1:1)."""
+
+    def test_add_mints_the_src_event_with_dst_as_new_val(self):
+        self.attach_sidecar()
+        put = self.verb("chain_put", name="The Forge")
+        cid = put["id"]
         tid = self.insert_open_item("anvil")
         res = self.verb("reblade_add", src=cid, dst=tid, kind="see")
-        ops = {u: o for _, u, o in self.ref_ops(res["log_id"])}
-        self.assertEqual(ops, {cid: "referenced", tid: "referenced"})
+        self.assertEqual(
+            self.sidecar_rev_rows(),
+            [("chain_put", cid, "name", None, "The Forge"),
+             ("reblade_add", cid, "see", None, tid)])
+        # the 1:1 mirror: the same history_ids in the main db, subject
+        # uuid only (the dst is not a row there -- it is the event's value)
+        self.assertEqual(
+            self.history_ref_rows(),
+            [(1, put["write_id"], 1, cid), (2, res["write_id"], 1, cid)])
 
-    def test_remove_stamps_referenced_on_both_endpoints(self):
-        cid = self.verb("chain_put", name="The Forge")["id"]
+    def test_remove_mints_dst_to_null(self):
+        self.attach_sidecar()
+        put = self.verb("chain_put", name="The Forge")
+        cid = put["id"]
         tid = self.insert_open_item("anvil")
-        self.verb("reblade_add", src=cid, dst=tid, kind="see")
+        add = self.verb("reblade_add", src=cid, dst=tid, kind="see")
         res = self.verb("reblade_remove", src=cid, dst=tid, kind="see")
-        ops = {u: o for _, u, o in self.ref_ops(res["log_id"])}
-        self.assertEqual(ops, {cid: "referenced", tid: "referenced"})
+        # the chain name, the add (NULL->tid) then the remove (tid->NULL),
+        # each write carrying its own event with write_index 1
+        self.assertEqual(
+            self.sidecar_rev_rows(),
+            [("chain_put", cid, "name", None, "The Forge"),
+             ("reblade_add", cid, "see", None, tid),
+             ("reblade_remove", cid, "see", tid, None)])
+        self.assertEqual(
+            self.history_ref_rows(),
+            [(1, put["write_id"], 1, cid),
+             (2, add["write_id"], 1, cid),
+             (3, res["write_id"], 1, cid)])

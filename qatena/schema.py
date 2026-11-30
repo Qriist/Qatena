@@ -61,16 +61,18 @@ STATEMENTS = [
 )""",
     "CREATE INDEX IF NOT EXISTS idx_reblades_dst ON reblades (dst_uuid)",
     # No `logs` table: the timeline lives in the sidecar <key>.history.db
-    # (revisions + genesis, SPEC 3.17). The main db carries the live
-    # projection plus the join index below.
-    """CREATE TABLE IF NOT EXISTS log_refs (
-  log_id INTEGER   NOT NULL,  -- the write's dense per-write id (SPEC 1.5); deliberately NOT a foreign key:
-                              -- it points at the sidecar timeline, not this db
-  uuid   TEXT(36) NOT NULL,   -- deliberately NOT a foreign key: must outlive deleted entities
-  op     TEXT      NOT NULL CHECK (op IN ('created', 'modified', 'deleted', 'referenced')),
-  PRIMARY KEY (log_id, uuid, op)
+    # (history + genesis, SPEC 3.17, three-id model). The main db carries the
+    # live projection plus the 1:1 event mirror below: the SAME history_id
+    # set as the sidecar's history table, never out of sync (one spanning
+    # transaction over both files).
+    """CREATE TABLE IF NOT EXISTS history_refs (
+  history_id  INTEGER PRIMARY KEY,          -- dense per-event id, global emission order
+  write_id    TEXT(36) NOT NULL,            -- the request's UUIDv7; indexed, NOT unique
+  write_index INTEGER NOT NULL,             -- the event's 1-based ordinal within its request
+  uuid        TEXT(36) NOT NULL             -- the SUBJECT entity; deliberately NOT a foreign key
 )""",
-    "CREATE INDEX IF NOT EXISTS idx_log_refs_uuid ON log_refs (uuid)",
+    "CREATE INDEX IF NOT EXISTS idx_history_refs_write ON history_refs (write_id)",
+    "CREATE INDEX IF NOT EXISTS idx_history_refs_uuid  ON history_refs (uuid, write_id)",
     """CREATE TABLE IF NOT EXISTS open_item_states (
   name TEXT NOT NULL PRIMARY KEY
 )""",
@@ -237,7 +239,7 @@ def bootstrap(conn):
 
 # The per-vambrace history sidecar <key>.history.db (SPEC 3.17): a
 # separate SQLite file beside <key>.db, ATTACHed at every routed open so
-# a revision row and the write it record land or roll back in ONE
+# an event row and the request it records land or roll back in ONE
 # spanning BEGIN IMMEDIATE..COMMIT (SPEC 1.4). All-scalar, no JSON, no
 # reason column: the row carries its own event identity (the write's op),
 # and there is no raw body anywhere -- the write IS the why (the logs
@@ -246,25 +248,27 @@ def bootstrap(conn):
 SIDECAR_STATEMENTS = [
     # the append-only birth-frame index: one row per lineage birth
     # (equip / acquire today; regenesis = the deferred rewind appends its
-    # own row without touching the earlier ones)
+    # own row without touching the earlier ones); it references the birth
+    # event by history_id only (same file as history)
     """CREATE TABLE IF NOT EXISTS genesis (
-  kind     TEXT    NOT NULL CHECK (kind IN ('equip', 'acquire', 'regenesis')),
-  detail   TEXT,               -- acquire: the mythos source path; equip: NULL
-  log_id   INTEGER,            -- the birth write (1); the rows are the truth, this is the index
-  created  INTEGER NOT NULL    -- Unix ns
+  kind       TEXT NOT NULL CHECK (kind IN ('equip', 'acquire', 'regenesis')),
+  detail     TEXT,               -- acquire: the mythos source path; equip: NULL
+  history_id INTEGER,            -- the birth event (1 on a fresh lineage); the rows are the truth, this is the index
+  created    INTEGER NOT NULL    -- Unix ns
 )""",
-    """CREATE TABLE IF NOT EXISTS revisions (
-  id      INTEGER PRIMARY KEY,  -- dense per-row, append-only; never a reblade endpoint
-  log_id  INTEGER NOT NULL,     -- the write's dense per-write id (SPEC 1.5); rows sharing a log_id are atomic
-  op      TEXT    NOT NULL,     -- the write's op: the row carries its own event identity
-  uuid    TEXT(36) NOT NULL,    -- the entity the field belongs to
-  field   TEXT    NOT NULL,     -- the content field name ('intention' for membership)
-  old_val TEXT,                 -- NULL = absent before
-  new_val TEXT,                 -- NULL = absent after
-  created INTEGER NOT NULL      -- Unix ns
+    """CREATE TABLE IF NOT EXISTS history (
+  history_id  INTEGER PRIMARY KEY,  -- dense per-event id, append-only, global emission order
+  write_id    TEXT(36) NOT NULL,    -- the request's UUIDv7; every event of the request shares it
+  write_index INTEGER NOT NULL,     -- the event's 1-based ordinal within its request
+  op          TEXT NOT NULL,        -- the verb that produced this event (a batch's op, per op)
+  uuid        TEXT(36) NOT NULL,    -- the SUBJECT entity the field belongs to
+  field       TEXT NOT NULL,        -- the content field name ('intention' for membership, kind for reblades)
+  old_val     TEXT,                 -- NULL = absent before
+  new_val     TEXT,                 -- NULL = absent after
+  created     INTEGER NOT NULL      -- Unix ns
 )""",
-    "CREATE INDEX IF NOT EXISTS idx_revisions_uuid ON revisions (uuid, field, created)",
-    "CREATE INDEX IF NOT EXISTS idx_revisions_write ON revisions (log_id)",
+    "CREATE INDEX IF NOT EXISTS idx_history_write ON history (write_id)",
+    "CREATE INDEX IF NOT EXISTS idx_history_uuid  ON history (uuid, field, created)",
 ]
 
 

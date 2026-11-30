@@ -19,9 +19,24 @@ class Bootstrap(QatenaTestCase):
             "SELECT name FROM sqlite_master WHERE type='table'")}
         expected = {
             "chain_headers", "chain_intentions", "chain_intention_map", "chain_blades",
-            "blade_order", "reblades", "reblade_kinds", "log_refs",
-            "open_item_states", "open_items", "ruling_states", "rulings"}
+            "blade_order", "reblades", "reblade_kinds", "history_refs",
+            "open_item_states", "open_items", "ruling_states", "rulings",
+            "autoexport_registers", "deflected_writes", "meta"}
         self.assertTrue(expected.issubset(tables))
+        # the timeline lives in the sidecar file; the main db carries only
+        # the 1:1 event mirror -- no `logs` table anywhere (SPEC 3.17)
+        self.assertNotIn("logs", tables)
+        cols = {r["name"]: r["type"] for r in self.conn.execute(
+            "PRAGMA table_info(history_refs)")}
+        self.assertEqual(
+            list(cols), ["history_id", "write_id", "write_index", "uuid"])
+        self.assertEqual(cols["write_id"], "TEXT(36)")
+        self.assertEqual(cols["write_index"], "INTEGER")
+        notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
+            "PRAGMA table_info(history_refs)")}
+        self.assertEqual(notnull["write_id"], 1)
+        self.assertEqual(notnull["write_index"], 1)
+        self.assertEqual(notnull["uuid"], 1)
         self.assertEqual(
             self.conn.execute("SELECT COUNT(*) c FROM chain_headers").fetchone()["c"], 0)
 
@@ -221,9 +236,11 @@ class OpenItemBodyOptional(QatenaTestCase):
 
 
 class SidecarDdl(unittest.TestCase):
-    """The per-vambrace history sidecar DDL (SPEC 3.17, P1 shape): the
-    revisions op column and the genesis kind CHECK gaining 'regenesis'
-    (the regenesis row itself is minted only by the deferred rewind)."""
+    """The per-vambrace history sidecar DDL (SPEC 3.17, three-id model):
+    the `history` event table (history_id + write_id + write_index per
+    event, no `id`/`log_id` anywhere) and the genesis kind CHECK
+    accepting the three birth kinds (the regenesis row itself is minted
+    only by the deferred rewind)."""
 
     def setUp(self):
         self._tmp = tempfile.mkdtemp(prefix="qatena-schemasc-")
@@ -234,32 +251,50 @@ class SidecarDdl(unittest.TestCase):
         self.conn.close()
         shutil.rmtree(self._tmp, ignore_errors=True)
 
-    def test_revisions_columns(self):
+    def test_history_columns(self):
         cols = {r["name"]: r["type"] for r in self.conn.execute(
-            "PRAGMA table_info(revisions)")}
+            "PRAGMA table_info(history)")}
         self.assertEqual(
             list(cols),
-            ["id", "log_id", "op", "uuid", "field", "old_val", "new_val",
-             "created"])
+            ["history_id", "write_id", "write_index", "op", "uuid",
+             "field", "old_val", "new_val", "created"])
+        self.assertEqual(cols["write_id"], "TEXT(36)")
+        self.assertEqual(cols["write_index"], "INTEGER")
         self.assertEqual(cols["op"], "TEXT")
+        self.assertNotIn("id", cols)
+        self.assertNotIn("log_id", cols)
         notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
-            "PRAGMA table_info(revisions)")}
+            "PRAGMA table_info(history)")}
+        self.assertEqual(notnull["write_id"], 1)
+        self.assertEqual(notnull["write_index"], 1)
         self.assertEqual(notnull["op"], 1)
-        self.assertEqual(notnull["log_id"], 1)
+        self.assertEqual(notnull["uuid"], 1)
+        self.assertEqual(notnull["field"], 1)
         self.assertEqual(notnull["created"], 1)
 
-    def test_revisions_index_kept(self):
+    def test_history_indexes_kept(self):
         names = {r["name"] for r in self.conn.execute(
             "SELECT name FROM sqlite_master WHERE type = 'index'")}
-        self.assertIn("idx_revisions_uuid", names)
-        self.assertIn("idx_revisions_write", names)
+        self.assertIn("idx_history_uuid", names)
+        self.assertIn("idx_history_write", names)
+        # the event table is the ONLY revision-shaped table: the retired
+        # names are gone from the sidecar too
+        self.assertNotIn("revisions", {r["name"] for r in self.conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table'")})
+
+    def test_genesis_columns(self):
+        cols = {r["name"]: r["type"] for r in self.conn.execute(
+            "PRAGMA table_info(genesis)")}
+        self.assertEqual(list(cols), ["kind", "detail", "history_id", "created"])
+        self.assertNotIn("log_id", cols)
+        self.assertNotIn("id", cols)
 
     def test_genesis_check_accepts_the_three_birth_kinds(self):
         for kind in ("equip", "acquire", "regenesis"):
             self.conn.execute(
-                "INSERT INTO genesis (kind, detail, log_id, created) "
-                "VALUES (?, NULL, NULL, 1)", (kind,))
+                "INSERT INTO genesis (kind, detail, history_id, created) "
+                "VALUES (?, NULL, 1, 1)", (kind,))
         with self.assertRaises(sqlite3.IntegrityError):
             self.conn.execute(
-                "INSERT INTO genesis (kind, detail, log_id, created) "
-                "VALUES ('wibble', NULL, NULL, 1)")
+                "INSERT INTO genesis (kind, detail, history_id, created) "
+                "VALUES ('wibble', NULL, 1, 1)")

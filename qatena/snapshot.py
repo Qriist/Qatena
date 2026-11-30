@@ -34,14 +34,15 @@ import re
 import secrets
 import sqlite3
 
-from . import autoexport, db, schema
-from .verbs import _bare, _intention_names
+from . import autoexport, db, schema, uuid7
+from .verbs import _bare, _intention_names, next_history_id
 
 ALLOWED_FORMATS = autoexport.ALLOWED_FORMATS
 
 # The six entity spaces, canonical order (draft 6.2). The history layer
-# (the sidecar file + log_refs) is NOT a space: the mythos carries no
-# timeline (SPEC 3.17 -- provenance of the source file, not imported).
+# (the sidecar file + the main history_refs mirror) is NOT a space: the
+# mythos carries no timeline (SPEC 3.17 -- provenance of the source
+# file, not imported).
 SPACES = ("chains", "blades", "reblades", "intentions",
           "open_items", "rulings")
 
@@ -548,13 +549,14 @@ def import_mythos(vambrace_path, key, payload, source_path, saga=None):
     layer -- it is provenance of the source file. Value registers are
     EXTENDED from the imported rows (upserted: an unknown value is legal,
     never a failure). Timestamps (ISO-8601 UTC millis, the surface form)
-    convert back with db.iso_to_ns. The birth write (write 1) is minted at
-    the end: the sidecar is created eagerly at birth with the birth frame
-    (self-key ref + birth revision row + genesis row) in the same tx
-    (SPEC 3.17); it is not part of the import and is NOT counted in the
-    returned counts.
+    convert back with db.iso_to_ns. The birth frame (SPEC 3.17, three-id
+    model) is minted at the end of the same tx: the sidecar is created
+    eagerly at birth with the birth frame (the birth event under the NEW
+    key + the genesis row, one write_id); it is not part of the import and
+    is NOT counted in the returned counts.
 
-    Returns {"imported": {space: count}, "log_id": the birth write id}."""
+    Returns {"imported": {space: count}, "write_id": the birth write
+    id}."""
     if (not isinstance(payload, dict) or not isinstance(
             payload.get("spaces"), dict)
             or any(not isinstance(payload["spaces"].get(s), list)
@@ -568,8 +570,7 @@ def import_mythos(vambrace_path, key, payload, source_path, saga=None):
     try:
         schema.bootstrap(conn)
         # the sidecar is created eagerly at birth (SPEC 3.17): the birth
-        # frame (self-key ref + birth revision row + genesis row) lands in
-        # the same tx below
+        # frame (birth event + genesis row) lands in the same tx below
         sidecar = db.sidecar_path(vambrace_path)
         if not os.path.exists(sidecar):
             sconn = db.connect(sidecar)
@@ -707,28 +708,31 @@ def import_mythos(vambrace_path, key, payload, source_path, saga=None):
                     "INSERT INTO meta (k, v) VALUES ('saga', ?) "
                     "ON CONFLICT(k) DO UPDATE SET v = excluded.v",
                     (saga,))
-            # m. the birth write (SPEC 3.17): a fresh db has no imported
-            # refs, so the id mints at 1 -- MAX(log_id)+1 over the main
-            # log_refs, before the ref inserts. The self-key ref (the
-            # timeline is self-identifying: replay reads the key from row
-            # 1), the birth revision row (no values), and the genesis row
-            # (detail = the mythos source path) ride the same tx. No logs
-            # row exists anymore -- the write IS the why.
-            log_id = conn.execute(
-                "SELECT COALESCE(MAX(log_id), 0) + 1 FROM log_refs"
-            ).fetchone()[0]
+            # m. the birth frame (SPEC 3.17, three-id model): a fresh db
+            # has no imported events, so the first history_id mints at 1
+            # (MAX+1 over the sidecar history, before the inserts). One
+            # write_id for the request; the birth event under the NEW key
+            # (no values; the genesis row points at its history_id) + its
+            # 1:1 mirror in the main history_refs + the genesis row
+            # (detail = the mythos source path) ride this same spanning
+            # tx -- sidecar and mirror land together, so the two files
+            # never fall out of sync. No raw body exists anywhere -- the
+            # write IS the why.
+            write_id = uuid7.new_uuid7()
+            hid = next_history_id(conn)
             conn.execute(
-                "INSERT OR IGNORE INTO log_refs (log_id, uuid, op) "
-                "VALUES (?, ?, 'created')", (log_id, key))
+                "INSERT INTO hist.history (history_id, write_id, "
+                "write_index, op, uuid, field, old_val, new_val, created) "
+                "VALUES (?, ?, 1, 'acquire', ?, 'birth', NULL, NULL, ?)",
+                (hid, write_id, key, db.now_ns()))
             conn.execute(
-                "INSERT INTO hist.revisions (log_id, op, uuid, field, "
-                "old_val, new_val, created) "
-                "VALUES (?, 'acquire', ?, 'birth', NULL, NULL, ?)",
-                (log_id, key, db.now_ns()))
+                "INSERT INTO history_refs (history_id, write_id, "
+                "write_index, uuid) VALUES (?, ?, 1, ?)",
+                (hid, write_id, key))
             conn.execute(
-                "INSERT INTO hist.genesis (kind, detail, log_id, created) "
+                "INSERT INTO hist.genesis (kind, detail, history_id, created) "
                 "VALUES ('acquire', ?, ?, ?)",
-                (source_path, log_id, db.now_ns()))
+                (source_path, hid, db.now_ns()))
             conn.execute("COMMIT")
         except BaseException:
             try:
@@ -739,4 +743,4 @@ def import_mythos(vambrace_path, key, payload, source_path, saga=None):
     finally:
         conn.close()
     return {"imported": {s: len(spaces[s]) for s in SPACES},
-            "log_id": log_id}
+            "write_id": write_id}

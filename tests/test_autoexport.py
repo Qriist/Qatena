@@ -41,6 +41,12 @@ class AutoexportTests(QatenaTestCase):
         self.db_path = os.path.join(self._tmp, self._key + ".db")
         self.conn = db.connect(self.db_path)
         schema.bootstrap(self.conn)
+        # the routed open ATTACHes the sidecar created at equip: the unit
+        # writes below store timeline rows against it (a bare conn stores
+        # none -- the mirror must stay 1:1)
+        self._sidecar = db.sidecar_path(self.db_path)
+        self.conn.execute(
+            "ATTACH DATABASE ? AS hist", (self._sidecar,))
         self._old_sync = os.environ.get("QATENA_EXPORT_SYNC")
         os.environ["QATENA_EXPORT_SYNC"] = "1"  # test seam: inline exporter
 
@@ -91,17 +97,20 @@ class AutoexportTests(QatenaTestCase):
         return self.conn.execute(sql + " ORDER BY id LIMIT 1", args).fetchone()["id"]
 
     def _stored_writes(self):
-        # P2 timeline surface: stored writes (the raw-body logs table is
-        # retired); register/deregister occupy a ref-only write id, a
-        # sig-gated re-export mints nothing (SPEC 3.17 "Nothing mints")
+        # stored-write count over the main history_refs mirror (a
+        # zero-event write mints its id but records no row): a
+        # register/deregister path change mints a field-autoexport event;
+        # a same-path replace, a sig-gated re-export, and furnish mint
+        # nothing (SPEC 3.17 "Nothing mints")
         return self.conn.execute(
-            "SELECT COUNT(DISTINCT log_id) c FROM log_refs").fetchone()["c"]
+            "SELECT COUNT(DISTINCT write_id) c FROM history_refs").fetchone()["c"]
 
     def _root_writes(self, root):
-        # writes that stored a ref on this uuid (content writes + the
-        # register/deregister refs); a sig-gated re-export mints nothing
+        # event rows minted on this subject uuid (content writes + the
+        # register/deregister field-autoexport events); a sig-gated
+        # re-export mints nothing
         return self.conn.execute(
-            "SELECT COUNT(DISTINCT log_id) c FROM log_refs WHERE uuid = ?",
+            "SELECT COUNT(*) c FROM history_refs WHERE uuid = ?",
             (root,)).fetchone()["c"]
 
     def _register_row(self, root, emit_path):
@@ -162,7 +171,7 @@ class AutoexportTests(QatenaTestCase):
         # chain + merge)
         self.assertEqual(self._stored_writes(), 5)
 
-    # -- register: file, state, logs -------------------------------------------
+    # -- register: file, state, timeline ----------------------------------------
     def test_register_file_state_and_timeline(self):
         cid = self._make_chain("Alpha", ("first line", "second line"))
         out = os.path.join(self._tmp, "out.json")
@@ -176,7 +185,7 @@ class AutoexportTests(QatenaTestCase):
         self.assertTrue(p["exported"])
         self.assertRegex(p["exported_at"], ISO_RE)
         self.assertFalse(p["replaced"])
-        self.assertIsInstance(p["log_id"], int)
+        self.assertRegex(p["write_id"], UUID7_RE)
 
         doc = json.loads(self._read(out))
         self.assertEqual(doc["root"], {"uuid": cid, "space": "chain", "name": "Alpha"})
@@ -188,9 +197,19 @@ class AutoexportTests(QatenaTestCase):
         self.assertIsNotNone(row)
         self.assertIsNotNone(row["last_sig"])
         self.assertIsNotNone(row["last_emitted"])
-        # register occupies its ref-only write; the first export mints
-        # nothing: birth + chain + 2 blades + register
+        # the register mints its field-autoexport event (NULL -> path) on
+        # its own write; the first export itself mints nothing:
+        # birth + chain + 2 blades + register
         self.assertEqual(self._stored_writes(), 5)
+        self.assertEqual(
+            [(r[3], r[5], r[6], r[7]) for r in self.sidecar_history_rows(cid)
+             if r[5] == "autoexport"],
+            [("register_autoexport", "autoexport", None, out)])
+        # the 1:1 mirror: the main db carries the same single row
+        # (subject uuid only -- no op, no created)
+        self.assertEqual(
+            [(r[1], r[2], r[3]) for r in self.history_ref_rows(p["write_id"])],
+            [(p["write_id"], 1, cid)])
         # no torn/temp file left behind
         self.assertEqual([f for f in os.listdir(self._tmp) if ".tmp-" in f], [])
 
@@ -252,22 +271,27 @@ class AutoexportTests(QatenaTestCase):
 
         p, e = self._deregister(cid, out)
         self.assertFalse(e, p)
+        self.assertRegex(p["write_id"], UUID7_RE)
         self.assertEqual(p, {"root": cid, "emit_path": out, "removed": True,
-                             "log_id": p["log_id"]})
+                             "write_id": p["write_id"]})
         self.assertIsNone(self._register_row(cid, out))
         self.assertTrue(os.path.exists(out))  # the server never deletes files
-        # 2 content writes + register + deregister (the export mints
-        # nothing): each register/deregister occupies a ref-only write
-        self.assertEqual(self._root_writes(cid), 4)
+        # the chain name + the register + the deregister events ride the
+        # root uuid (the blade's text event rides the blade uuid; the
+        # export itself mints nothing)
+        self.assertEqual(self._root_writes(cid), 3)
 
         file_before = self._read(out)
-        writes_before = self._root_writes(cid)
+        root_before = self._root_writes(cid)
+        stored_before = self._stored_writes()
         p, e = self._write("blade_insert", chain=cid, text="after dereg")
         self.assertFalse(e, p)
         self.assertEqual(self._read(out), file_before)
-        # no register row -> no re-export; the only new write on the
-        # root is the content write
-        self.assertEqual(self._root_writes(cid), writes_before + 1)
+        # no register row -> no re-export; the content write mints its
+        # own event (on the blade uuid: the root sees no new row), so the
+        # root count is flat while the stored-write count grows by one
+        self.assertEqual(self._root_writes(cid), root_before)
+        self.assertEqual(self._stored_writes(), stored_before + 1)
 
         p, e = self._deregister(cid, out)  # twice -> not_found
         self.assertTrue(e)
@@ -282,7 +306,7 @@ class AutoexportTests(QatenaTestCase):
         for out in (out1, out2):
             p, e = self._register(cid if out is out1 else bid, out)
             self.assertFalse(e, p)
-        # birth + chain + blade + the two register refs (first exports
+        # birth + chain + blade + the two register events (first exports
         # mint nothing)
         self.assertEqual(self._stored_writes(), 5)
 
@@ -332,7 +356,7 @@ class AutoexportTests(QatenaTestCase):
 
         self.assertIn("## Alpha", self._read(out_sec))
         self.assertIn("## Beta", self._read(out_sec))
-        # birth + 2 chain writes + 2 blade writes + 2 register refs (the
+        # birth + 2 chain writes + 2 blade writes + 2 register events (the
         # first exports mint nothing)
         self.assertEqual(self._stored_writes(), 7)
 
@@ -377,12 +401,16 @@ class AutoexportTests(QatenaTestCase):
             c2 = self._make_chain("Beta")
             file_before = self._read(out)
             writes_before = self._root_writes(bid)
+            stored_before = self._stored_writes()
             p, e = self._write("blade_move", id=bid, to_chain=c2)
             self.assertFalse(e, p)
+            self.assertRegex(p["write_id"], UUID7_RE)
             self.assertEqual(self._read(out), file_before)
-            # the move stored refs on the blade; no re-export ran (the
-            # blade root's signature is uuid+text only)
-            self.assertEqual(self._root_writes(bid), writes_before + 1)
+            # blade_move mints no events: a zero-event write (the id is
+            # minted but unrecorded); no re-export ran either (the blade
+            # root's signature is uuid+text only)
+            self.assertEqual(self._root_writes(bid), writes_before)
+            self.assertEqual(self._stored_writes(), stored_before)
 
     # -- re-register: format replacement -------------------------------------------------
     def test_reregister_replaces_format(self):

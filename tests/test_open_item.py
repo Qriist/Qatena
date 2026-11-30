@@ -21,7 +21,7 @@ class PutMint(QatenaTestCase):
         self.assertEqual(res["state"], "open")  # default on mint only
         self.assertIs(res["created"], True)  # fresh mint: marker always present
         self.assertRegex(res["updated"], ISO_RE)
-        self.assertIn("log_id", res)
+        self.assertIn("write_id", res)
         # non-supplied optional fields are ABSENT from the response (no zero-fill)
         for k in ("text", "freeform_current", "freeform_pending", "freeform_total",
                   "freeform_next", "freeform_last", "freeform_due", "freeform_priority"):
@@ -177,14 +177,16 @@ class PutClearing(QatenaTestCase):
         self.assertEqual(res["state"], "shelved")
 
     def test_explicit_null_on_already_null_field_is_noop(self):
+        self.attach_sidecar()
         oid = self.verb("open_item", action="put", name="Alpha")["id"]
         res = self.verb("open_item", action="put", id=oid, text=None)
-        # nothing changed: no modified ref, no updated bump
-        self.assertEqual(self.ref_ops(res["log_id"]), [])
+        # nothing changed: a zero-event write, no updated bump
+        self.assertEqual(self.history_ref_rows(res["write_id"]), [])
 
 
 class PutNoOp(QatenaTestCase):
     def test_noop_put_does_not_bump_updated(self):
+        self.attach_sidecar()
         oid = self.verb("open_item", action="put", name="Alpha")["id"]
         before = self.conn.execute(
             "SELECT updated FROM open_items WHERE id=?", (oid,)).fetchone()["updated"]
@@ -192,12 +194,13 @@ class PutNoOp(QatenaTestCase):
         after = self.conn.execute(
             "SELECT updated FROM open_items WHERE id=?", (oid,)).fetchone()["updated"]
         self.assertEqual(before, after)
-        # the put still carries its write id, but a no-op stores no refs:
-        # the stored-write count stays flat
+        # the put still carries its minted write_id, but a no-op stores no
+        # event rows: the stored-write count stays flat at the mint's one
         self.assertEqual(self.log_count(), 1)
-        self.assertEqual(self.ref_ops(res["log_id"]), [])
+        self.assertEqual(self.history_ref_rows(res["write_id"]), [])
 
-    def test_field_change_bumps_updated_and_refs_modified(self):
+    def test_field_change_bumps_updated_and_mints_the_changed_field(self):
+        self.attach_sidecar()
         oid = self.verb("open_item", action="put", name="Alpha")["id"]
         before = self.conn.execute(
             "SELECT updated FROM open_items WHERE id=?", (oid,)).fetchone()["updated"]
@@ -206,8 +209,10 @@ class PutNoOp(QatenaTestCase):
         after = self.conn.execute(
             "SELECT updated FROM open_items WHERE id=?", (oid,)).fetchone()["updated"]
         self.assertGreater(after, before)
-        self.assertEqual(self.ref_ops(res["log_id"]),
-                         [(res["log_id"], oid, "modified")])
+        # a field change mints one row for the changed field (old -> new)
+        self.assertEqual(
+            self.sidecar_rev_rows(oid)[-1],
+            ("open_item", oid, "state", "open", "shelved"))
 
 
 class Delete(QatenaTestCase):
@@ -224,7 +229,7 @@ class Delete(QatenaTestCase):
         self.assertEqual(res["name"], "Alpha")
         self.assertEqual(len(res["incoming"]), 1)
         self.assertEqual(res["incoming"][0]["kind"], "see")
-        self.assertIn("log_id", res)
+        self.assertIn("write_id", res)
         self.expect_error("not_found", "get", id=oid)  # row gone
         self.assertEqual(len(self.reblades(dst_uuid=oid)), 1)  # preserved
 
@@ -249,19 +254,58 @@ class Delete(QatenaTestCase):
         self.expect_error("not_found", "open_item", action="delete")
 
 
-class Logs(QatenaTestCase):
-    def test_mint_log_refs_created(self):
+class Timeline(QatenaTestCase):
+    """open_item events (SPEC 3.17 event map): a fresh mint mints the
+    name row plus the state row (the default 'open' included) plus one
+    row per supplied content field; an update mints one row per changed
+    field; a no-op put mints nothing; a delete mints one row per
+    NON-NULL content field (field -> NULL; the rows survive the
+    entity)."""
+
+    def setUp(self):
+        super().setUp()
+        self.attach_sidecar()
+
+    def test_mint_mints_name_state_and_each_supplied_field(self):
         before = self.log_count()
         res = self.verb("open_item", action="put", name="Alpha")
         self.assertEqual(self.log_count(), before + 1)
-        log_id = res["log_id"]
-        self.assertEqual(self.ref_ops(log_id), [(log_id, res["id"], "created")])
+        # a name-only mint mints exactly the name row and the state row
+        # (the 'open' default is a first appearance too); both events
+        # share the one write_id, write_index 1..2
+        self.assertEqual(
+            self.sidecar_rev_rows(res["id"]),
+            [("open_item", res["id"], "name", None, "Alpha"),
+             ("open_item", res["id"], "state", None, "open")])
+        self.assertEqual(
+            self.history_ref_rows(res["write_id"]),
+            [(1, res["write_id"], 1, res["id"]),
+             (2, res["write_id"], 2, res["id"])])
+        # a mint with freeform fields mints one row per supplied field,
+        # INTEGER fields normalized to their decimal string
+        res2 = self.verb("open_item", action="put", name="Track",
+                         text="body", state="shelved", current=3)
+        self.assertEqual(
+            self.sidecar_rev_rows(res2["id"]),
+            [("open_item", res2["id"], "name", None, "Track"),
+             ("open_item", res2["id"], "state", None, "shelved"),
+             ("open_item", res2["id"], "text", None, "body"),
+             ("open_item", res2["id"], "freeform_current", None, "3")])
 
-    def test_delete_log_refs_deleted(self):
-        oid = self.verb("open_item", action="put", name="Alpha")["id"]
+    def test_delete_mints_every_non_null_content_field_to_null(self):
+        oid = self.verb("open_item", action="put", name="Alpha",
+                        text="body", current=3)["id"]
+        before = self.log_count()
         res = self.verb("open_item", action="delete", id=oid)
-        self.assertEqual(self.ref_ops(res["log_id"]),
-                         [(res["log_id"], oid, "deleted")])
+        self.assertEqual(self.log_count(), before + 1)
+        # name, state, text, freeform_current -> NULL (the NULL content
+        # fields and the machine columns mint nothing), in column order
+        self.assertEqual(
+            self.sidecar_rev_rows(oid)[-4:],
+            [("open_item", oid, "name", "Alpha", None),
+             ("open_item", oid, "state", "open", None),
+             ("open_item", oid, "text", "body", None),
+             ("open_item", oid, "freeform_current", "3", None)])
 
 
 class ReadsRoundTrip(QatenaTestCase):

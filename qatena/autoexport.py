@@ -451,8 +451,8 @@ def export(vambrace_path, root_uuid, emit_path, emit_format):
        re-export mints no timeline row — the register row + the file are
        the record, SPEC 3.17).
 
-    Returns {"exported_at": iso, "sig": str, "log_id": None} or a no-op
-    {"exported_at": None, "sig": None, "log_id": None, "noop": ...}.
+    Returns {"exported_at": iso, "sig": str, "write_id": None} or a no-op
+    {"exported_at": None, "sig": None, "write_id": None, "noop": ...}.
     """
     if emit_format not in ALLOWED_FORMATS:
         raise ValueError(
@@ -467,14 +467,14 @@ def export(vambrace_path, root_uuid, emit_path, emit_format):
         ).fetchone()
         if reg is None:
             # deregistered in flight: nothing to do, no file write, no log
-            return {"exported_at": None, "sig": None, "log_id": None,
+            return {"exported_at": None, "sig": None, "write_id": None,
                     "noop": "deregistered"}
         fidelity = reg["reblade_fidelity"]
         payload = compute_stack(ro, root_uuid, fidelity)
         if payload is None:
             # root no longer resolves (deleted after the hook fired):
             # nothing to do; the register row is cascade-deleted with it
-            return {"exported_at": None, "sig": None, "log_id": None,
+            return {"exported_at": None, "sig": None, "write_id": None,
                     "noop": "root_gone"}
         # render + atomic file write (write_export does no DB writes)
         written = write_export(ro, root_uuid, emit_path, emit_format, fidelity)
@@ -482,7 +482,7 @@ def export(vambrace_path, root_uuid, emit_path, emit_format):
         ro.close()
     if written is None:
         # the root vanished between the stack read and the write: same no-op
-        return {"exported_at": None, "sig": None, "log_id": None,
+        return {"exported_at": None, "sig": None, "write_id": None,
                 "noop": "root_gone"}
     exported_at = written[0]
     sig = stack_signature(payload)
@@ -506,7 +506,7 @@ def export(vambrace_path, root_uuid, emit_path, emit_format):
             raise
     finally:
         conn.close()
-    return {"exported_at": exported_at, "sig": sig, "log_id": None}
+    return {"exported_at": exported_at, "sig": sig, "write_id": None}
 
 
 def spawn_exporter(vambrace_path, root_uuid, emit_path, emit_format):

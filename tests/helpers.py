@@ -3,8 +3,16 @@
 Fresh temp-DB fixture per test class (setUp/tearDown, temp dir cleaned up).
 Direct SQL is used only for (a) setup of spaces that have no v1 write verb
 (open items, rulings — SPEC 3 has none) and (b) asserting storage-level
-invariants (blade_order gaplessness, log counts) — never to drive behavior
-under test.
+invariants (blade_order gaplessness, timeline counts) — never to drive
+behavior under test.
+
+Timeline helpers (SPEC 3.17, three-id model): the main db carries the
+1:1 event mirror `history_refs(history_id, write_id, write_index, uuid)`
+(subject uuid only, no op/created); the event detail (op, field, old/new)
+lives in the sidecar `<key>.history.db` table `history`. write_id is a
+UUIDv7 minted once per write request; write_index is the event's 1-based
+ordinal within the request; history_id is the dense per-event PK shared
+1:1 by both files.
 """
 import os
 import re
@@ -25,7 +33,6 @@ from qatena.uuid7 import new_uuid7                 # noqa: E402
 ISO_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$")
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 UUID7_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
-REF_OPS = {"created", "modified", "deleted", "referenced"}
 
 
 class QatenaTestCase(unittest.TestCase):
@@ -61,11 +68,13 @@ class QatenaTestCase(unittest.TestCase):
             "SELECT pos FROM blade_order WHERE chain_id=? ORDER BY pos", (chain_id,))]
         self.assertEqual(pos, list(range(len(pos))))
 
+    # -- timeline (SPEC 3.17, three-id model) --------------------------------
     def attach_sidecar(self):
         """Opt-in (SPEC 3.17): create the history sidecar beside the main
         db and ATTACH it as `hist` on the test conn -- the routed-open
-        path, so revision rows mint from this unit-level conn. Tests that
-        don't call it see the bare-conn degradation (no revision rows)."""
+        path, so event rows mint from this unit-level conn. Tests that
+        don't call it see the bare-conn degradation (no timeline rows
+        stored in either file)."""
         sidecar = db.sidecar_path(os.path.join(self._tmp, "qatena.db"))
         sconn = db.connect(sidecar)
         try:
@@ -76,32 +85,51 @@ class QatenaTestCase(unittest.TestCase):
         self._sidecar = sidecar
 
     def sidecar_rev_rows(self, uuid=None):
-        """The sidecar's revision rows as (uuid, field, old, new, log_id,
-        op) in dense id order -- empty when attach_sidecar was never
-        called (the bare-conn degradation)."""
+        """The sidecar's event rows as (op, uuid, field, old, new) in
+        history_id (emission) order -- empty when attach_sidecar was
+        never called (the bare-conn degradation)."""
+        rows = self.sidecar_history_rows(uuid)
+        return [(r[3], r[4], r[5], r[6], r[7]) for r in rows]
+
+    def sidecar_history_rows(self, uuid=None):
+        """The sidecar's event rows as full tuples
+        (history_id, write_id, write_index, op, uuid, field, old_val,
+        new_val, created) in history_id (emission) order -- empty when
+        attach_sidecar was never called."""
         if getattr(self, "_sidecar", None) is None:
             return []
-        sql = ("SELECT uuid, field, old_val, new_val, log_id, op "
-               "FROM hist.revisions")
+        sql = ("SELECT history_id, write_id, write_index, op, uuid, field, "
+               "old_val, new_val, created FROM hist.history")
         if uuid is not None:
             sql += " WHERE uuid = ?"
         rows = self.conn.execute(
-            sql + " ORDER BY id",
+            sql + " ORDER BY history_id",
             (uuid,) if uuid is not None else ()).fetchall()
         return [tuple(r) for r in rows]
 
-    def log_count(self):
-        """The stored-write count: DISTINCT log_id over log_refs. Every
-        non-no-op write stores its refs here (the logs table retired in
-        P2); a no-op write occupies no id, so it leaves the count flat."""
-        return self.conn.execute(
-            "SELECT COUNT(DISTINCT log_id) c FROM log_refs").fetchone()["c"]
+    def history_ref_rows(self, write_id=None):
+        """The main db's 1:1 mirror as (history_id, write_id, write_index,
+        uuid) in history_id order. The mirror carries the subject uuid
+        only (no op, no created) -- the event detail lives in the
+        sidecar's history. write_id is the request's UUIDv7; a
+        zero-event request mints but records no row."""
+        sql, args = (
+            "SELECT history_id, write_id, write_index, uuid "
+            "FROM history_refs", ())
+        if write_id is not None:
+            sql, args = sql + " WHERE write_id=?", (write_id,)
+        return [tuple(r) for r in
+                self.conn.execute(sql + " ORDER BY history_id", args)]
 
-    def ref_ops(self, log_id=None):
-        sql, args = "SELECT log_id, uuid, op FROM log_refs", ()
-        if log_id is not None:
-            sql, args = sql + " WHERE log_id=?", (log_id,)
-        return [tuple(r) for r in self.conn.execute(sql + " ORDER BY log_id, uuid", args)]
+    def log_count(self):
+        """The stored-write count: DISTINCT write_id over the main
+        history_refs (the mirror is 1:1, so the sidecar agrees). A
+        zero-event write (no-op) occupies no stored id, so it leaves the
+        count flat. On a bare conn (no attach_sidecar) the mirror is
+        empty, so the count is always 0."""
+        return self.conn.execute(
+            "SELECT COUNT(DISTINCT write_id) c FROM history_refs"
+        ).fetchone()["c"]
 
     def reblades(self, **where):
         sql, args = "SELECT src_uuid, dst_uuid, kind, note, created FROM reblades WHERE 1=1", []
@@ -154,10 +182,11 @@ class QatenaTestCase(unittest.TestCase):
             (rid, number, name, state, body, now, now))
         return rid
 
-    def insert_section(self, name, orientation="B"):
+    def insert_section(self, name, orientation="B", no_autolink=0):
         sid, now = new_uuid7(), self._now()
         self.conn.execute(
-            "INSERT INTO chain_intentions (id,name,orientation,created,updated) "
-            "VALUES (?,?,?,?,?)",
-            (sid, name, orientation, now, now))
+            "INSERT INTO chain_intentions "
+            "(id,name,orientation,no_autolink,created,updated) "
+            "VALUES (?,?,?,?,?,?)",
+            (sid, name, orientation, no_autolink, now, now))
         return sid

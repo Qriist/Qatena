@@ -9,9 +9,10 @@ Raises VerbError(code, message) with code in:
 Structural rules implemented here (SPEC 1):
   * one transaction per write verb: BEGIN IMMEDIATE ... COMMIT, ROLLBACK on
     any failure (SPEC 1.4)
-  * system-minted write id on every write: a dense log_id + log_refs rows
-    (plus the sidecar revision rows when attached), same transaction
-    (SPEC 1.5)
+  * system-minted ids on every write: one write_id (UUIDv7) per request +
+    one history_id / write_index per event (the sidecar history rows + the
+    main 1:1 history_refs mirror when the sidecar is attached), same
+    spanning transaction (SPEC 1.5)
   * auto-linking on blade text writes, incl. reconciliation on blade_edit
     (SPEC 1.6)
   * reblade endpoints validated server-side (SPEC 1.7)
@@ -48,7 +49,7 @@ class VerbError(Exception):
 
 # ------------------------------------------------------- endpoint resolution
 
-# Endpoint space (SPEC 1.7): the timeline (log_refs, sidecar revisions)
+# Endpoint space (SPEC 1.7): the timeline (history_refs, sidecar history)
 # and state registers are NOT endpoints.
 _ENDPOINTS = (
     ("chain", "chain_headers", "name"),
@@ -233,45 +234,68 @@ def _find_chain(conn, args, id_key, name_key):
 
 # -------------------------------------------------- write-transaction plumbing
 
-_OP_PRIORITY = {"created": 0, "modified": 1, "deleted": 2, "referenced": 3}
-
 
 class _Tx:
-    """Scratch state of one write transaction: log refs and the
-    content-field revision rows (SPEC 3.17) the handlers collected."""
+    """Scratch state of one write request (one MCP-level call): the
+    events the handlers collected (SPEC 3.17, three-id model) + the
+    deleted entities (INTERNAL: the autoexport cascade reads it; it is
+    not persisted -- history_refs is a 1:1 event mirror carrying only the
+    subject uuid, never a role).
 
-    def __init__(self, now):
+    ``revisions`` holds (op, uuid, field, old, new) tuples in emission
+    order; ``op`` is the per-event verb -- for a batch, the specific
+    op's verb (set by _h_batch around each dispatch), else the write's
+    verb."""
+
+    def __init__(self, now, op):
         self.now = now
-        self.refs = {}
-        # (uuid, field, old, new) tuples in mint order; the op is the
-        # write-level op, known at flush time (_run_write), not per row
+        self.op = op
         self.revisions = []
-
-    def ref(self, uuid, op):
-        cur = self.refs.get(uuid)
-        if cur is None or _OP_PRIORITY[op] < _OP_PRIORITY[cur]:
-            self.refs[uuid] = op
+        self.deleted = set()
 
 
-def _mint_log_id(conn, tx):
-    """Mint the dense per-write id (SPEC 1.5). Inside the write's spanning
-    tx, before the ref inserts, on the MAIN conn:
-    SELECT COALESCE(MAX(log_id), 0) + 1 FROM log_refs.
+def next_history_id(conn):
+    """The next dense global history_id (SPEC 3.17, three-id model),
+    minted in-tx: MAX+1 over the UNION of the sidecar's history and the
+    main's history_refs. Steady state: the mirror is 1:1 (one spanning
+    tx per event), so the two MAXes agree. A sidecar lost and recreated
+    by the open-time self-heal (a declared legacy no-op) leaves the
+    main's ids standing -- the union keeps the sequence total and the
+    next mint unique in BOTH files (it is a correct sequence computation,
+    not recovery machinery; the set divergence is the loss itself).
+    Callers gate on _hist_attached: a bare conn mints no timeline rows."""
+    return conn.execute(
+        "SELECT COALESCE(MAX(hid), 0) + 1 FROM ("
+        "SELECT MAX(history_id) AS hid FROM hist.history "
+        "UNION SELECT MAX(history_id) FROM history_refs)"
+    ).fetchone()[0]
 
-    Every write that stores sidecar rows also stores a main ref with the
-    same id, so the main table alone is total for the sequence. A no-op
-    write occupies its id without storing rows, so a consumed-unstored id
-    is harmlessly re-derived by the next mint and stored ids stay strictly
-    increasing. Bare unit-level conns work unchanged (they see no
-    sidecar at all)."""
-    log_id = conn.execute(
-        "SELECT COALESCE(MAX(log_id), 0) + 1 FROM log_refs").fetchone()[0]
-    for uuid, op in tx.refs.items():
+
+def _mint_events(conn, write_id, tx):
+    """Mint the request's events (SPEC 3.17, three-id model). Inside the
+    request's spanning tx: per event, a dense global history_id (minted
+    in-tx as next_history_id, then +1 per subsequent event), the event's
+    1-based write_index, and the one write_id -- a row in the sidecar
+    history and its 1:1 mirror in the main history_refs (same history_id,
+    subject uuid only), in the same tx so the two files never fall out of
+    sync. A zero-event request mints nothing (the write_id is
+    minted-but-unrecorded, never clawed back). A bare unit-level conn has
+    no sidecar attached and stores no timeline rows at all (the mirror
+    must stay 1:1)."""
+    if not tx.revisions or not _hist_attached(conn):
+        return
+    first = next_history_id(conn)
+    for i, (op, uuid, field, old, new) in enumerate(tx.revisions, 1):
+        hid = first + i - 1
         conn.execute(
-            "INSERT OR IGNORE INTO log_refs (log_id, uuid, op) VALUES (?, ?, ?)",
-            (log_id, uuid, op),
-        )
-    return log_id
+            "INSERT INTO hist.history (history_id, write_id, write_index, "
+            "op, uuid, field, old_val, new_val, created) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (hid, write_id, i, op, uuid, field, old, new, tx.now))
+        conn.execute(
+            "INSERT INTO history_refs (history_id, write_id, write_index, "
+            "uuid) VALUES (?, ?, ?, ?)",
+            (hid, write_id, i, uuid))
 
 
 def _begin(conn):
@@ -289,10 +313,12 @@ def _rollback(conn):
 
 
 def _rev(tx, uuid, field, old, new):
-    """Mint one revision row (SPEC 3.17): content fields only; a no-op
-    write (old == new, incl. None == None) mints nothing."""
+    """Mint one event (SPEC 3.17, three-id model); a no-op change
+    (old == new, incl. None == None) mints nothing. The event carries its
+    own op (tx.op: the verb -- for a batch, the op's verb, set by
+    _h_batch around each dispatch)."""
     if old != new:
-        tx.revisions.append((uuid, field, old, new))
+        tx.revisions.append((tx.op, uuid, field, old, new))
 
 
 def _hist_attached(conn):
@@ -303,43 +329,39 @@ def _hist_attached(conn):
 
 
 def _run_write(handler, conn, args, name):
-    tx = _Tx(now_ns())
+    tx = _Tx(now_ns(), name)
+    write_id = new_uuid7()
     _begin(conn)
     try:
         result = handler(conn, args, tx)
-        log_id = _mint_log_id(conn, tx)
-        # revision rows (SPEC 3.17): the handler collected the content-field
-        # changes on tx.revisions; each row carries the write's op (the row's
-        # own event identity — for a batch, the batch's op, like the log_id),
-        # and a rolled-back write rolls its rows back with it. A bare
-        # unit-level connection has no `hist` attached and mints none.
-        if tx.revisions and _hist_attached(conn):
-            for uuid, field, old, new in tx.revisions:
-                conn.execute(
-                    "INSERT INTO hist.revisions (log_id, op, uuid, field, "
-                    "old_val, new_val, created) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                    (log_id, name, uuid, field, old, new, tx.now))
+        # events (SPEC 3.17, three-id model): the handler collected the
+        # per-event changes on tx.revisions; each mints a sidecar history
+        # row + its 1:1 history_refs mirror in this same spanning tx. A
+        # zero-event request mints nothing -- the write_id is
+        # minted-but-unrecorded, never clawed back. A bare unit-level
+        # connection has no `hist` attached and stores no timeline rows.
+        _mint_events(conn, write_id, tx)
         result = dict(result)
-        result["log_id"] = log_id
+        result["write_id"] = write_id
         ops = result.get("ops")
-        if isinstance(ops, list):  # batch: every per-op result carries the one log_id
+        if isinstance(ops, list):  # batch: every per-op result carries the one write_id
             for opres in ops:
                 if isinstance(opres, dict):
-                    opres["log_id"] = log_id
-        # autoexport cascade (SPEC 3.18): a deleted registered root can never
-        # re-trigger — remove its register rows in the same transaction
-        deleted = [u for u, op in tx.refs.items() if op == "deleted"]
-        if deleted:
+                    opres["write_id"] = write_id
+        # autoexport cascade (SPEC 3.18): a deleted registered root can
+        # never re-trigger -- remove its register rows in the same
+        # transaction (tx.deleted is the internal delete set)
+        if tx.deleted:
             conn.execute(
                 "DELETE FROM autoexport_registers WHERE root_uuid IN ("
-                + ",".join("?" * len(deleted)) + ")",
-                deleted,
+                + ",".join("?" * len(tx.deleted)) + ")",
+                list(tx.deleted),
             )
         # deflected-writes auto-clear: a later IDENTICAL successful write pays
         # off the pending rows claiming (op, canonical args). Same tx, before
-        # COMMIT — a rollback undoes the clear (the clear can never outlive its
+        # COMMIT -- a rollback undoes the clear (the clear can never outlive its
         # write). No extra timeline rows: the satisfying write's own
-        # log_id/refs record it.
+        # events record it.
         if name != "deflected_write":  # the cache verb never deflects itself
             if name == "batch":
                 for op in args.get("ops") or []:
@@ -381,10 +403,11 @@ def _apply_intentions(conn, tx, chain_id, intentions):
     intentions are created, orientation default "B", no_autolink default 0; an
     existing intention's orientation / no_autolink update only if supplied,
     presence-masked); memberships not in the supplied list are PRESERVED.
-    Entity rows (SPEC 3.17): a created intention mints its name (NULL->name,
-    a first appearance is a change) plus orientation / no_autolink when
-    supplied; a changed existing intention mints one row per changed field --
-    all under the intention's own uuid, in the same write.
+    Events (SPEC 3.17, three-id model): a created intention mints its name
+    (NULL->name, a first appearance is a change) under the intention's own
+    uuid; orientation / no_autolink are refining variables and mint no events;
+    each membership newly mapped to the chain mints one
+    (field='intention', NULL->name) row under the chain's uuid.
 
     The owning chain's updated moves in the same transaction.
     """
@@ -392,7 +415,7 @@ def _apply_intentions(conn, tx, chain_id, intentions):
         return
     if not isinstance(intentions, list):
         raise VerbError("validation_failed", "intentions must be an array")
-    ids = []
+    members = []
     for entry in intentions:
         if not isinstance(entry, dict):
             raise VerbError("validation_failed", "each intention entry must be an object with 'name'")
@@ -414,16 +437,10 @@ def _apply_intentions(conn, tx, chain_id, intentions):
                 "VALUES (?, ?, ?, ?, ?, ?)",
                 (sid, name, orientation or "B", no_autolink or 0, tx.now, tx.now),
             )
-            tx.ref(sid, "created")
-            # Entity rows (SPEC 3.17): a first appearance is a change -- the
-            # name always mints; orientation / no_autolink mint only when
-            # supplied (a default B/0 creation mints no row -- replay
-            # applies the defaults).
+            # The name always mints (a first appearance is a change);
+            # orientation / no_autolink are refining variables: no events
+            # (replay applies the stored values, incl. the B/0 defaults).
             _rev(tx, sid, "name", None, name)
-            if orientation is not None:
-                _rev(tx, sid, "orientation", None, orientation)
-            if no_autolink is not None:
-                _rev(tx, sid, "no_autolink", None, no_autolink)
         else:
             sid = row["id"]
             if orientation is not None and row["orientation"] != orientation:
@@ -431,24 +448,21 @@ def _apply_intentions(conn, tx, chain_id, intentions):
                     "UPDATE chain_intentions SET orientation = ?, updated = ? WHERE id = ?",
                     (orientation, tx.now, sid),
                 )
-                tx.ref(sid, "modified")
-                _rev(tx, sid, "orientation", row["orientation"], orientation)
             if no_autolink is not None and row["no_autolink"] != no_autolink:
                 conn.execute(
                     "UPDATE chain_intentions SET no_autolink = ?, updated = ? WHERE id = ?",
                     (no_autolink, tx.now, sid),
                 )
-                tx.ref(sid, "modified")
-                _rev(tx, sid, "no_autolink", row["no_autolink"], no_autolink)
-        ids.append(sid)
+        members.append((sid, name))
 
-    for sid in ids:
-        conn.execute(
+    for sid, mname in members:
+        cur = conn.execute(
             "INSERT OR IGNORE INTO chain_intention_map (chain_id, intention_id) VALUES (?, ?)",
             (chain_id, sid),
         )
+        if cur.rowcount == 1:  # a membership newly mapped to this chain
+            _rev(tx, chain_id, "intention", None, mname)
     conn.execute("UPDATE chain_headers SET updated = ? WHERE id = ?", (tx.now, chain_id))
-    tx.ref(chain_id, "modified")
 
 
 def _autolink(conn, tx, src_blade_id, text):
@@ -461,7 +475,7 @@ def _autolink(conn, tx, src_blade_id, text):
     exact, candidates = analyze(text, load_aliases(conn))
     minted = mint_name_refs(conn, src_blade_id, exact, tx.now)
     for m in minted:
-        tx.ref(m["dst"], "referenced")
+        _rev(tx, m["src"], m["kind"], None, m["dst"])
     return {h["id"] for h in exact}, minted, candidates
 
 
@@ -490,7 +504,6 @@ def _h_chain_put(conn, args, tx):
             "INSERT INTO chain_headers (id, name, created, updated) VALUES (?, ?, ?, ?)",
             (cid, name, tx.now, tx.now),
         )
-        tx.ref(cid, "created")
         _rev(tx, cid, "name", None, name)  # a first appearance is a change
         final_name = name
     else:
@@ -506,31 +519,13 @@ def _h_chain_put(conn, args, tx):
                 "UPDATE chain_headers SET name = ?, updated = ? WHERE id = ?",
                 (name, tx.now, cid),
             )
-            tx.ref(cid, "modified")
             _rev(tx, cid, "name", row["name"], name)
         final_name = name if renamed else row["name"]
     if intentions is not None:
-        old_names = _intention_names(conn, cid)
-        old_set = set(old_names)
+        # Membership rows mint inside _apply_intentions (one NULL->name row
+        # per member newly mapped; merge is add-only, so nothing is removed
+        # here -- a removal row mints on intention detach).
         _apply_intentions(conn, tx, cid, intentions)
-        # SPEC 3.17: intention membership is one revision row per added name
-        # (NULL->name); merge is add-only, so nothing is removed here (a
-        # removal revision mints on intention detach); an orientation-only
-
-        # change mints nothing (membership rows are by name).
-        supplied_set = set()
-        added = []
-        for e in intentions:
-            n = e["name"]
-            if n not in supplied_set:
-                supplied_set.add(n)
-                if n not in old_set:
-                    added.append(n)
-
-        for n in added:
-            _rev(tx, cid, "intention", None, n)
-
-
     return _chain_composite(conn, cid)
 
 
@@ -554,10 +549,10 @@ def _h_chain_delete(conn, args, tx):
         (cid,),
     )
     conn.execute("DELETE FROM chain_headers WHERE id = ?", (cid,))   # blades + map cascade
-    tx.ref(cid, "deleted")
+    tx.deleted.add(cid)
     _rev(tx, cid, "name", cname, None)  # survives the entity (the forensic surface)
     for bid, btext in blade_rows:
-        tx.ref(bid, "deleted")
+        tx.deleted.add(bid)
         _rev(tx, bid, "text", btext, None)
     return {"incoming": [_reblade_dict(r) for r in incoming]}
 
@@ -592,7 +587,6 @@ def _h_chain_split(conn, args, tx):
         "INSERT INTO chain_headers (id, name, created, updated) VALUES (?, ?, ?, ?)",
         (nid, name, tx.now, tx.now),
     )
-    tx.ref(nid, "created")
     _rev(tx, nid, "name", None, name)  # ONLY the new header's name (SPEC 3.17)
     if args.get("intentions") is not None:
         _apply_intentions(conn, tx, nid, args["intentions"])
@@ -602,7 +596,6 @@ def _h_chain_split(conn, args, tx):
             "UPDATE chain_blades SET chain_id = ?, updated = ? WHERE id = ?",
             (nid, tx.now, bid),
         )
-        tx.ref(bid, "modified")
     _rebuild_order(conn, sid, [b["id"] for b in by_id.values() if b["id"] not in moved_set])
     _rebuild_order(conn, nid, moved)
     return {"source": _chain_composite(conn, sid), "new": _chain_composite(conn, nid)}
@@ -621,22 +614,23 @@ def _h_chain_merge(conn, args, tx):
             "UPDATE chain_blades SET chain_id = ?, updated = ? WHERE id = ?",
             (vid, tx.now, bid),
         )
-        tx.ref(bid, "modified")
     _rebuild_order(conn, vid, vid_ids + did_ids)
-    tx.ref(vid, "modified")
     # intention memberships are unioned into the survivor
     fold_secs = [
-        r["intention_id"]
+        (r["intention_id"], r["name"])
         for r in conn.execute(
-            "SELECT intention_id FROM chain_intention_map WHERE chain_id = ?", (did,)
+            "SELECT m.intention_id, i.name FROM chain_intention_map m "
+            "JOIN chain_intentions i ON i.id = m.intention_id "
+            "WHERE m.chain_id = ?", (did,)
         )
     ]
-    for sec_id in fold_secs:
-        conn.execute(
+    for sec_id, sname in fold_secs:
+        cur = conn.execute(
             "INSERT OR IGNORE INTO chain_intention_map (chain_id, intention_id) VALUES (?, ?)",
             (vid, sec_id),
         )
-        tx.ref(sec_id, "referenced")
+        if cur.rowcount == 1:  # a membership newly mapped to the survivor
+            _rev(tx, vid, "intention", None, sname)
     # reblades aimed at the dissolved header are retargeted onto the survivor
     incoming = conn.execute("SELECT * FROM reblades WHERE dst_uuid = ?", (did,)).fetchall()
     retargeted = []
@@ -660,7 +654,7 @@ def _h_chain_merge(conn, args, tx):
             )
     conn.execute("DELETE FROM reblades WHERE src_uuid = ?", (did,))  # its outgoing
     conn.execute("DELETE FROM chain_headers WHERE id = ?", (did,))   # stops resolving
-    tx.ref(did, "deleted")
+    tx.deleted.add(did)
     _rev(tx, did, "name", dissolved["name"], None)  # ONLY the dissolved name (SPEC 3.17)
     return {"survivor": _chain_composite(conn, vid), "retargeted": retargeted}
 
@@ -685,13 +679,11 @@ def _h_blade_insert(conn, args, tx):
         "INSERT INTO chain_blades (id, chain_id, text, created, updated) VALUES (?, ?, ?, ?, ?)",
         (bid, cid, text, tx.now, tx.now),
     )
-    tx.ref(bid, "created")
     _rev(tx, bid, "text", None, text)
     ids = [b["id"] for b in ordered]
     ids.insert(index, bid)
     _rebuild_order(conn, cid, ids)
     conn.execute("UPDATE chain_headers SET updated = ? WHERE id = ?", (tx.now, cid))
-    tx.ref(cid, "modified")
     _, minted, candidates = _autolink(conn, tx, bid, text)
     return {
         "blade": {"id": bid, "pos": index, "text": text, "chain_id": cid},
@@ -728,11 +720,10 @@ def _h_blade_edit(conn, args, tx):
             "DELETE FROM reblades WHERE src_uuid = ? AND dst_uuid = ? AND kind = 'name-ref'",
             (p["src"], p["dst"]),
         )
+        _rev(tx, p["src"], "name-ref", p["dst"], None)
     conn.execute("UPDATE chain_blades SET text = ?, updated = ? WHERE id = ?", (text, tx.now, bid))
-    tx.ref(bid, "modified")
     _rev(tx, bid, "text", row["text"], text)  # a no-op edit mints nothing
     conn.execute("UPDATE chain_headers SET updated = ? WHERE id = ?", (tx.now, cid))
-    tx.ref(cid, "modified")
     pos = conn.execute(
         "SELECT pos FROM blade_order WHERE chain_id = ? AND blade_id = ?", (cid, bid)
     ).fetchone()["pos"]
@@ -774,18 +765,15 @@ def _h_blade_move(conn, args, tx):
             "UPDATE chain_blades SET chain_id = ?, updated = ? WHERE id = ?",
             (dst_cid, tx.now, bid),
         )
-        tx.ref(bid, "modified")
         src_ids = [b["id"] for b in _ordered_blades(conn, src_cid)]
         dst_ids = [b["id"] for b in _ordered_blades(conn, dst_cid)]
         conn.execute("UPDATE chain_headers SET updated = ? WHERE id = ?", (tx.now, src_cid))
-        tx.ref(src_cid, "modified")
         _rebuild_order(conn, src_cid, src_ids)
     else:
         dst_ids = [b["id"] for b in _ordered_blades(conn, src_cid) if b["id"] != bid]
     dst_ids.insert(index, bid)
     _rebuild_order(conn, dst_cid, dst_ids)
     conn.execute("UPDATE chain_headers SET updated = ? WHERE id = ?", (tx.now, dst_cid))
-    tx.ref(dst_cid, "modified")
     return {"blade": {"id": bid, "pos": index, "text": row["text"], "chain_id": dst_cid}}
 
 
@@ -804,8 +792,7 @@ def _h_blade_delete(conn, args, tx):
     remaining = [b["id"] for b in _ordered_blades(conn, cid)]
     _rebuild_order(conn, cid, remaining)
     conn.execute("UPDATE chain_headers SET updated = ? WHERE id = ?", (tx.now, cid))
-    tx.ref(bid, "deleted")
-    tx.ref(cid, "modified")
+    tx.deleted.add(bid)
     return {"incoming": [_reblade_dict(r) for r in incoming]}
 
 
@@ -840,8 +827,7 @@ def _h_reblade_add(conn, args, tx):
         "INSERT INTO reblades (src_uuid, dst_uuid, kind, note, created) VALUES (?, ?, ?, ?, ?)",
         (src, dst, kind, note, tx.now),
     )
-    tx.ref(src, "referenced")
-    tx.ref(dst, "referenced")
+    _rev(tx, src, kind, None, dst)
     return {"reblade": _pd(src, dst, kind, note, tx.now)}
 
 
@@ -861,8 +847,7 @@ def _h_reblade_remove(conn, args, tx):
         "DELETE FROM reblades WHERE src_uuid = ? AND dst_uuid = ? AND kind = ?",
         (src, dst, kind),
     )
-    tx.ref(src, "referenced")
-    tx.ref(dst, "referenced")
+    _rev(tx, src, kind, dst, None)
     return {"reblade": _reblade_dict(row)}
 
 
@@ -888,12 +873,16 @@ def _h_batch(conn, args, tx):
             oargs = {}
         if not isinstance(oargs, dict):
             raise VerbError("validation_failed", f"op {i}: args must be an object")
+        saved_op = tx.op
+        tx.op = name
         try:
             res = _WRITE_DISPATCH[name](conn, oargs, tx)
         except VerbError as e:
+            tx.op = saved_op
             wrapped = VerbError(e.code, f"op {i} ({name}): {e.message}")
             wrapped.op_index = i  # internal: batch failure attribution for the deflection cache
             raise wrapped from None
+        tx.op = saved_op
         results.append(res)
     return {"ops": results}
 
@@ -996,9 +985,8 @@ def _h_open_item_put(conn, args, tx):
     A name-addressed put whose name resolves to an existing item is
     idempotent: no clobber, no error, supplied fields applied as an update.
 
-    No-op put: nothing changes -- no 'modified' ref and no revision rows
-    (a no-op write occupies its write id without storing rows), and
-    updated is NOT bumped.
+    No-op put: nothing changes -- no events (a no-op write's write_id is
+    minted-but-unrecorded), and updated is NOT bumped.
     """
     name = args.get("name")
     if name is not None:
@@ -1039,7 +1027,6 @@ def _h_open_item_put(conn, args, tx):
              sets.get("current"), sets.get("pending"), sets.get("total"),
              sets.get("next"), sets.get("last"), sets.get("due"), sets.get("priority")),
         )
-        tx.ref(oid, "created")
         # A first appearance is a change: every supplied field mints (SPEC 3.17).
         _rev(tx, oid, "name", None, name)
         _rev(tx, oid, "state", None, final_state)
@@ -1070,7 +1057,6 @@ def _h_open_item_put(conn, args, tx):
                 f"UPDATE open_items SET {cols}, updated = ? WHERE id = ?",
                 [v for _, v in changed] + [tx.now, oid],
             )
-            tx.ref(oid, "modified")
             for col, v in changed:
                 _oi_rev(tx, oid, col, row[col], v)
         # A no-op put changes nothing: no 'modified' ref, updated untouched.
@@ -1120,7 +1106,7 @@ def _h_open_item_delete(conn, args, tx):
     incoming = conn.execute("SELECT * FROM reblades WHERE dst_uuid = ?", (oid,)).fetchall()
     conn.execute("DELETE FROM reblades WHERE src_uuid = ?", (oid,))  # outgoing
     conn.execute("DELETE FROM open_items WHERE id = ?", (oid,))
-    tx.ref(oid, "deleted")
+    tx.deleted.add(oid)
     # every non-null content field -> NULL; machine columns (id, created,
     # updated) mint nothing. The rows survive the entity (SPEC 3.17).
     for col in row.keys():
@@ -1190,7 +1176,7 @@ def _read_surface(args, fetch, count_total, wrap, ndjson_records=False):
     the window (_DEFAULT | _FULL | an explicit limit int) plus their
     window-honest count ("would have shown up", including limit/offset/
     window effects) -- a list of records (list / search / reblades_of /
-    follow), the single record (get), or the {genesis, revisions, trace}
+    follow), the single record (get), or the {genesis, history, trace}
     object (history). count_total() -> (count, total) for the count
     branch; total is the unwindowed count (the genesis frame is never
     counted; per-verb, by construction). wrap(records) -> the
@@ -1291,11 +1277,11 @@ _SEARCH_SOURCES = {
     "open_item": [("open_items", "name", "name"), ("open_items", "text", "name")],
     "ruling": [("rulings", "number", "name"), ("rulings", "name", "name"), ("rulings", "body", "name")],
 }
-# the timeline probe (SPEC 3.17): the sidecar's revision rows -- the
-# write's op, the field name, and the old/new values. A hit's id is the
-# write id, its name the write's op (the row carries its own event
-# identity). A bare conn has no sidecar, so the log probe yields nothing
-# (like the other sidecar-backed reads).
+# the timeline probe (SPEC 3.17): the sidecar's event rows -- the
+# request's op, the field name, and the old/new values. A hit's id is
+# the request's write_id, its name the event's op. A bare conn has no
+# sidecar, so the log probe yields nothing (like the other
+# sidecar-backed reads).
 _LOG_PROBE_COLUMNS = ("op", "field", "old_val", "new_val")
 
 
@@ -1308,8 +1294,8 @@ def _search_rows(conn, space, probes):
         for vcol in _LOG_PROBE_COLUMNS:
             for probe in probes:
                 for r in conn.execute(
-                    "SELECT log_id AS id, " + vcol + " AS v, op AS n "
-                    "FROM hist.revisions "
+                    "SELECT write_id AS id, " + vcol + " AS v, op AS n "
+                    "FROM hist.history "
                     "WHERE lower(" + vcol + ") LIKE lower('%' || ? || '%') ESCAPE '\\'",
                     (_like_escaped(probe),),
                 ):
@@ -1373,10 +1359,8 @@ def _h_search(conn, args):
                     text = info["v"] or ""
                     probe = next((p for p in probes if p.casefold() in text.casefold()), "")
                     if space == "log":
-                        # timeline hit: id = the write id as a string,
-                        # name = the write's op (null when the write has
-                        # no revision rows -- in practice every probeable
-                        # hit carries its op)
+                        # timeline hit: id = the request's write_id
+                        # (UUIDv7 string), name = the event's op
                         hid = str(uid)
                         name = info["n"]
                     else:
@@ -1390,8 +1374,7 @@ def _h_search(conn, args):
                     }
             cache["hits"] = sorted(
                 hits.values(),
-                key=lambda h: (h["space"],
-                               int(h["id"]) if h["space"] == "log" else h["id"]))
+                key=lambda h: (h["space"], h["id"]))
         return cache["hits"]
 
     def fetch(window):
@@ -1490,36 +1473,34 @@ def _h_list(conn, args):
             where_parts.append("created <= ?")
             params.append(_iso_ns(filt["until"], "until"))
         render = _deflected_record
-    else:  # log -- the write timeline (SPEC 3.17 "Timeline access"): every
-        # write with a log_ref or a sidecar revision row, as {log_id, op,
-        # created, refs}. Candidate ids = the DISTINCT log_refs ids UNION
-        # the DISTINCT revision ids; a bare unit-level conn (no sidecar)
-        # carries refs only -- an acceptable degradation, as for the other
-        # sidecar-backed reads. A write's created = MAX(created) over its
-        # revision rows; a ref-only write (reblade writes today) carries
-        # op/created NULL and is excluded by since/until filters (NULL
-        # never compares).
+    else:  # log -- the write timeline (SPEC 3.17 "Timeline access"): one
+        # entry per request (write_id UUIDv7), from the 1:1 mirror
+        # (history_refs) deepened with the request's event rows (the
+        # sidecar's history). A bare unit-level conn stores no timeline
+        # rows at all, so the space is empty there (the mirror must stay
+        # 1:1 with the sidecar).
         attached = _hist_attached(conn)
         if attached:
+            # the mirror is 1:1, so the sidecar alone is total; first =
+            # the request's first history_id, its emission coordinate
             cands = (
-                "SELECT c.log_id AS log_id, "
-                "(SELECT MAX(r.created) FROM hist.revisions r "
-                "WHERE r.log_id = c.log_id) AS created "
-                "FROM (SELECT DISTINCT log_id FROM log_refs "
-                "UNION SELECT DISTINCT log_id FROM hist.revisions) c"
+                "SELECT r.write_id AS write_id, MAX(r.created) AS created, "
+                "MIN(r.history_id) AS first "
+                "FROM hist.history r GROUP BY r.write_id"
             )
         else:
             cands = (
-                "SELECT c.log_id AS log_id, NULL AS created "
-                "FROM (SELECT DISTINCT log_id FROM log_refs) c"
+                "SELECT r.write_id AS write_id, NULL AS created, "
+                "MIN(r.history_id) AS first "
+                "FROM history_refs r GROUP BY r.write_id"
             )
         select = "SELECT * FROM (" + cands + ") l WHERE "
         from_where = "FROM (" + cands + ") l WHERE "
-        order = "ORDER BY l.log_id"
+        order = "ORDER BY l.first"
         if "uuid" in filt:
             where_parts.append(
-                "EXISTS (SELECT 1 FROM log_refs lr "
-                "WHERE lr.log_id = l.log_id AND lr.uuid = ?)")
+                "EXISTS (SELECT 1 FROM history_refs hr "
+                "WHERE hr.write_id = l.write_id AND hr.uuid = ?)")
             params.append(filt["uuid"])
         if "since" in filt:
             where_parts.append("l.created >= ?")
@@ -1529,28 +1510,42 @@ def _h_list(conn, args):
             params.append(_iso_ns(filt["until"], "until"))
 
         def render(r):
-            lid = r["log_id"]
+            wid = r["write_id"]
             created = r["created"]
-            op = None
-            if attached and created is not None:
-                # the write has revision rows; all share the write's op
-                op = conn.execute(
-                    "SELECT op FROM hist.revisions WHERE log_id = ? LIMIT 1",
-                    (lid,)).fetchone()["op"]
-            refs = [
-                {"uuid": x["uuid"], "op": x["op"]}
-                for x in conn.execute(
-                    "SELECT uuid, op FROM log_refs WHERE log_id = ? "
-                    "ORDER BY uuid, op", (lid,))
-            ]
-            # op/created stay present as null: the shape is self-describing
+            if attached:
+                events = [
+                    {
+                        "uuid": e["uuid"],
+                        "field": e["field"],
+                        "op": e["op"],
+                        "old": e["old_val"],
+                        "new": e["new_val"],
+                        "created": ns_to_iso(e["created"]),
+                    }
+                    for e in conn.execute(
+                        "SELECT uuid, field, op, old_val, new_val, created "
+                        "FROM hist.history WHERE write_id = ? "
+                        "ORDER BY history_id", (wid,))
+                ]
+            else:
+                events = [
+                    {"uuid": x["uuid"]}
+                    for x in conn.execute(
+                        "SELECT uuid FROM history_refs WHERE write_id = ? "
+                        "ORDER BY history_id", (wid,))
+                ]
+            ops = []
+            for e in events:
+                op = e.get("op")
+                if op is not None and op not in ops:
+                    ops.append(op)
+            # ops/created stay present as null: the shape is self-describing
             return {
-                "log_id": lid,
-                "op": op,
+                "write_id": wid,
+                "ops": ops,
                 "created": ns_to_iso(created) if created is not None else None,
-                "refs": refs,
+                "events": events,
             }
-
     where_sql = " AND ".join(where_parts)
 
     def fetch(window):
@@ -1709,30 +1704,29 @@ def _h_follow(conn, args):
 
 
 def _h_history(conn, args):
-    """history (SPEC 3.17): the full {genesis, revisions, trace} shape.
+    """history (SPEC 3.17): the full {genesis, history, trace} shape.
 
     genesis = the sidecar's birth-frame index as an ordered array (one
     frame per lineage birth; empty when the sidecar was bootstrapped at
     open without a birth, or is not attached) -- present even for
-    dissolved entities, and never counted by count / total. revisions =
-    the limit-governed page of field rows (default 20), newest first;
-    each row is self-describing (field, old, new, op, log_id, created) --
-    a plain WHERE r.uuid = ? query: no join, no body, and no orphan-row
-    exclusion (the spanning tx over both files makes a crash-zombie
-    structurally impossible, and the write id is no longer a row).
-    trace = every write touching the UUID via log_refs, each deepened with
-    that write's revision rows (the field deltas across every uuid the
-    write touched) -- the write is the why, one truth. Window: the same
-    time window as the revisions page when the page is non-empty (a range
-    over the write's created; entries with NULL created are excluded from
-    a range window); else default 20 entries ordered by (created DESC
-    NULLS LAST, log_id DESC). A write with refs but no rows (ref-only
-    today: reblade writes, whose revision rows are deferred) is a
-    trace-only entry (a gap). No live state in the response.
+    dissolved entities, and never counted by count / total. history =
+    the limit-governed page of event rows (default 20), newest first;
+    each row is self-describing (field, old, new, op, write_id,
+    write_index, history_id, created) -- a plain WHERE h.uuid = ? query:
+    no join, no body. trace = every request touching the UUID via
+    history_refs, each deepened with that request's event rows (the
+    field deltas across every uuid the request touched) -- the write is
+    the why, one truth. Window: the same time window as the history page
+    when the page is non-empty (a range over the request's created;
+    entries with NULL created are excluded from a range window); else
+    default 20 entries ordered by (created DESC NULLS LAST, emission
+    order via the request's first history_id DESC). No live state in the
+    response.
 
     Bare-connection degradation: with the sidecar not attached, genesis
-    is the empty array, revisions are empty, and the trace is the plain
-    log_refs query (entries carry log_id + refs only, no op/created/rows)."""
+    is the empty array, history is empty, and the trace is empty (the
+    bare conn stores no timeline rows at all: the mirror must stay
+    1:1)."""
     uid = args.get("id")
     if not isinstance(uid, str) or not uid:
         raise VerbError("validation_failed", "id is required")
@@ -1742,106 +1736,107 @@ def _h_history(conn, args):
             {
                 "kind": g["kind"],
                 "detail": g["detail"],
-                "log_id": g["log_id"],
+                "history_id": g["history_id"],
                 "created": ns_to_iso(g["created"]),
             }
             for g in conn.execute(
-                "SELECT kind, detail, log_id, created FROM hist.genesis "
-                "ORDER BY created").fetchall()
+                "SELECT kind, detail, history_id, created FROM hist.genesis "
+                "ORDER BY created, history_id").fetchall()
         ]
     else:
         genesis = []
 
-    def _revisions(limit):
+    def _history_rows(limit):
         if not attached:
             return []
         sql = (
             "SELECT r.field AS field, r.old_val AS old, r.new_val AS new, "
-            "r.op AS op, r.log_id AS log_id, r.created AS created "
-            "FROM hist.revisions r "
-            "WHERE r.uuid = ? ORDER BY r.created DESC, r.id DESC")
+            "r.op AS op, r.write_id AS write_id, r.write_index AS write_index, "
+            "r.history_id AS history_id, r.created AS created "
+            "FROM hist.history r "
+            "WHERE r.uuid = ? ORDER BY r.created DESC, r.history_id DESC")
         ps = [uid]
         if limit is not None:
             sql += " LIMIT ?"
             ps.append(limit)
         return conn.execute(sql, ps).fetchall()
 
-    def _write_meta(log_id):
-        """(op, created) of one write's revision rows; a ref-only write
-        (no rows -- reblade writes today) carries (None, None)."""
+    def _write_meta(write_id):
+        """(ops, created) of one request's event rows; a request with no
+        sidecar rows (the bare conn stores nothing) carries ([], None)."""
         row = conn.execute(
-            "SELECT op, MAX(created) AS created FROM hist.revisions "
-            "WHERE log_id = ?", (log_id,)).fetchone()
+            "SELECT MAX(created) AS created FROM hist.history "
+            "WHERE write_id = ?", (write_id,)).fetchone()
         if row is None:
-            return None, None
-        return row["op"], row["created"]
+            return [], None
+        ops = []
+        for r in conn.execute(
+                "SELECT op FROM hist.history WHERE write_id = ? "
+                "ORDER BY history_id", (write_id,)):
+            if r["op"] not in ops:
+                ops.append(r["op"])
+        return ops, row["created"]
 
-    def _write_rows(log_id):
-        """ALL of one write's revision rows, across every uuid it touched."""
+    def _write_rows(write_id):
+        """ALL of one request's event rows, across every uuid it touched."""
         return [
             {
                 "uuid": r["uuid"],
                 "field": r["field"],
+                "op": r["op"],
                 "old": r["old_val"],
                 "new": r["new_val"],
                 "created": ns_to_iso(r["created"]),
             }
             for r in conn.execute(
-                "SELECT uuid, field, old_val, new_val, created "
-                "FROM hist.revisions WHERE log_id = ? ORDER BY id",
-                (log_id,))
-        ]
-
-    def _refs(log_id):
-        return [
-            {"uuid": x["uuid"], "op": x["op"]}
-            for x in conn.execute(
-                "SELECT uuid, op FROM log_refs WHERE log_id = ? "
-                "ORDER BY uuid, op", (log_id,))
+                "SELECT uuid, field, op, old_val, new_val, created "
+                "FROM hist.history WHERE write_id = ? ORDER BY history_id",
+                (write_id,))
         ]
 
     def _trace(rows):
         if not attached:
-            # the plain log_refs query: log_id + refs only, no
-            # op/created/rows (the sidecar is what carries them)
-            return [
-                {"log_id": lid, "refs": _refs(lid)}
-                for (lid,) in conn.execute(
-                    "SELECT DISTINCT log_id FROM log_refs WHERE uuid = ? "
-                    "ORDER BY log_id DESC LIMIT 20", (uid,))
-            ]
+            return []
+        # each request carries its emission coordinate (first history_id):
+        # write_id value-order is random within a millisecond, so ties on
+        # created break by history_id order, never by the UUID itself
         cand = [
-            r["log_id"]
+            (r["write_id"], r["first"])
             for r in conn.execute(
-                "SELECT DISTINCT log_id FROM log_refs WHERE uuid = ?",
+                "SELECT write_id, MIN(history_id) AS first "
+                "FROM history_refs WHERE uuid = ? GROUP BY write_id",
                 (uid,))
         ]
-        metas = {lid: _write_meta(lid) for lid in cand}
+        metas = {wid: _write_meta(wid) for wid, _ in cand}
         if rows:
-            # the same time window as the revisions page: a range over
-            # the write's created; a NULL created is excluded from a
+            # the same time window as the history page: a range over
+            # the request's created; a NULL created is excluded from a
             # range window
             lo = min(r["created"] for r in rows)
             hi = max(r["created"] for r in rows)
             entries = [
-                (lid, metas[lid]) for lid in cand
-                if metas[lid][1] is not None and lo <= metas[lid][1] <= hi
+                e for e in cand
+                if metas[e[0]][1] is not None and lo <= metas[e[0]][1] <= hi
             ]
-            entries.sort(key=lambda e: (-e[1][1], -e[0]))
+            # created DESC, ties by emission (first history_id) DESC
+            entries.sort(key=lambda e: (-metas[e[0]][1], -e[1]))
         else:
-            # default 20 entries, (created DESC NULLS LAST, log_id DESC)
+            # default 20 entries, (created DESC NULLS LAST, emission DESC)
             entries = sorted(
-                ((lid, metas[lid]) for lid in cand),
-                key=lambda e: (e[1][1] is None, -(e[1][1] or 0), -e[0]))[:20]
-        return [
-            {
-                "log_id": lid,
-                "op": op,
+                cand,
+                key=lambda e: (metas[e[0]][1] is None,
+                               -(metas[e[0]][1] or 0), -e[1]))
+            entries = entries[:20]
+        out = []
+        for wid, _first in entries:
+            ops, created = metas[wid]
+            out.append({
+                "write_id": wid,
+                "ops": ops,
                 "created": ns_to_iso(created) if created is not None else None,
-                "rows": _write_rows(lid),
-            }
-            for lid, (op, created) in entries
-        ]
+                "rows": _write_rows(wid),
+            })
+        return out
 
     def fetch(window):
         if window is _FULL:
@@ -1850,16 +1845,18 @@ def _h_history(conn, args):
             lim = 20
         else:
             lim = window
-        rows = _revisions(lim)
+        rows = _history_rows(lim)
         payload = {
             "genesis": genesis,
-            "revisions": [
+            "history": [
                 {
                     "field": r["field"],
                     "old": r["old"],
                     "new": r["new"],
                     "op": r["op"],
-                    "log_id": r["log_id"],
+                    "write_id": r["write_id"],
+                    "write_index": r["write_index"],
+                    "history_id": r["history_id"],
                     "created": ns_to_iso(r["created"]),
                 }
                 for r in rows
@@ -1871,10 +1868,10 @@ def _h_history(conn, args):
     def count_total():
         lim = args.get("limit")
         lim = 20 if lim is None else lim
-        rows = _revisions(lim)
+        rows = _history_rows(lim)
         total = (
             conn.execute(
-                "SELECT COUNT(*) c FROM hist.revisions r "
+                "SELECT COUNT(*) c FROM hist.history r "
                 "WHERE r.uuid = ?",
                 (uid,)).fetchone()["c"]
             if attached else 0)
@@ -1882,7 +1879,6 @@ def _h_history(conn, args):
 
     return _read_surface(args, fetch, count_total, lambda p: p,
                          ndjson_records=False)
-
 
 
 # ---------------------------------------------------------- deflected writes
@@ -2009,7 +2005,7 @@ def _h_intention_put(conn, args, tx):
     not_found. The created marker rides the name-addressed response only
     (true fresh mint / false found), as for open_item. orientation and
     no_autolink change only if supplied; defaults on mint are B / 0. A no-op
-    put mints nothing (no refs, no revision rows) and does not bump updated.
+    put mints nothing (no events) and does not bump updated.
     """
     name = args.get("name")
     if name is not None:
@@ -2052,16 +2048,10 @@ def _h_intention_put(conn, args, tx):
             "created, updated) VALUES (?, ?, ?, ?, ?, ?)",
             (sid, name, orientation or "B", no_autolink or 0, tx.now, tx.now),
         )
-        tx.ref(sid, "created")
-        # Entity rows (SPEC 3.17): the name always mints on a fresh mint
-        # (a first appearance is a change); orientation / no_autolink mint
-        # only when supplied (a default B/0 creation mints no row -- replay
-        # applies the defaults).
+        # The name always mints on a fresh mint (a first appearance is a
+        # change); orientation / no_autolink are refining variables: no
+        # events (replay applies the stored values, incl. the B/0 defaults).
         _rev(tx, sid, "name", None, name)
-        if orientation is not None:
-            _rev(tx, sid, "orientation", None, orientation)
-        if no_autolink is not None:
-            _rev(tx, sid, "no_autolink", None, no_autolink)
         created = True
     else:
         sid = row["id"]
@@ -2072,15 +2062,13 @@ def _h_intention_put(conn, args, tx):
         if no_autolink is not None and row["no_autolink"] != no_autolink:
             changed.append(("no_autolink", no_autolink))
         if changed:
+            # orientation / no_autolink are refining variables: the UPDATE
+            # stands, but no events mint.
             cols = ", ".join(c + " = ?" for c, _ in changed)
             conn.execute(
                 f"UPDATE chain_intentions SET {cols}, updated = ? WHERE id = ?",
                 [v for _, v in changed] + [tx.now, sid],
             )
-            tx.ref(sid, "modified")
-            # Entity rows: one per changed field (SPEC 3.17).
-            for col, v in changed:
-                _rev(tx, sid, col, row[col], v)
     fresh = conn.execute(
         "SELECT * FROM chain_intentions WHERE id = ?", (sid,)).fetchone()
     out = _bare(fresh)
@@ -2115,7 +2103,6 @@ def _h_intention_rename(conn, args, tx):
             "UPDATE chain_intentions SET name = ?, updated = ? WHERE id = ?",
             (new_name, tx.now, sid),
         )
-        tx.ref(sid, "modified")
         _rev(tx, sid, "name", old, new_name)  # the name row (SPEC 3.17)
     fresh = conn.execute(
         "SELECT * FROM chain_intentions WHERE id = ?", (sid,)).fetchone()
@@ -2146,7 +2133,6 @@ def _h_intention_detach(conn, args, tx):
             (cid, sid))
         conn.execute(
             "UPDATE chain_headers SET updated = ? WHERE id = ?", (tx.now, cid))
-        tx.ref(cid, "modified")
         _rev(tx, cid, "intention", sname, None)
         detached = True
     else:
@@ -2159,7 +2145,7 @@ def _h_intention_detach(conn, args, tx):
 def _h_intention_delete(conn, args, tx):
     """delete: while member chains exist, reject not_empty (member count + a
     few names; nothing is deleted); otherwise delete the row. Returns the
-    deleted record + the minted log id.
+    the deleted record + the minted write id.
     """
     row = _find_intention(conn, args)
     sid, sname = row["id"], row["name"]
@@ -2180,7 +2166,7 @@ def _h_intention_delete(conn, args, tx):
             f"{few}{more}")
     rec = _bare(row)
     conn.execute("DELETE FROM chain_intentions WHERE id = ?", (sid,))
-    tx.ref(sid, "deleted")
+    tx.deleted.add(sid)
     return rec
 
 

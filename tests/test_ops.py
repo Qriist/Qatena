@@ -1,8 +1,8 @@
-"""Split / merge / delete policies, batch atomicity, system-minted logs
-(SPEC 1.4, 1.5, 1.7, 3.2-3.4, 3.9)."""
+"""Split / merge / delete policies, batch atomicity, the write timeline
+(SPEC 1.4, 1.5, 1.7, 3.2-3.4, 3.9, 3.17)."""
 from qatena.uuid7 import new_uuid7
 
-from helpers import QatenaTestCase, REF_OPS, ISO_RE, UUID_RE
+from helpers import QatenaTestCase, ISO_RE, UUID_RE, UUID7_RE
 
 
 def insert(case, chain, text, index=None):
@@ -14,6 +14,7 @@ def insert(case, chain, text, index=None):
 
 class Split(QatenaTestCase):
     def test_split_blades_and_reblades_travel(self):
+        self.attach_sidecar()
         sid = self.verb("chain_put", name="Source")["id"]
         b1 = insert(self, sid, "first line")["blade"]["id"]
         b2 = insert(self, sid, "second line")["blade"]["id"]
@@ -26,7 +27,7 @@ class Split(QatenaTestCase):
         nid = res["new"]["id"]
         self.assertRegex(nid, UUID_RE)
         self.assertNotEqual(nid, sid)
-        self.assertIn("log_id", res)
+        self.assertIn("write_id", res)
         # new chain: blades in listed order; source: remainder in original order
         self.assertEqual([b["id"] for b in res["new"]["blades"]], [b3, b2])
         self.assertEqual([b["id"] for b in res["source"]["blades"]], [b1])
@@ -41,11 +42,15 @@ class Split(QatenaTestCase):
         self.assertEqual(self.pkeys(), before)
         self.assertEqual(self.verb("get", id=nid)["name"], "Offcut")
         self.assertEqual([b["id"] for b in self.verb("get", id=sid)["blades"]], [b1])
-        ops = {u: o for _, u, o in self.ref_ops(res["log_id"])}
-        self.assertEqual(ops[nid], "created")
-        self.assertEqual(ops[b2], "modified")
-        self.assertEqual(ops[b3], "modified")
-        self.assertNotIn(b1, ops)
+        # the split mints ONLY the new chain's name row: blade travel is
+        # machine state (no events) -- the reblade table above carries the
+        # travel (the old ref roles are gone: no created/modified rows)
+        self.assertEqual(
+            self.sidecar_rev_rows(nid),
+            [("chain_split", nid, "name", None, "Offcut")])
+        self.assertEqual(
+            [(r[2], r[3]) for r in self.history_ref_rows(res["write_id"])],
+            [(1, nid)])
 
     def test_split_sections_option_upserted(self):
         sid = self.verb("chain_put", name="Source")["id"]
@@ -74,6 +79,7 @@ class Split(QatenaTestCase):
         self.assertEqual(self.section_no_autolink("Core"), 0)
 
     def test_split_unknown_blade_not_found_nothing_persisted(self):
+        self.attach_sidecar()
         sid = self.verb("chain_put", name="Source")["id"]
         insert(self, sid, "first line")
         chains, logs = len(self.chain_ids()), self.log_count()
@@ -110,6 +116,7 @@ class Split(QatenaTestCase):
 
 class Merge(QatenaTestCase):
     def test_merge_append_union_retargests(self):
+        self.attach_sidecar()
         vid = self.verb("chain_put", name="Main",
                         intentions=[{"name": "Core"}])["id"]
         did = self.verb("chain_put", name="Fold",
@@ -121,7 +128,7 @@ class Merge(QatenaTestCase):
         self.verb("reblade_add", src=tid, dst=did, kind="source")  # aimed at dissolved
         self.verb("reblade_add", src=did, dst=tid, kind="see")     # dissolved's outgoing
         res = self.verb("chain_merge", into=vid, fold=did)
-        self.assertIn("log_id", res)
+        self.assertIn("write_id", res)
         # blades appended in the dissolved chain's order
         self.assertEqual([b["id"] for b in res["survivor"]["blades"]], [v1, f1, f2])
         self.assertEqual(self.positions(vid), [v1, f1, f2])
@@ -139,16 +146,27 @@ class Merge(QatenaTestCase):
         self.expect_error("not_found", "get", id=did)
         self.assertEqual(self.pkeys(src_uuid=did), set())
         self.assertEqual(self.pkeys(dst_uuid=did), set())
-        # ...but its refs trace survives in history (bare conn: log_id +
-        # refs only — op/created live in the sidecar, which a unit-level
-        # conn has no access to)
+        # ...but its deletion survives in history: the dissolved header's
+        # name -> NULL forensic row (the old ref role 'deleted' is gone:
+        # the event row IS the deletion)
+        self.assertEqual(
+            self.sidecar_rev_rows(did)[-1],
+            ("chain_merge", did, "name", "Fold", None))
         h = self.verb("history", id=did)
         self.assertTrue(any(
-            {"uuid": did, "op": "deleted"} in e["refs"] for e in h["trace"]))
-        ops = {u: o for _, u, o in self.ref_ops(res["log_id"])}
-        self.assertEqual(ops[vid], "modified")
-        self.assertEqual(ops[did], "deleted")
-        self.assertEqual(ops[f1], "modified")
+            any(r["uuid"] == did and r["field"] == "name" and r["new"] is None
+                for r in e["rows"])
+            for e in h["trace"]))
+        # the merge mints the newly-unioned membership (under the
+        # survivor) then the dissolved name; blade travel is machine
+        # state (no events) -- the old created/modified/deleted roles
+        # are replaced by these event rows
+        self.assertEqual(
+            self.sidecar_rev_rows(vid)[-1],
+            ("chain_merge", vid, "intention", None, "Extra"))
+        self.assertEqual(
+            [(r[2], r[3]) for r in self.history_ref_rows(res["write_id"])],
+            [(1, vid), (2, did)])
 
     def test_merge_dedupe_when_target_reblade_exists(self):
         vid = self.verb("chain_put", name="Main")["id"]
@@ -171,13 +189,14 @@ class Merge(QatenaTestCase):
 
 class ChainDelete(QatenaTestCase):
     def test_delete_cascades_blades_and_reports_incoming(self):
+        self.attach_sidecar()
         cid = self.verb("chain_put", name="Doomed")["id"]
         b = insert(self, cid, "first line")["blade"]["id"]
         tid = self.insert_open_item("anvil")
         self.verb("reblade_add", src=cid, dst=tid, kind="see")      # outgoing
         self.verb("reblade_add", src=tid, dst=cid, kind="source")   # incoming
         res = self.verb("chain_delete", id=cid)
-        self.assertIn("log_id", res)
+        self.assertIn("write_id", res)
         self.assertEqual(self.chain_ids("Doomed"), [])
         blades = self.conn.execute(
             "SELECT COUNT(*) c FROM chain_blades WHERE chain_id=?", (cid,)).fetchone()["c"]
@@ -186,8 +205,17 @@ class ChainDelete(QatenaTestCase):
         self.assertEqual(self.pkeys(), {(tid, cid, "source")})
         self.assertEqual(len(res["incoming"]), 1)
         self.assertEqual(res["incoming"][0]["src"], tid)
-        ops = {u: o for _, u, o in self.ref_ops(res["log_id"])}
-        self.assertEqual(ops, {cid: "deleted", b: "deleted"})
+        # the deleted entities are recorded by their own forensic events
+        # (the old ref roles are gone: the event rows ARE the deletion)
+        self.assertEqual(
+            self.sidecar_rev_rows(cid)[-1],
+            ("chain_delete", cid, "name", "Doomed", None))
+        self.assertEqual(
+            self.sidecar_rev_rows(b)[-1],
+            ("chain_delete", b, "text", "first line", None))
+        self.assertEqual(
+            [(r[2], r[3]) for r in self.history_ref_rows(res["write_id"])],
+            [(1, cid), (2, b)])
 
     def test_delete_by_name_case_insensitive(self):
         self.verb("chain_put", name="Doomed")
@@ -206,11 +234,12 @@ class Batch(QatenaTestCase):
             {"op": "blade_insert", "args": {"chain": "Anvil",
                                             "text": "the anvil glows"}},
         ])
-        self.assertIn("log_id", res)
+        self.assertIn("write_id", res)
         self.assertEqual(len(res["ops"]), 2)
         r1, r2 = res["ops"]
-        self.assertEqual(r1["log_id"], res["log_id"])
-        self.assertEqual(r2["log_id"], res["log_id"])
+        # one write_id per request: the batch's id rides every per-op result
+        self.assertEqual(r1["write_id"], res["write_id"])
+        self.assertEqual(r2["write_id"], res["write_id"])
         cid = r1["id"]
         self.assertEqual(r2["blade"]["chain_id"], cid)
         # op 2 auto-links against op 1's creation
@@ -219,12 +248,13 @@ class Batch(QatenaTestCase):
         self.assertEqual(self.verb("get", id=cid)["name"], "Anvil")
 
     def test_failing_op_rolls_back_whole_batch(self):
+        self.attach_sidecar()
         self.verb("chain_put", name="Taken")
         vid = self.verb("chain_put", name="Voyager")["id"]
         chains = len(self.chain_ids())
         blades = self.conn.execute(
             "SELECT COUNT(*) c FROM chain_blades").fetchone()["c"]
-        logs, refs = self.log_count(), len(self.ref_ops())
+        logs, rows = self.log_count(), len(self.history_ref_rows())
         self.expect_error("duplicate_name", "batch", ops=[
             {"op": "chain_put", "args": {"name": "FreshBatch"}},
             {"op": "blade_insert", "args": {"chain": "FreshBatch",
@@ -235,12 +265,15 @@ class Batch(QatenaTestCase):
         self.assertEqual(len(self.chain_ids()), chains)
         self.assertEqual(self.conn.execute(
             "SELECT COUNT(*) c FROM chain_blades").fetchone()["c"], blades)
+        # the failed batch's spanning tx rolled back both files: no
+        # timeline rows, no stored write id
         self.assertEqual(self.log_count(), logs)
-        self.assertEqual(len(self.ref_ops()), refs)
+        self.assertEqual(len(self.history_ref_rows()), rows)
         self.assertEqual(self.chain_ids("FreshBatch"), [])  # op 1 rolled back
         self.assertEqual(self.chain_ids("Voyager"), [vid])
 
-    def test_three_ops_all_results_single_log_id(self):
+    def test_three_ops_all_results_single_write_id(self):
+        self.attach_sidecar()
         tid = self.insert_open_item("anvil")
         cid = self.verb("chain_put", name="Alpha")["id"]
         bid = insert(self, cid, "first line")["blade"]["id"]
@@ -251,8 +284,23 @@ class Batch(QatenaTestCase):
             {"op": "reblade_remove", "args": {"src": cid, "dst": tid, "kind": "see"}},
         ])
         self.assertEqual(len(res["ops"]), 3)
+        # one write_id per request: every per-op result carries it, and
+        # the batch's events share it with write_index 1..N in dispatch
+        # order (each op carrying its own verb as the event's op; the
+        # move mints nothing, so the index spans the two event-bearing
+        # ops: 1 and 2)
         for o in res["ops"]:
-            self.assertEqual(o["log_id"], res["log_id"])
+            self.assertEqual(o["write_id"], res["write_id"])
+        self.assertEqual(
+            self.sidecar_rev_rows(bid)[-1],
+            ("blade_edit", bid, "text", "first line", "first line edited"))
+        self.assertEqual(
+            self.sidecar_rev_rows(cid)[-1],
+            ("reblade_remove", cid, "see", tid, None))
+        self.assertEqual(
+            [(r[2], r[4], r[3]) for r in
+             self.sidecar_history_rows() if r[1] == res["write_id"]],
+            [(1, bid, "blade_edit"), (2, cid, "reblade_remove")])
         self.assertEqual(self.verb("get", id=bid)["text"], "first line edited")
         self.assertEqual(self.pkeys(), set())
 
@@ -273,7 +321,17 @@ class Batch(QatenaTestCase):
 
 
 class SystemLogs(QatenaTestCase):
-    def test_each_write_mints_exactly_one_log(self):
+    """The write timeline (SPEC 3.17 three-id model): one write_id per
+    request, one event row per content change, the 1:1 mirror in the
+    main db's history_refs. The old per-write ref roles
+    (created/modified/deleted/referenced) are gone -- the event rows
+    (uuid, field, old, new) ARE the record."""
+
+    def setUp(self):
+        super().setUp()
+        self.attach_sidecar()
+
+    def test_each_write_mints_exactly_one_stored_write(self):
         before = self.log_count()
         self.verb("chain_put", name="Alpha")
         self.assertEqual(self.log_count(), before + 1)
@@ -283,26 +341,34 @@ class SystemLogs(QatenaTestCase):
                   dst=self.insert_open_item("anvil"), kind="see")
         self.assertEqual(self.log_count(), before + 3)
 
-    def test_write_ref_sets_in_strict_order(self):
-        # no titles anymore (the raw body died with the logs table): the
-        # timeline is the per-write ref sets under strictly increasing ids
+    def test_write_event_sets_in_strict_emission_order(self):
+        # the timeline is the per-write event sets in emission order
+        # (the request's first history_id): the old per-write ref role
+        # sets are restated as (uuid, field, old, new) event sets
         tid = self.insert_open_item("anvil")
         cid = self.verb("chain_put", name="Alpha")["id"]
         self.verb("reblade_add", src=cid, dst=tid, kind="see")
         bid = insert(self, cid, "first line")["blade"]["id"]
         self.verb("blade_edit", id=bid, text="second line")
-        per_write = {}
-        for lid, u, o in self.ref_ops():
-            per_write.setdefault(lid, set()).add((u, o))
-        l1, l2, l3, l4 = sorted(per_write)
-        self.assertEqual(per_write[l1], {(cid, "created")})
-        self.assertEqual(per_write[l2], {(cid, "referenced"), (tid, "referenced")})
-        self.assertEqual(per_write[l3], {(bid, "created"), (cid, "modified")})
-        self.assertEqual(per_write[l4], {(bid, "modified"), (cid, "modified")})
+        per_write, first = {}, {}
+        for r in self.sidecar_history_rows():
+            per_write.setdefault(r[1], []).append((r[4], r[5], r[6], r[7]))
+            first[r[1]] = min(first.get(r[1], r[0]), r[0])
+        w1, w2, w3, w4 = sorted(per_write, key=first.get)
+        self.assertEqual(per_write[w1], [(cid, "name", None, "Alpha")])
+        self.assertEqual(per_write[w2], [(cid, "see", None, tid)])
+        self.assertEqual(per_write[w3], [(bid, "text", None, "first line")])
+        self.assertEqual(per_write[w4], [(bid, "text", "first line", "second line")])
 
-    def test_log_ids_strictly_increasing(self):
-        ids = [self.verb("chain_put", name="Chain %d" % i)["log_id"] for i in range(3)]
-        self.assertTrue(all(a < b for a, b in zip(ids, ids[1:])))
+    def test_write_ids_are_distinct_and_recorded(self):
+        # write_id is a UUIDv7, not a dense integer: the total-order
+        # claim is replaced by distinctness + one stored id per write
+        ids = [self.verb("chain_put", name="Chain %d" % i)["write_id"]
+               for i in range(3)]
+        self.assertEqual(len(set(ids)), 3)
+        for i in ids:
+            self.assertRegex(i, UUID7_RE)
+        self.assertEqual({r[1] for r in self.history_ref_rows()}, set(ids))
 
     def test_reads_mint_zero_logs(self):
         cid = self.verb("chain_put", name="Alpha")["id"]
@@ -312,29 +378,34 @@ class SystemLogs(QatenaTestCase):
         self.verb("get", id=bid)
         self.verb("search", probes=["hello"])
         self.verb("list", space="chain")
+        self.verb("list", space="log")
         self.verb("reblades_of", id=cid)
         self.verb("follow", **{"from": cid})
         self.verb("history", id=cid)
         self.assertEqual(self.log_count(), n)
 
-    def test_ref_ops_all_valid_and_each_write_has_refs(self):
+    def test_every_event_op_is_a_write_verb_and_each_write_has_rows(self):
         tid = self.insert_open_item("anvil")
         cid = self.verb("chain_put", name="Alpha")["id"]
         self.verb("blade_insert", chain=cid, text="first line")
         self.verb("reblade_add", src=cid, dst=tid, kind="see")
-        for _, _, op in self.ref_ops():
-            self.assertIn(op, REF_OPS)
-        logs_with_refs = {r[0] for r in self.ref_ops()}
-        self.assertEqual(len(logs_with_refs), 3)
+        for r in self.sidecar_history_rows():
+            self.assertIn(r[3], ("chain_put", "blade_insert", "reblade_add"))
+        # each of the three writes stored at least one event row
+        self.assertEqual(self.log_count(), 3)
 
     def test_log_record_shape(self):
-        # the write-timeline record: {log_id, op, created, refs} (SPEC 3.17
-        # "Timeline access"); bare conn (no sidecar) -> op/created null
+        # the write-timeline record: {write_id, ops, created, events}
+        # (SPEC 3.17 "Timeline access"), ordered by the request's first
+        # history_id (emission order); a bare conn (no sidecar) has an
+        # EMPTY space (the mirror must stay 1:1)
         cid = self.verb("chain_put", name="The Forge")["id"]
         res = self.verb("list", space="log", filter={"uuid": cid})
         self.assertEqual(res["count"], 1)
         item = res["items"][0]
-        self.assertIsInstance(item["log_id"], int)
-        self.assertIsNone(item["op"])
-        self.assertIsNone(item["created"])
-        self.assertEqual(item["refs"], [{"uuid": cid, "op": "created"}])
+        self.assertRegex(item["write_id"], UUID7_RE)
+        self.assertEqual(item["ops"], ["chain_put"])
+        self.assertRegex(item["created"], ISO_RE)
+        self.assertEqual(item["events"], [
+            {"uuid": cid, "field": "name", "op": "chain_put",
+             "old": None, "new": "The Forge", "created": item["created"]}])

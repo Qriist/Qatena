@@ -248,7 +248,7 @@ class ServerSmoke(unittest.TestCase):
             self.assertFalse(r1["isError"], "chain_put failed: %r" % r1)
             body1 = json.loads(r1["content"][0]["text"])
             self.assertEqual(body1["name"], "The Forge")
-            self.assertIn("log_id", body1)
+            self.assertIn("write_id", body1)
             r2 = self._call_tool("get", {"vambrace": key, "id": body1["id"]})
             self.assertFalse(r2["isError"])
             self.assertEqual(json.loads(r2["content"][0]["text"])["name"],
@@ -339,7 +339,7 @@ class ServerSmoke(unittest.TestCase):
         self.assertFalse(r["isError"], "batch failed: %r" % r)
         body = json.loads(r["content"][0]["text"])
         self.assertEqual(len(body["ops"]), 2)
-        self.assertIn("log_id", body)  # one transaction, one minted log
+        self.assertIn("write_id", body)  # one request, one minted write_id
         self.assertEqual(sorted(op["name"] for op in body["ops"]),
                          ["Batch A", "Batch B"])
         # round-trip one of the batched chains through the same key

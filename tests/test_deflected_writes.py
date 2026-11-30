@@ -49,14 +49,10 @@ class DeflectedTestCase(QatenaTestCase):
 
     def stored_writes(self):
         # deflection mints no timeline row and occupies no write id
-        # (SPEC 3.17 "Nothing mints"): the stored-write count is the only
-        # timeline surface here
+        # (SPEC 3.17 "Nothing mints"): the stored-write count over the
+        # main history_refs mirror is the only timeline surface here
         return self.conn.execute(
-            "SELECT COUNT(DISTINCT log_id) c FROM log_refs").fetchone()["c"]
-
-    def refs_for(self, log_id):
-        return self.conn.execute(
-            "SELECT COUNT(*) c FROM log_refs WHERE log_id = ?", (log_id,)).fetchone()["c"]
+            "SELECT COUNT(DISTINCT write_id) c FROM history_refs").fetchone()["c"]
 
     def _mk_chain(self, name):
         payload, is_err = self.route("chain_put", name=name)
@@ -441,14 +437,15 @@ class ClearTool(DeflectedTestCase):
     def test_clear_by_id(self):
         row = self._pending_row()
         res = self.verb("deflected_write", action="clear", id=row["id"])
-        self.assertEqual(set(res), {"cleared", "count", "log_id"})
+        self.assertEqual(set(res), {"cleared", "count", "write_id"})
         self.assertEqual(res["count"], 1)
         self.assertEqual(res["cleared"][0]["id"], row["id"])
         self.assertEqual(res["cleared"][0]["state"], "cleared")
         self.assertRegex(res["cleared"][0]["cleared_at"], ISO_RE)
         self.assertEqual(len(self.rows(state="pending")), 0)
-        # clear touches no entity: no ref, no stored write (the response
-        # still carries its write id); the deflected row is the record
+        # clear touches no entity: no timeline row, no stored write (the
+        # response still carries its write id); the deflected row is the
+        # record
         self.assertEqual(self.stored_writes(), 1)  # only the _mk_chain write
 
     def test_clear_by_group_id(self):

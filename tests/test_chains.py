@@ -8,7 +8,7 @@ class Create(QatenaTestCase):
         self.assertTrue(UUID_RE.match(res["id"]))
         self.assertEqual(res["id"][14], "7")
         self.assertEqual(res["name"], "The Forge")
-        self.assertIn("log_id", res)
+        self.assertIn("write_id", res)
         self.assertEqual(res["intentions"], [])
         self.assertEqual(res["blades"], [])
         self.assertRegex(res["created"], ISO_RE)
@@ -144,6 +144,7 @@ class Delete(QatenaTestCase):
     def test_delete_cascades_header_and_blade_outgoing_reblades_SPEC_3_2(self):
         # SPEC 3.2: outgoing reblades are cascade-deleted — the header's AND
         # the deleted blades' (reblades hold polymorphic UUIDs; no FK cascade).
+        self.attach_sidecar()
         cid = self.verb("chain_put", name="Alpha")["id"]
         other = self.verb("chain_put", name="Beta")["id"]
         a = self.verb("blade_insert", chain=cid, text="first line")["blade"]["id"]
@@ -155,5 +156,25 @@ class Delete(QatenaTestCase):
         res = self.verb("chain_delete", id=cid)
         self.assertEqual(len(res["incoming"]), 1)
         self.assertEqual(self.pkeys(), {(tid, cid, "see")})
-        ops = {u: o for _, u, o in self.ref_ops(res["log_id"])}
-        self.assertEqual(ops, {cid: "deleted", a: "deleted", b: "deleted"})
+        # the deleted entities are recorded by their own forensic events
+        # (the old ref roles are gone: the event rows ARE the deletion) —
+        # the header's name -> NULL and each blade's text -> NULL, all
+        # under the delete request's one write_id, write_index 1..3 in
+        # emission order
+        self.assertEqual(
+            self.sidecar_rev_rows(uuid=cid),
+            [("chain_put", cid, "name", None, "Alpha"),
+             ("reblade_add", cid, "part-of", None, b),
+             ("chain_delete", cid, "name", "Alpha", None)])
+        self.assertEqual(
+            self.sidecar_rev_rows(uuid=a),
+            [("blade_insert", a, "text", None, "first line"),
+             ("reblade_add", a, "source", None, other),
+             ("chain_delete", a, "text", "first line", None)])
+        self.assertEqual(
+            self.sidecar_rev_rows(uuid=b),
+            [("blade_insert", b, "text", None, "second line"),
+             ("chain_delete", b, "text", "second line", None)])
+        self.assertEqual(
+            [(r[2], r[3]) for r in self.history_ref_rows(res["write_id"])],
+            [(1, cid), (2, a), (3, b)])

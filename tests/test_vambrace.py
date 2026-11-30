@@ -20,7 +20,7 @@ KEY_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]
 REBLADE_KINDS = {"name-ref", "supersedes", "part-of", "source", "see", "conflict", "depends-on"}
 VAMBRACE_TABLES = {
     "chain_headers", "chain_intentions", "chain_intention_map", "chain_blades",
-    "blade_order", "reblades", "reblade_kinds", "log_refs",
+    "blade_order", "reblades", "reblade_kinds", "history_refs",
 }
 
 
@@ -100,42 +100,51 @@ class Equip(VambraceTestCase):
         key = self.make_vambrace()
         conn = db.connect(os.path.join(self.armory, key + ".db"))
         try:
-            # no logs row exists anymore (the raw body died with the logs
-            # table): the birth write is the self-key ref + the birth
-            # revision row + the genesis row (SPEC 3.17)
+            # no raw body anywhere: the birth write is the self-keyed
+            # history_refs row + the birth event row + the genesis row
+            # (SPEC 3.17, three-id model)
+            row = conn.execute(
+                "SELECT history_id, write_id, write_index, uuid "
+                "FROM history_refs WHERE history_id = 1").fetchone()
+            self.assertIsNotNone(row)
+            self.assertEqual((row["history_id"], row["write_index"],
+                              row["uuid"]), (1, 1, key))
+            self.assertRegex(row["write_id"], KEY_RE)
+            birth_wid = row["write_id"]
             self.assertEqual(
-                [(r["uuid"], r["op"]) for r in conn.execute(
-                    "SELECT uuid, op FROM log_refs WHERE log_id = 1")],
-                [(key, "created")])
+                conn.execute("SELECT COUNT(*) c FROM history_refs"
+                             ).fetchone()["c"], 1)
         finally:
             conn.close()
         sconn = db.connect(os.path.join(self.armory, key + ".history.db"))
         try:
             rev = sconn.execute(
-                "SELECT id, log_id, op, uuid, field, old_val, new_val "
-                "FROM revisions ORDER BY id").fetchall()
+                "SELECT history_id, write_id, write_index, op, uuid, field, "
+                "old_val, new_val FROM history ORDER BY history_id").fetchall()
             self.assertEqual(len(rev), 1)
-            self.assertEqual(rev[0]["id"], 1)
-            self.assertEqual(rev[0]["log_id"], 1)
+            self.assertEqual(rev[0]["history_id"], 1)
+            self.assertEqual(rev[0]["write_id"], birth_wid)  # 1:1 mirror
+            self.assertEqual(rev[0]["write_index"], 1)
             self.assertEqual(rev[0]["op"], "equip")
             self.assertEqual(rev[0]["uuid"], key)
             self.assertEqual(rev[0]["field"], "birth")
             self.assertIsNone(rev[0]["old_val"])
             self.assertIsNone(rev[0]["new_val"])
             gen = sconn.execute(
-                "SELECT kind, detail, log_id FROM genesis").fetchall()
+                "SELECT kind, detail, history_id FROM genesis").fetchall()
             self.assertEqual(len(gen), 1)
             self.assertEqual(gen[0]["kind"], "equip")
             self.assertIsNone(gen[0]["detail"])
-            self.assertEqual(gen[0]["log_id"], 1)
+            self.assertEqual(gen[0]["history_id"], 1)
         finally:
             sconn.close()
 
 
     def test_equip_with_seed_mints_the_seed_rows_on_the_birth_write(self):
-        # P3: the strata are born ON the timeline -- entity rows (name
-        # + no_autolink; orientation is the default 'B' and mints no row)
-        # + created refs, all on the birth write (write 1)
+        # the strata are born ON the timeline: one name row each
+        # (no_autolink=1 is machine state: stored, never minted;
+        # orientation is the default 'B' and mints no row) + refs, all
+        # on the birth write (history_id 1..3)
         payload, is_error = self.equip(
             {"action": "equip", "seed": ["Stratum A", "Stratum B"]})
         self.assertFalse(is_error, repr(payload))
@@ -151,26 +160,23 @@ class Equip(VambraceTestCase):
                     "WHERE id = ?", (sid,)).fetchone()
                 self.assertEqual(row["orientation"], "B")
                 self.assertEqual(row["no_autolink"], 1)
-            refs = sorted((r["uuid"], r["op"]) for r in conn.execute(
-                "SELECT uuid, op FROM log_refs WHERE log_id = 1"))
+            refs = sorted(r["uuid"] for r in conn.execute(
+                "SELECT uuid FROM history_refs"))
             self.assertEqual(
                 refs,
-                sorted([(key, "created"), (sids["Stratum A"], "created"),
-                        (sids["Stratum B"], "created")]))
+                sorted([key, sids["Stratum A"], sids["Stratum B"]]))
         finally:
             conn.close()
         sconn = db.connect(os.path.join(self.armory, key + ".history.db"))
         try:
             rev = [tuple(r) for r in sconn.execute(
-                "SELECT log_id, op, uuid, field, old_val, new_val "
-                "FROM revisions ORDER BY id")]
+                "SELECT op, uuid, field, old_val, new_val "
+                "FROM history ORDER BY history_id")]
             self.assertEqual(
                 rev,
-                [(1, "equip", key, "birth", None, None),
-                 (1, "equip", sids["Stratum A"], "name", None, "Stratum A"),
-                 (1, "equip", sids["Stratum A"], "no_autolink", None, "1"),
-                 (1, "equip", sids["Stratum B"], "name", None, "Stratum B"),
-                 (1, "equip", sids["Stratum B"], "no_autolink", None, "1")])
+                [("equip", key, "birth", None, None),
+                 ("equip", sids["Stratum A"], "name", None, "Stratum A"),
+                 ("equip", sids["Stratum B"], "name", None, "Stratum B")])
         finally:
             sconn.close()
 
@@ -240,7 +246,7 @@ class RoutedSuccess(VambraceTestCase):
                                         {"vambrace": key, "name": "The Forge"})
         self.assertFalse(is_error, "chain_put failed: %r" % payload)
         self.assertEqual(payload["name"], "The Forge")
-        self.assertIn("log_id", payload)
+        self.assertIn("write_id", payload)
         payload, is_error = self.routed("get", {"vambrace": key, "id": payload["id"]})
         self.assertFalse(is_error)
         self.assertEqual(payload["name"], "The Forge")
@@ -268,9 +274,9 @@ class RoutedSuccess(VambraceTestCase):
         })
         self.assertFalse(is_error, "batch failed: %r" % payload)
         self.assertEqual(len(payload["ops"]), 2)
-        self.assertIn("log_id", payload)  # one transaction, one minted log
-        self.assertEqual([op["log_id"] for op in payload["ops"]],
-                         [payload["log_id"]] * 2)
+        self.assertIn("write_id", payload)  # one request, one minted write_id
+        self.assertEqual([op["write_id"] for op in payload["ops"]],
+                         [payload["write_id"]] * 2)
         payload, is_error = self.routed("list", {"vambrace": key, "space": "chain"})
         self.assertFalse(is_error)
         self.assertEqual(payload["count"], 2)

@@ -37,15 +37,18 @@ class Insert(QatenaTestCase):
         self.assertEqual([x["id"] for x in g["blades"]], [a["id"], b["id"], c["id"]])
 
     def test_insert_index_above_count_invalid_nothing_persisted(self):
+        self.attach_sidecar()
         cid = self.verb("chain_put", name="Alpha")["id"]
         a = insert(self, cid, "first line")["blade"]["id"]
         b = insert(self, cid, "second line")["blade"]["id"]
-        logs = self.log_count()
+        n = self.log_count()
         self.expect_error("invalid_index", "blade_insert",
                           chain=cid, text="third line", index=3)
         self.assertEqual(self.positions(cid), [a, b])
         self.assert_gapless(cid)
-        self.assertEqual(self.log_count(), logs)
+        # the failed write rolled back: its write_id was minted but the
+        # spanning tx stored nothing
+        self.assertEqual(self.log_count(), n)
 
     def test_insert_negative_index_validation_failed(self):
         cid = self.verb("chain_put", name="Alpha")["id"]
@@ -65,7 +68,7 @@ class Edit(QatenaTestCase):
         self.assertEqual(res["blade"]["text"], "first line edited")
         self.assertEqual(res["blade"]["pos"], 0)
         self.assertEqual(res["blade"]["chain_id"], cid)
-        self.assertIn("log_id", res)
+        self.assertIn("write_id", res)
         self.assertEqual(res["deleted"], [])  # SPEC 1.6: both lists in the response
         self.assertEqual(self.verb("get", id=bid)["text"], "first line edited")
         self.assert_gapless(cid)
@@ -98,17 +101,24 @@ class Edit(QatenaTestCase):
 
 class Move(QatenaTestCase):
     def test_move_within_chain(self):
+        self.attach_sidecar()
         cid = self.verb("chain_put", name="Alpha")["id"]
         a = insert(self, cid, "first line")["blade"]["id"]
         b = insert(self, cid, "second line")["blade"]["id"]
         c = insert(self, cid, "third line")["blade"]["id"]
         # index is measured after removal: [a, b, c] -> move c to 0 -> [c, a, b]
+        n = self.log_count()
         res = self.verb("blade_move", id=c, index=0)
         self.assertEqual(res["blade"]["id"], c)
         self.assertEqual(res["blade"]["pos"], 0)
         self.assertEqual(res["blade"]["chain_id"], cid)
         self.assertEqual(self.positions(cid), [c, a, b])
         self.assert_gapless(cid)
+        # blade_move is a machine-state change (order only): NO event
+        # rows -- the write_id is minted-but-unrecorded, count flat
+        self.assertIn("write_id", res)
+        self.assertEqual(self.history_ref_rows(res["write_id"]), [])
+        self.assertEqual(self.log_count(), n)
 
     def test_move_across_chains_gapless_both_uuid_and_reblades_stable(self):
         c1 = self.verb("chain_put", name="Alpha")["id"]
@@ -129,14 +139,16 @@ class Move(QatenaTestCase):
         self.assertEqual(self.pkeys(), before)
 
     def test_move_invalid_index_nothing_persisted(self):
+        self.attach_sidecar()
         cid = self.verb("chain_put", name="Alpha")["id"]
         a = insert(self, cid, "first line")["blade"]["id"]
         b = insert(self, cid, "second line")["blade"]["id"]
-        logs = self.log_count()
+        n = self.log_count()
         # after removal the chain has 1 blade: valid indices 0..1
         self.expect_error("invalid_index", "blade_move", id=a, index=2)
         self.assertEqual(self.positions(cid), [a, b])
-        self.assertEqual(self.log_count(), logs)
+        # the failed write rolled back: nothing stored
+        self.assertEqual(self.log_count(), n)
 
     def test_move_unknown_not_found(self):
         self.expect_error("not_found", "blade_move", id=new_uuid7())
@@ -144,6 +156,7 @@ class Move(QatenaTestCase):
 
 class Delete(QatenaTestCase):
     def test_delete_gapless_outgoing_cascade_incoming_reported(self):
+        self.attach_sidecar()
         cid = self.verb("chain_put", name="Alpha")["id"]
         a = insert(self, cid, "first line")["blade"]["id"]
         b = insert(self, cid, "second line")["blade"]["id"]
@@ -151,8 +164,9 @@ class Delete(QatenaTestCase):
         tid = self.insert_open_item("anvil")
         self.verb("reblade_add", src=a, dst=b, kind="see")       # outgoing from a
         self.verb("reblade_add", src=tid, dst=a, kind="source")  # incoming to a
+        n = self.log_count()
         res = self.verb("blade_delete", id=a)
-        self.assertIn("log_id", res)
+        self.assertIn("write_id", res)
         self.assertEqual(self.positions(cid), [b, c])
         self.assert_gapless(cid)
         # outgoing cascade-deleted; incoming preserved and reported
@@ -160,8 +174,16 @@ class Delete(QatenaTestCase):
         self.assertEqual(len(res["incoming"]), 1)
         inc = res["incoming"][0]
         self.assertEqual((inc["src"], inc["dst"], inc["kind"]), (tid, a, "source"))
-        ops = {u: o for _, u, o in self.ref_ops(res["log_id"])}
-        self.assertEqual(ops, {a: "deleted", cid: "modified"})
+        # blade_delete mints one forensic row for the deleted blade
+        # (text -> NULL survives the entity, as with chain_delete's
+        # blade rows); the write still returns its minted write_id
+        self.assertEqual(
+            self.sidecar_rev_rows(uuid=a)[-1],
+            ("blade_delete", a, "text", "first line", None))
+        self.assertEqual(
+            [(r[2], r[3]) for r in self.history_ref_rows(res["write_id"])],
+            [(1, a)])
+        self.assertEqual(self.log_count(), n + 1)
 
     def test_delete_unknown_not_found(self):
         self.expect_error("not_found", "blade_delete", id=new_uuid7())
@@ -206,27 +228,48 @@ class AutoLink(QatenaTestCase):
                             for m in res["minted"]))
 
     def test_edit_reconciliation_stale_gone_new_minted(self):
+        self.attach_sidecar()
         cid = self.verb("chain_put", name="Alpha")["id"]
         tid = self.insert_open_item("anvil")
         bid = insert(self, cid, "the anvil glows")["blade"]["id"]
         self.assertEqual(self.pkeys(), {(bid, tid, "name-ref")})
-        # old match drops out -> stale ref deleted
+        # the insert minted the text row, then the autolinked name-ref
+        self.assertEqual(
+            self.sidecar_rev_rows(uuid=bid),
+            [("blade_insert", bid, "text", None, "the anvil glows"),
+             ("blade_insert", bid, "name-ref", None, tid)])
+        # old match drops out -> stale ref deleted (the stale-ref row is
+        # emitted before the text row within the edit request)
         res = self.verb("blade_edit", id=bid, text="the hammer glows")
         self.assertEqual(res["minted"], [])
         self.assertEqual(self.pkeys(), set())
-        # a match reappears -> ref minted again
+        self.assertEqual(
+            self.sidecar_rev_rows(uuid=bid)[-2:],
+            [("blade_edit", bid, "name-ref", tid, None),
+             ("blade_edit", bid, "text", "the anvil glows", "the hammer glows")])
+        # a match reappears -> ref minted again (minted-ref before text)
         res = self.verb("blade_edit", id=bid, text="anvil again")
         self.assertEqual(res["minted"],
                          [{"src": bid, "dst": tid, "kind": "name-ref"}])
         self.assertEqual(self.pkeys(), {(bid, tid, "name-ref")})
+        self.assertEqual(
+            self.sidecar_rev_rows(uuid=bid)[-2:],
+            [("blade_edit", bid, "name-ref", None, tid),
+             ("blade_edit", bid, "text", "the hammer glows", "anvil again")])
 
     def test_edit_same_text_keeps_ref_without_remint(self):
+        self.attach_sidecar()
         cid = self.verb("chain_put", name="Alpha")["id"]
         tid = self.insert_open_item("anvil")
         bid = insert(self, cid, "the anvil glows")["blade"]["id"]
+        n = self.log_count()
         res = self.verb("blade_edit", id=bid, text="the anvil glows")
         self.assertEqual(res["minted"], [])
         self.assertEqual(self.pkeys(), {(bid, tid, "name-ref")})
+        # a no-op edit (old == new, no stale refs) is a zero-event write:
+        # the write_id is minted-but-unrecorded, the count stays flat
+        self.assertEqual(self.history_ref_rows(res["write_id"]), [])
+        self.assertEqual(self.log_count(), n)
 
     def test_chain_put_does_not_autolink(self):
         self.insert_open_item("anvil")

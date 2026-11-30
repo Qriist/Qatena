@@ -2,7 +2,7 @@
 from qatena.db import now_ns, ns_to_iso
 from qatena.uuid7 import new_uuid7
 
-from helpers import QatenaTestCase, ISO_RE
+from helpers import QatenaTestCase, ISO_RE, UUID7_RE
 
 
 def insert(case, chain, text, index=None):
@@ -87,6 +87,20 @@ class Search(QatenaTestCase):
         spaces = {h["space"] for h in res["hits"]}
         self.assertIn("chain", spaces)
         self.assertNotIn("log", spaces)
+
+    def test_log_probe_hits_the_sidecar_timeline(self):
+        # with the sidecar, the timeline probes the event rows
+        # (op/field/old/new): a hit's id is the request's write_id
+        # (a UUIDv7 string), its name the event's op
+        self.attach_sidecar()
+        self.verb("chain_put", name="Zephyr")
+        res = self.verb("search", probes=["zephyr"])
+        by_space = {h["space"]: h for h in res["hits"]}
+        self.assertIn("chain", by_space)
+        self.assertIn("log", by_space)
+        log = by_space["log"]
+        self.assertRegex(log["id"], UUID7_RE)
+        self.assertEqual(log["name"], "chain_put")
 
     def test_case_insensitive_substring(self):
         self.verb("chain_put", name="The Forge")
@@ -212,28 +226,51 @@ class List(QatenaTestCase):
 
 
 class ListLogs(QatenaTestCase):
+    """the write timeline as a list space (SPEC 3.17 "Timeline access"):
+    one entry per request ({write_id, ops, created, events}), ordered
+    by the request's first history_id (emission order). A bare conn
+    (no sidecar) stores no timeline rows, so the space is empty there."""
+
+    def setUp(self):
+        super().setUp()
+        self.attach_sidecar()
+
     def test_log_space_by_uuid_since_until(self):
-        # bare conn (no sidecar): the write carries no created, so
-        # since/until (NULL never compares) exclude it (SPEC 3.17)
         cid = self.verb("chain_put", name="Zephyr")["id"]
         res = self.verb("list", space="log", filter={"uuid": cid})
         self.assertEqual(res["count"], 1)
         item = res["items"][0]
-        self.assertEqual(item["log_id"], 1)  # first write in a fresh DB
-        self.assertIsNone(item["op"])
-        self.assertIsNone(item["created"])
-        self.assertEqual(item["refs"], [{"uuid": cid, "op": "created"}])
-        # since/until both exclude a NULL created
+        self.assertRegex(item["write_id"], UUID7_RE)
+        self.assertEqual(item["ops"], ["chain_put"])
+        self.assertRegex(item["created"], ISO_RE)
+        self.assertEqual(item["events"], [
+            {"uuid": cid, "field": "name", "op": "chain_put",
+             "old": None, "new": "Zephyr", "created": item["created"]}])
+        # since/until are ISO ranges over the request's created
         res = self.verb("list", space="log",
                         filter={"uuid": cid,
-                                "until": ns_to_iso(now_ns() + 1_000_000)})
-        self.assertEqual(res["count"], 0)
+                                "until": ns_to_iso(now_ns() + 1_000_000_000)})
+        self.assertEqual(res["count"], 1)  # in the future: included
         res = self.verb("list", space="log",
                         filter={"uuid": cid,
-                                "since": ns_to_iso(now_ns() - 1_000_000)})
-        self.assertEqual(res["count"], 0)
+                                "until": ns_to_iso(now_ns() - 1_000_000_000)})
+        self.assertEqual(res["count"], 0)  # in the past: excluded
+        res = self.verb("list", space="log",
+                        filter={"uuid": cid,
+                                "since": ns_to_iso(now_ns() + 1_000_000_000)})
+        self.assertEqual(res["count"], 0)  # after the write: excluded
         self.expect_error("validation_failed", "list", space="log",
                           filter={"since": "yesterday"})
+
+    def test_bare_conn_log_space_is_empty(self):
+        # no attach_sidecar on this class instance: the mirror is empty,
+        # so the space is empty (the 1:1 mirror must stay 1:1)
+        self.conn.execute("DETACH DATABASE hist")
+        del self._sidecar
+        cid = self.verb("chain_put", name="Zephyr")["id"]
+        self.assertEqual(self.verb("list", space="log")["items"], [])
+        self.assertEqual(
+            self.verb("list", space="log", filter={"uuid": cid})["count"], 0)
 
 
 class RebladesOf(QatenaTestCase):
@@ -358,38 +395,57 @@ class Follow(QatenaTestCase):
 
 
 class History(QatenaTestCase):
+    """history (SPEC 3.17): {genesis, history, trace} -- genesis the
+    sidecar's birth-frame index (ordered array), history the
+    limit-governed page of self-describing event rows (newest first),
+    trace the requests touching the uuid deepened with their rows."""
+
+    def setUp(self):
+        super().setUp()
+        self.attach_sidecar()
+
     def test_full_rows_newest_first(self):
-        # bare conn (no sidecar): genesis/revisions empty; the trace is the
-        # plain log_refs query -- log_id + refs only, newest (highest id)
-        # first (SPEC 3.17 degradation)
         cid = self.verb("chain_put", name="Alpha")["id"]
         self.verb("chain_put", id=cid, name="Beta")  # rename
         res = self.verb("history", id=cid)
-        self.assertEqual(sorted(res), ["genesis", "revisions", "trace"])
-        self.assertEqual(res["genesis"], [])
-        self.assertEqual(res["revisions"], [])
+        self.assertEqual(sorted(res), ["genesis", "history", "trace"])
+        self.assertEqual(res["genesis"], [])  # no birth frame on a test sidecar
+        # the page is newest first, self-describing rows
+        self.assertEqual(
+            [(r["field"], r["old"], r["new"], r["op"]) for r in res["history"]],
+            [("name", "Alpha", "Beta", "chain_put"),
+             ("name", None, "Alpha", "chain_put")])
+        self.assertGreater(res["history"][0]["history_id"],
+                           res["history"][1]["history_id"])
         self.assertEqual(len(res["trace"]), 2)
-        e0, e1 = res["trace"]
-        self.assertGreater(e0["log_id"], e1["log_id"])
-        self.assertNotIn("op", e0)  # no sidecar: no op/created/rows
-        self.assertNotIn("created", e0)
-        self.assertEqual(e1["refs"], [{"uuid": cid, "op": "created"}])
-        self.assertEqual(e0["refs"], [{"uuid": cid, "op": "modified"}])
+        e0, e1 = res["trace"]  # newest request first
+        self.assertEqual(e0["ops"], ["chain_put"])
+        self.assertRegex(e0["created"], ISO_RE)
+        self.assertEqual((e0["rows"][0]["old"], e0["rows"][0]["new"]),
+                         ("Alpha", "Beta"))
+        self.assertEqual((e1["rows"][0]["old"], e1["rows"][0]["new"]),
+                         (None, "Alpha"))
 
-    def test_limit_and_unknown_uuid_empty(self):
+    def test_limit_governs_the_page_and_unknown_uuid_empty(self):
         cid = self.verb("chain_put", name="Alpha")["id"]
         self.verb("chain_put", id=cid, name="Beta")
         self.verb("chain_put", id=cid, name="Gamma")
         res = self.verb("history", id=cid, limit=2)
-        # bare-connection degradation: no sidecar attached, so nothing was
-        # minted -- genesis the empty array, revisions empty; the trace is
-        # the plain log_refs query (log_id + refs only)
-        self.assertEqual(res["revisions"], [])
-        self.assertEqual(res["genesis"], [])
-        self.assertEqual(len(res["trace"]), 3)
-        self.assertEqual(res["trace"][0]["refs"],
-                         [{"uuid": cid, "op": "modified"}])
+        # the page is limit-governed, newest first
+        self.assertEqual([r["new"] for r in res["history"]], ["Gamma", "Beta"])
+        # the default page (20) carries all three
+        self.assertEqual(
+            [r["new"] for r in self.verb("history", id=cid)["history"]],
+            ["Gamma", "Beta", "Alpha"])
         empty = self.verb("history", id=new_uuid7())
-        self.assertEqual(empty["revisions"], [])
-        self.assertEqual(empty["trace"], [])
-        self.assertEqual(empty["genesis"], [])
+        self.assertEqual(empty, {"genesis": [], "history": [], "trace": []})
+
+    def test_bare_conn_degradation_is_entirely_empty(self):
+        # bare conn (no sidecar): no timeline rows stored at all --
+        # genesis the empty array, history empty, trace empty
+        self.conn.execute("DETACH DATABASE hist")
+        del self._sidecar
+        cid = self.verb("chain_put", name="Alpha")["id"]
+        self.verb("chain_put", id=cid, name="Beta")
+        res = self.verb("history", id=cid)
+        self.assertEqual(res, {"genesis": [], "history": [], "trace": []})

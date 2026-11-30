@@ -17,7 +17,7 @@ import unittest
 
 from qatena import db, schema, server, snapshot
 from qatena.uuid7 import new_uuid7
-from helpers import ISO_RE
+from helpers import ISO_RE, UUID7_RE
 
 
 class Base(unittest.TestCase):
@@ -47,8 +47,10 @@ class Base(unittest.TestCase):
         c = self.conn
         return (
             c.execute(
-                "SELECT COUNT(DISTINCT log_id) c FROM log_refs").fetchone()["c"],
-            c.execute("SELECT COUNT(*) c FROM log_refs").fetchone()["c"],
+                "SELECT COUNT(DISTINCT write_id) c FROM history_refs"
+            ).fetchone()["c"],
+            c.execute(
+                "SELECT COUNT(*) c FROM history_refs").fetchone()["c"],
             c.execute(
                 "SELECT COUNT(*) c FROM autoexport_registers").fetchone()["c"],
         )
@@ -117,16 +119,9 @@ class Base(unittest.TestCase):
             "updated) VALUES (?,?,?,?,?,?,?)",
             (f["ruling"], "R-001", "A Ruling", "active", "ruling body",
              now, now))
-        # the planted write: the equip birth write is 1, so this is 2 --
-        # refs only (hand-planted data mints no sidecar rows; the
-        # source's timeline is provenance, not imported)
-        f["log_id"] = 2
-        conn.execute(
-            "INSERT INTO log_refs (log_id, uuid, op) VALUES (?,?,?)",
-            (f["log_id"], f["chain"], "created"))
-        conn.execute(
-            "INSERT INTO log_refs (log_id, uuid, op) VALUES (?,?,?)",
-            (f["log_id"], f["blade1"], "referenced"))
+        # the source's timeline is just the equip birth write: hand-
+        # planted data mints no timeline rows (direct SQL), and the
+        # source's timeline is provenance, never imported
         conn.execute(
             "INSERT INTO meta (k, v) VALUES (?,?)", ("saga", "The Mythos"))
         conn.commit()
@@ -134,12 +129,14 @@ class Base(unittest.TestCase):
 
 
 class ImportBirth(Base):
-    """P1: import_mythos creates the sidecar eagerly and mints the birth
-    frame (self-key ref + birth revision row + genesis row) inside its
-    single tx (SPEC 3.17)."""
+    """ImportBirth: import_mythos creates the sidecar eagerly and mints the
+    birth frame (the birth event under the NEW key + its 1:1 history_refs
+    mirror + the genesis row) inside its single spanning tx (SPEC 3.17);
+    the source's timeline is not imported (the mythos carries no history
+    layer)."""
 
     def test_import_mints_the_birth_frame_in_tx(self):
-        f = self.plant()
+        self.plant()
         path = os.path.join(self.armory, "mythos.json")
         snapshot.write_mythos(self.db_path, self.key, path, "json")
         new_key = new_uuid7()
@@ -147,43 +144,64 @@ class ImportBirth(Base):
         result = snapshot.import_mythos(
             dst, new_key, snapshot.parse_mythos(self._read_text(path),
                                                 "json"), path)
-        # the source's timeline is NOT imported (the mythos carries no
-        # history layer): the acquire birth write always lands at 1
-        self.assertEqual(f["log_id"], 2)
-        self.assertEqual(result["log_id"], 1)
+        # the birth write carries the request's UUIDv7 write id
+        self.assertRegex(result["write_id"], UUID7_RE)
         # the sidecar file exists (created eagerly in the import tx)
         self.assertTrue(os.path.isfile(db.sidecar_path(dst)))
         conn = db.connect(dst)
         try:
-            # no logs row: the birth write is the self-key ref + the
-            # birth revision row + the genesis row (SPEC 3.17)
+            # the 1:1 mirror: the main db carries the same single row
+            # (subject uuid only -- no op, no created); the source's
+            # timeline is NOT imported (the mythos carries no history
+            # layer), so the imported db's mirror holds the acquire
+            # birth write alone
             self.assertEqual(
-                [(r["uuid"], r["op"]) for r in conn.execute(
-                    "SELECT uuid, op FROM log_refs WHERE log_id = ?",
-                    (result["log_id"],))],
-                [(new_key, "created")])
+                [(r["history_id"], r["write_index"], r["uuid"])
+                 for r in conn.execute(
+                    "SELECT history_id, write_index, uuid "
+                    "FROM history_refs")],
+                [(1, 1, new_key)])
+            self.assertEqual(
+                [r["write_id"] for r in conn.execute(
+                    "SELECT write_id FROM history_refs")],
+                [result["write_id"]])
         finally:
             conn.close()
         sconn = db.connect(db.sidecar_path(dst))
         try:
             rev = sconn.execute(
-                "SELECT op, uuid, field, log_id, old_val, new_val "
-                "FROM revisions ORDER BY id").fetchall()
-            self.assertEqual(len(rev), 1)
-            self.assertEqual(rev[0]["op"], "acquire")
-            self.assertEqual(rev[0]["uuid"], new_key)
-            self.assertEqual(rev[0]["field"], "birth")
-            self.assertIsNone(rev[0]["old_val"])
-            self.assertIsNone(rev[0]["new_val"])
-            self.assertEqual(rev[0]["log_id"], result["log_id"])
+                "SELECT history_id, write_id, write_index, op, uuid, field, "
+                "old_val, new_val FROM history ORDER BY history_id"
+            ).fetchall()
+            self.assertEqual(
+                [(r["history_id"], r["write_index"], r["op"], r["uuid"],
+                  r["field"], r["old_val"], r["new_val"]) for r in rev],
+                [(1, 1, "acquire", new_key, "birth", None, None)])
+            self.assertEqual(rev[0]["write_id"], result["write_id"])
             gen2 = sconn.execute(
-                "SELECT kind, detail, log_id FROM genesis").fetchall()
-            self.assertEqual(len(gen2), 1)
-            self.assertEqual(gen2[0]["kind"], "acquire")
-            self.assertEqual(gen2[0]["detail"], path)
-            self.assertEqual(gen2[0]["log_id"], result["log_id"])
+                "SELECT kind, detail, history_id FROM genesis").fetchall()
+            self.assertEqual(
+                [(r["kind"], r["detail"], r["history_id"]) for r in gen2],
+                [("acquire", path, 1)])
         finally:
             sconn.close()
+        # the source's own timeline (the equip birth write) is provenance:
+        # its write id never lands in the imported db
+        src_sconn = db.connect(db.sidecar_path(self.db_path))
+        try:
+            src_wids = [r["write_id"] for r in src_sconn.execute(
+                "SELECT write_id FROM history").fetchall()]
+        finally:
+            src_sconn.close()
+        self.assertTrue(src_wids)
+        imp = db.connect(db.sidecar_path(dst))
+        try:
+            for wid in src_wids:
+                self.assertEqual(imp.execute(
+                    "SELECT COUNT(*) c FROM history WHERE write_id = ?",
+                    (wid,)).fetchone()["c"], 0)
+        finally:
+            imp.close()
 
 
 class ComputeMythos(Base):
@@ -195,6 +213,10 @@ class ComputeMythos(Base):
         self.assertEqual(p["key"], self.key)
         self.assertEqual(p["saga"], "The Mythos")
         self.assertEqual(list(p["spaces"]), list(snapshot.SPACES))
+        # the history layer is not a space: no logs/timeline key in
+        # SPACES or the payload (the mythos carries no history layer)
+        self.assertNotIn("logs", snapshot.SPACES)
+        self.assertNotIn("logs", p["spaces"])
         ch = p["spaces"]["chains"]
         self.assertEqual(len(ch), 1)
         ch = ch[0]
@@ -312,6 +334,20 @@ class ParseRejections(Base):
                 self.assertIn("not a whole-vambrace snapshot",
                               str(ctx.exception))
 
+    def test_legacy_payload_with_logs_key_is_ignored(self):
+        # a legacy 7-space payload (carrying a `logs` list) still parses:
+        # the key is provenance of an old file -- ignored, never a space
+        spaces = {s: [] for s in snapshot.SPACES}
+        spaces["logs"] = []
+        text = json.dumps({
+            "exported_at": "2026-11-27T00:00:00.000Z",
+            "key": new_uuid7(),
+            "spaces": spaces,
+        })
+        payload = snapshot.parse_mythos(text, "json")
+        self.assertEqual(list(payload["spaces"]), list(snapshot.SPACES))
+        self.assertNotIn("logs", payload["spaces"])
+
     def test_corrupt_input_is_a_clean_error(self):
         with self.assertRaises(ValueError) as ctx:
             snapshot.parse_mythos("this is not json", "json")
@@ -378,7 +414,7 @@ class FurnishMythos(Base):
         self.assertEqual(p["emit_format"], "json")
         self.assertTrue(p["exported"])
         self.assertEqual(p["bytes"], os.path.getsize(out))
-        self.assertNotIn("log_id", p)  # no mutation markers
+        self.assertNotIn("write_id", p)  # no mutation markers
         doc = json.loads(self._read_text(out))
         self.assertEqual(doc["key"], self.key)
         self.assertEqual(doc["saga"], "The Mythos")
@@ -479,7 +515,7 @@ class FurnishMythos(Base):
         self.assertEqual(p["stack"], {"chains": 1, "blades": 2})
         self.assertTrue(p["exported"])
         self.assertRegex(p["exported_at"], ISO_RE)
-        self.assertNotIn("log_id", p)
+        self.assertNotIn("write_id", p)
         self.assertNotIn("replaced", p)
         doc = json.loads(self._read_text(out))
         self.assertEqual(doc["root"]["uuid"], f["chain"])
