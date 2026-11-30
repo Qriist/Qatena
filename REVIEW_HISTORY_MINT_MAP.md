@@ -55,23 +55,38 @@ current history logging mechanics. Notation: `(uuid, field, old→new)`; `∅` =
 | 39 | PENDING | `acquire` | `(key, birth, ∅, ∅)` — `op` = `acquire` |
 | 40 | PENDING | `acquire` | **aggregate** — + a genesis row (`kind='acquire'`, detail = the mythos source path); **no per-entity import rows** (the source's timeline is provenance, not truth) |
 | 41 | PENDING | `saga` | `(key, saga, old→new)` — `op` = `saga`, when the label changes the stored value (∅→name on set, name→∅ on clear) |
-| 42 | PENDING | `saga` | **aggregate** — label == current → zero-event write; label omitted → not a write at all (no write_id) |
+| 42 | RULING | `saga` | **aggregate** — label == current → *currently* a zero-event write (write_id minted but unrecorded, returned dangling); label omitted → not a write at all. **Ruling 1 (2026-11-30):** a zero-event write is a write that didn't happen — a rejection: when no row is recorded, no write_id is minted or returned |
 | 43 | PENDING | `register_autoexport` | `(root, autoexport, old→path)` — `op` = `register_autoexport`, when the registered path changes (old = the root's most recent still-present registered path; ∅ on first) |
 | 44 | PENDING | `register_autoexport` | **aggregate** — a same-path replace (format/fidelity change) is a zero-event write |
 | 45 | PENDING | `deregister_autoexport` | `(root, autoexport, path→∅)` — `op` = `deregister_autoexport` |
 | 46 | PENDING | `deregister_autoexport` | **aggregate** — the caller pre-checks register existence → `not_found` |
 
-## Zero-event writes (write_id minted + returned, no rows)
+## Zero-event writes (write_id minted + returned, no rows) — CHANGEREQ per Ruling 1
 
-`blade_move` · duplicate `reblade_add` · no-op `open_item`/`chain_put`/`intention` put
+*Current behavior:* `blade_move` · duplicate `reblade_add` · no-op `open_item`/`chain_put`/`intention` put
 (refining-only changes) · `saga` label == current · same-path `register_autoexport` ·
-`deflected_write` clear.
+`deflected_write` clear. *Ruling 1:* none of these may mint or return a write_id — a
+write that records no row is a write that didn't happen. Boundary cases open: see
+Rulings below.
 
 ## No write_id, no rows
 
 All reads (`get`, `list`, `search`, `reblades_of`, `follow`, `history`) · `inventory`,
 `furnish`, `waylay`, `recover`, `dismantle` · internal sig-gated re-export · the
 deflection-cache insert on a failed write.
+
+## Rulings (2026-11-30 review)
+
+1. **A zero-event write is a write that didn't happen — it is a rejection.** When a
+   request records zero history rows, no `write_id` is minted and none is returned; the
+   response carries no `write_id` key. (Observed live: `saga` clear of a never-set saga
+   returned a dangling write_id present in neither file.) Open boundary cases:
+   (a) deferred-event writes that really did change state but mint no rows in this
+   framework pass (`blade_move`, refining-only `intention` update) — same treatment?
+   (b) same-path `register_autoexport` replace (the register row changes, no event) —
+   same treatment? (c) response shape: omit the `write_id` key (recommended — keeps the
+   idempotent no-error contract) vs. an explicit error code? A batch in which every op
+   records nothing follows the same rule at request level.
 
 ## Findings worth an eye as we go
 
