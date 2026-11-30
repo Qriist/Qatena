@@ -48,13 +48,13 @@ current history logging mechanics. Notation: `(uuid, field, old→new)`; `∅` =
 | 32 | PENDING | `intention` detach | `(cid, intention, name→∅)` — under the *chain* |
 | 33 | PENDING | `intention` delete | **none** — no forensic row (`tx.deleted` updated for the autoexport cascade) |
 | 34 | PENDING | `deflected_write` clear | **none** — write_id minted-but-unrecorded; deflection sits off the axis |
-| 35 | PENDING | `equip` | `(key, birth, ∅, ∅)` — event 1, `op` = `equip` |
+| 35 | OK | `equip` | `(key, birth, ∅, ∅)` — event 1, `op` = `equip` — observed live on `01a22b5c` |
 | 36 | PENDING | `equip` | `(key, saga, ∅→saga)` — if a saga was supplied; `op` = `saga` |
 | 37 | PENDING | `equip` | `(sid, name, ∅→name)` — per seeded stratum; `op` = `equip` |
 | 38 | PENDING | `equip` | **aggregate** — + a genesis row (`kind='equip'`, points at event 1); the genesis row is not a history row; `no_autolink=1` is stored but mints nothing |
-| 39 | PENDING | `acquire` | `(key, birth, ∅, ∅)` — `op` = `acquire` |
-| 40 | PENDING | `acquire` | **aggregate** — + a genesis row (`kind='acquire'`, detail = the mythos source path); **no per-entity import rows** (the source's timeline is provenance, not truth) |
-| 41 | PENDING | `saga` | `(key, saga, old→new)` — `op` = `saga`, when the label changes the stored value (∅→name on first set, name→name′ on change). **CHANGEREQ (Ruling 1):** the `name→∅` clear event is removed — a saga can never be cleared |
+| 39 | OK | `acquire` | `(key, birth, ∅, ∅)` — `op` = `acquire` — observed live on `01a22b7b` |
+| 40 | OK | `acquire` | **aggregate** — + a genesis row (`kind='acquire'`, detail = the mythos source path); **no per-entity import rows** (the source's timeline is provenance, not truth) — observed live on `01a22b7b`; design rationale: Ruling 2 |
+| 41 | OK | `saga` | `(key, saga, old→new)` — `op` = `saga`, when the label changes the stored value (∅→name on first set, name→name′ on change) — both shapes observed live on `01a22b5c`. **CHANGEREQ (Ruling 1):** the `name→∅` clear event is removed — a saga can never be cleared |
 | 42 | RULING | `saga` | **aggregate** — **CHANGEREQ (Ruling 1):** `label: ""` is NOT a clear path — it is rejected (standard error envelope, `validation_failed`); a saga, once set, can never be cleared to ∅. Remaining: label == current → no-op success (zero-event write, settled — single-field check, no rejection); label omitted → not a write at all |
 | 43 | PENDING | `register_autoexport` | `(root, autoexport, old→path)` — `op` = `register_autoexport`, when the registered path changes (old = the root's most recent still-present registered path; ∅ on first) |
 | 44 | PENDING | `register_autoexport` | **aggregate** — a same-path replace (format/fidelity change) is a zero-event write |
@@ -92,6 +92,13 @@ deflection-cache insert on a failed write.
    (zero-event write — a single field to check, no rejection).
    NOTE: the intermediate generalization (no row → no write_id for ALL verbs) was
    over-read; it is RE-OPENED as a standing question, not a ruling.
+
+2. **An acquired lineage starts with only its birth row.** The export already exists and
+   the import itself is a new timeline: nothing has changed in the acquired vambrace, so
+   there is nothing to record — no per-entity rows, and no saga row even when a saga is
+   set (contrast equip, where a supplied saga rides the birth write as a second event;
+   the asymmetry is intended). Subsequent rows in the acquired lineage read their
+   old_val from the imported state. (2026-11-30, live review of `01a22b7b`.)
 
 ## Findings worth an eye as we go
 
