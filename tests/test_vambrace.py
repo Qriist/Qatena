@@ -140,47 +140,6 @@ class Equip(VambraceTestCase):
             sconn.close()
 
 
-    def test_equip_with_seed_mints_the_seed_rows_on_the_birth_write(self):
-        # the strata are born ON the timeline: one name row each
-        # (no_autolink=1 is machine state: stored, never minted;
-        # orientation is the default 'B' and mints no row) + refs, all
-        # on the birth write (history_id 1..3)
-        payload, is_error = self.equip(
-            {"action": "equip", "seed": ["Stratum A", "Stratum B"]})
-        self.assertFalse(is_error, repr(payload))
-        key = payload["vambrace"]
-        conn = db.connect(os.path.join(self.armory, key + ".db"))
-        try:
-            sids = {r["name"]: r["id"] for r in conn.execute(
-                "SELECT id, name FROM chain_intentions")}
-            self.assertEqual(set(sids), {"Stratum A", "Stratum B"})
-            for sid in sids.values():
-                row = conn.execute(
-                    "SELECT orientation, no_autolink FROM chain_intentions "
-                    "WHERE id = ?", (sid,)).fetchone()
-                self.assertEqual(row["orientation"], "B")
-                self.assertEqual(row["no_autolink"], 1)
-            refs = sorted(r["uuid"] for r in conn.execute(
-                "SELECT uuid FROM history_refs"))
-            self.assertEqual(
-                refs,
-                sorted([key, sids["Stratum A"], sids["Stratum B"]]))
-        finally:
-            conn.close()
-        sconn = db.connect(os.path.join(self.armory, key + ".history.db"))
-        try:
-            rev = [tuple(r) for r in sconn.execute(
-                "SELECT op, uuid, field, old_val, new_val "
-                "FROM history ORDER BY history_id")]
-            self.assertEqual(
-                rev,
-                [("equip", key, "birth", None, None),
-                 ("equip", sids["Stratum A"], "name", None, "Stratum A"),
-                 ("equip", sids["Stratum B"], "name", None, "Stratum B")])
-        finally:
-            sconn.close()
-
-
 class Actions(VambraceTestCase):
     def test_unsupported_action_variants(self):
         for action in ("list", "destroy", "CREATE"):

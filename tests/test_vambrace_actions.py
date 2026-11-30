@@ -223,28 +223,20 @@ class Saga(Base):
                      payload["write_id"], "saga")])
         self.assertEqual(self.db_refs(key, payload["write_id"]), [key])
 
-    def test_clear_deletes_row_and_ledger_entry(self):
+    def test_clear_is_rejected_a_saga_can_never_be_cleared(self):
         key = self.make(saga="The Forge")
-        payload, is_error = self.call({"action": "saga", "vambrace": key,
-                                       "label": ""})
-        self.assertFalse(is_error, repr(payload))
-        self.assertEqual(list(payload), ["key", "saga", "write_id"])
-        self.assertRegex(payload["write_id"], UUID7_RE)
-        self.assertIsNone(self.db_saga(key))
-        self.assertEqual(self.read_ledger(), {"sagas": {}, "waylays": {}})
-        # the clear mints the mirror event (name -> NULL) under the key;
-        # the equip-time saga event (NULL -> name, riding the birth
-        # write) stays the second row
-        rows = self.rev_rows(key)
-        self.assertEqual(rows[0][:4], (key, "birth", None, None))
-        self.assertEqual(rows[1][:4], (key, "saga", None, "The Forge"))
-        self.assertEqual(
-            rows,
-            [rows[0], rows[1],
-             (key, "saga", "The Forge", None,
-              payload["write_id"], "saga")])
-        self.assertEqual(self.db_refs(key, payload["write_id"]), [key])
-
+        for label in ("", None):
+            payload, is_error = self.call(
+                {"action": "saga", "vambrace": key, "label": label})
+            self.assertTrue(is_error, repr(label))
+            self.assertEqual(payload["error"]["code"], "validation_failed")
+            self.assertIn("can never be cleared",
+                          payload["error"]["message"])
+        # the rejection is before any write: the saga row is untouched and
+        # no timeline row was minted (only the birth write -- the birth
+        # event + the equip-time saga event, on the same write)
+        self.assertEqual(self.db_saga(key), "The Forge")
+        self.assertEqual(self.db_log_count(key), 1)
     def test_omitted_label_is_no_change_and_not_a_write(self):
         key = self.make(saga="The Forge")
         payload, is_error = self.call({"action": "saga", "vambrace": key})
@@ -1183,14 +1175,17 @@ class Acquire(Base):
         return emit
 
     def clear_saga(self, key):
-        """The saga action's '' = clear: after a furnish, the file carries
-        the saga, and the live source must drop it -- a file-carried saga
+        """Drop the source's in-db saga directly: the saga action can never
+        clear, so the mythos tests drive the db the way the harness already
+        does (cf. set_saga_direct): after a furnish, the file carries the
+        saga, and the live source must drop it -- a file-carried saga
         conflict-checks against the source itself (acquire has no
         self-exclusion: the new key does not exist yet)."""
-        payload, is_error = self.call(
-            {"action": "saga", "vambrace": key, "label": ""})
-        self.assertFalse(is_error, repr(payload))
-
+        conn = db.connect(self._dbpath(key))
+        try:
+            conn.execute("DELETE FROM meta WHERE k = ?", (armory.SAGA_KEY,))
+        finally:
+            conn.close()
     def acquire(self, path, **extra):
         return self.call(dict({"action": "acquire", "path": path}, **extra))
 
@@ -1266,13 +1261,18 @@ class Acquire(Base):
         key = self.make(saga="My Saga")
         self.seed_content(key)
         file1 = self.furnish_mythos(key)
-        self.clear_saga(key)  # the file carries "My Saga"; the source drops it
+        # the saga action can never clear (the saga no-clear ruling): rename
+        # the source to free the name for the file-carried landing
+        payload, is_error = self.call({"action": "saga", "vambrace": key,
+                                       "label": "Renamed Source"})
+        self.assertFalse(is_error, repr(payload))
         p, e = self.acquire(file1, format="json")
         self.assertFalse(e, repr(p))
         key2 = p["key"]
         self.assertEqual(p["saga"], "My Saga")
         self.assertEqual(self.db_saga(key2), "My Saga")
-        self.assertEqual(self.read_ledger()["sagas"], {key2: "My Saga"})
+        self.assertEqual(self.read_ledger()["sagas"],
+                         {key: "Renamed Source", key2: "My Saga"})
 
     def test_saga_supplied_beats_file(self):
         key = self.make(saga="FromFile")

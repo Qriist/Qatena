@@ -3,6 +3,8 @@
 Source: `history-rearch` @ `a56e6b1`. Generated 2026-11-30 for the manual review of the
 current history logging mechanics. Notation: `(uuid, field, old→new)`; `∅` = NULL;
 `op` = the row's `op` column. Review State is updated as each row is verified.
+2026-11-30 update: Ruling 1 (saga no-clear) and the `seed` removal (Finding 3b)
+implemented — rows 37/41/42 resolved.
 
 ## How the minting works
 
@@ -50,12 +52,12 @@ current history logging mechanics. Notation: `(uuid, field, old→new)`; `∅` =
 | 34 | PENDING | `deflected_write` clear | **none** — write_id minted-but-unrecorded; deflection sits off the axis |
 | 35 | OK | `equip` | `(key, birth, ∅, ∅)` — event 1, `op` = `equip` — observed live on `01a22b5c` |
 | 36 | OK | `equip` | `(key, saga, ∅→saga)` — if a saga was supplied; `op` = `saga` — observed live on `01a22b99` |
-| 37 | RULING | `equip` | `(sid, name, ∅→name)` — per seeded stratum. Tuple shape confirmed OK live on `01a22b99`; **CHANGEREQ: the op must be `intention`, not `equip`** — these rows are intention creations and each row carries its own event identity (the same principle under which the saga row keeps `op='saga'`) |
+| 37 | PITFALL | `equip` | `(sid, name, ∅→name)` — per seeded stratum. The `seed` parameter is GONE (Finding 3b) — no stratum events in the current code; the tuple shape was confirmed live on `01a22b99` before the removal. **Pitfall for the future server-default stratum seeding: the op must be `intention`, not the request-level `equip`** — these rows are intention creations and each row carries its own event identity (the same principle under which the saga row keeps `op='saga'`) |
 | 38 | OK | `equip` | **aggregate** — + a genesis row (`kind='equip'`, points at event 1); the genesis row is not a history row; `no_autolink=1` is stored but mints nothing — observed live on `01a22b99` |
 | 39 | OK | `acquire` | `(key, birth, ∅, ∅)` — `op` = `acquire` — observed live on `01a22b7b` |
 | 40 | OK | `acquire` | **aggregate** — + a genesis row (`kind='acquire'`, detail = the mythos source path); **no per-entity import rows** (the source's timeline is provenance, not truth) — observed live on `01a22b7b`; design rationale: Ruling 2 |
-| 41 | OK | `saga` | `(key, saga, old→new)` — `op` = `saga`, when the label changes the stored value (∅→name on first set, name→name′ on change) — both shapes observed live on `01a22b5c`. **CHANGEREQ (Ruling 1):** the `name→∅` clear event is removed — a saga can never be cleared |
-| 42 | RULING | `saga` | **aggregate** — **CHANGEREQ (Ruling 1):** `label: ""` is NOT a clear path — it is rejected (standard error envelope, `validation_failed`); a saga, once set, can never be cleared to ∅. Remaining: label == current → no-op success (zero-event write, settled — single-field check, no rejection); label omitted → not a write at all |
+| 41 | OK | `saga` | `(key, saga, old→new)` — `op` = `saga`, when the label changes the stored value (∅→name on first set, name→name′ on change) — both shapes observed live on `01a22b5c`. **Ruling 1, implemented:** the `name→∅` clear event is out of the event map — a saga can never be cleared |
+| 42 | OK | `saga` | **aggregate** — **Ruling 1, implemented:** `label: ""` and `label: null` (and non-strings) are rejected (standard error envelope, `validation_failed`) — a saga, once set, can never be cleared to ∅. Remaining: label == current → no-op success (zero-event write, settled — single-field check, no rejection); label omitted → not a write at all |
 | 43 | PENDING | `register_autoexport` | `(root, autoexport, old→path)` — `op` = `register_autoexport`, when the registered path changes (old = the root's most recent still-present registered path; ∅ on first) |
 | 44 | PENDING | `register_autoexport` | **aggregate** — a same-path replace (format/fidelity change) is a zero-event write |
 | 45 | PENDING | `deregister_autoexport` | `(root, autoexport, path→∅)` — `op` = `deregister_autoexport` |
@@ -65,7 +67,7 @@ current history logging mechanics. Notation: `(uuid, field, old→new)`; `∅` =
 
 *Current behavior:* `blade_move` · duplicate `reblade_add` · no-op `open_item`/`chain_put`/`intention` put
 (refining-only changes) · `saga` set-identical · same-path `register_autoexport` ·
-`deflected_write` clear. CHANGEREQ (per Ruling 1): `saga` ∅-clear is removed from the
+`deflected_write` clear. Ruling 1, implemented: `saga` ∅-clear is out of the
 mechanism (rejected, not a write). The general question — should *any* row-less write
 return a write_id at all? — is OPEN, not ruled.
 
@@ -92,6 +94,9 @@ deflection-cache insert on a failed write.
    (zero-event write — a single field to check, no rejection).
    NOTE: the intermediate generalization (no row → no write_id for ALL verbs) was
    over-read; it is RE-OPENED as a standing question, not a ruling.
+   Implemented 2026-11-30: the clear branch and the `name→∅` event are gone
+   (`_call_saga` / `_saga_tx`); `label: ""` / `null` / non-string reject with
+   `validation_failed`; set-identical stays a checked no-op.
 
 2. **An acquired lineage starts with only its birth row.** The export already exists and
    the import itself is a new timeline: nothing has changed in the acquired vambrace, so
@@ -110,18 +115,19 @@ deflection-cache insert on a failed write.
 3. **Op mix within the birth write — RESOLVED by design (user, 2026-11-30).** The saga
    event keeping `op='saga'` inside an `equip` request is correct: each row carries its
    own event identity. The user's confirmation extended it: the seeded stratum rows are
-   intention creations and must carry `op='intention'` — they currently carry `equip`
-   (CHANGEREQ, row 37).
+   intention creations and must carry `op='intention'` — the `seed` parameter is now
+   gone (Finding 3b), so the pitfall is recorded on row 37 for the future default
+   seeding.
 
 3. **Stratum seeding is server default behavior, not a request parameter.** The `seed`
    parameter on equip was a mangling: equip should prefill the intention layer with a
    handful of pre-defined common creative terms (e.g. "Locations", "Characters"), each
    `no_autolink=1` — so user content never auto-links to the backbone groupings; this is
-   how the dedicated `terms` space was dropped developmentally. CHANGEREQ: `seed` leaves
-   the tool schema; `_call_equip` always mints a constant default set. Row 37's birth
-   mechanics stand (names now come from the server constant). Default term list,
-   PROVISIONAL until implementation: "Locations", "Characters", "Plot", "Themes",
-   "Notes".
+   how the dedicated `terms` space was dropped developmentally. `seed` is REMOVED
+   (implemented 2026-11-30: tool schema, `_seed_strata`, the seed events, and the tests);
+   the constant default-set minting is the follow-up — row 37's pitfall stands (stratum
+   rows carry `op='intention'`). Default term list, PROVISIONAL until then:
+   "Locations", "Characters", "Plot", "Themes", "Notes".
 4. **`acquire`'s imported entities appear on the timeline only via the birth row** (the P3
    per-entity map was superseded by the locked shape — confirming that's the intended
    reading).

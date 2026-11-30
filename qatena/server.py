@@ -981,7 +981,7 @@ TOOLS = [
     },
     {
         "name": "vambrace",
-        "description": "Armory control. action=equip mints a UUIDv7, instantiates an empty Qatena database file named <UUIDv7>.db in the armory dir, bootstraps its schema, and returns exactly {\"vambrace\": \"<UUIDv7>\"} — the vambrace's key, required on every other verb's call; it takes an optional 'saga' (the human-facing name), conflict-checked case-insensitively against the known sags before anything is minted, and an optional 'seed' (an array of stratum intention names, each minted at birth with no_autolink=1 - excluded from the autolink alias registry entirely; the per-vambrace user's choice, no default set. The strata are born on the timeline: each seeds its entity row (no_autolink=1 is stored but mints no event; orientation is the default 'B') + one name event (field name NULL->name on its own key), all on the birth write (the first request of the lineage). inventory is key-less with no parameters: both populations (live and waylaid) with saga, size, mtime, and the waylay dismantle counts. saga is key-bearing (live or waylaid keys; an unknown key is not_found): 'label' is presence-masked — omitted = no-change, \"\" = clear, a name = set. A supplied label is a write: a label that changes the stored saga mints one field-`saga` event under the vambrace's own key (NULL->name on set, name->NULL on clear), carrying the write id in the response; a label equal to the current value is a zero-event write (the id is minted but unrecorded); an omitted label is not a write. acquire is key-less: REQUIRED 'path' (an existing readable file) + 'format' (md|csv|json|ndjson) import a whole-vambrace snapshot as a NEW vambrace - the mythos shape is required (stack-shaped files are rejected), entity UUIDs are preserved verbatim (reblades and the graph land intact; the source's timeline is NOT imported — the mythos carries no history layer), value registers are upserted from the imported rows, the birth frame is minted (the birth event under the new key + the genesis row, one write_id, riding the import's one spanning tx), and the effective saga (supplied > file-carried > none) conflict-checks before the mint. register_autoexport, deregister_autoexport, and furnish are key-bearing vambrace actions: alongside 'action' they take the vambrace's key as the 'vambrace' argument (validated fail-closed exactly like every routed verb — missing_vambrace / malformed_vambrace / unknown_vambrace), plus 'root' and 'emit_path', and 'emit_format' for register and furnish. register mints one field-`autoexport` event under the root (the previously registered emit_path -> this emit_path, NULL on a first registration; op register_autoexport) when the path changes, and deregister mints the mirror (emit_path -> NULL; op deregister_autoexport); a same-path format/fidelity replace, a sig-gated re-export, and furnish mint no event. furnish is one-shot: root = a live intention/chain/blade uuid exports that stack to emit_path immediately; root = the literal 'mythos' snapshots the whole vambrace (all six spaces + meta). Both are read-only against the vambrace (no register row, no timeline row, no stored signature). The lifecycle actions manage the file location, which IS the state: waylay is key-bearing, live keys only, with REQUIRED emit_path + emit_format — an inline whole-vambrace snapshot (root = 'mythos') to emit_path, verified non-empty, before the db moves to the server-controlled waylay dir; recover is key-bearing, waylaid keys only — moves the file back and resets the dismantle count; dismantle is key-bearing, waylaid keys only — requests 1-2 warn (dismantled: false) and request 3 destroys (a live key is rejected with 'waylay first'). equip and acquire each mint the birth frame (the birth event + the genesis row, one write_id, one spanning tx; equip's seeded strata ride the birth write). The saga set/clear and the register/deregister events join the timeline (SPEC 3.17); the other armory actions mint nothing. See SPEC 3.18.",
+        "description": "Armory control. action=equip mints a UUIDv7, instantiates an empty Qatena database file named <UUIDv7>.db in the armory dir, bootstraps its schema, and returns exactly {\"vambrace\": \"<UUIDv7>\"} — the vambrace's key, required on every other verb's call; it takes an optional 'saga' (the human-facing name), conflict-checked case-insensitively against the known sags before anything is minted. inventory is key-less with no parameters: both populations (live and waylaid) with saga, size, mtime, and the waylay dismantle counts. saga is key-bearing (live or waylaid keys; an unknown key is not_found): 'label' is presence-masked — omitted = no-change, a non-empty name = set/change; null or \"\" is rejected (validation_failed) - a saga can never be cleared. A supplied label that changes the stored saga mints one field-`saga` event under the vambrace's own key (NULL->name on first set, name->name' on change), carrying the write id in the response; a label equal to the current value is a zero-event write (the id is minted but unrecorded); an omitted label is not a write. acquire is key-less: REQUIRED 'path' (an existing readable file) + 'format' (md|csv|json|ndjson) import a whole-vambrace snapshot as a NEW vambrace - the mythos shape is required (stack-shaped files are rejected), entity UUIDs are preserved verbatim (reblades and the graph land intact; the source's timeline is NOT imported — the mythos carries no history layer), value registers are upserted from the imported rows, the birth frame is minted (the birth event under the new key + the genesis row, one write_id, riding the import's one spanning tx), and the effective saga (supplied > file-carried > none) conflict-checks before the mint. register_autoexport, deregister_autoexport, and furnish are key-bearing vambrace actions: alongside 'action' they take the vambrace's key as the 'vambrace' argument (validated fail-closed exactly like every routed verb — missing_vambrace / malformed_vambrace / unknown_vambrace), plus 'root' and 'emit_path', and 'emit_format' for register and furnish. register mints one field-`autoexport` event under the root (the previously registered emit_path -> this emit_path, NULL on a first registration; op register_autoexport) when the path changes, and deregister mints the mirror (emit_path -> NULL; op deregister_autoexport); a same-path format/fidelity replace, a sig-gated re-export, and furnish mint no event. furnish is one-shot: root = a live intention/chain/blade uuid exports that stack to emit_path immediately; root = the literal 'mythos' snapshots the whole vambrace (all six spaces + meta). Both are read-only against the vambrace (no register row, no timeline row, no stored signature). The lifecycle actions manage the file location, which IS the state: waylay is key-bearing, live keys only, with REQUIRED emit_path + emit_format — an inline whole-vambrace snapshot (root = 'mythos') to emit_path, verified non-empty, before the db moves to the server-controlled waylay dir; recover is key-bearing, waylaid keys only — moves the file back and resets the dismantle count; dismantle is key-bearing, waylaid keys only — requests 1-2 warn (dismantled: false) and request 3 destroys (a live key is rejected with 'waylay first'). equip and acquire each mint the birth frame (the birth event + the genesis row, one write_id, one spanning tx). The saga set/change and the register/deregister events join the timeline (SPEC 3.17); the other armory actions mint nothing. See SPEC 3.18.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -999,7 +999,7 @@ TOOLS = [
                         "recover",
                         "dismantle"
                     ],
-                    "description": "equip: key-less — mints a new vambrace (optional 'saga'; optional 'seed' = stratum intention names minted at birth with no_autolink=1). inventory: key-less, no other parameters — lists both populations (live and waylaid). saga: key-bearing (live or waylaid key; unknown key -> not_found) — 'label' presence-masked: omitted = no-change, \"\" = clear, a name = set. acquire: key-less - REQUIRED 'path' + 'format', imports a whole-vambrace snapshot (the mythos shape; stack-shaped rejected) as a new vambrace with the birth frame (the birth event under the new key + the genesis row, one write_id; the source's timeline is not imported); the effective saga (supplied > file-carried > none) conflict-checks pre-mint. register_autoexport / deregister_autoexport / furnish: key-bearing — also pass 'vambrace' (the vambrace's key), 'root', and 'emit_path'; register_autoexport and furnish additionally require 'emit_format'. furnish is one-shot: root = a live intention/chain/blade uuid exports that stack to emit_path immediately, read-only against the vambrace (no register row, no log, no signature; reblade_fidelity selects the reblade layer for this render, default out); root = the literal 'mythos' snapshots the whole vambrace (reblade_fidelity is rejected if supplied). waylay: key-bearing, live keys only, REQUIRED 'emit_path' + 'emit_format' — the inline whole-vambrace snapshot (root = 'mythos') to emit_path, verified non-empty, before the db moves to the server-controlled waylay dir (the suspended autoexport register count is info, not rejection). recover: key-bearing, waylaid keys only — moves the file back and resets the dismantle count (the intent chain broke). dismantle: key-bearing, waylaid keys only — requests 1-2 succeed with escalating warnings (dismantled: false) naming recover as the escape hatch; request 3 destroys the waylaid database and its ledger entries (a live key is rejected with 'waylay first'). equip and acquire each mint the birth frame (the birth event + the genesis row, one write_id, one spanning tx)."
+                    "description": "equip: key-less — mints a new vambrace (optional 'saga'). inventory: key-less, no other parameters — lists both populations (live and waylaid). saga: key-bearing (live or waylaid key; unknown key -> not_found) — 'label' presence-masked: omitted = no-change, a name = set/change; null or \"\" is rejected (a saga can never be cleared). acquire: key-less - REQUIRED 'path' + 'format', imports a whole-vambrace snapshot (the mythos shape; stack-shaped rejected) as a new vambrace with the birth frame (the birth event under the new key + the genesis row, one write_id; the source's timeline is not imported); the effective saga (supplied > file-carried > none) conflict-checks pre-mint. register_autoexport / deregister_autoexport / furnish: key-bearing — also pass 'vambrace' (the vambrace's key), 'root', and 'emit_path'; register_autoexport and furnish additionally require 'emit_format'. furnish is one-shot: root = a live intention/chain/blade uuid exports that stack to emit_path immediately, read-only against the vambrace (no register row, no log, no signature; reblade_fidelity selects the reblade layer for this render, default out); root = the literal 'mythos' snapshots the whole vambrace (reblade_fidelity is rejected if supplied). waylay: key-bearing, live keys only, REQUIRED 'emit_path' + 'emit_format' — the inline whole-vambrace snapshot (root = 'mythos') to emit_path, verified non-empty, before the db moves to the server-controlled waylay dir (the suspended autoexport register count is info, not rejection). recover: key-bearing, waylaid keys only — moves the file back and resets the dismantle count (the intent chain broke). dismantle: key-bearing, waylaid keys only — requests 1-2 succeed with escalating warnings (dismantled: false) naming recover as the escape hatch; request 3 destroys the waylaid database and its ledger entries (a live key is rejected with 'waylay first'). equip and acquire each mint the birth frame (the birth event + the genesis row, one write_id, one spanning tx)."
                 },
                 "vambrace": {
                     "type": "string",
@@ -1037,16 +1037,11 @@ TOOLS = [
                 },
                 "label": {
                     "type": "string",
-                    "description": "For action=saga only: the saga (the human-facing name of the vambrace), presence-masked — omitted = no-change, \"\" = clear, a name = set. A set runs a case-insensitive conflict check against the OTHER known sags (self excluded, live + waylaid). Not used by any other action."
+                    "description": "For action=saga only: the saga (the human-facing name of the vambrace), presence-masked — omitted = no-change, a non-empty name = set/change; null or \"\" is rejected (validation_failed) - a saga can never be cleared. A set runs a case-insensitive conflict check against the OTHER known sags (self excluded, live + waylaid). Not used by any other action."
                 },
                 "saga": {
                     "type": "string",
                     "description": "For action=equip or acquire: the human-facing name of the vambrace - stored in the database itself (meta 'saga'; it travels with the file) and mirrored in the armory ledger. equip: omitted = no saga. acquire: omitted = the file-carried saga (or none); '' = deliberate none (beats file-carried); a conflicting name (case-insensitive, across live and waylaid) rejects before anything is minted. Not used by any other action."
-                },
-                "seed": {
-                    "type": "array",
-                    "items": { "type": "string", "minLength": 1 },
-                    "description": "For action=equip only: the stratum intentions to mint at birth - each is created with no_autolink=1 (excluded from the autolink alias registry entirely) and the normal orientation default 'B'. The seed set is the per-vambrace user's choice - the tool carries no default set. Not used by any other action."
                 },
                 "path": {
                     "type": "string",
@@ -1152,8 +1147,7 @@ def _call_vambrace(armory_dir, arguments):
     destroys). equip and acquire each mint the birth frame (the birth event
     + the genesis row, one write_id, one spanning tx); for the other armory
     actions the ledger and the responses are the record (draft, ratified
-    10.8); the exceptions on the timeline are equip's seeded strata (one
-    name event each, riding the birth write), the saga set/clear (one
+    10.8); the exceptions on the timeline are the saga set/change (one
     field-`saga` event under the vambrace's own key when the value
     changes), and the register / deregister actions (one field-`autoexport`
     event under the root when the path changes; a same-path
@@ -1188,55 +1182,15 @@ def _call_vambrace(armory_dir, arguments):
         "furnish, waylay, recover, dismantle"), True
 
 
-def _seed_strata(conn, names):
-    """One small RW transaction on an OPEN connection: mint the seeded
-    stratum intentions (SPEC 5 item 2): each name becomes a chain_intentions
-    row with the normal orientation default 'B' and no_autolink=1 (excluded
-    from the autolink alias registry entirely). The stratum is born ON the
-    timeline (SPEC 3.17, three-id model): its name event (field `name`
-    NULL->name; no_autolink=1 is stored but mints nothing) rides the BIRTH
-    WRITE (the first request of the lineage), minted by the caller in the
-    birth tx after the sidecar is attached -- the plain entity INSERTs stay
-    in this earlier tx. The db is fresh, so there is nothing to upsert
-    against -- the rows are plain mints. Returns the (uuid, name) pairs of
-    the seeded strata, in seed order."""
-    now = db.now_ns()
-    seeded = []
-    conn.execute("BEGIN IMMEDIATE")
-    try:
-        for name in names:
-            sid = uuid7.new_uuid7()
-            conn.execute(
-                "INSERT INTO chain_intentions "
-                "(id, name, orientation, no_autolink, created, updated) "
-                "VALUES (?, ?, 'B', 1, ?, ?)",
-                (sid, name, now, now),
-            )
-            seeded.append((sid, name))
-        conn.execute("COMMIT")
-    except BaseException:
-        try:
-            conn.execute("ROLLBACK")
-        except sqlite3.Error:
-            pass
-        raise
-    return seeded
-
-
 def _call_equip(armory_dir, arguments):
     """equip (SPEC 1.9, draft 5.1): key-less. The optional ``saga`` (the
     human-facing name) conflict-checks case-insensitively against the known
     sags -- the meta 'saga' row of every live and waylaid db -- BEFORE
     minting, so a conflict rejects with no file litter and no ledger entry.
-    The optional ``seed`` (stratum intention names) validates the same
-    way: list of non-empty strings, unique case-insensitively, before
-    anything is minted. Success: mint, bootstrap, the seeded stratum
-    intentions (no_autolink=1; their entity INSERTs stay in the pre-birth
-    tx) when a seed is given, the history sidecar with the birth frame (the
-    first request: the birth event + the saga event when supplied + one
-    name event per seeded stratum + the genesis row, one write_id, one
-    spanning tx), then the ledger mirror (a failed mirror never fails the
-    action -- the db is truth)."""
+    Success: mint, bootstrap, the history sidecar with the birth frame (the
+    first request: the birth event + the saga event when supplied + the
+    genesis row, one write_id, one spanning tx), then the ledger mirror (a
+    failed mirror never fails the action -- the db is truth)."""
     saga = arguments.get("saga")
     if saga is not None:
         if not isinstance(saga, str):
@@ -1249,31 +1203,11 @@ def _call_equip(armory_dir, arguments):
             return _tool_error("duplicate_name",
                                f"saga {saga!r} already belongs to vambrace "
                                f"{offender}"), True
-    seed = arguments.get("seed")
-    if seed is not None:
-        if not isinstance(seed, list) or not all(
-                isinstance(s, str) and s for s in seed):
-            return _tool_error(
-                "validation_failed",
-                "seed must be a list of non-empty intention names: the "
-                "per-vambrace stratum set (each minted with no_autolink=1)"), True
-        seen = {}
-        for s in seed:
-            k = s.casefold()
-            if k in seen:
-                return _tool_error(
-                    "duplicate_name",
-                    f"seed names are unique case-insensitively: "
-                    f"{seen[k]!r} and {s!r} collide"), True
-            seen[k] = s
     key = uuid7.new_uuid7()
     path = os.path.join(armory_dir, key + ".db")
     conn = db.connect(path)
     try:
         schema.bootstrap(conn)
-        # the stratum entity INSERTs (their timeline rows land in the birth
-        # tx below, where the sidecar is attached)
-        seeded = _seed_strata(conn, seed) if seed else []
         _attach_history(conn, path)  # the sidecar: created eagerly at birth (SPEC 3.17)
         if saga:
             armory.set_db_saga(conn, saga)
@@ -1286,8 +1220,7 @@ def _call_equip(armory_dir, arguments):
         # the two never fall out of sync. Order: event 1 = the birth
         # event under the vambrace's own key (no values; the genesis row
         # points at its history_id), event 2 = the supplied saga (field
-        # `saga`, NULL->name), then one name event per seeded stratum
-        # (NULL->name; the no_autolink=1 is stored but mints nothing).
+        # `saga`, NULL->name).
         # No raw body exists anywhere -- the write IS the why.
         now = db.now_ns()
         write_id = uuid7.new_uuid7()
@@ -1297,8 +1230,6 @@ def _call_equip(armory_dir, arguments):
             events = [("equip", key, "birth", None, None)]
             if saga:
                 events.append(("saga", key, "saga", None, saga))
-            for sid, sname in seeded:
-                events.append(("equip", sid, "name", None, sname))
             for i, (op, uuid, field, old, new) in enumerate(events, 1):
                 hid = first + i - 1
                 conn.execute(
@@ -1464,10 +1395,11 @@ def _resolve_saga_target(armory_dir, key):
 
 def _saga_tx(conn, key, saga):
     """One spanning tx (SPEC 3.17/3.18) for the saga action: the meta
-    'saga' row (upsert on set, delete on clear -- ``saga`` None) + the
-    timeline. One write_id (UUIDv7) per call. When the label CHANGES the
-    stored saga, one event is minted under the VAMBRACE'S OWN KEY (op
-    `saga`, field `saga`: NULL->name on set, name->NULL on clear) -- the
+    'saga' row upsert (``saga`` is always a non-empty string: null/"" is
+    rejected by the caller -- a saga can never be cleared) + the timeline.
+    One write_id (UUIDv7) per call. When the label CHANGES the stored
+    saga, one event is minted under the VAMBRACE'S OWN KEY (op `saga`,
+    field `saga`: NULL->name on first set, name->name' on change) -- the
     sidecar history row + its 1:1 history_refs mirror (dense history_id
     via next_history_id, write_index 1). A label equal to the current
     value is a zero-event write: the write_id is minted but unrecorded,
@@ -1479,13 +1411,10 @@ def _saga_tx(conn, key, saga):
         row = conn.execute(
             "SELECT v FROM meta WHERE k = ?", (armory.SAGA_KEY,)).fetchone()
         current = row["v"] if row is not None else None
-        if saga is None:
-            conn.execute("DELETE FROM meta WHERE k = ?", (armory.SAGA_KEY,))
-        else:
-            conn.execute(
-                "INSERT INTO meta (k, v) VALUES (?, ?) "
-                "ON CONFLICT(k) DO UPDATE SET v = excluded.v",
-                (armory.SAGA_KEY, saga))
+        conn.execute(
+            "INSERT INTO meta (k, v) VALUES (?, ?) "
+            "ON CONFLICT(k) DO UPDATE SET v = excluded.v",
+            (armory.SAGA_KEY, saga))
         if current != saga:
             hid = next_history_id(conn)
             conn.execute(
@@ -1510,24 +1439,32 @@ def _saga_tx(conn, key, saga):
 def _call_saga(armory_dir, arguments):
     """saga (draft 5.3): key-bearing; works on live AND waylaid keys.
     Presence-masked ``label``: omitted = no-change (NOT a write -- no write
-    id), "" = clear, a name = set -- the set path runs a case-insensitive
-    conflict check against the OTHER known sags (self excluded). Write
-    order: one small spanning RW tx on the db (meta row +, when the label
-    changes the stored saga, the field-`saga` event under the vambrace's
-    own key + its 1:1 history_refs mirror + the write id; a label equal to
-    the current value is a zero-event write -- the id is minted but
-    unrecorded) -> ledger mirror; a failed mirror does not fail the action
-    (the db is the source of truth) -- the response carries ledger_warning
-    instead. The response carries the write id whenever a label was
-    supplied (SPEC 3.18)."""
+    id), a non-empty name = set/change -- the set path runs a case-
+    insensitive conflict check against the OTHER known sags (self
+    excluded). null or "" is rejected (validation_failed): a saga can
+    never be cleared to null or an empty string (it is the human-facing
+    name; a set name can only be changed). Write order: one small spanning
+    RW tx on the db (meta row +, when the label changes the stored saga,
+    the field-`saga` event under the vambrace's own key + its 1:1
+    history_refs mirror + the write id; a label equal to the current
+    value is a zero-event write -- the id is minted but unrecorded) ->
+    ledger mirror; a failed mirror does not fail the action (the db is the
+    source of truth) -- the response carries ledger_warning instead. The
+    response carries the write id whenever a label was supplied (SPEC
+    3.18)."""
     key = arguments.get("vambrace")
     path, err = _resolve_saga_target(armory_dir, key)
     if err is not None:
         return err
-    label = arguments.get("label")
-    if label is not None and not isinstance(label, str):
-        return _tool_error("validation_failed",
-                           'label must be a string: omitted = no-change, "" = clear'), True
+    _ABSENT = object()
+    label = arguments.get("label", _ABSENT)
+    if label is _ABSENT:
+        label = None  # omitted: the read path (no write)
+    elif label is None or label == "" or not isinstance(label, str):
+        return _tool_error(
+            "validation_failed",
+            "saga label must be a non-empty string: a saga can never be "
+            'cleared to null or ""'), True
     conn = db.connect(path)
     write_id = None
     try:
@@ -1537,8 +1474,6 @@ def _call_saga(armory_dir, arguments):
             row = conn.execute(
                 "SELECT v FROM meta WHERE k = ?", (armory.SAGA_KEY,)).fetchone()
             saga = row["v"] if row is not None else None
-        elif label == "":
-            saga, write_id = _saga_tx(conn, key, None)
         else:
             offender = armory.find_saga_conflict(armory_dir, label, exclude=key)
             if offender is not None:

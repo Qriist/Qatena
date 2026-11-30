@@ -558,64 +558,6 @@ class ChainMinting(Base):
             conn.close()
 
 
-class SeedBirth(Base):
-    """the equip seed strata are born ON the timeline -- their name rows
-    (NULL->name; no_autolink=1 is stored but mints NO row; orientation is
-    the default 'B' and mints no row) + their mirror rows ride the birth
-    write (one write_id), so a seeded birth shows on the intention's
-    history while the vambrace key's history still shows only the birth
-    row."""
-
-    def test_seed_rows_carry_the_birth_write(self):
-        key = self.make(seed=["Alpha", "Beta"])
-        conn = db.connect(self.live_path(key))
-        try:
-            ids = {r["name"]: r["id"] for r in conn.execute(
-                "SELECT id, name FROM chain_intentions")}
-            # the birth write's mirror rows: the subject uuids
-            refs = {r["uuid"] for r in conn.execute(
-                "SELECT uuid FROM history_refs")}
-            self.assertEqual(refs, {key, ids["Alpha"], ids["Beta"]})
-        finally:
-            conn.close()
-        a, b = ids["Alpha"], ids["Beta"]
-        # (uuid, field, old, new, history_id, op) -- the seed strata mint
-        # ONLY their name rows (no_autolink is a refining variable)
-        self.assertEqual(
-            [r[:5] + (r[7],) for r in self.rev_rows(self.sidecar_path(key))],
-            [(key, "birth", None, None, 1, "equip"),
-             (a, "name", None, "Alpha", 2, "equip"),
-             (b, "name", None, "Beta", 3, "equip")])
-
-    def test_history_on_the_seeded_intention_and_the_key(self):
-        key = self.make(seed=["Alpha"])
-        conn = db.connect(self.live_path(key))
-        try:
-            aid = conn.execute(
-                "SELECT id FROM chain_intentions WHERE name = 'Alpha'"
-            ).fetchone()["id"]
-        finally:
-            conn.close()
-        h, is_error = self.r(key, "history", id=aid)
-        self.assertFalse(is_error, repr(h))
-        # the single name row (no_autolink mints nothing)
-        self.assertEqual(
-            [(row["field"], row["old"], row["new"], row["op"])
-             for row in h["history"]],
-            [("name", None, "Alpha", "equip")])
-        # the trace deepens with the write's rows across every uuid: the
-        # birth write touched the vambrace key too
-        self.assertEqual(
-            sorted((row["uuid"], row["field"]) for row in h["trace"][0]["rows"]),
-            sorted([(key, "birth"), (aid, "name")]))
-        # the vambrace's own key still shows only the birth row
-        h2, is_error = self.r(key, "history", id=key)
-        self.assertFalse(is_error, repr(h2))
-        self.assertEqual(
-            [(row["field"], row["old"], row["new"]) for row in h2["history"]],
-            [("birth", None, None)])
-
-
 class OpenItemMinting(Base):
     """SPEC 3.17 open_item rows: a put mints every supplied field on a
     mint (a first appearance is a change) and each changed field on an
