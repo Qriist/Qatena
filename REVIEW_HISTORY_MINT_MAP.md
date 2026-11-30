@@ -6,8 +6,10 @@ current history logging mechanics. Notation: `(uuid, field, old→new)`; `∅` =
 2026-11-30 update: Ruling 1 (saga no-clear) and the `seed` removal (Finding 3b)
 implemented — rows 37/41/42 resolved. Second update: open_item rows 23–28
 rewritten under the per-row ruling (one `history_id` per modified row; the
-P3 per-field fan-out removed) — implemented + test-pinned; rows 23–28 PENDING
-the user's review (table convention: PENDING = not yet user-reviewed).
+P3 per-field fan-out removed) — implemented + test-pinned. Third update:
+rows 23–28 reviewed live on `review-openitem` (2026-11-30): 23/24/26/27/28
+OK; 25 NULL ISSUE (the explicit-null clear is unexercisable through the
+live tool — the interface null-collapse; PENDING investigation item).
 
 ## How the minting works
 
@@ -41,12 +43,12 @@ the user's review (table convention: PENDING = not yet user-reviewed).
 | 20 | PENDING | `reblade_add` | **zero-event** — a duplicate add returns early (idempotent) |
 | 21 | PENDING | `reblade_remove` | `(src, kind, dst→∅)` |
 | 22 | PENDING | `batch` | **aggregate** — one `write_id` for the request; per op, the events of its verb with `op` = the op's verb; only the 10 chain/blade/reblade ops admitted (`_BATCH_OPS`) |
-| 23 | PENDING | `open_item` put | `(oid, name, ∅→name)` — a mint: exactly ONE row event per minted row, whatever the optional fields carry (per-row ruling 2026-11-30; implemented + test-pinned `RowGrainPermutation`) |
-| 24 | PENDING | `open_item` put | `(oid, name, old→new)` — a rename (id-addressed put with a differing name); still exactly one row event |
-| 25 | PENDING | `open_item` put | `(oid, name, name→name)` — a non-rename update (any number of fields changing, incl. explicit-null clears): one row event stamped with the identity field; old == new |
-| 26 | PENDING | `open_item` put | **none** — a no-op put (all supplied values equal the stored values) is a zero-event write |
-| 27 | PENDING | `open_item` delete | `(oid, name, name→∅)` — exactly ONE forensic event per deleted row |
-| 28 | PENDING | `open_item` put | **aggregate** — per-row ruling: one `history_id` per modified `open_items` row; the P3 per-field fan-out (state rows, per-supplied-column rows, decimal-string normalization) is REMOVED — per-field deltas are phase-2 side-table material; open_item is excluded from batching, so the combinatorial surface is finite: the full 2^10 optional-field permutation + a one-field-at-a-time walk are test-pinned (`tests/test_open_item.py::RowGrainPermutation`); phase-1 data loss accepted per ruling |
+| 23 | OK | `open_item` put | `(oid, name, ∅→name)` — a mint: exactly ONE row event per minted row, whatever the optional fields carry (per-row ruling 2026-11-30; implemented + test-pinned `RowGrainPermutation`) — observed live on `review-openitem` (rows 3, 9) |
+| 24 | OK | `open_item` put | `(oid, name, old→new)` — a rename (id-addressed put with a differing name); still exactly one row event — observed live on `review-openitem` (row 4) |
+| 25 | NULL ISSUE | `open_item` put | `(oid, name, name→name)` — a non-rename update (any number of fields changing, incl. explicit-null clears): one row event stamped with the identity field; old == new — the row event itself observed live on `review-openitem` (rows 5–7). **NULL ISSUE (live review 2026-11-30):** the explicit-null-clear branch could not be exercised through the live tool — a JSON `null` sent for `text` arrived as the string `"null"`, which was STORED as the literal string (a value change), not cleared to NULL; the interface null-collapse, not Qatena — see the PENDING null-collapse investigation item (a `"NULL"` sentinel is the candidate accommodation) |
+| 26 | OK | `open_item` put | **none** — a no-op put (all supplied values equal the stored values) is a zero-event write — observed live on `review-openitem` (two data points: the exact re-issue and the accidental string-equal re-issue; `updated` unbumped, write_id minted-but-unrecorded) |
+| 27 | OK | `open_item` delete | `(oid, name, name→∅)` — exactly ONE forensic event per deleted row — observed live on `review-openitem` (rows 8, 10: by id and by name); the absent-target re-delete minted nothing and was deflected |
+| 28 | OK | `open_item` put | **aggregate** — per-row ruling: one `history_id` per modified `open_items` row; the P3 per-field fan-out (state rows, per-supplied-column rows, decimal-string normalization) is REMOVED — per-field deltas are phase-2 side-table material; open_item is excluded from batching, so the combinatorial surface is finite: the full 2^10 optional-field permutation + a one-field-at-a-time walk are test-pinned (`tests/test_open_item.py::RowGrainPermutation`); phase-1 data loss accepted per ruling — the live walk on `review-openitem` (12 write requests: 7 row-modifying, 7 `history_id`s for the items, 2 no-ops, 3 deflected rejections) matches the grain exactly |
 | 29 | PENDING | `intention` put | `(sid, name, ∅→name)` — a fresh mint |
 | 30 | PENDING | `intention` put | **none on update** — orientation/no_autolink are refining variables: the UPDATE stands, no events |
 | 31 | PENDING | `intention` rename | `(sid, name, old→new)` |
