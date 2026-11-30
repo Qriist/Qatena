@@ -50,7 +50,7 @@ current history logging mechanics. Notation: `(uuid, field, old→new)`; `∅` =
 | 34 | PENDING | `deflected_write` clear | **none** — write_id minted-but-unrecorded; deflection sits off the axis |
 | 35 | OK | `equip` | `(key, birth, ∅, ∅)` — event 1, `op` = `equip` — observed live on `01a22b5c` |
 | 36 | PENDING | `equip` | `(key, saga, ∅→saga)` — if a saga was supplied; `op` = `saga` |
-| 37 | PENDING | `equip` | `(sid, name, ∅→name)` — per seeded stratum; `op` = `equip` |
+| 37 | RULING | `equip` | `(sid, name, ∅→name)` — per seeded stratum. Tuple shape confirmed OK live on `01a22b99`; **CHANGEREQ: the op must be `intention`, not `equip`** — these rows are intention creations and each row carries its own event identity (the same principle under which the saga row keeps `op='saga'`) |
 | 38 | PENDING | `equip` | **aggregate** — + a genesis row (`kind='equip'`, points at event 1); the genesis row is not a history row; `no_autolink=1` is stored but mints nothing |
 | 39 | OK | `acquire` | `(key, birth, ∅, ∅)` — `op` = `acquire` — observed live on `01a22b7b` |
 | 40 | OK | `acquire` | **aggregate** — + a genesis row (`kind='acquire'`, detail = the mythos source path); **no per-entity import rows** (the source's timeline is provenance, not truth) — observed live on `01a22b7b`; design rationale: Ruling 2 |
@@ -107,8 +107,11 @@ deflection-cache insert on a failed write.
    silently, while explicit `reblade_add`/`remove`/autolink do mint. Asymmetric.
 2. **`intention` delete has no forensic row**, unlike `chain_delete` (name→∅),
    `blade_delete` (text→∅), `open_item` delete (all columns→∅).
-3. **Equip's saga event carries `op='saga'`** inside an `equip` request — the birth
-   write's rows mix op values (`equip`, `saga`, `equip`, …).
+3. **Op mix within the birth write — RESOLVED by design (user, 2026-11-30).** The saga
+   event keeping `op='saga'` inside an `equip` request is correct: each row carries its
+   own event identity. The user's confirmation extended it: the seeded stratum rows are
+   intention creations and must carry `op='intention'` — they currently carry `equip`
+   (CHANGEREQ, row 37).
 4. **`acquire`'s imported entities appear on the timeline only via the birth row** (the P3
    per-entity map was superseded by the locked shape — confirming that's the intended
    reading).
