@@ -1,0 +1,89 @@
+# History mint-map — manual review table
+
+Source: `history-rearch` @ `a56e6b1`. Generated 2026-11-30 for the manual review of the
+current history logging mechanics. Notation: `(uuid, field, old→new)`; `∅` = NULL;
+`op` = the row's `op` column. Review State is updated as each row is verified.
+
+## How the minting works
+
+- Every write request mints **one `write_id`** (UUIDv7), even when it stores zero rows (returned, never recorded).
+- Each row-modifying event mints **one `history_id`** (dense global, +1 per event in the request), landing as a sidecar `history` row + its 1:1 `history_refs` mirror in the same spanning tx.
+- A no-op change (`old == new`) mints nothing (`_rev` gate).
+
+## Mint map
+
+| # | Review State | Verb/Action | history_id Mint Event |
+|---|--------------|-------------|-----------------------|
+| 1 | PENDING | `chain_put` | `(cid, name, ∅→name)` — new chain (a first appearance is a change) |
+| 2 | PENDING | `chain_put` | `(cid, name, old→new)` — rename (an id-addressed put with a differing name) |
+| 3 | PENDING | `chain_put` | `(sid, name, ∅→name)` — each freshly created intention in the call |
+| 4 | PENDING | `chain_put` | `(cid, intention, ∅→name)` — each intention newly mapped to the chain |
+| 5 | PENDING | `chain_delete` | `(cid, name, name→∅)` — the header (forensic) |
+| 6 | PENDING | `chain_delete` | `(bid, text, text→∅)` — per cascade-deleted blade |
+| 7 | PENDING | `chain_split` | `(nid, name, ∅→name)` — the new chain header |
+| 8 | PENDING | `chain_split` | `(sid, name, ∅→name)` — each freshly created intention (the call's `intentions` param) |
+| 9 | PENDING | `chain_split` | `(nid, intention, ∅→name)` — each intention newly mapped to the new chain |
+| 10 | PENDING | `chain_merge` | `(did, name, name→∅)` — the dissolved header |
+| 11 | PENDING | `chain_merge` | `(vid, intention, ∅→name)` — each dissolved intention newly mapped to the survivor |
+| 12 | PENDING | `blade_insert` | `(bid, text, ∅→text)` |
+| 13 | PENDING | `blade_insert` | `(bid, name-ref, ∅→dst)` — per autolinked ref |
+| 14 | PENDING | `blade_edit` | `(bid, text, old→new)` — skipped if unchanged |
+| 15 | PENDING | `blade_edit` | `(bid, name-ref, ∅→dst)` — per autolinked ref minted |
+| 16 | PENDING | `blade_edit` | `(bid, name-ref, dst→∅)` — per stale ref deleted in reconciliation |
+| 17 | PENDING | `blade_move` | **none** — order/travel deferred (zero-event write) |
+| 18 | PENDING | `blade_delete` | `(bid, text, text→∅)` — the J6 forensic |
+| 19 | PENDING | `reblade_add` | `(src, kind, ∅→dst)` — the kind *is* the field |
+| 20 | PENDING | `reblade_add` | **zero-event** — a duplicate add returns early (idempotent) |
+| 21 | PENDING | `reblade_remove` | `(src, kind, dst→∅)` |
+| 22 | PENDING | `batch` | **aggregate** — one `write_id` for the request; per op, the events of its verb with `op` = the op's verb; only the 10 chain/blade/reblade ops admitted (`_BATCH_OPS`) |
+| 23 | PENDING | `open_item` put | `(oid, name, ∅→name)` — a mint |
+| 24 | PENDING | `open_item` put | `(oid, state, ∅→final_state)` — a mint (final_state = supplied, or the default `open`) |
+| 25 | PENDING | `open_item` put | `(oid, col, ∅→v)` — per supplied field on a mint |
+| 26 | PENDING | `open_item` put | `(oid, col, old→new)` — per changed column on an update (incl. name rename, state) |
+| 27 | PENDING | `open_item` put | **aggregate** — `col` ∈ {`text`, `freeform_current/pending/total/next/last/due/priority`}; integers stored as decimal strings; a no-op put is a zero-event write |
+| 28 | PENDING | `open_item` delete | `(oid, col, v→∅)` — per non-null content column of the deleted row (machine columns skipped) |
+| 29 | PENDING | `intention` put | `(sid, name, ∅→name)` — a fresh mint |
+| 30 | PENDING | `intention` put | **none on update** — orientation/no_autolink are refining variables: the UPDATE stands, no events |
+| 31 | PENDING | `intention` rename | `(sid, name, old→new)` |
+| 32 | PENDING | `intention` detach | `(cid, intention, name→∅)` — under the *chain* |
+| 33 | PENDING | `intention` delete | **none** — no forensic row (`tx.deleted` updated for the autoexport cascade) |
+| 34 | PENDING | `deflected_write` clear | **none** — write_id minted-but-unrecorded; deflection sits off the axis |
+| 35 | PENDING | `equip` | `(key, birth, ∅, ∅)` — event 1, `op` = `equip` |
+| 36 | PENDING | `equip` | `(key, saga, ∅→saga)` — if a saga was supplied; `op` = `saga` |
+| 37 | PENDING | `equip` | `(sid, name, ∅→name)` — per seeded stratum; `op` = `equip` |
+| 38 | PENDING | `equip` | **aggregate** — + a genesis row (`kind='equip'`, points at event 1); the genesis row is not a history row; `no_autolink=1` is stored but mints nothing |
+| 39 | PENDING | `acquire` | `(key, birth, ∅, ∅)` — `op` = `acquire` |
+| 40 | PENDING | `acquire` | **aggregate** — + a genesis row (`kind='acquire'`, detail = the mythos source path); **no per-entity import rows** (the source's timeline is provenance, not truth) |
+| 41 | PENDING | `saga` | `(key, saga, old→new)` — `op` = `saga`, when the label changes the stored value (∅→name on set, name→∅ on clear) |
+| 42 | PENDING | `saga` | **aggregate** — label == current → zero-event write; label omitted → not a write at all (no write_id) |
+| 43 | PENDING | `register_autoexport` | `(root, autoexport, old→path)` — `op` = `register_autoexport`, when the registered path changes (old = the root's most recent still-present registered path; ∅ on first) |
+| 44 | PENDING | `register_autoexport` | **aggregate** — a same-path replace (format/fidelity change) is a zero-event write |
+| 45 | PENDING | `deregister_autoexport` | `(root, autoexport, path→∅)` — `op` = `deregister_autoexport` |
+| 46 | PENDING | `deregister_autoexport` | **aggregate** — the caller pre-checks register existence → `not_found` |
+
+## Zero-event writes (write_id minted + returned, no rows)
+
+`blade_move` · duplicate `reblade_add` · no-op `open_item`/`chain_put`/`intention` put
+(refining-only changes) · `saga` label == current · same-path `register_autoexport` ·
+`deflected_write` clear.
+
+## No write_id, no rows
+
+All reads (`get`, `list`, `search`, `reblades_of`, `follow`, `history`) · `inventory`,
+`furnish`, `waylay`, `recover`, `dismantle` · internal sig-gated re-export · the
+deflection-cache insert on a failed write.
+
+## Findings worth an eye as we go
+
+1. **Cascade reblade deletion mints no events** — `chain_delete`, `blade_delete`,
+   `open_item` delete, merge dedupe, and merge *retarget* all remove/rewrite reblade rows
+   silently, while explicit `reblade_add`/`remove`/autolink do mint. Asymmetric.
+2. **`intention` delete has no forensic row**, unlike `chain_delete` (name→∅),
+   `blade_delete` (text→∅), `open_item` delete (all columns→∅).
+3. **Equip's saga event carries `op='saga'`** inside an `equip` request — the birth
+   write's rows mix op values (`equip`, `saga`, `equip`, …).
+4. **`acquire`'s imported entities appear on the timeline only via the birth row** (the P3
+   per-entity map was superseded by the locked shape — confirming that's the intended
+   reading).
+5. **`open_item` event fields use storage column names** (`freeform_current`, …) with
+   int→decimal-string normalization.
