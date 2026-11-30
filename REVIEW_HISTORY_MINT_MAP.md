@@ -55,7 +55,7 @@ current history logging mechanics. Notation: `(uuid, field, old→new)`; `∅` =
 | 39 | PENDING | `acquire` | `(key, birth, ∅, ∅)` — `op` = `acquire` |
 | 40 | PENDING | `acquire` | **aggregate** — + a genesis row (`kind='acquire'`, detail = the mythos source path); **no per-entity import rows** (the source's timeline is provenance, not truth) |
 | 41 | PENDING | `saga` | `(key, saga, old→new)` — `op` = `saga`, when the label changes the stored value (∅→name on first set, name→name′ on change). **CHANGEREQ (Ruling 1):** the `name→∅` clear event is removed — a saga can never be cleared |
-| 42 | RULING | `saga` | **aggregate** — **CHANGEREQ (Ruling 1):** `label: ""` is NOT a clear path — it is rejected (`validation_failed`); a saga, once set, can never be cleared to ∅. Remaining: label == current → *currently* a zero-event write (set-identical; open item); label omitted → not a write at all |
+| 42 | RULING | `saga` | **aggregate** — **CHANGEREQ (Ruling 1):** `label: ""` is NOT a clear path — it is rejected (standard error envelope, `validation_failed`); a saga, once set, can never be cleared to ∅. Remaining: label == current → no-op success (zero-event write, settled — single-field check, no rejection); label omitted → not a write at all |
 | 43 | PENDING | `register_autoexport` | `(root, autoexport, old→path)` — `op` = `register_autoexport`, when the registered path changes (old = the root's most recent still-present registered path; ∅ on first) |
 | 44 | PENDING | `register_autoexport` | **aggregate** — a same-path replace (format/fidelity change) is a zero-event write |
 | 45 | PENDING | `deregister_autoexport` | `(root, autoexport, path→∅)` — `op` = `deregister_autoexport` |
@@ -86,10 +86,10 @@ deflection-cache insert on a failed write.
    (`_call_saga` / `_saga_tx`); the `name→∅` saga event leaves the event map (row 41);
    saga timeline events are ∅→name (first set) and name→name′ (change) only. Observed
    live: the current build accepted `""` as a clear and, on an unset saga, returned a
-   dangling write_id present in neither file. Open: (a) error-code confirmation —
-   `validation_failed` (a vocabulary violation, not a missing entity); (b)
-   set-identical (`label` == the current stored value) — stays a zero-event write, or
-   rejected as well?
+   dangling write_id present in neither file. Resolved: (a) error = the standard tool
+   error envelope, code `validation_failed` (as the other such rejections); (b)
+   set-identical (`label` == the current stored value) = checked, no-op success
+   (zero-event write — a single field to check, no rejection).
    NOTE: the intermediate generalization (no row → no write_id for ALL verbs) was
    over-read; it is RE-OPENED as a standing question, not a ruling.
 
