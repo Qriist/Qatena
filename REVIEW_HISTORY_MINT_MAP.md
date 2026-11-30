@@ -119,8 +119,9 @@ deflection-cache insert on a failed write.
    `no_autolink=1` — so user content never auto-links to the backbone groupings; this is
    how the dedicated `terms` space was dropped developmentally. CHANGEREQ: `seed` leaves
    the tool schema; `_call_equip` always mints a constant default set. Row 37's birth
-   mechanics stand (names now come from the server constant). Default term list:
-   user-pending.
+   mechanics stand (names now come from the server constant). Default term list,
+   PROVISIONAL until implementation: "Locations", "Characters", "Plot", "Themes",
+   "Notes".
 4. **`acquire`'s imported entities appear on the timeline only via the birth row** (the P3
    per-entity map was superseded by the locked shape — confirming that's the intended
    reading).
