@@ -157,35 +157,25 @@ class Delete(QatenaTestCase):
         self.assertEqual(len(res["incoming"]), 1)
         self.assertEqual(self.pkeys(), {(tid, cid, "see")})
         # the deleted entities are recorded by their own forensic events
-        # under the delete request's one write_id, in emission order:
-        # the header's name -> NULL (family `chain_delete`), each
-        # cascade blade's text -> NULL (family `blade_delete`), and each
-        # cascade OUTGOING reblade dst -> NULL (family `reblade_remove`
-        # -- the header's part-of and the blade's source). Incoming
-        # (tid -> cid) is preserved: no row.
+        # under the delete request's one write_id -- but the SUBJECT ROW
+        # ONLY (ruling 2026-12-01 18:11, "cascades ride on the verb"):
+        # the header's name -> NULL (family `chain_delete`). The cascade
+        # CONSEQUENCE rows are modified-but-unclaimed: the two blades'
+        # rows, and each cascade OUTGOING reblade (the header's part-of
+        # and the blade's source) are re-derived on replay from verb +
+        # subject + state. Incoming (tid -> cid) is preserved: no row.
         self.assertEqual(
             self.sidecar_rev_rows(uuid=cid),
             [("chain_put", cid, "name", None, "Alpha"),
              ("reblade_add", cid, "part-of", None, b),
-             ("chain_delete", cid, "name", "Alpha", None),
-             ("reblade_remove", cid, "part-of", b, None)])
+             ("chain_delete", cid, "name", "Alpha", None)])
         self.assertEqual(
             self.sidecar_rev_rows(uuid=a),
             [("blade_insert", a, "text", None, "first line"),
-             ("reblade_add", a, "source", None, other),
-             ("blade_delete", a, "text", "first line", None),
-             ("reblade_remove", a, "source", other, None)])
+             ("reblade_add", a, "source", None, other)])
         self.assertEqual(
             self.sidecar_rev_rows(uuid=b),
-            [("blade_insert", b, "text", None, "second line"),
-             ("blade_delete", b, "text", "second line", None)])
-        # the fixed prefix: the header's name, then the blades' texts
-        # in insertion order. The two cascade OUTGOING reblades carry no
-        # ordering constraint between them (any valid construction order
-        # suffices): the query orders them by src_uuid under the
-        # reblades PK -- uuid-VALUE order, not request order
+            [("blade_insert", b, "text", None, "second line")])
+        # exactly one mirror row: the subject header, write_index 1
         refs = self.history_ref_rows(res["write_id"])
-        self.assertEqual(len(refs), 5)
-        self.assertEqual([(r[2], r[3]) for r in refs[:3]],
-                         [(1, cid), (2, a), (3, b)])
-        self.assertEqual({r[3] for r in refs[3:]}, {a, cid})
+        self.assertEqual([(r[2], r[3]) for r in refs], [(1, cid)])

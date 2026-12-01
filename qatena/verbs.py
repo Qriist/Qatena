@@ -644,42 +644,26 @@ def _h_chain_put(conn, args, tx):
 
 def _h_chain_delete(conn, args, tx):
     """chain_delete: the actual-deletion forensic surface (the J6
-    precedent stands; 2026-12-01 full-bijection shape). Rows, in emission
-    order: the header's name (name -> NULL, the request family
-    `chain_delete`); per cascade blade, its text (text -> NULL, family
-    `blade_delete`); per cascade intention-map row, the membership
-    (name -> NULL, family `intention` — the detach shape); per cascade
-    OUTGOING reblade (the header's and the blades'), the link
-    (dst -> NULL, family `reblade_remove`). Incoming reblades are
-    preserved and carry no rows."""
+    precedent stands) -- the SUBJECT ROW ONLY (ruling 2026-12-01 18:11,
+    "cascades ride on the verb"): the header's name (name -> NULL,
+    family `chain_delete`). The cascade-consequence rows -- the blades,
+    the intention-map rows, and the OUTGOING reblades (the header's and
+    the blades') -- are modified-but-unclaimed: re-derived on replay
+    from verb + subject + state (rewinds cut at write_id boundaries).
+    The cascade DELETEs run as before; incoming reblades are preserved
+    and carry no rows."""
     row = _find_chain(conn, args, "id", "name")
     if row is None:
         raise VerbError("not_found", "chain not found (id or name required)")
     cid, cname = row["id"], row["name"]
     incoming = conn.execute("SELECT * FROM reblades WHERE dst_uuid = ?", (cid,)).fetchall()
-    # (id, text) pairs: the texts feed the forensic revision rows (SPEC 3.17).
-    blade_rows = [
-        (r["id"], r["text"])
-        for r in conn.execute("SELECT id, text FROM chain_blades WHERE chain_id = ?", (cid,))
-    ]
-    # the cascade map rows (dies with the header): names for the
-    # membership-death rows
-    map_rows = [
-        (r["intention_id"], r["name"])
-        for r in conn.execute(
-            "SELECT m.intention_id, i.name FROM chain_intention_map m "
-            "JOIN chain_intentions i ON i.id = m.intention_id "
-            "WHERE m.chain_id = ? ORDER BY i.name COLLATE NOCASE", (cid,)
-        )
-    ]
-    # the cascade outgoing reblades (header's + the blades' — reblades
-    # hold polymorphic UUIDs, no FK cascade): (src, kind, dst) triples
-    outgoing = [
-        (r["src_uuid"], r["kind"], r["dst_uuid"])
-        for r in conn.execute(
-            "SELECT src_uuid, kind, dst_uuid FROM reblades WHERE src_uuid = ? "
-            "OR src_uuid IN (SELECT id FROM chain_blades WHERE chain_id = ?)",
-            (cid, cid))
+    # the cascade blades' ids: they feed tx.deleted, which is
+    # functionally load-bearing -- _run_write executes the
+    # autoexport-register cleanup DELETE over it (SPEC 3.18). NO
+    # history rows for the cascade (cascades ride on the verb).
+    blade_ids = [
+        r["id"] for r in conn.execute(
+            "SELECT id FROM chain_blades WHERE chain_id = ?", (cid,))
     ]
     conn.execute("DELETE FROM reblades WHERE src_uuid = ?", (cid,))  # outgoing (header)
     conn.execute(
@@ -690,13 +674,8 @@ def _h_chain_delete(conn, args, tx):
     conn.execute("DELETE FROM chain_headers WHERE id = ?", (cid,))   # blades + map cascade
     tx.deleted.add(cid)
     _rev(tx, cid, "name", cname, None)  # survives the entity (the forensic surface)
-    for bid, btext in blade_rows:
+    for bid in blade_ids:  # cascade blades: the delete set only, no rows
         tx.deleted.add(bid)
-        _rev(tx, bid, "text", btext, None, op="blade_delete")
-    for _sid, mname in map_rows:
-        _rev(tx, cid, "intention", mname, None, op="intention")
-    for src, kind, dst in outgoing:
-        _rev(tx, src, kind, dst, None, op="reblade_remove")
     return {"incoming": [_reblade_dict(r) for r in incoming]}
 
 
@@ -1019,11 +998,13 @@ def _h_blade_move(conn, args, tx):
 
 
 def _h_blade_delete(conn, args, tx):
-    """blade_delete: the J6 forensic row for the deleted blade (text ->
-    NULL) + one `reblade_remove` row per cascade-deleted OUTGOING reblade
-    (reblades are first-class; the row dies -> dst -> NULL; the same
-    family as chain_delete's cascade outgoing rows). Incoming reblades
-    are preserved and reported, no rows."""
+    """blade_delete: the SUBJECT ROW ONLY (ruling 2026-12-01 18:11,
+    "cascades ride on the verb") -- the J6 forensic row for the deleted
+    blade (text -> NULL, family `blade_delete`). The cascade-deleted
+    OUTGOING reblades are modified-but-unclaimed: re-derived on replay
+    from verb + subject + state (rewinds cut at write_id boundaries).
+    The cascade DELETE runs as before; incoming reblades are preserved
+    and reported, no rows."""
     bid = args.get("id")
     if not isinstance(bid, str) or not bid:
         raise VerbError("validation_failed", "id is required (blade uuid)")
@@ -1032,17 +1013,9 @@ def _h_blade_delete(conn, args, tx):
         raise VerbError("not_found", f"blade {bid} not found")
     cid = row["chain_id"]
     incoming = conn.execute("SELECT * FROM reblades WHERE dst_uuid = ?", (bid,)).fetchall()
-    outgoing = [
-        (r["src_uuid"], r["kind"], r["dst_uuid"])
-        for r in conn.execute(
-            "SELECT src_uuid, kind, dst_uuid FROM reblades WHERE src_uuid = ?", (bid,)
-        )
-    ]
     conn.execute("DELETE FROM reblades WHERE src_uuid = ?", (bid,))  # outgoing
     conn.execute("DELETE FROM chain_blades WHERE id = ?", (bid,))
     _rev(tx, bid, "text", row["text"], None)
-    for src, kind, dst in outgoing:
-        _rev(tx, src, kind, dst, None, op="reblade_remove")
     remaining = [b["id"] for b in _ordered_blades(conn, cid)]
     _rebuild_order(conn, cid, remaining)
     conn.execute("UPDATE chain_headers SET updated = ? WHERE id = ?", (tx.now, cid))
@@ -1357,24 +1330,16 @@ def _h_open_item_delete(conn, args, tx):
     row = _find_open_item(conn, args)
     oid, oname = row["id"], row["name"]
     incoming = conn.execute("SELECT * FROM reblades WHERE dst_uuid = ?", (oid,)).fetchall()
-    outgoing = [
-        (r["src_uuid"], r["kind"], r["dst_uuid"])
-        for r in conn.execute(
-            "SELECT src_uuid, kind, dst_uuid FROM reblades WHERE src_uuid = ?", (oid,)
-        )
-    ]
     conn.execute("DELETE FROM reblades WHERE src_uuid = ?", (oid,))  # outgoing
     conn.execute("DELETE FROM open_items WHERE id = ?", (oid,))
     tx.deleted.add(oid)
-    # Row-grain event: the deleted row mints exactly ONE forensic
-    # history_id -- the identity field (name -> NULL). Per-field
-    # NULL-ings are phase-2 side-table material.
+    # SUBJECT ROW ONLY (ruling 2026-12-01 18:11, "cascades ride on the
+    # verb"): the deleted row mints exactly ONE forensic history_id --
+    # the identity field (name -> NULL). The cascade-deleted OUTGOING
+    # reblades are modified-but-unclaimed (re-derived on replay from
+    # verb + subject + state). Per-field NULL-ings are phase-2
+    # side-table material.
     _rev(tx, oid, "name", oname, None)
-    # reblades are first-class: each cascade-deleted outgoing link mints
-    # its reblade_remove row (the same family as blade_delete /
-    # chain_delete's cascade outgoing rows)
-    for src, kind, dst in outgoing:
-        _rev(tx, src, kind, dst, None, op="reblade_remove")
     return (
         {"id": oid, "name": oname, "incoming": [_reblade_dict(r) for r in incoming]}
     )

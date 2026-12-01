@@ -24,8 +24,14 @@ Per write the test asserts:
         - chain_split's driver row claims the (unmodified) source header;
         - a same-chain blade_move claims the blade row in the O1 shape
           (old == new) -- the snapshot's anchor must exist;
-        - chain_merge: the dissolved header and the fold's OUTGOING
-          reblades (the subsumed cascade) are modified but claim no row.
+        - cascades ride on the verb (ruling 2026-12-01 18:11): the
+          cascade consequences of every delete/dissolve verb are modified
+          but claim no row -- re-derived on replay from verb + subject +
+          state (rewinds cut at write_id boundaries): chain_merge's
+          dissolved header and the fold's OUTGOING reblades;
+          chain_delete's blades, intention-map rows, and outgoing
+          reblades (the header's and the blades'); blade_delete's
+          outgoing reblades; open_item delete's outgoing reblades.
       `updated` / `created` are machine columns (excluded); blade_order is
       outside the subject set (claimed by the snapshot instead).
   (b) every history row's uuid is a live (pre or post) entity; the
@@ -317,8 +323,24 @@ class StressBijection(unittest.TestCase):
             for table in IN_SCOPE:
                 mod_count += (len(added[table]) + len(removed[table])
                               + len(changed[table]))
-            # user-ruled unclaimed rows: the dissolved merge header and
-            # the fold's outgoing reblades (the subsumed cascade)
+            # user-ruled unclaimed rows (ruling 2026-12-01 18:11,
+            # "cascades ride on the verb"): the cascade consequences of
+            # every delete/dissolve verb are modified-but-unclaimed --
+            # re-derived on replay from verb + subject + state (rewinds
+            # cut at write_id boundaries). One rule covers the deletes
+            # and the dissolve:
+            #   chain_merge: the dissolved header + the fold's OUTGOING
+            #       reblades (the subsumed cascade; a dissolve claims
+            #       NO death row);
+            #   chain_delete: the doomed chain's blades, its
+            #       intention-map rows, and the OUTGOING reblades (the
+            #       header's and the blades'); the header IS the
+            #       claimed subject row (the actual-deletion forensic
+            #       row stands);
+            #   blade_delete: the deleted blade's OUTGOING reblades (the
+            #       blade is the claimed subject row);
+            #   open_item delete: the deleted item's OUTGOING reblades
+            #       (the item is the claimed subject row).
             for ov, oa, om in ops:
                 if ov == "chain_merge":
                     fold = om["fold_id"]
@@ -326,6 +348,41 @@ class StressBijection(unittest.TestCase):
                         removed["chain_headers"].remove((fold,))
                         mod_count -= 1
                     for k in [k for k in removed["reblades"] if k[0] == fold]:
+                        removed["reblades"].remove(k)
+                        mod_count -= 1
+                elif ov == "blade_delete":
+                    for k in [k for k in removed["reblades"]
+                              if k[0] == oa["id"]]:
+                        removed["reblades"].remove(k)
+                        mod_count -= 1
+                elif ov == "chain_delete":
+                    if "id" in oa:
+                        dcid = oa["id"]
+                    else:  # name-addressed: the sole removed header
+                        self.assertEqual(len(removed["chain_headers"]), 1)
+                        dcid = removed["chain_headers"][0][0]
+                    # the doomed chain's blades: every pre-verb slot of
+                    # it dies with the header (its post order is gone)
+                    dead = set(pre_o.get(dcid, []))
+                    for k in [k for k in removed["chain_blades"]
+                              if k[0] in dead]:
+                        removed["chain_blades"].remove(k)
+                        mod_count -= 1
+                    for k in [k for k in removed["chain_intention_map"]
+                              if k[0] == dcid]:
+                        removed["chain_intention_map"].remove(k)
+                        mod_count -= 1
+                    for k in [k for k in removed["reblades"]
+                              if k[0] == dcid or k[0] in dead]:
+                        removed["reblades"].remove(k)
+                        mod_count -= 1
+                elif ov == "open_item" and oa.get("action") == "delete":
+                    if "id" in oa:
+                        oid = oa["id"]
+                    else:  # name-addressed: the sole removed item
+                        self.assertEqual(len(removed["open_items"]), 1)
+                        oid = removed["open_items"][0][0]
+                    for k in [k for k in removed["reblades"] if k[0] == oid]:
                         removed["reblades"].remove(k)
                         mod_count -= 1
             # user-ruled claimed rows: the split's driver row (claims the

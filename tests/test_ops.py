@@ -233,20 +233,19 @@ class ChainDelete(QatenaTestCase):
         self.assertEqual(self.pkeys(), {(tid, cid, "source")})
         self.assertEqual(len(res["incoming"]), 1)
         self.assertEqual(res["incoming"][0]["src"], tid)
-        # the deleted entities are recorded by their own forensic events
-        # in emission order: the header's name (family `chain_delete`),
-        # the cascade blade's text (family `blade_delete`), and the
-        # cascade OUTGOING reblade dst -> NULL (family `reblade_remove`
-        # -- cid's `see` to tid). Incoming (tid -> cid) is preserved.
+        # the deleted entity is recorded by its own forensic event --
+        # the SUBJECT ROW ONLY (ruling 2026-12-01 18:11, "cascades ride
+        # on the verb"): the header's name -> NULL (family
+        # `chain_delete`). The cascade blade's text row and the cascade
+        # OUTGOING reblade (cid's `see` to tid) are modified-but-
+        # unclaimed. Incoming (tid -> cid) is preserved.
         self.assertEqual(
             [(r[4], r[5], r[6], r[7], r[3]) for r in
              self.sidecar_history_rows() if r[1] == res["write_id"]],
-            [(cid, "name", "Doomed", None, "chain_delete"),
-             (b, "text", "first line", None, "blade_delete"),
-             (cid, "see", tid, None, "reblade_remove")])
+            [(cid, "name", "Doomed", None, "chain_delete")])
         self.assertEqual(
             [(r[2], r[3]) for r in self.history_ref_rows(res["write_id"])],
-            [(1, cid), (2, b), (3, cid)])
+            [(1, cid)])
 
     def test_delete_by_name_case_insensitive(self):
         self.verb("chain_put", name="Doomed")

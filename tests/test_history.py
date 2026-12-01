@@ -655,20 +655,23 @@ class ChainMinting(Base):
             self.order_snapshots(key, history_id=anchor),
             [(anchor, res["write_id"], va, b, 0)])
 
-    def test_delete_mints_header_name_and_every_blade_text(self):
+    def test_delete_mints_the_header_name_only(self):
         key = self.make()
         cid = self.w(key, "chain_put", name="A")["id"]
         b1 = self.w(key, "blade_insert", chain=cid, text="one")["blade"]["id"]
         b2 = self.w(key, "blade_insert", chain=cid, text="two")["blade"]["id"]
         self.w(key, "chain_delete", id=cid)
         # forensic surface: read the sidecar AFTER the deletion — the
-        # rows survive the entity (they never cascade)
+        # row survives the entity (it never cascades). SUBJECT ROW ONLY
+        # (ruling 2026-12-01 18:11, "cascades ride on the verb"): the
+        # deleted blades claim no rows -- modified-but-unclaimed,
+        # re-derived on replay from verb + subject + state.
         self.assertEqual([r[:4] for r in self.rows_for(key, cid)],
                          [(cid, "name", None, "A"), (cid, "name", "A", None)])
         self.assertEqual([r[:4] for r in self.rows_for(key, b1)],
-                         [(b1, "text", None, "one"), (b1, "text", "one", None)])
+                         [(b1, "text", None, "one")])
         self.assertEqual([r[:4] for r in self.rows_for(key, b2)],
-                         [(b2, "text", None, "two"), (b2, "text", "two", None)])
+                         [(b2, "text", None, "two")])
         conn = db.connect(self.live_path(key))
         try:
             self.assertIsNone(conn.execute(

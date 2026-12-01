@@ -186,18 +186,18 @@ class Delete(QatenaTestCase):
         self.assertEqual(len(res["incoming"]), 1)
         inc = res["incoming"][0]
         self.assertEqual((inc["src"], inc["dst"], inc["kind"]), (tid, a, "source"))
-        # blade_delete mints the forensic row for the deleted blade
-        # (text -> NULL survives the entity, as with chain_delete's
-        # blade rows) PLUS one reblade_remove row per cascade-deleted
-        # OUTGOING reblade (a -> b, kind see); incoming (tid -> a) is
-        # preserved, no row
+        # blade_delete claims the SUBJECT ROW ONLY (ruling 2026-12-01
+        # 18:11, "cascades ride on the verb") -- the forensic row for
+        # the deleted blade (text -> NULL survives the entity). The
+        # cascade-deleted OUTGOING reblade (a -> b, kind see) is
+        # modified-but-unclaimed: re-derived on replay from verb +
+        # subject + state. Incoming (tid -> a) is preserved, no row.
         self.assertEqual(
-            self.sidecar_rev_rows(uuid=a)[-2:],
-            [("blade_delete", a, "text", "first line", None),
-             ("reblade_remove", a, "see", b, None)])
+            self.sidecar_rev_rows(uuid=a)[-1:],
+            [("blade_delete", a, "text", "first line", None)])
         self.assertEqual(
             [(r[2], r[3]) for r in self.history_ref_rows(res["write_id"])],
-            [(1, a), (2, a)])
+            [(1, a)])
         self.assertEqual(self.log_count(), n + 1)
 
     def test_delete_unknown_not_found(self):
