@@ -168,8 +168,10 @@ class AutoexportTests(QatenaTestCase):
         self.assertIsNone(self._register_row(cid, out))  # nothing was stored
         # content writes only: the validation failures mint nothing
         # (birth + Alpha chain + blade + the dissolved-root subtest's
-        # chain + merge)
-        self.assertEqual(self._stored_writes(), 5)
+        # chain; the empty-fold merge is a ZERO-event write -- its only
+        # modified row, the dissolved header, is the user-ruled no-row
+        # exception, so it stores no history_refs row)
+        self.assertEqual(self._stored_writes(), 4)
 
     # -- register: file, state, timeline ----------------------------------------
     def test_register_file_state_and_timeline(self):
@@ -406,11 +408,12 @@ class AutoexportTests(QatenaTestCase):
             self.assertFalse(e, p)
             self.assertRegex(p["write_id"], UUID7_RE)
             self.assertEqual(self._read(out), file_before)
-            # blade_move mints no events: a zero-event write (the id is
-            # minted but unrecorded); no re-export ran either (the blade
-            # root's signature is uuid+text only)
-            self.assertEqual(self._root_writes(bid), writes_before)
-            self.assertEqual(self._stored_writes(), stored_before)
+            # the cross-chain move mints the travel row (the blade's
+            # `chain` field): one stored write under the blade's uuid;
+            # no re-export ran either (the blade root's signature is
+            # uuid+text only)
+            self.assertEqual(self._root_writes(bid), writes_before + 1)
+            self.assertEqual(self._stored_writes(), stored_before + 1)
 
     # -- re-register: format replacement -------------------------------------------------
     def test_reregister_replaces_format(self):

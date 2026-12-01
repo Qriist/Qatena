@@ -114,11 +114,23 @@ class Move(QatenaTestCase):
         self.assertEqual(res["blade"]["chain_id"], cid)
         self.assertEqual(self.positions(cid), [c, a, b])
         self.assert_gapless(cid)
-        # blade_move is a machine-state change (order only): NO event
-        # rows -- the write_id is minted-but-unrecorded, count flat
+        # same-chain reposition: the blade row claims the `chain` field
+        # in the O1 shape (old == new -- the chain did not change), the
+        # order change itself is recorded by the historical_blade_order
+        # snapshot (the post-verb slot list, anchored on the move row)
         self.assertIn("write_id", res)
-        self.assertEqual(self.history_ref_rows(res["write_id"]), [])
-        self.assertEqual(self.log_count(), n)
+        rows = self.history_ref_rows(res["write_id"])
+        self.assertEqual([(r[2], r[3]) for r in rows], [(1, c)])
+        self.assertEqual(
+            self.sidecar_rev_rows(c)[-1],
+            ("blade_move", c, "chain", cid, cid))
+        self.assertEqual(self.log_count(), n + 1)
+        anchor = rows[0][0]
+        self.assertEqual(
+            self.order_snapshot_rows(history_id=anchor),
+            [(anchor, res["write_id"], cid, c, 0),
+             (anchor, res["write_id"], cid, a, 1),
+             (anchor, res["write_id"], cid, b, 2)])
 
     def test_move_across_chains_gapless_both_uuid_and_reblades_stable(self):
         c1 = self.verb("chain_put", name="Alpha")["id"]
@@ -174,15 +186,18 @@ class Delete(QatenaTestCase):
         self.assertEqual(len(res["incoming"]), 1)
         inc = res["incoming"][0]
         self.assertEqual((inc["src"], inc["dst"], inc["kind"]), (tid, a, "source"))
-        # blade_delete mints one forensic row for the deleted blade
+        # blade_delete mints the forensic row for the deleted blade
         # (text -> NULL survives the entity, as with chain_delete's
-        # blade rows); the write still returns its minted write_id
+        # blade rows) PLUS one reblade_remove row per cascade-deleted
+        # OUTGOING reblade (a -> b, kind see); incoming (tid -> a) is
+        # preserved, no row
         self.assertEqual(
-            self.sidecar_rev_rows(uuid=a)[-1],
-            ("blade_delete", a, "text", "first line", None))
+            self.sidecar_rev_rows(uuid=a)[-2:],
+            [("blade_delete", a, "text", "first line", None),
+             ("reblade_remove", a, "see", b, None)])
         self.assertEqual(
             [(r[2], r[3]) for r in self.history_ref_rows(res["write_id"])],
-            [(1, a)])
+            [(1, a), (2, a)])
         self.assertEqual(self.log_count(), n + 1)
 
     def test_delete_unknown_not_found(self):
@@ -234,27 +249,31 @@ class AutoLink(QatenaTestCase):
         bid = insert(self, cid, "the anvil glows")["blade"]["id"]
         self.assertEqual(self.pkeys(), {(bid, tid, "name-ref")})
         # the insert minted the text row, then the autolinked name-ref
+        # (FAMILY op `reblade_add` -- the row modified is a reblade row,
+        # not the blade write that carried it)
         self.assertEqual(
             self.sidecar_rev_rows(uuid=bid),
             [("blade_insert", bid, "text", None, "the anvil glows"),
-             ("blade_insert", bid, "name-ref", None, tid)])
-        # old match drops out -> stale ref deleted (the stale-ref row is
-        # emitted before the text row within the edit request)
+             ("reblade_add", bid, "name-ref", None, tid)])
+        # old match drops out -> stale ref deleted (family op
+        # `reblade_remove`; the stale-ref row is emitted before the
+        # text row within the edit request)
         res = self.verb("blade_edit", id=bid, text="the hammer glows")
         self.assertEqual(res["minted"], [])
         self.assertEqual(self.pkeys(), set())
         self.assertEqual(
             self.sidecar_rev_rows(uuid=bid)[-2:],
-            [("blade_edit", bid, "name-ref", tid, None),
+            [("reblade_remove", bid, "name-ref", tid, None),
              ("blade_edit", bid, "text", "the anvil glows", "the hammer glows")])
-        # a match reappears -> ref minted again (minted-ref before text)
+        # a match reappears -> ref minted again (family op `reblade_add`;
+        # minted-ref before text)
         res = self.verb("blade_edit", id=bid, text="anvil again")
         self.assertEqual(res["minted"],
                          [{"src": bid, "dst": tid, "kind": "name-ref"}])
         self.assertEqual(self.pkeys(), {(bid, tid, "name-ref")})
         self.assertEqual(
             self.sidecar_rev_rows(uuid=bid)[-2:],
-            [("blade_edit", bid, "name-ref", None, tid),
+            [("reblade_add", bid, "name-ref", None, tid),
              ("blade_edit", bid, "text", "the hammer glows", "anvil again")])
 
     def test_edit_same_text_keeps_ref_without_remint(self):

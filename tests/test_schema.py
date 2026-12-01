@@ -298,3 +298,35 @@ class SidecarDdl(unittest.TestCase):
             self.conn.execute(
                 "INSERT INTO genesis (kind, detail, history_id, created) "
                 "VALUES ('wibble', NULL, 1, 1)")
+
+    def test_historical_blade_order_columns(self):
+        # the user-penned DDL (2026-12-01 ruling): the append-only
+        # post-verb slot-list log, verbatim
+        cols = {r["name"]: r["type"] for r in self.conn.execute(
+            "PRAGMA table_info(historical_blade_order)")}
+        self.assertEqual(
+            list(cols), ["history_id", "write_id", "chain_id", "blade_id", "pos"])
+        self.assertEqual(cols["history_id"], "INTEGER")
+        self.assertEqual(cols["write_id"], "TEXT (36)")
+        self.assertEqual(cols["chain_id"], "TEXT (36)")
+        self.assertEqual(cols["blade_id"], "TEXT (36)")
+        self.assertEqual(cols["pos"], "INTEGER")
+        notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
+            "PRAGMA table_info(historical_blade_order)")}
+        self.assertEqual(notnull["history_id"], 1)
+        self.assertEqual(notnull["write_id"], 0)
+        self.assertEqual(notnull["chain_id"], 0)
+        self.assertEqual(notnull["blade_id"], 0)
+        self.assertEqual(notnull["pos"], 1)
+
+    def test_historical_blade_order_no_pk_no_index(self):
+        # no PK / index / constraint ceremony (a log, single server
+        # writer, per-request spanning tx): no pk column, no autoindex,
+        # no user index
+        pk = [r["name"] for r in self.conn.execute(
+            "PRAGMA table_info(historical_blade_order)") if r["pk"]]
+        self.assertEqual(pk, [])
+        idx = [r["name"] for r in self.conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'index' "
+            "AND tbl_name = 'historical_blade_order'")]
+        self.assertEqual(idx, [])

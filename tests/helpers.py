@@ -121,6 +121,30 @@ class QatenaTestCase(unittest.TestCase):
         return [tuple(r) for r in
                 self.conn.execute(sql + " ORDER BY history_id", args)]
 
+    def order_snapshot_rows(self, history_id=None, write_id=None, chain_id=None):
+        """The sidecar's historical_blade_order rows as
+        (history_id, write_id, chain_id, blade_id, pos) in rowid (insertion)
+        order -- the append-only post-verb slot-list snapshots. Empty when
+        attach_sidecar was never called. Filterable by the anchor
+        history_id, the request's write_id, or a chain_id."""
+        if getattr(self, "_sidecar", None) is None:
+            return []
+        sql = ("SELECT history_id, write_id, chain_id, blade_id, pos "
+               "FROM hist.historical_blade_order WHERE 1=1")
+        args = []
+        if history_id is not None:
+            sql += " AND history_id=?"
+            args.append(history_id)
+        if write_id is not None:
+            sql += " AND write_id=?"
+            args.append(write_id)
+        if chain_id is not None:
+            sql += " AND chain_id=?"
+            args.append(chain_id)
+        sql += " ORDER BY rowid"
+        return [tuple(r) for r in
+                self.conn.execute(sql, args).fetchall()]
+
     def log_count(self):
         """The stored-write count: DISTINCT write_id over the main
         history_refs (the mirror is 1:1, so the sidecar agrees). A

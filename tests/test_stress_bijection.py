@@ -1,0 +1,911 @@
+"""Spec §6 full stress test: the full-bijection invariant at request grain,
+against a large seeded cross-referenceable population, driven through the
+REAL ROUTED PATH (server._call_routed) so the sidecar, the spanning tx, the
+deflection cache, and the autoexport hook are all live.
+
+Population (direct-SQL fixture, seed 20261201 -- content deterministic,
+entity ids are uuid7 and irrelevant):
+  * 200 intentions, 15 of them no_autolink=1;
+  * 1000 chains, each assigned 0-3 intentions (in various ways);
+  * 5000 blades in IRREGULAR chain lengths (some chains empty);
+  * 50 open items with arbitrary content.
+  * Rulings: ignored (empty).
+Every level shares the same word pool, and blade / open-item texts embed
+whole alias strings (intention names, chain names, open item names), so
+name-refs fire more or less randomly at blade write time, as under normal
+use (SPEC 1.6 autolink runs at write time; the fixture itself mints no
+reblades).
+
+Per write the test asserts:
+  (a) FULL BIJECTION at request grain: history rows minted == in-scope
+      main-db rows modified (both directions: no unclaimed modified row,
+      no row without a modified row), with the user-ruled exceptions made
+      explicit here:
+        - chain_split's driver row claims the (unmodified) source header;
+        - a same-chain blade_move claims the blade row in the O1 shape
+          (old == new) -- the snapshot's anchor must exist;
+        - chain_merge: the dissolved header and the fold's OUTGOING
+          reblades (the subsumed cascade) are modified but claim no row.
+      `updated` / `created` are machine columns (excluded); blade_order is
+      outside the subject set (claimed by the snapshot instead).
+  (b) every history row's uuid is a live (pre or post) entity; the
+      write_index sequence is 1..N; the history_id run is dense; and the
+      main history_refs mirror matches the sidecar row-for-row.
+  (c) historical_blade_order: for the five snapshot verbs, the exact
+      post-verb slot lists per anchor (gapless pos, equal to the post
+      blade_order); a chain ending a verb empty contributes zero rows;
+      the set of snapshot chains == touched chains with a changed,
+      surviving post order; only touched chains change order; no rows for
+      non-snapshot verbs. Anchors: the op's first minted row (chain_split:
+      its driver row).
+  (d) reblade add/remove triple diffs == the reblade_add / reblade_remove
+      event rows (spontaneous name-refs included).
+
+Plus: the deflection cache still parks a failed write (args, not history
+rows) and the manual clear flips it (the shipped two-value state; the
+delete-rewrite is a PENDING item, out of this build).
+"""
+import os
+import random
+import re
+import shutil
+import tempfile
+import unittest
+
+from qatena import db, server
+from qatena.uuid7 import new_uuid7
+
+SEED = 20261201
+NOW_NS = 1_767_225_720_000_000_000  # fixed fixture timestamp (2026-01-01T00:02:00Z)
+N_INT, N_CHAIN, N_BLADE, N_OI = 200, 1000, 5000, 50
+
+WORDS = [
+    "ember", "forge", "river", "stone", "hollow", "vantage", "quarry",
+    "beacon", "tide", "spindle", "orchard", "fathom", "lantern", "crag",
+    "meadow", "threshold", "signal", "anchor", "willow", "granite",
+    "copper", "harbor", "falcon", "cinder", "maple", "silo", "ridge",
+    "bellows", "amber", "cedar", "grotto", "lattice", "moraine", "nickel",
+    "opaline", "pinnacle", "rustic", "sentry", "tundra", "vault",
+]
+# unique trailing tokens for battery texts: not aliases, so they mint no
+# refs and keep the per-op anchor predicates unambiguous inside batches
+NONCE = [f"nonce{j:03d}" for j in range(300)]
+
+# the bijection subject set (SPEC §1): every main-db table except
+# bookkeeping/ledger (autoexport_registers, reblade_kinds, open_item_states,
+# ruling_states), deflected_writes (memory, not truth), the timeline
+# (history_refs, genesis, the sidecar), meta, rulings (ignored), and
+# blade_order (OUT of the subject set -- the Option B ruling: claimed by
+# the sidecar historical_blade_order snapshot instead).
+IN_SCOPE = {
+    "chain_headers": ("id",),
+    "chain_intentions": ("id",),
+    "chain_intention_map": ("chain_id", "intention_id"),
+    "chain_blades": ("id",),
+    "open_items": ("id",),
+    "reblades": ("src_uuid", "dst_uuid", "kind"),
+}
+EXCLUDE = ("created", "updated")  # machine columns, never content
+SNAP_VERBS = ("blade_insert", "blade_move", "blade_delete",
+              "chain_split", "chain_merge")
+UUID7_RE = re.compile(
+    r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
+
+
+class StressBijection(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.mkdtemp(prefix="qatena-stress-")
+        payload, is_err = server._call_vambrace(self._tmp, {"action": "equip"})
+        self.assertFalse(is_err, payload)
+        self._key = payload["vambrace"]
+        self.main_path = os.path.join(self._tmp, self._key + ".db")
+        self.main = db.connect(self.main_path)
+        self.hist = db.connect(db.sidecar_path(self.main_path))
+        self._rng_pop = random.Random(SEED)
+        self._populate()
+
+    def tearDown(self):
+        for conn in (self.main, self.hist):
+            try:
+                conn.close()
+            except Exception:
+                pass
+        shutil.rmtree(self._tmp, ignore_errors=True)
+
+    # ------------------------------------------------------------------
+    # the fixture
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _text(rng, pools, min_w=60, max_w=120, p=0.12):
+        """A word-pool text of min_w..max_w words in which ~p of the slots
+        embed a whole random alias string (multi-word aliases occupy
+        consecutive slots), so word-boundary exact matches fire."""
+        n = rng.randint(min_w, max_w)
+        toks = []
+        while len(toks) < n:
+            if pools and rng.random() < p:
+                w = rng.choice(pools).split()
+                if len(toks) + len(w) <= n:
+                    toks.extend(w)
+                    continue
+            toks.append(rng.choice(WORDS))
+        return " ".join(toks)
+
+    def _populate(self):
+        rng, conn, now = self._rng_pop, self.main, NOW_NS
+        conn.execute("BEGIN")
+        self.int_ids, self.int_names = [], []
+        for i in range(N_INT):
+            iid = new_uuid7()
+            name = f"{WORDS[i % 40]} {i:03d}"
+            conn.execute(
+                "INSERT INTO chain_intentions "
+                "(id, name, orientation, no_autolink, created, updated) "
+                "VALUES (?, ?, 'B', ?, ?, ?)",
+                (iid, name, 1 if i % 13 == 7 else 0, now, now))
+            self.int_ids.append(iid)
+            self.int_names.append(name)
+        self.chain_ids, self.chain_names = [], []
+        for c in range(N_CHAIN):
+            cid = new_uuid7()
+            name = f"{WORDS[(c * 3 + 1) % 40]} Node {c:03d}"
+            conn.execute(
+                "INSERT INTO chain_headers (id, name, created, updated) "
+                "VALUES (?, ?, ?, ?)", (cid, name, now, now))
+            self.chain_ids.append(cid)
+            self.chain_names.append(name)
+            for sid in rng.sample(self.int_ids,
+                                  rng.choice([0, 0, 1, 1, 1, 2, 2, 3])):
+                conn.execute(
+                    "INSERT INTO chain_intention_map (chain_id, intention_id) "
+                    "VALUES (?, ?)", (cid, sid))
+        # irregular lengths, exactly N_BLADE blades in total
+        lengths = [0] * N_CHAIN
+        for c in range(N_CHAIN):
+            if rng.random() < 0.4:
+                lengths[c] = rng.randint(1, 3)
+        remaining = N_BLADE - sum(lengths)
+        while remaining > 0:
+            c = rng.randrange(N_CHAIN)
+            add = min(remaining, rng.randint(1, 5))
+            lengths[c] += add
+            remaining -= add
+        self._lengths = lengths
+        pools = self.int_names + self.chain_names
+        for c, n in enumerate(lengths):
+            for pos in range(n):
+                bid = new_uuid7()
+                conn.execute(
+                    "INSERT INTO chain_blades "
+                    "(id, chain_id, text, created, updated) VALUES (?, ?, ?, ?, ?)",
+                    (bid, self.chain_ids[c], self._text(rng, pools), now, now))
+                conn.execute(
+                    "INSERT INTO blade_order (chain_id, blade_id, pos) "
+                    "VALUES (?, ?, ?)", (self.chain_ids[c], bid, pos))
+        self.oi_ids, self.oi_names = [], []
+        for o in range(N_OI):
+            oid = new_uuid7()
+            name = f"Task {WORDS[o % 40]} {o:02d}"
+            conn.execute(
+                "INSERT INTO open_items (id, name, state, text, created, updated, "
+                "freeform_current, freeform_pending, freeform_total, "
+                "freeform_next, freeform_last, freeform_due, freeform_priority) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (oid, name, rng.choice(["open", "shelved", "resolved"]),
+                 None if rng.random() < 0.2
+                 else self._text(rng, self.int_names + self.chain_names, 40, 80, 0.1),
+                 now, now,
+                 rng.randint(0, 9) if rng.random() < 0.5 else None,
+                 rng.randint(0, 9) if rng.random() < 0.5 else None,
+                 rng.randint(0, 9) if rng.random() < 0.5 else None,
+                 rng.choice(WORDS) if rng.random() < 0.5 else None,
+                 rng.choice(WORDS) if rng.random() < 0.5 else None,
+                 None, None))
+            self.oi_ids.append(oid)
+            self.oi_names.append(name)
+        conn.execute("COMMIT")
+
+    # ------------------------------------------------------------------
+    # the write runner + per-write invariants
+    # ------------------------------------------------------------------
+
+    def _write(self, label, verb, args, meta):
+        pre = self._snapshot()
+        res, is_err = server._call_routed(
+            self._tmp, verb, dict(args, vambrace=self._key))
+        self.assertFalse(is_err, f"{label}: {res}")
+        post = self._snapshot()
+        self._assert_write(label, verb, args, meta, res, pre, post)
+        return res
+
+    def _snapshot(self):
+        tables = {}
+        for table, pks in IN_SCOPE.items():
+            rows = self.main.execute(
+                f"SELECT * FROM {table} ORDER BY {', '.join(pks)}").fetchall()
+            tables[table] = {
+                tuple(r[c] for c in pks):
+                tuple(r[c] for c in r.keys() if c not in EXCLUDE)
+                for r in rows}
+        orders = {}
+        for r in self.main.execute(
+                "SELECT chain_id, blade_id FROM blade_order "
+                "ORDER BY chain_id, pos"):
+            orders.setdefault(r["chain_id"], []).append(r["blade_id"])
+        return tables, orders
+
+    @staticmethod
+    def _diff(pre, post):
+        added, removed, changed = {}, {}, {}
+        for table in IN_SCOPE:
+            A, B = pre[table], post[table]
+            added[table] = [k for k in B if k not in A]
+            removed[table] = [k for k in A if k not in B]
+            changed[table] = [k for k in A if k in B and A[k] != B[k]]
+        return added, removed, changed
+
+    @staticmethod
+    def _ops_view(verb, args, meta, label):
+        if verb == "batch":
+            ops = args["ops"]
+            assert len(meta["ops"]) == len(ops), f"{label}: meta.ops misaligned"
+            return [(o["op"], o.get("args") or {}, m)
+                    for o, m in zip(ops, meta["ops"])]
+        return [(verb, args, meta)]
+
+    def _resolve_touched(self, ops, pre, post):
+        """Per-op touched chains, with the split's minted chain resolved
+        from the post state."""
+        new_headers = [k[0] for k in post["chain_headers"]
+                       if k not in pre["chain_headers"]]
+        out, ni = [], 0
+        for ov, oa, om in ops:
+            touched = list(om.get("touched", []))
+            if ov == "chain_split":
+                touched = [new_headers[ni] if t == "__new__" else t
+                           for t in touched]
+                ni += 1
+            out.append((ov, touched))
+        return out
+
+    def _hist_rows(self, wid):
+        return [dict(r) for r in self.hist.execute(
+            "SELECT history_id, write_index, op, uuid, field, old_val, new_val "
+            "FROM history WHERE write_id = ? ORDER BY history_id", (wid,))]
+
+    def _hbo_rows(self, wid):
+        return [dict(r) for r in self.hist.execute(
+            "SELECT history_id, chain_id, blade_id, pos "
+            "FROM historical_blade_order WHERE write_id = ? ORDER BY rowid",
+            (wid,))]
+
+    def _anchor_hid(self, rows, ov, oa, om):
+        """The op's ANCHOR history row (the verb's first minted row; the
+        split's driver row), identified by its event identity."""
+        for r in rows:  # emission order: the first match is the op's
+            if ov == "blade_insert" and r["op"] == "blade_insert" \
+                    and r["field"] == "text" and r["new_val"] == oa["text"]:
+                return r["history_id"]
+            if ov == "blade_move" and r["op"] == "blade_move" \
+                    and r["uuid"] == oa["id"] and r["field"] == "chain":
+                return r["history_id"]
+            if ov == "blade_delete" and r["op"] == "blade_delete" \
+                    and r["uuid"] == oa["id"] and r["field"] == "text":
+                return r["history_id"]
+            if ov == "chain_split" and r["op"] == "chain_split" \
+                    and r["field"] == "chain_split":
+                return r["history_id"]
+            if ov == "chain_merge" and r["op"] == "blade_move" \
+                    and r["field"] == "chain" \
+                    and r["old_val"] == om["fold_id"] \
+                    and r["new_val"] == om["into_id"]:
+                return r["history_id"]
+        self.fail(f"anchor row for {ov} not found among the write's rows")
+
+    def _assert_write(self, label, verb, args, meta, res, pre, post):
+        with self.subTest(label):
+            pre_t, pre_o = pre
+            post_t, post_o = post
+            wid = res["write_id"]
+            self.assertRegex(wid, UUID7_RE)
+            ops = self._ops_view(verb, args, meta, label)
+            added, removed, changed = self._diff(pre_t, post_t)
+
+            # -- (a) the full bijection at request grain -----------------
+            mod_count = 0
+            for table in IN_SCOPE:
+                mod_count += (len(added[table]) + len(removed[table])
+                              + len(changed[table]))
+            # user-ruled unclaimed rows: the dissolved merge header and
+            # the fold's outgoing reblades (the subsumed cascade)
+            for ov, oa, om in ops:
+                if ov == "chain_merge":
+                    fold = om["fold_id"]
+                    if (fold,) in removed["chain_headers"]:
+                        removed["chain_headers"].remove((fold,))
+                        mod_count -= 1
+                    for k in [k for k in removed["reblades"] if k[0] == fold]:
+                        removed["reblades"].remove(k)
+                        mod_count -= 1
+            # user-ruled claimed rows: the split's driver row (claims the
+            # unmodified source header) and the same-chain move's O1 row
+            # (the blade row moves in place; only the excluded order table
+            # changed -- the snapshot's anchor must exist)
+            extra = 0
+            for ov, oa, om in ops:
+                if ov == "chain_split":
+                    extra += 1
+                elif ov == "blade_move" and om.get("same_chain"):
+                    extra += 1
+
+            rows = self._hist_rows(wid)
+            self.assertEqual(
+                len(rows), mod_count + extra,
+                f"{label}: {len(rows)} history rows vs {mod_count + extra} "
+                f"(modified {mod_count} + ruled extras {extra})")
+
+            # -- (b) id validity + sequence + the 1:1 mirror -------------
+            pks = set()
+            for table in IN_SCOPE:
+                for key in set(pre_t[table]) | set(post_t[table]):
+                    pks.update(key)  # pk components: the entity uuids
+            for r in rows:
+                self.assertIn(r["uuid"], pks,
+                              f"{label}: {r} names a dead or foreign uuid")
+            self.assertEqual([r["write_index"] for r in rows],
+                             list(range(1, len(rows) + 1)),
+                              f"{label}: write_index must run 1..N")
+            if rows:
+                first = rows[0]["history_id"]
+                self.assertEqual(
+                    [r["history_id"] for r in rows],
+                    list(range(first, first + len(rows))),
+                    f"{label}: history_id must be a dense run")
+            mirror = self.main.execute(
+                "SELECT history_id, uuid FROM history_refs WHERE write_id = ? "
+                "ORDER BY history_id", (wid,)).fetchall()
+            self.assertEqual(
+                [(r["history_id"], r["uuid"]) for r in mirror],
+                [(r["history_id"], r["uuid"]) for r in rows],
+                f"{label}: the 1:1 mirror must match the sidecar row-for-row")
+
+            # -- (c) the historical_blade_order snapshots ----------------
+            hbo = self._hbo_rows(wid)
+            if not rows:
+                self.assertEqual(
+                    hbo, [],
+                    f"{label}: a zero-event write leaves no snapshot rows")
+            else:
+                resolved = self._resolve_touched(ops, pre_t, post_t)
+                changed_order = {c for c, l in post_o.items()
+                                 if pre_o.get(c, []) != l}
+                touched_all = {c for _ov, t in resolved for c in t}
+                self.assertLessEqual(
+                    changed_order, touched_all,
+                    f"{label}: order changed on an untouched chain "
+                    f"{changed_order - touched_all}")
+                expect_snap = {c for c in touched_all
+                               if c in changed_order and post_o.get(c)}
+                groups = {}  # anchor history_id -> {chain_id: [rows]}
+                for r in hbo:
+                    groups.setdefault(r["history_id"], {}) \
+                          .setdefault(r["chain_id"], []).append(r)
+                for hid, chains in groups.items():
+                    for cid, g in chains.items():
+                        self.assertEqual(
+                            [r["pos"] for r in g], list(range(len(g))),
+                            f"{label}: gapless pos for chain {cid}")
+                # the consumer-side lookup (SPEC §3): the state of chain X
+                # at write W is the max-history_id set for X within W --
+                # earlier anchor groups in the same write are intermediate
+                # post-op states (a batch's ops each anchor their own set)
+                latest = {}
+                for hid, chains in groups.items():
+                    for cid in chains:
+                        if cid not in latest or hid > latest[cid]:
+                            latest[cid] = hid
+                for cid, hid in latest.items():
+                    self.assertEqual(
+                        [r["blade_id"] for r in groups[hid][cid]],
+                        post_o[cid],
+                        f"{label}: the latest snapshot for {cid} (anchor "
+                        f"{hid}) must equal the post slot list")
+                expect_tagged = {}
+                for (ov, t), (_ov, oa, om) in zip(resolved, ops):
+                    if ov not in SNAP_VERBS:
+                        continue
+                    op_expect = {c for c in t
+                                 if c in changed_order and post_o.get(c)}
+                    if not op_expect:
+                        continue  # order unchanged or ended empty: no rows
+                    hid = self._anchor_hid(rows, ov, oa, om)
+                    self.assertIn(
+                        hid, groups,
+                        f"{label}: {ov} anchor {hid} has no snapshot rows")
+                    self.assertEqual(
+                        set(groups[hid]), op_expect,
+                        f"{label}: {ov} snapshot chains "
+                        f"{set(groups[hid])} != {op_expect}")
+                    expect_tagged[hid] = op_expect
+                self.assertEqual(
+                    set(groups), set(expect_tagged),
+                    f"{label}: snapshot groups {set(groups)} != "
+                    f"{set(expect_tagged)}")
+
+            # -- (d) the reblade triple diffs -----------------------------
+            add_rows = {(r["uuid"], r["field"], r["new_val"])
+                        for r in rows if r["op"] == "reblade_add"}
+            rem_rows = {(r["uuid"], r["field"], r["old_val"])
+                        for r in rows if r["op"] == "reblade_remove"}
+            # diff keys are (src, dst, kind); the rows carry (src, kind, dst)
+            self.assertEqual(
+                {(s, k, d) for (s, d, k) in added["reblades"]}, add_rows,
+                f"{label}: reblade_add rows != reblades added")
+            self.assertEqual(
+                {(s, k, d) for (s, d, k) in removed["reblades"]}, rem_rows,
+                f"{label}: reblade_remove rows != reblades removed")
+
+    # ------------------------------------------------------------------
+    # pickers (live state, deterministic per seed)
+    # ------------------------------------------------------------------
+
+    def _q(self, sql, params=()):
+        return self.main.execute(sql, params).fetchone()
+
+    def _qa(self, sql, params=()):
+        return self.main.execute(sql, params).fetchall()
+
+    def _orders(self, cid):
+        return [r["blade_id"] for r in self.main.execute(
+            "SELECT blade_id FROM blade_order WHERE chain_id = ? ORDER BY pos",
+            (cid,))]
+
+    def _chain_with(self, n):
+        r = self._q(
+            "SELECT chain_id FROM blade_order GROUP BY chain_id "
+            "HAVING COUNT(*) >= ? ORDER BY chain_id LIMIT 1", (n,))
+        self.assertIsNotNone(r, f"no chain with >= {n} blades")
+        return r["chain_id"]
+
+    def _other_chain(self, cid, n=1):
+        for r in self._qa(
+                "SELECT chain_id FROM blade_order GROUP BY chain_id "
+                "HAVING COUNT(*) >= ? ORDER BY chain_id LIMIT 5", (n,)):
+            if r["chain_id"] != cid:
+                return r["chain_id"]
+        self.fail(f"no chain distinct from {cid} with >= {n} blades")
+
+    def _next_nonce(self):
+        return NONCE[len(self._nonces)]
+
+    def _live_reblade(self):
+        """A reblade whose BOTH endpoints still resolve (deletes preserve
+        incoming reblades -- the dangling ones are legal rows, just not
+        valid reblade_add targets)."""
+        r = self._q(
+            "SELECT r.src_uuid, r.dst_uuid, r.kind FROM reblades r "
+            "WHERE (EXISTS (SELECT 1 FROM chain_headers h WHERE h.id = r.dst_uuid) "
+            "   OR EXISTS (SELECT 1 FROM chain_blades b WHERE b.id = r.dst_uuid) "
+            "   OR EXISTS (SELECT 1 FROM chain_intentions i WHERE i.id = r.dst_uuid) "
+            "   OR EXISTS (SELECT 1 FROM open_items o WHERE o.id = r.dst_uuid)) "
+            "  AND (EXISTS (SELECT 1 FROM chain_headers h2 WHERE h2.id = r.src_uuid) "
+            "   OR EXISTS (SELECT 1 FROM chain_blades b2 WHERE b2.id = r.src_uuid) "
+            "   OR EXISTS (SELECT 1 FROM chain_intentions i2 WHERE i2.id = r.src_uuid) "
+            "   OR EXISTS (SELECT 1 FROM open_items o2 WHERE o2.id = r.src_uuid)) "
+            "ORDER BY r.src_uuid, r.kind, r.dst_uuid LIMIT 1")
+        if r is None:
+            all_rb = self._qa("SELECT COUNT(*) c FROM reblades")[0]["c"]
+            dst_live = self._qa(
+                "SELECT COUNT(*) c FROM reblades r WHERE "
+                "(EXISTS (SELECT 1 FROM chain_headers h WHERE h.id = r.dst_uuid) "
+                " OR EXISTS (SELECT 1 FROM chain_blades b WHERE b.id = r.dst_uuid) "
+                " OR EXISTS (SELECT 1 FROM chain_intentions i WHERE i.id = r.dst_uuid) "
+                " OR EXISTS (SELECT 1 FROM open_items o WHERE o.id = r.dst_uuid))")[0]["c"]
+            src_live = self._qa(
+                "SELECT COUNT(*) c FROM reblades r WHERE "
+                "(EXISTS (SELECT 1 FROM chain_headers h WHERE h.id = r.src_uuid) "
+                " OR EXISTS (SELECT 1 FROM chain_blades b WHERE b.id = r.src_uuid) "
+                " OR EXISTS (SELECT 1 FROM chain_intentions i WHERE i.id = r.src_uuid) "
+                " OR EXISTS (SELECT 1 FROM open_items o WHERE o.id = r.src_uuid))")[0]["c"]
+            first = self._qa(
+                "SELECT src_uuid, dst_uuid, kind FROM reblades "
+                "ORDER BY src_uuid, kind, dst_uuid LIMIT 5")
+            self.fail(f"no live reblade left: total={all_rb} dst_live={dst_live} "
+                      f"src_live={src_live} first={first}")
+        return r
+
+    # ------------------------------------------------------------------
+    # the battery
+    # ------------------------------------------------------------------
+
+    def test_battery(self):
+        self._nonces = []
+        rng = random.Random(SEED + 1)
+
+        def txt(min_w=60, max_w=120, p=0.12, pools=None):
+            if pools is None:
+                pools = (self.int_names + self.chain_names + self.oi_names)
+            return (self._text(rng, pools, min_w, max_w, p)
+                    + " " + self._next_nonce())
+
+        ints = self._qa(
+            "SELECT name FROM chain_intentions ORDER BY name LIMIT 3")
+        ints = [r["name"] for r in ints]
+
+        # -- chains -------------------------------------------------------
+        self._write("S1 chain_put create (3 existing intentions)",
+                    "chain_put",
+                    {"name": "Stress Alpha",
+                     "intentions": [{"name": n} for n in ints]},
+                    {"touched": []})
+        self._write("S2 chain_put create (mints 2 new intention entities)",
+                    "chain_put",
+                    {"name": "Stress Beta",
+                     "intentions": [
+                         {"name": "Stress Stratum One", "orientation": "W"},
+                         {"name": "Stress Stratum Two", "no_autolink": 1}]},
+                    {"touched": []})
+        alpha = self._q(
+            "SELECT id FROM chain_headers WHERE name = 'Stress Alpha'")["id"]
+        self._write("S3 chain_put rename", "chain_put",
+                    {"id": alpha, "name": "Stress Alpha Renamed"},
+                    {"touched": []})
+        self._write("S4 chain_put no-op (zero-event)", "chain_put",
+                    {"id": alpha}, {"touched": []})
+        self._write("S5 chain_put no-op (intentions all mapped, zero-event)",
+                    "chain_put",
+                    {"id": alpha,
+                     "intentions": [{"name": n} for n in ints]},
+                    {"touched": []})
+
+        # -- intentions ---------------------------------------------------
+        self._write("S6 intention put (new entity)", "intention",
+                    {"action": "put", "name": "Stress Int New",
+                     "orientation": "W"}, {})
+        self._write("S7 intention put (refining-only: orientation flip, O1)",
+                    "intention",
+                    {"action": "put", "name": "Stress Int New",
+                     "orientation": "B"}, {})
+        self._write("S8 intention put (refining-only: no_autolink 0->1, O1)",
+                    "intention",
+                    {"action": "put", "name": "Stress Int New",
+                     "no_autolink": 1}, {})
+        self._write("S9 intention put no-op (zero-event)", "intention",
+                    {"action": "put", "name": "Stress Int New",
+                     "orientation": "B"}, {})
+        self._write("S10 intention rename", "intention",
+                    {"action": "rename", "name": "Stress Int New",
+                     "new_name": "Stress Int Renamed"}, {})
+        m = self._q(
+            "SELECT m.chain_id, i.name FROM chain_intention_map m "
+            "JOIN chain_intentions i ON i.id = m.intention_id "
+            "ORDER BY m.chain_id, i.name LIMIT 1")
+        self._write("S11 intention detach (map row death)", "intention",
+                    {"action": "detach", "name": m["name"],
+                     "chain": m["chain_id"]}, {})
+
+        # -- blades -------------------------------------------------------
+        c1 = self._chain_with(1)
+        self._write("S12 blade_insert (alias-bearing text)",
+                    "blade_insert", {"chain": c1, "text": txt()},
+                    {"touched": [c1]})
+        c2 = self._chain_with(0)
+        cname = self._q("SELECT name FROM chain_headers WHERE id = ?",
+                        (c2,))["name"]
+        self._write("S13 blade_insert (text = a chain name verbatim)",
+                    "blade_insert",
+                    {"chain": c2, "text": f"{cname} {self._next_nonce()}"},
+                    {"touched": [c2]})
+        b14 = self._q(
+            "SELECT id FROM chain_blades ORDER BY created, id LIMIT 1")["id"]
+        target = self._q("SELECT name FROM chain_headers ORDER BY id LIMIT 1")["name"]
+        self._write("S14 blade_edit (new text: refs minted, stale died)",
+                    "blade_edit",
+                    {"id": b14,
+                     "text": f"the {target} again {self._next_nonce()}"},
+                    {})
+        b15 = self._q(
+            "SELECT id, text FROM chain_blades ORDER BY created, id LIMIT 1")
+        self._write("S15 blade_edit identical text (zero-event)",
+                    "blade_edit", {"id": b15["id"], "text": b15["text"]}, {})
+        src = self._chain_with(2)
+        dst = self._other_chain(src)
+        bid16 = self._orders(src)[0]
+        self._write("S16 blade_move cross-chain", "blade_move",
+                    {"id": bid16, "to_chain": dst, "index": 0},
+                    {"touched": [src, dst]})
+        src = self._chain_with(3)
+        o = self._orders(src)
+        self._write("S17 blade_move same-chain (O1 row + snapshot)",
+                    "blade_move",
+                    {"id": o[-1], "to_chain": src, "index": 0},
+                    {"same_chain": True, "touched": [src]})
+        src = self._chain_with(3)
+        o = self._orders(src)
+        self._write("S18 blade_move same-chain positionally identical "
+                    "(O1, no snapshot)", "blade_move",
+                    {"id": o[1], "to_chain": src, "index": 1},
+                    {"same_chain": True, "touched": [src]})
+        one = self._q(
+            "SELECT chain_id FROM blade_order GROUP BY chain_id "
+            "HAVING COUNT(*) = 1 ORDER BY chain_id LIMIT 1")
+        self.assertIsNotNone(one, "the fixture needs a single-blade chain")
+        src = one["chain_id"]
+        bid19 = self._orders(src)[0]
+        dst = self._other_chain(src)
+        self._write("S19 blade_move cross-chain emptying the source",
+                    "blade_move",
+                    {"id": bid19, "to_chain": dst, "index": 0},
+                    {"touched": [src, dst]})
+        b20 = self._q(
+            "SELECT id, chain_id FROM chain_blades WHERE id NOT IN "
+            "(SELECT src_uuid FROM reblades) ORDER BY created, id LIMIT 1")
+        c20 = self._other_chain(b20["chain_id"])
+        self._write("S20a reblade_add (blade -> chain)", "reblade_add",
+                    {"src": b20["id"], "dst": c20, "kind": "source",
+                     "note": "stress"}, {})
+        self._write("S20b blade_delete (outgoing reblade dies)",
+                    "blade_delete", {"id": b20["id"]},
+                    {"touched": [b20["chain_id"]]})
+
+        # -- splits / merges / deletes -------------------------------------
+        self._write("S21a chain_put create (dedicated split source)",
+                    "chain_put", {"name": "Stress Split Src"}, {})
+        ssrc = self._q(
+            "SELECT id FROM chain_headers WHERE name = 'Stress Split Src'")["id"]
+        for i in (1, 2):
+            self._write(f"S21a.{i} blade_insert (split source blade)",
+                        "blade_insert",
+                        {"chain": ssrc,
+                         "text": f"Stress Stratum Three marker {i} "
+                                 f"{self._next_nonce()}"},
+                        {"touched": [ssrc]})
+        self._write("S21 chain_split (own-supplied-intention name-refs + "
+                    "driver anchor)", "chain_split",
+                    {"source": ssrc, "blades": self._orders(ssrc)[:1],
+                     "name": "Stress Split New",
+                     "intentions": [{"name": "Stress Stratum Three"}]},
+                    {"touched": [ssrc, "__new__"]})
+        ssrc2 = self._chain_with(3)
+        self._write("S22 chain_split (plain)", "chain_split",
+                    {"source": ssrc2, "blades": self._orders(ssrc2)[:2],
+                     "name": "Stress Split Plain"},
+                    {"touched": [ssrc2, "__new__"]})
+        foldc = self._chain_with(2)
+        intoc = self._other_chain(foldc)
+        fsrc = self._orders(self._other_chain(foldc))[0]
+        self._write("S23a reblade_add (incoming to the fold chain)",
+                    "reblade_add", {"src": fsrc, "dst": foldc, "kind": "see"},
+                    {})
+        self._write("S23 chain_merge (travels + retarget pair)",
+                    "chain_merge", {"into": intoc, "fold": foldc},
+                    {"into_id": intoc, "fold_id": foldc,
+                     "touched": [intoc, foldc]})
+        efold = self._q(
+            "SELECT id FROM chain_headers "
+            "WHERE id NOT IN (SELECT chain_id FROM blade_order) "
+            "AND id NOT IN (SELECT chain_id FROM chain_intention_map) "
+            "AND id NOT IN (SELECT dst_uuid FROM reblades) "
+            "AND id NOT IN (SELECT src_uuid FROM reblades) "
+            "ORDER BY id LIMIT 1")
+        self.assertIsNotNone(efold, "the fixture needs a fully empty chain")
+        intoc2 = self._other_chain(efold, 0)
+        self._write("S24 chain_merge empty fold (zero-event)", "chain_merge",
+                    {"into": intoc2, "fold": efold["id"]},
+                    {"into_id": intoc2, "fold_id": efold["id"],
+                     "touched": [intoc2, efold["id"]]})
+        foldc3 = self._chain_with(1)
+        intoc3 = self._other_chain(foldc3)
+        tgt3 = self._q(
+            "SELECT id FROM chain_headers WHERE id NOT IN (?, ?) "
+            "ORDER BY id LIMIT 1", (foldc3, intoc3))["id"]
+        self._write("S25a reblade_add (outgoing from the fold header)",
+                    "reblade_add",
+                    {"src": foldc3, "dst": tgt3, "kind": "part-of"}, {})
+        self._write("S25 chain_merge (fold outgoing reblade: subsumed "
+                    "cascade, no rows)", "chain_merge",
+                    {"into": intoc3, "fold": foldc3},
+                    {"into_id": intoc3, "fold_id": foldc3,
+                     "touched": [intoc3, foldc3]})
+        cdel = self._q(
+            "SELECT h.id FROM chain_headers h "
+            "WHERE h.id IN (SELECT chain_id FROM blade_order) "
+            "AND h.id IN (SELECT chain_id FROM chain_intention_map) "
+            "ORDER BY h.id LIMIT 1")["id"]
+        cbd = self._orders(cdel)[0]
+        tgt4 = self._other_chain(cdel)
+        self._write("S26a reblade_add (outgoing from a blade of the doomed "
+                    "chain)", "reblade_add",
+                    {"src": cbd, "dst": tgt4, "kind": "conflict"}, {})
+        self._write("S26 chain_delete (header + blades + map + outgoing "
+                    "reblades)", "chain_delete", {"id": cdel},
+                    {"touched": [cdel]})
+        # -- reblade lifecycle (self-sufficient: the earlier steps' reblades
+        # were consumed by the cascade deletes above; a fresh add -> dup ->
+        # remove sequence needs no surviving state) ------------------------
+        rbc = self._chain_with(1)
+        rb_src = self._orders(rbc)[0]
+        rb_dst = self._other_chain(rbc)
+        self._write("S27a reblade_add (fresh)", "reblade_add",
+                    {"src": rb_src, "dst": rb_dst, "kind": "see"}, {})
+        self._write("S27b reblade_add duplicate (zero-event)", "reblade_add",
+                    {"src": rb_src, "dst": rb_dst, "kind": "see"}, {})
+        self._write("S27c reblade_remove", "reblade_remove",
+                    {"src": rb_src, "dst": rb_dst, "kind": "see"}, {})
+
+        # -- open items -----------------------------------------------------
+        self._write("S28a open_item put (new, alias-bearing text)",
+                    "open_item",
+                    {"action": "put", "name": "Stress Task One",
+                     "state": "open", "text": txt(40, 80, 0.1),
+                     "current": 3, "total": 10, "priority": "high"}, {})
+        self._write("S28b open_item put (update: state + freeform)",
+                    "open_item",
+                    {"action": "put", "name": "Stress Task One",
+                     "state": "shelved", "due": "2026-12-05"}, {})
+        self._write("S28c open_item put no-op (zero-event)", "open_item",
+                    {"action": "put", "name": "Stress Task One",
+                     "state": "shelved"}, {})
+        oiid = self._q(
+            "SELECT id FROM open_items WHERE name = 'Stress Task One'")["id"]
+        oi_tgt = self._q(
+            "SELECT id FROM chain_headers ORDER BY id LIMIT 1")["id"]
+        self._write("S29a reblade_add (outgoing from the open item)",
+                    "reblade_add",
+                    {"src": oiid, "dst": oi_tgt, "kind": "depends-on"}, {})
+        self._write("S29 open_item delete (outgoing reblade dies)",
+                    "open_item", {"action": "delete", "name": "Stress Task One"},
+                    {})
+
+        # -- batches (per-op blocks: each op anchors its own event set) ----
+        bc = self._chain_with(3)
+        o = self._orders(bc)
+        bc3 = self._other_chain(bc)
+        self._write("S30a reblade_add (fresh; the batch's op3 removes it)",
+                    "reblade_add",
+                    {"src": o[0], "dst": bc3, "kind": "part-of"}, {})
+        self._write("S30 batch (insert + same-chain move + reblade_remove)",
+                    "batch",
+                    {"ops": [
+                        {"op": "blade_insert",
+                         "args": {"chain": bc, "text": txt()}},
+                        {"op": "blade_move",
+                         "args": {"id": o[0], "to_chain": bc, "index": 2}},
+                        {"op": "reblade_remove",
+                         "args": {"src": o[0], "dst": bc3,
+                                  "kind": "part-of"}},
+                    ]},
+                    {"ops": [
+                        {"touched": [bc]},
+                        {"same_chain": True, "touched": [bc]},
+                        {},
+                    ]})
+        ssrc3 = self._chain_with(2)
+        bc2 = self._other_chain(ssrc3)
+        self._write("S31 batch (chain_split op: the driver anchors its own "
+                    "snapshot set)", "batch",
+                    {"ops": [
+                        {"op": "chain_split",
+                         "args": {"source": ssrc3,
+                                  "blades": self._orders(ssrc3)[:1],
+                                  "name": "Stress Batch Split"}},
+                        {"op": "blade_insert",
+                         "args": {"chain": bc2, "text": txt()}},
+                    ]},
+                    {"ops": [
+                        {"touched": [ssrc3, "__new__"]},
+                        {"touched": [bc2]},
+                    ]})
+
+        # -- deflection: the cache stores ARGS, not history rows -----------
+        with self.subTest("a failed write deflects; the manual clear flips it"):
+            bad_src = self._chain_with(1)
+            bad = self._orders(bad_src)[0]
+            res, is_err = server._call_routed(self._tmp, "blade_move", {
+                "id": bad, "to_chain": self._other_chain(bad_src),
+                "index": 999999, "vambrace": self._key})
+            self.assertTrue(is_err, res)
+            self.assertEqual(res["error"]["code"], "invalid_index")
+            row = self._q(
+                "SELECT id, op, state, group_id FROM deflected_writes "
+                "ORDER BY id DESC LIMIT 1")
+            self.assertEqual(
+                (row["op"], row["state"], row["group_id"]),
+                ("blade_move", "pending", None),
+                "the deflection cache must park the failed write's args")
+            res, is_err = server._call_routed(self._tmp, "deflected_write", {
+                "action": "clear", "id": row["id"], "vambrace": self._key})
+            self.assertFalse(is_err, res)
+            self.assertEqual(
+                self._q("SELECT state FROM deflected_writes WHERE id = ?",
+                        (row["id"],))["state"], "cleared")
+
+        # -- seeded random tail: the same invariants over scale -----------
+        for i in range(30):
+            action = rng.choice([
+                "insert", "edit", "move_cross", "move_same", "delete",
+                "reblade_add", "reblade_dup", "chain_put_noop", "oi_put",
+                "merge_small"])
+            if action == "insert":
+                c = self._chain_with(0)
+                self._write(f"T{i:02d} random blade_insert", "blade_insert",
+                            {"chain": c, "text": txt()}, {"touched": [c]})
+            elif action == "edit":
+                b = self._q(
+                    "SELECT id FROM chain_blades ORDER BY created, id LIMIT 1"
+                )["id"]
+                self._write(f"T{i:02d} random blade_edit", "blade_edit",
+                            {"id": b, "text": txt()}, {})
+            elif action == "move_cross":
+                s = self._chain_with(2)
+                d = self._other_chain(s)
+                o = self._orders(s)
+                self._write(f"T{i:02d} random blade_move cross-chain",
+                            "blade_move",
+                            {"id": o[rng.randrange(len(o))], "to_chain": d,
+                             "index": rng.randint(0, len(self._orders(d)))},
+                            {"touched": [s, d]})
+            elif action == "move_same":
+                s = self._chain_with(3)
+                o = self._orders(s)
+                self._write(f"T{i:02d} random blade_move same-chain",
+                            "blade_move",
+                            {"id": o[rng.randrange(len(o))], "to_chain": s,
+                             "index": rng.randrange(len(o) - 1)},
+                            {"same_chain": True, "touched": [s]})
+            elif action == "delete":
+                b = self._q(
+                    "SELECT id, chain_id FROM chain_blades ORDER BY created, "
+                    "id LIMIT 1")
+                self._write(f"T{i:02d} random blade_delete", "blade_delete",
+                            {"id": b["id"]}, {"touched": [b["chain_id"]]})
+            elif action == "reblade_add":
+                s = self._q(
+                    "SELECT id FROM chain_blades ORDER BY created, id LIMIT 1"
+                )["id"]
+                d = self._q(
+                    "SELECT id FROM chain_headers ORDER BY id LIMIT 1")["id"]
+                self._write(f"T{i:02d} random reblade_add", "reblade_add",
+                            {"src": s, "dst": d,
+                             "kind": rng.choice(
+                                 ["source", "see", "part-of"])}, {})
+            elif action == "reblade_dup":
+                rbc = self._chain_with(1)
+                s = self._orders(rbc)[0]
+                d = self._other_chain(rbc)
+                self._write(f"T{i:02d} random reblade_add (fresh)",
+                            "reblade_add",
+                            {"src": s, "dst": d, "kind": "depends-on"}, {})
+                self._write(f"T{i:02d} random reblade_add duplicate",
+                            "reblade_add",
+                            {"src": s, "dst": d, "kind": "depends-on"}, {})
+            elif action == "chain_put_noop":
+                c = self._q(
+                    "SELECT id FROM chain_headers ORDER BY id LIMIT 1")["id"]
+                self._write(f"T{i:02d} random chain_put no-op", "chain_put",
+                            {"id": c}, {"touched": []})
+            elif action == "oi_put":
+                name = self._q(
+                    "SELECT name, state FROM open_items ORDER BY name LIMIT 1"
+                )
+                args = {"action": "put", "name": name["name"]}
+                if rng.random() < 0.5:
+                    args["state"] = name["state"]  # no-op
+                else:
+                    args["state"] = rng.choice(
+                        ["open", "shelved", "resolved"])
+                    args["next"] = rng.choice(WORDS)
+                self._write(f"T{i:02d} random open_item put", "open_item",
+                            args, {})
+            else:  # merge_small
+                f = self._chain_with(1)
+                v = self._other_chain(f)
+                self._write(f"T{i:02d} random chain_merge", "chain_merge",
+                            {"into": v, "fold": f},
+                            {"into_id": v, "fold_id": f,
+                             "touched": [v, f]})
+
+
+if __name__ == "__main__":
+    unittest.main()

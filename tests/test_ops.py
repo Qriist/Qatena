@@ -42,15 +42,33 @@ class Split(QatenaTestCase):
         self.assertEqual(self.pkeys(), before)
         self.assertEqual(self.verb("get", id=nid)["name"], "Offcut")
         self.assertEqual([b["id"] for b in self.verb("get", id=sid)["blades"]], [b1])
-        # the split mints ONLY the new chain's name row: blade travel is
-        # machine state (no events) -- the reblade table above carries the
-        # travel (the old ref roles are gone: no created/modified rows)
+        # the four-phase shape: the effective chain_put (header name,
+        # family `chain_put`) + the driver row (subject = the source,
+        # family `chain_split`) + the travels (family `blade_move`, in
+        # the blades' listed order). The historical_blade_order snapshot
+        # is anchored on the driver row: both touched chains' post-verb
+        # slot lists (the source may end EMPTY -> zero rows for it).
         self.assertEqual(
             self.sidecar_rev_rows(nid),
-            [("chain_split", nid, "name", None, "Offcut")])
+            [("chain_put", nid, "name", None, "Offcut")])
+        rows = self.history_ref_rows(res["write_id"])
         self.assertEqual(
-            [(r[2], r[3]) for r in self.history_ref_rows(res["write_id"])],
-            [(1, nid)])
+            [(r[2], r[3]) for r in rows],
+            [(1, nid), (2, sid), (3, b3), (4, b2)])
+        wrows = [r for r in self.sidecar_history_rows()
+                 if r[1] == res["write_id"]]
+        self.assertEqual(
+            [(r[4], r[5], r[3]) for r in wrows],
+            [(nid, "name", "chain_put"),
+             (sid, "chain_split", "chain_split"),
+             (b3, "chain", "blade_move"),
+             (b2, "chain", "blade_move")])
+        anchor = rows[1][0]  # the driver row
+        self.assertEqual(
+            self.order_snapshot_rows(history_id=anchor),
+            [(anchor, res["write_id"], sid, b1, 0),
+             (anchor, res["write_id"], nid, b3, 0),
+             (anchor, res["write_id"], nid, b2, 1)])
 
     def test_split_sections_option_upserted(self):
         sid = self.verb("chain_put", name="Source")["id"]
@@ -146,27 +164,37 @@ class Merge(QatenaTestCase):
         self.expect_error("not_found", "get", id=did)
         self.assertEqual(self.pkeys(src_uuid=did), set())
         self.assertEqual(self.pkeys(dst_uuid=did), set())
-        # ...but its deletion survives in history: the dissolved header's
-        # name -> NULL forensic row (the old ref role 'deleted' is gone:
-        # the event row IS the deletion)
+        # NO chain-death row: the dissolved header claims no history_id
+        # (replay is verb-aware, merge not special) -- its deletion
+        # survives in history as the CASCADE MAP DEATHS (the map rows
+        # die; the header row claims nothing)
+        # the map deaths are ordered by the dissolved header's map
+        # names (ORDER BY name COLLATE NOCASE): Core before Extra
         self.assertEqual(
-            self.sidecar_rev_rows(did)[-1],
-            ("chain_merge", did, "name", "Fold", None))
-        h = self.verb("history", id=did)
-        self.assertTrue(any(
-            any(r["uuid"] == did and r["field"] == "name" and r["new"] is None
-                for r in e["rows"])
-            for e in h["trace"]))
-        # the merge mints the newly-unioned membership (under the
-        # survivor) then the dissolved name; blade travel is machine
-        # state (no events) -- the old created/modified/deleted roles
-        # are replaced by these event rows
-        self.assertEqual(
-            self.sidecar_rev_rows(vid)[-1],
-            ("chain_merge", vid, "intention", None, "Extra"))
+            [(r[4], r[5], r[6], r[7], r[3]) for r in
+             self.sidecar_history_rows() if r[1] == res["write_id"]],
+            [(f1, "chain", did, vid, "blade_move"),
+             (f2, "chain", did, vid, "blade_move"),
+             (vid, "intention", None, "Extra", "chain_put"),
+             (tid, "source", did, None, "reblade_remove"),
+             (tid, "source", None, vid, "reblade_add"),
+             (did, "intention", "Core", None, "intention"),
+             (did, "intention", "Extra", None, "intention")])
         self.assertEqual(
             [(r[2], r[3]) for r in self.history_ref_rows(res["write_id"])],
-            [(1, vid), (2, did)])
+            [(1, f1), (2, f2), (3, vid), (4, tid), (5, tid), (6, did),
+             (7, did)])
+        # the survivor's post-merge slot list, anchored on the merge's
+        # first row (the first travel)
+        self.assertEqual(
+            self.order_snapshot_rows(
+                history_id=self.history_ref_rows(res["write_id"])[0][0]),
+            [(self.history_ref_rows(res["write_id"])[0][0],
+              res["write_id"], vid, v1, 0),
+             (self.history_ref_rows(res["write_id"])[0][0],
+              res["write_id"], vid, f1, 1),
+             (self.history_ref_rows(res["write_id"])[0][0],
+              res["write_id"], vid, f2, 2)])
 
     def test_merge_dedupe_when_target_reblade_exists(self):
         vid = self.verb("chain_put", name="Main")["id"]
@@ -206,16 +234,19 @@ class ChainDelete(QatenaTestCase):
         self.assertEqual(len(res["incoming"]), 1)
         self.assertEqual(res["incoming"][0]["src"], tid)
         # the deleted entities are recorded by their own forensic events
-        # (the old ref roles are gone: the event rows ARE the deletion)
+        # in emission order: the header's name (family `chain_delete`),
+        # the cascade blade's text (family `blade_delete`), and the
+        # cascade OUTGOING reblade dst -> NULL (family `reblade_remove`
+        # -- cid's `see` to tid). Incoming (tid -> cid) is preserved.
         self.assertEqual(
-            self.sidecar_rev_rows(cid)[-1],
-            ("chain_delete", cid, "name", "Doomed", None))
-        self.assertEqual(
-            self.sidecar_rev_rows(b)[-1],
-            ("chain_delete", b, "text", "first line", None))
+            [(r[4], r[5], r[6], r[7], r[3]) for r in
+             self.sidecar_history_rows() if r[1] == res["write_id"]],
+            [(cid, "name", "Doomed", None, "chain_delete"),
+             (b, "text", "first line", None, "blade_delete"),
+             (cid, "see", tid, None, "reblade_remove")])
         self.assertEqual(
             [(r[2], r[3]) for r in self.history_ref_rows(res["write_id"])],
-            [(1, cid), (2, b)])
+            [(1, cid), (2, b), (3, cid)])
 
     def test_delete_by_name_case_insensitive(self):
         self.verb("chain_put", name="Doomed")
@@ -286,21 +317,26 @@ class Batch(QatenaTestCase):
         self.assertEqual(len(res["ops"]), 3)
         # one write_id per request: every per-op result carries it, and
         # the batch's events share it with write_index 1..N in dispatch
-        # order (each op carrying its own verb as the event's op; the
-        # move mints nothing, so the index spans the two event-bearing
-        # ops: 1 and 2)
+        # order (each op carrying its own family op; the same-chain move
+        # claims its O1 `chain` row, so the index runs 1..3)
         for o in res["ops"]:
             self.assertEqual(o["write_id"], res["write_id"])
         self.assertEqual(
             self.sidecar_rev_rows(bid)[-1],
-            ("blade_edit", bid, "text", "first line", "first line edited"))
+            ("blade_move", bid, "chain", cid, cid))
         self.assertEqual(
             self.sidecar_rev_rows(cid)[-1],
             ("reblade_remove", cid, "see", tid, None))
         self.assertEqual(
             [(r[2], r[4], r[3]) for r in
              self.sidecar_history_rows() if r[1] == res["write_id"]],
-            [(1, bid, "blade_edit"), (2, cid, "reblade_remove")])
+            [(1, bid, "blade_edit"),
+             (2, bid, "blade_move"),
+             (3, cid, "reblade_remove")])
+        # the positionally-identical same-chain move changed no slot
+        # list: NO historical_blade_order rows for this write
+        self.assertEqual(
+            self.order_snapshot_rows(write_id=res["write_id"]), [])
         self.assertEqual(self.verb("get", id=bid)["text"], "first line edited")
         self.assertEqual(self.pkeys(), set())
 

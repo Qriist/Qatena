@@ -269,6 +269,22 @@ SIDECAR_STATEMENTS = [
 )""",
     "CREATE INDEX IF NOT EXISTS idx_history_write ON history (write_id)",
     "CREATE INDEX IF NOT EXISTS idx_history_uuid  ON history (uuid, field, created)",
+    # the blade-order snapshot log (user-penned DDL, 2026-12-01 ruling):
+    # a strictly append-only copy of the post-verb slot lists of every
+    # chain whose order a successful verb changes, tagged with the
+    # verb's ANCHOR history_id (the verb's first minted history row) +
+    # the request's write_id. No PK / index / constraint ceremony: a
+    # log, not a database (single server writer, per-request spanning
+    # tx, designated rollback). Rows mint NO history_refs row -- the
+    # anchor is a pointer, not a claim; the table sits outside the
+    # full-bijection subject set.
+    """CREATE TABLE IF NOT EXISTS historical_blade_order (
+    history_id INTEGER NOT NULL,
+    write_id TEXT (36),
+    chain_id TEXT (36),
+    blade_id TEXT (36),
+    pos      INTEGER NOT NULL
+)""",
 ]
 
 

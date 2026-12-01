@@ -91,6 +91,27 @@ class Base(unittest.TestCase):
         finally:
             conn.close()
 
+    def order_snapshots(self, key, history_id=None, write_id=None,
+                        chain_id=None):
+        """The sidecar's historical_blade_order rows as
+        (history_id, write_id, chain_id, blade_id, pos) in rowid order
+        (the append-only post-verb slot-list snapshots)."""
+        conn = db.connect(self.sidecar_path(key))
+        try:
+            sql = ("SELECT history_id, write_id, chain_id, blade_id, pos "
+                   "FROM historical_blade_order WHERE 1=1")
+            args = []
+            for col, val in (("history_id", history_id),
+                             ("write_id", write_id),
+                             ("chain_id", chain_id)):
+                if val is not None:
+                    sql += f" AND {col}=?"
+                    args.append(val)
+            return [tuple(r) for r in
+                    conn.execute(sql + " ORDER BY rowid", args)]
+        finally:
+            conn.close()
+
     # -- P4: routed writes ----------------------------------------------------
     def w(self, key, verb, **args):
         """Drive one routed write; assert success; return the payload."""
@@ -419,15 +440,45 @@ class BladeMinting(Base):
             [r[:4] for r in self.rows_for(key, bid)],
             [(bid, "text", None, "one"), (bid, "text", "one", None)])
 
-    def test_move_mints_nothing(self):
+    def test_move_mints_the_travel_row(self):
         key = self.make()
         a = self.w(key, "chain_put", name="A")["id"]
         b = self.w(key, "chain_put", name="B")["id"]
         bid = self.w(key, "blade_insert", chain=a, text="one")["blade"]["id"]
-        self.w(key, "blade_move", id=bid, to_chain=b, index=0)
+        res = self.w(key, "blade_move", id=bid, to_chain=b, index=0)
+        # the travel: the blade row's `chain` field claims the move
+        # (family `blade_move`); the destination's post-verb slot list
+        # is the historical_blade_order snapshot, anchored on the
+        # travel row. The source chain ends the verb EMPTY: zero
+        # snapshot rows for it (its last list stays readable at its
+        # last anchor; the emptying is visible in the main history)
         self.assertEqual(
             [r[:4] for r in self.rows_for(key, bid)],
-            [(bid, "text", None, "one")])  # only the insert's row
+            [(bid, "text", None, "one"),
+             (bid, "chain", a, b)])
+        rows = self.rows_for(key, bid)
+        anchor = rows[1][4]
+        self.assertEqual(
+            self.order_snapshots(key, history_id=anchor),
+            [(anchor, res["write_id"], b, bid, 0)])
+
+    def test_same_chain_move_mints_the_o1_row(self):
+        key = self.make()
+        a = self.w(key, "chain_put", name="A")["id"]
+        b = self.w(key, "blade_insert", chain=a, text="one")["blade"]["id"]
+        c = self.w(key, "blade_insert", chain=a, text="two")["blade"]["id"]
+        res = self.w(key, "blade_move", id=c, index=0)
+        # same-chain reposition: old == new on the `chain` field (O1
+        # shape) -- the anchor for the touched chain's snapshot
+        self.assertEqual(
+            [r[:4] for r in self.rows_for(key, c)],
+            [(c, "text", None, "two"),
+             (c, "chain", a, a)])
+        anchor = self.rows_for(key, c)[1][4]
+        self.assertEqual(
+            self.order_snapshots(key, history_id=anchor),
+            [(anchor, res["write_id"], a, c, 0),
+             (anchor, res["write_id"], a, b, 1)])
 
 
 class ChainMinting(Base):
@@ -470,11 +521,11 @@ class ChainMinting(Base):
              (cid, "intention", None, "gamma"),    # added
              (cid, "intention", "alpha", None)])   # removed; beta unchanged
 
-    def test_orientation_change_mints_nothing(self):
-        # an orientation-only change adds no membership (add-only) and is
-        # a refining variable: the CHAIN mints nothing AND the intention
-        # entity mints nothing -- the state stands, the event layer
-        # does not
+    def test_orientation_change_mints_the_entity_o1_row(self):
+        # an orientation-only change adds no membership (add-only): the
+        # CHAIN mints nothing, but the modified entity row (refining-
+        # variable-only) claims exactly ONE event, O1 shape (identity
+        # field, old == new) with the family op `intention`
         key = self.make()
         cid = self.w(key, "chain_put", name="A",
                      intentions=[{"name": "alpha"}])["id"]
@@ -491,7 +542,8 @@ class ChainMinting(Base):
         self.assertEqual(self.rows_for(key, cid), before)
         self.assertEqual(
             [r[:4] for r in self.rows_for(key, sid)],
-            [(sid, "name", None, "alpha")])
+            [(sid, "name", None, "alpha"),
+             (sid, "name", "alpha", "alpha")])
         conn = db.connect(self.live_path(key))
         try:
             self.assertEqual(conn.execute(
@@ -500,7 +552,7 @@ class ChainMinting(Base):
         finally:
             conn.close()
 
-    def test_split_mints_the_new_header_name_and_its_intentions(self):
+    def test_split_mints_the_four_phase_shape(self):
         key = self.make()
         cid = self.w(key, "chain_put", name="A")["id"]
         b1 = self.w(key, "blade_insert", chain=cid, text="one")["blade"]["id"]
@@ -508,31 +560,100 @@ class ChainMinting(Base):
         res = self.w(key, "chain_split", source=cid, name="B",
                      blades=[b1], intentions=[{"name": "alpha"}])
         nid = res["new"]["id"]
-        # the new header's name + the supplied intention membership: the
-        # moved blades mint nothing
+        conn = db.connect(self.live_path(key))
+        try:
+            sid = conn.execute(
+                "SELECT id FROM chain_intentions WHERE name = 'alpha'"
+            ).fetchone()["id"]
+        finally:
+            conn.close()
+        # phase 1: the supplied intention entity (family `intention`);
+        # phase 2: the effective chain_put (header birth + the newly
+        # mapped intention, both family `chain_put`); phase 3: the
+        # driver row (subject = the source, the historical_blade_order
+        # anchor) + the travel (family `blade_move`)
+        self.assertEqual([r[:4] for r in self.rows_for(key, sid)],
+                         [(sid, "name", None, "alpha")])
         self.assertEqual([r[:4] for r in self.rows_for(key, nid)],
                          [(nid, "name", None, "B"),
                           (nid, "intention", None, "alpha")])
         self.assertEqual([r[:4] for r in self.rows_for(key, cid)],
-                         [(cid, "name", None, "A")])
+                         [(cid, "name", None, "A"),
+                          (cid, "chain_split", None, nid)])
         self.assertEqual([r[:4] for r in self.rows_for(key, b1)],
-                         [(b1, "text", None, "one")])
+                         [(b1, "text", None, "one"),
+                          (b1, "chain", cid, nid)])
         self.assertEqual([r[:4] for r in self.rows_for(key, b2)],
                          [(b2, "text", None, "two")])
+        # the ops are the families, not the request's chain_split
+        self.assertEqual(
+            [r[7] for r in self.rows_for(key, nid)],
+            ["chain_put", "chain_put"])
+        self.assertEqual(
+            [(r[0], r[7]) for r in self.rows_for(key, b1) if r[1] == "chain"],
+            [(b1, "blade_move")])
+        # the snapshot: anchored on the DRIVER row, both touched chains'
+        # complete post-verb slot lists (the source lost b1, the new
+        # chain holds it)
+        driver = [r for r in self.rows_for(key, cid)
+                  if r[1] == "chain_split"][0]
+        self.assertEqual(
+            self.order_snapshots(key, history_id=driver[4]),
+            [(driver[4], res["write_id"], cid, b2, 0),
+             (driver[4], res["write_id"], nid, b1, 0)])
 
-    def test_merge_mints_only_the_dissolved_header_name(self):
+    def test_split_mints_own_intention_name_refs(self):
+        key = self.make()
+        cid = self.w(key, "chain_put", name="A")["id"]
+        b1 = self.w(key, "blade_insert", chain=cid, text="the one opens")["blade"]["id"]
+        b2 = self.w(key, "blade_insert", chain=cid, text="nothing here")["blade"]["id"]
+        res = self.w(key, "chain_split", source=cid, name="B",
+                     blades=[b1, b2],
+                     intentions=[{"name": "One"},
+                                 {"name": "Flagged", "no_autolink": 1}])
+        conn = db.connect(self.live_path(key))
+        try:
+            sid = conn.execute(
+                "SELECT id FROM chain_intentions WHERE name = 'One'"
+            ).fetchone()["id"]
+        finally:
+            conn.close()
+        # the traveling blade whose text exactly matches a SUPPLIED split
+        # intention (word-boundary exact; no_autolink excluded; only the
+        # split's OWN intentions) mints the name-ref (family
+        # `reblade_add`)
+        self.assertEqual(
+            [r[:4] for r in self.rows_for(key, b1)
+             if r[1] == "name-ref"],
+            [(b1, "name-ref", None, sid)])
+        self.assertEqual(
+            [r[:4] for r in self.rows_for(key, b2) if r[1] == "name-ref"],
+            [])
+
+    def test_merge_mints_travels_and_no_death_row(self):
         key = self.make()
         va = self.w(key, "chain_put", name="A")["id"]
         vb = self.w(key, "chain_put", name="B")["id"]
         b = self.w(key, "blade_insert", chain=vb, text="one")["blade"]["id"]
-        self.w(key, "chain_merge", into=va, fold=vb)
-        # the dissolved header's name row; the blade travels un-minted
+        res = self.w(key, "chain_merge", into=va, fold=vb)
+        # NO chain-death row: the dissolved header claims no history_id
+        # (fold/into slot into the travel row's value slots; replay is
+        # verb-aware). The blade travels (family `blade_move`).
         self.assertEqual([r[:4] for r in self.rows_for(key, vb)],
-                         [(vb, "name", None, "B"), (vb, "name", "B", None)])
+                         [(vb, "name", None, "B")])
         self.assertEqual([r[:4] for r in self.rows_for(key, va)],
                          [(va, "name", None, "A")])
         self.assertEqual([r[:4] for r in self.rows_for(key, b)],
-                         [(b, "text", None, "one")])
+                         [(b, "text", None, "one"),
+                          (b, "chain", vb, va)])
+        self.assertEqual([r[7] for r in self.rows_for(key, b)
+                          if r[1] == "chain"], ["blade_move"])
+        # the survivor's post-merge slot list, anchored on the merge's
+        # first row (the travel)
+        anchor = self.rows_for(key, b)[1][4]
+        self.assertEqual(
+            self.order_snapshots(key, history_id=anchor),
+            [(anchor, res["write_id"], va, b, 0)])
 
     def test_delete_mints_header_name_and_every_blade_text(self):
         key = self.make()

@@ -245,13 +245,49 @@ class _Tx:
     ``revisions`` holds (op, uuid, field, old, new) tuples in emission
     order; ``op`` is the per-event verb -- for a batch, the specific
     op's verb (set by _h_batch around each dispatch), else the write's
-    verb."""
+    verb.
+
+    ``blocks`` partitions the request's revisions into per-verb-instance
+    runs (one block per batch op; one block for a standalone write). A
+    block carries the order-snapshot data of its verb instance
+    (``snapshots``: (chain_id, [post-verb blade ids]) pairs, post-verb
+    slot lists) and the offset of its ANCHOR revision -- the block's
+    first minted history row by default; a verb may re-point the anchor
+    (set_anchor) to a later row of its own (chain_split anchors the
+    historical_blade_order snapshot on its driver row)."""
 
     def __init__(self, now, op):
         self.now = now
         self.op = op
         self.revisions = []
         self.deleted = set()
+        self.blocks = []
+        self._current = None
+
+    def start_block(self):
+        """Open a new verb-instance block at the current revision count."""
+        self._current = {"start": len(self.revisions),
+                         "anchor": len(self.revisions),
+                         "snapshots": []}
+        self.blocks.append(self._current)
+
+    def set_anchor(self):
+        """Point the current block's snapshot anchor at the NEXT revision
+        appended (the verb's driver row). Default anchor = the block's
+        first revision."""
+        self._current["anchor"] = len(self.revisions)
+
+    def snapshot_order(self, conn, chain_ids):
+        """Record the complete POST-VERB slot lists of the touched chains
+        on the current block (the historical_blade_order material,
+        landed by _mint_events in the same spanning tx). A chain with
+        no slots contributes nothing here; the anchor tagging happens
+        at mint time."""
+        for cid in dict.fromkeys(chain_ids):
+            ids = [r["blade_id"] for r in conn.execute(
+                "SELECT blade_id FROM blade_order "
+                "WHERE chain_id = ? ORDER BY pos", (cid,))]
+            self._current["snapshots"].append((cid, ids))
 
 
 def next_history_id(conn):
@@ -296,6 +332,26 @@ def _mint_events(conn, write_id, tx):
             "INSERT INTO history_refs (history_id, write_id, write_index, "
             "uuid) VALUES (?, ?, ?, ?)",
             (hid, write_id, i, uuid))
+    # historical_blade_order snapshots (2026-12-01 ruling): per verb
+    # instance (block), the complete post-verb slot lists of its touched
+    # chains, every row tagged with the block's ANCHOR history_id (+ the
+    # request's write_id), strictly append-only. A block that minted no
+    # history row has no anchor (an order-changing verb always mints
+    # >=1 row, so this never fires for a recorded snapshot). The rows
+    # mint NO history_refs row -- the anchor is a pointer, not a claim;
+    # the table sits outside the 1:1 mirror.
+    for block in tx.blocks:
+        snaps = block["snapshots"]
+        if not snaps or block["anchor"] >= len(tx.revisions):
+            continue
+        anchor = first + block["anchor"]
+        for cid, ids in snaps:
+            for pos, bid in enumerate(ids):
+                conn.execute(
+                    "INSERT INTO hist.historical_blade_order "
+                    "(history_id, write_id, chain_id, blade_id, pos) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    (anchor, write_id, cid, bid, pos))
 
 
 def _begin(conn):
@@ -312,13 +368,21 @@ def _rollback(conn):
         pass
 
 
-def _rev(tx, uuid, field, old, new):
+def _rev(tx, uuid, field, old, new, op=None):
     """Mint one event (SPEC 3.17, three-id model); a no-op change
     (old == new, incl. None == None) mints nothing. The event carries its
-    own op (tx.op: the verb -- for a batch, the op's verb, set by
-    _h_batch around each dispatch)."""
+    family op -- op names the row-modification FAMILY, not the request
+    that carried it (2026-12-01 ruling; the vocabulary stays closed over
+    the existing verb names): cascade rows inside a chain_split /
+    chain_merge carry their family's verb (blade_move, chain_put,
+    intention, reblade_add / reblade_remove), and the request that
+    carried the row is recoverable from write_id -> the timeline's ops.
+    op=None defaults to tx.op (the verb -- for a batch, the op's verb,
+    set by _h_batch around each dispatch), which IS the family for
+    non-cascade events."""
     if old != new:
-        tx.revisions.append((tx.op, uuid, field, old, new))
+        tx.revisions.append((op if op is not None else tx.op,
+                             uuid, field, old, new))
 
 
 def _hist_attached(conn):
@@ -333,6 +397,7 @@ def _run_write(handler, conn, args, name):
     write_id = new_uuid7()
     _begin(conn)
     try:
+        tx.start_block()  # the top-level write is one verb instance
         result = handler(conn, args, tx)
         # events (SPEC 3.17, three-id model): the handler collected the
         # per-event changes on tx.revisions; each mints a sidecar history
@@ -396,26 +461,28 @@ def _run_write(handler, conn, args, name):
 
 # --------------------------------------------------------------- write verbs
 
-def _apply_intentions(conn, tx, chain_id, intentions):
-    """chain_put.intentions / chain_split.intentions upsert semantics (SPEC 3.1).
+def _intention_entries(conn, tx, intentions):
+    """The upsert ENTITY phase (SPEC 3.1; the chain_split phase 1 /
+    chain_put entity rows).
 
-    Merge membership add-only: upsert each supplied entry by name (absent
-    intentions are created, orientation default "B", no_autolink default 0; an
-    existing intention's orientation / no_autolink update only if supplied,
-    presence-masked); memberships not in the supplied list are PRESERVED.
-    Events (SPEC 3.17, three-id model): a created intention mints its name
-    (NULL->name, a first appearance is a change) under the intention's own
-    uuid; orientation / no_autolink are refining variables and mint no events;
-    each membership newly mapped to the chain mints one
-    (field='intention', NULL->name) row under the chain's uuid.
+    Upsert each supplied entry by name: absent intentions are created
+    (orientation default "B", no_autolink default 0); an existing
+    intention's orientation / no_autolink update only if supplied
+    (presence-masked). Events (full-bijection, 2026-12-01): a created
+    intention mints its name (NULL->name, a first appearance is a
+    change) under the intention's own uuid with the FAMILY op `intention`
+    (the row-modification family, not the request that carried it); an
+    existing entity whose refining variables (orientation / no_autolink)
+    actually change has its row modified -> it claims ONE event in the
+    O1 shape (the identity field, old == new) -- the refining values
+    themselves mint no dedicated field rows (phase-2 material).
 
-    The owning chain's updated moves in the same transaction.
-    """
-    if intentions is None:
-        return
+    Returns (members, changed): members = [(id, name, no_autolink)] in
+    supplied order; changed = any entity row created or updated."""
     if not isinstance(intentions, list):
         raise VerbError("validation_failed", "intentions must be an array")
     members = []
+    changed = False
     for entry in intentions:
         if not isinstance(entry, dict):
             raise VerbError("validation_failed", "each intention entry must be an object with 'name'")
@@ -437,32 +504,76 @@ def _apply_intentions(conn, tx, chain_id, intentions):
                 "VALUES (?, ?, ?, ?, ?, ?)",
                 (sid, name, orientation or "B", no_autolink or 0, tx.now, tx.now),
             )
-            # The name always mints (a first appearance is a change);
-            # orientation / no_autolink are refining variables: no events
-            # (replay applies the stored values, incl. the B/0 defaults).
-            _rev(tx, sid, "name", None, name)
+            # The name always mints (a first appearance is a change),
+            # family op `intention`; orientation / no_autolink ride the
+            # INSERT as replay data (no dedicated field rows).
+            _rev(tx, sid, "name", None, name, op="intention")
+            changed = True
         else:
             sid = row["id"]
+            entity_changed = False
             if orientation is not None and row["orientation"] != orientation:
                 conn.execute(
                     "UPDATE chain_intentions SET orientation = ?, updated = ? WHERE id = ?",
                     (orientation, tx.now, sid),
                 )
+                entity_changed = True
             if no_autolink is not None and row["no_autolink"] != no_autolink:
                 conn.execute(
                     "UPDATE chain_intentions SET no_autolink = ?, updated = ? WHERE id = ?",
                     (no_autolink, tx.now, sid),
                 )
-        members.append((sid, name))
+                entity_changed = True
+            if entity_changed:
+                # The row was modified (refining-variable-only) -> it
+                # claims exactly ONE event, O1 shape: the identity field,
+                # old == new (appended directly -- _rev dedups those).
+                tx.revisions.append(
+                    ("intention", sid, "name", name, name))
+                changed = True
+        if row is None:
+            eff_flag = no_autolink or 0
+        elif no_autolink is not None:
+            eff_flag = no_autolink  # the updated value (row is pre-update)
+        else:
+            eff_flag = row["no_autolink"]
+        members.append((sid, name, eff_flag))
+    return members, changed
 
-    for sid, mname in members:
+
+def _map_intentions(conn, tx, chain_id, members):
+    """The upsert MAP phase (SPEC 3.1; the chain_split phase 2 membership
+    rows). Memberships not already mapped are inserted (add-only); each
+    membership newly mapped mints one (field='intention', NULL->name)
+    row under the chain's uuid with the FAMILY op `chain_put` (the
+    map-insert family -- NOT the request that carried it, e.g. a
+    chain_split / chain_merge union). Returns changed = any map row
+    inserted."""
+    changed = False
+    for sid, mname, _flag in members:
         cur = conn.execute(
             "INSERT OR IGNORE INTO chain_intention_map (chain_id, intention_id) VALUES (?, ?)",
             (chain_id, sid),
         )
         if cur.rowcount == 1:  # a membership newly mapped to this chain
-            _rev(tx, chain_id, "intention", None, mname)
-    conn.execute("UPDATE chain_headers SET updated = ? WHERE id = ?", (tx.now, chain_id))
+            _rev(tx, chain_id, "intention", None, mname, op="chain_put")
+            changed = True
+    return changed
+
+
+def _apply_intentions(conn, tx, chain_id, intentions):
+    """chain_put.intentions upsert semantics (SPEC 3.1): the entity phase
+    then the map phase, then the owning chain's updated sidekick -- the
+    header bump is SKIPPED when the call made no row change (no entity
+    update, no map insert): a no-op chain_put is a zero-event write and
+    moves no machine timestamp either (the 2026-12-01 timestamp guard)."""
+    if intentions is None:
+        return
+    members, ent_changed = _intention_entries(conn, tx, intentions)
+    map_changed = _map_intentions(conn, tx, chain_id, members)
+    if ent_changed or map_changed:
+        conn.execute("UPDATE chain_headers SET updated = ? WHERE id = ?",
+                     (tx.now, chain_id))
 
 
 def _autolink(conn, tx, src_blade_id, text):
@@ -475,7 +586,9 @@ def _autolink(conn, tx, src_blade_id, text):
     exact, candidates = analyze(text, load_aliases(conn))
     minted = mint_name_refs(conn, src_blade_id, exact, tx.now)
     for m in minted:
-        _rev(tx, m["src"], m["kind"], None, m["dst"])
+        # family op `reblade_add`: the row modified is a reblade row
+        # (NULL -> dst), carried by a blade write request
+        _rev(tx, m["src"], m["kind"], None, m["dst"], op="reblade_add")
     return {h["id"] for h in exact}, minted, candidates
 
 
@@ -530,6 +643,15 @@ def _h_chain_put(conn, args, tx):
 
 
 def _h_chain_delete(conn, args, tx):
+    """chain_delete: the actual-deletion forensic surface (the J6
+    precedent stands; 2026-12-01 full-bijection shape). Rows, in emission
+    order: the header's name (name -> NULL, the request family
+    `chain_delete`); per cascade blade, its text (text -> NULL, family
+    `blade_delete`); per cascade intention-map row, the membership
+    (name -> NULL, family `intention` — the detach shape); per cascade
+    OUTGOING reblade (the header's and the blades'), the link
+    (dst -> NULL, family `reblade_remove`). Incoming reblades are
+    preserved and carry no rows."""
     row = _find_chain(conn, args, "id", "name")
     if row is None:
         raise VerbError("not_found", "chain not found (id or name required)")
@@ -540,9 +662,26 @@ def _h_chain_delete(conn, args, tx):
         (r["id"], r["text"])
         for r in conn.execute("SELECT id, text FROM chain_blades WHERE chain_id = ?", (cid,))
     ]
+    # the cascade map rows (dies with the header): names for the
+    # membership-death rows
+    map_rows = [
+        (r["intention_id"], r["name"])
+        for r in conn.execute(
+            "SELECT m.intention_id, i.name FROM chain_intention_map m "
+            "JOIN chain_intentions i ON i.id = m.intention_id "
+            "WHERE m.chain_id = ? ORDER BY i.name COLLATE NOCASE", (cid,)
+        )
+    ]
+    # the cascade outgoing reblades (header's + the blades' — reblades
+    # hold polymorphic UUIDs, no FK cascade): (src, kind, dst) triples
+    outgoing = [
+        (r["src_uuid"], r["kind"], r["dst_uuid"])
+        for r in conn.execute(
+            "SELECT src_uuid, kind, dst_uuid FROM reblades WHERE src_uuid = ? "
+            "OR src_uuid IN (SELECT id FROM chain_blades WHERE chain_id = ?)",
+            (cid, cid))
+    ]
     conn.execute("DELETE FROM reblades WHERE src_uuid = ?", (cid,))  # outgoing (header)
-    # Blades cascade-delete with the header, but reblades hold polymorphic
-    # UUIDs (no FK cascade) — remove the blades' outgoing refs too (SPEC 3.2).
     conn.execute(
         "DELETE FROM reblades WHERE src_uuid IN "
         "(SELECT id FROM chain_blades WHERE chain_id = ?)",
@@ -553,7 +692,11 @@ def _h_chain_delete(conn, args, tx):
     _rev(tx, cid, "name", cname, None)  # survives the entity (the forensic surface)
     for bid, btext in blade_rows:
         tx.deleted.add(bid)
-        _rev(tx, bid, "text", btext, None)
+        _rev(tx, bid, "text", btext, None, op="blade_delete")
+    for _sid, mname in map_rows:
+        _rev(tx, cid, "intention", mname, None, op="intention")
+    for src, kind, dst in outgoing:
+        _rev(tx, src, kind, dst, None, op="reblade_remove")
     return {"incoming": [_reblade_dict(r) for r in incoming]}
 
 
@@ -582,22 +725,63 @@ def _h_chain_split(conn, args, tx):
         if bid in moved:
             raise VerbError("validation_failed", f"blade {bid} listed more than once")
         moved.append(bid)
+    # The four-phase shape (user-ruled 2026-12-01): 1 -> 2 -> 3, referent
+    # rows lead the rows that reference them.
+    # Phase 1: the supplied intention entities (absent ones created; the
+    # entity rows carry the family op `intention`).
+    members = []
+    supplied = args.get("intentions")
+    if supplied is not None:
+        members, _ent_changed = _intention_entries(conn, tx, supplied)
+    # Phase 2: the effective chain_put (header birth + the newly mapped
+    # intentions; both carry the family op `chain_put`, NOT the request's
+    # chain_split -- the map-insert / header-birth families).
     nid = new_uuid7()
     conn.execute(
         "INSERT INTO chain_headers (id, name, created, updated) VALUES (?, ?, ?, ?)",
         (nid, name, tx.now, tx.now),
     )
-    _rev(tx, nid, "name", None, name)  # ONLY the new header's name (SPEC 3.17)
-    if args.get("intentions") is not None:
-        _apply_intentions(conn, tx, nid, args["intentions"])
+    _rev(tx, nid, "name", None, name, op="chain_put")
+    _map_intentions(conn, tx, nid, members)
+    # Phase 3: the split proper.
+    # 3a: the driver row -- subject = the source ("it is being split
+    # from"), new_val = the uuid of phase 2's chain, field = the
+    # placeholder 'chain_split' (op repeated; Phase 2 revisits the table).
+    # This row is the historical_blade_order anchor.
+    tx.set_anchor()
+    _rev(tx, sid, "chain_split", None, nid, op="chain_split")
+    # 3b: the travels (blade UUIDs and their reblades travel intact;
+    # each moved blade row claims the `chain` field, family `blade_move`).
     moved_set = set(moved)
-    for bid in moved:  # blade UUIDs and their reblades travel intact
+    for bid in moved:
         conn.execute(
             "UPDATE chain_blades SET chain_id = ?, updated = ? WHERE id = ?",
             (nid, tx.now, bid),
         )
+        _rev(tx, bid, "chain", sid, nid, op="blade_move")
+    # 3c: name-refs from the traveling blades to THE SPLIT'S OWN SUPPLIED
+    # INTENTIONS (registry semantics: word-boundary exact, no_autolink
+    # excluded, idempotent (src,dst,kind) dedupe) -- the same-request
+    # stratum-backlink case; full-registry back-linking stays the pending
+    # SYNC option, out of this build.
+    if members:
+        aliases = [
+            {"alias": mname, "id": msid, "space": "intention"}
+            for msid, mname, mflag in members if not mflag
+        ]
+        if aliases:
+            for bid in moved:
+                exact, _cands = analyze(by_id[bid]["text"], aliases)
+                if exact:
+                    minted = mint_name_refs(conn, bid, exact, tx.now)
+                    for m in minted:
+                        _rev(tx, m["src"], m["kind"], None, m["dst"],
+                             op="reblade_add")
     _rebuild_order(conn, sid, [b["id"] for b in by_id.values() if b["id"] not in moved_set])
     _rebuild_order(conn, nid, moved)
+    # the post-verb slot lists of both touched chains (the source may end
+    # EMPTY -> zero rows for it; the new chain is never empty: >=1 blade)
+    tx.snapshot_order(conn, [sid, nid])
     return {"source": _chain_composite(conn, sid), "new": _chain_composite(conn, nid)}
 
 
@@ -607,6 +791,18 @@ def _h_chain_merge(conn, args, tx):
     vid, did = survivor["id"], dissolved["id"]
     if vid == did:
         raise VerbError("validation_failed", "cannot merge a chain into itself")
+    # Row set (settled 2026-12-01 08:47): NO chain-death row (the
+    # dissolved header claims no history_id -- fold/into already slot
+    # into the travel rows' old/new value slots; replay is verb-aware,
+    # merge not special) and NO driver row. In emission order: per moved
+    # blade, the travel (`chain`, fold -> into, family `blade_move`); per
+    # newly mapped intention on the survivor, the map insert (family
+    # `chain_put`); per incoming reblade on the dissolved header, the
+    # RETARGET PAIR -- the old link dies (`reblade_remove`) and the new
+    # link is born (`reblade_add`, the closed vocabulary's NULL <-> dst
+    # death + birth); per dissolved-header intention map death, the
+    # membership (name -> NULL, family `intention`). The outgoing-cascade
+    # DELETE mints no rows (subsumed).
     vid_ids = [b["id"] for b in _ordered_blades(conn, vid)]
     did_ids = [b["id"] for b in _ordered_blades(conn, did)]
     for bid in did_ids:  # appended in the dissolved chain's order
@@ -614,6 +810,7 @@ def _h_chain_merge(conn, args, tx):
             "UPDATE chain_blades SET chain_id = ?, updated = ? WHERE id = ?",
             (vid, tx.now, bid),
         )
+        _rev(tx, bid, "chain", did, vid, op="blade_move")
     _rebuild_order(conn, vid, vid_ids + did_ids)
     # intention memberships are unioned into the survivor
     fold_secs = [
@@ -621,7 +818,7 @@ def _h_chain_merge(conn, args, tx):
         for r in conn.execute(
             "SELECT m.intention_id, i.name FROM chain_intention_map m "
             "JOIN chain_intentions i ON i.id = m.intention_id "
-            "WHERE m.chain_id = ?", (did,)
+            "WHERE m.chain_id = ? ORDER BY i.name COLLATE NOCASE", (did,)
         )
     ]
     for sec_id, sname in fold_secs:
@@ -630,8 +827,10 @@ def _h_chain_merge(conn, args, tx):
             (vid, sec_id),
         )
         if cur.rowcount == 1:  # a membership newly mapped to the survivor
-            _rev(tx, vid, "intention", None, sname)
-    # reblades aimed at the dissolved header are retargeted onto the survivor
+            _rev(tx, vid, "intention", None, sname, op="chain_put")
+    # reblades aimed at the dissolved header are retargeted onto the
+    # survivor: the dst change is the death + birth pair the framework's
+    # NULL <-> dst value form already covers (no new op tokens).
     incoming = conn.execute("SELECT * FROM reblades WHERE dst_uuid = ?", (did,)).fetchall()
     retargeted = []
     for p in incoming:
@@ -639,23 +838,31 @@ def _h_chain_merge(conn, args, tx):
             "SELECT 1 FROM reblades WHERE src_uuid = ? AND dst_uuid = ? AND kind = ?",
             (p["src_uuid"], vid, p["kind"]),
         ).fetchone()
-        if clash is not None:  # (src, survivor, kind) already exists: dedupe
+        conn.execute(
+            "DELETE FROM reblades WHERE src_uuid = ? AND dst_uuid = ? AND kind = ?",
+            (p["src_uuid"], did, p["kind"]),
+        )
+        _rev(tx, p["src_uuid"], p["kind"], did, None, op="reblade_remove")
+        if clash is None:  # (src, survivor, kind) absent: the new link is born
             conn.execute(
-                "DELETE FROM reblades WHERE src_uuid = ? AND dst_uuid = ? AND kind = ?",
-                (p["src_uuid"], did, p["kind"]),
+                "INSERT INTO reblades (src_uuid, dst_uuid, kind, note, created) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (p["src_uuid"], vid, p["kind"], p["note"], p["created"]),
             )
-        else:
-            conn.execute(
-                "UPDATE reblades SET dst_uuid = ? WHERE src_uuid = ? AND dst_uuid = ? AND kind = ?",
-                (vid, p["src_uuid"], did, p["kind"]),
-            )
+            _rev(tx, p["src_uuid"], p["kind"], None, vid, op="reblade_add")
             retargeted.append(
                 _pd(p["src_uuid"], vid, p["kind"], p["note"], p["created"])
             )
-    conn.execute("DELETE FROM reblades WHERE src_uuid = ?", (did,))  # its outgoing
-    conn.execute("DELETE FROM chain_headers WHERE id = ?", (did,))   # stops resolving
+        # else: clash-dedupe -- the remove half only
+    conn.execute("DELETE FROM reblades WHERE src_uuid = ?", (did,))  # its outgoing: NO rows
+    for _sid, sname in fold_secs:  # the cascade map deaths
+        _rev(tx, did, "intention", sname, None, op="intention")
+    conn.execute("DELETE FROM chain_headers WHERE id = ?", (did,))   # stops resolving: NO row
     tx.deleted.add(did)
-    _rev(tx, did, "name", dissolved["name"], None)  # ONLY the dissolved name (SPEC 3.17)
+    # the survivor's post-merge slot list (a fold that ended EMPTY changed
+    # no order -> no snapshot; the dissolved chain contributes no rows)
+    if did_ids:
+        tx.snapshot_order(conn, [vid])
     return {"survivor": _chain_composite(conn, vid), "retargeted": retargeted}
 
 
@@ -685,6 +892,8 @@ def _h_blade_insert(conn, args, tx):
     _rebuild_order(conn, cid, ids)
     conn.execute("UPDATE chain_headers SET updated = ? WHERE id = ?", (tx.now, cid))
     _, minted, candidates = _autolink(conn, tx, bid, text)
+    # the touched chain's post-verb slot list (never empty: one added)
+    tx.snapshot_order(conn, [cid])
     return {
         "blade": {"id": bid, "pos": index, "text": text, "chain_id": cid},
         "minted": minted,
@@ -720,10 +929,22 @@ def _h_blade_edit(conn, args, tx):
             "DELETE FROM reblades WHERE src_uuid = ? AND dst_uuid = ? AND kind = 'name-ref'",
             (p["src"], p["dst"]),
         )
-        _rev(tx, p["src"], "name-ref", p["dst"], None)
-    conn.execute("UPDATE chain_blades SET text = ?, updated = ? WHERE id = ?", (text, tx.now, bid))
-    _rev(tx, bid, "text", row["text"], text)  # a no-op edit mints nothing
-    conn.execute("UPDATE chain_headers SET updated = ? WHERE id = ?", (tx.now, cid))
+        _rev(tx, p["src"], "name-ref", p["dst"], None, op="reblade_remove")
+    # Timestamp guard (2026-12-01, the CHANGEREQ wart): the text UPDATE
+    # runs only when the text actually differs (a stale-ref deletion
+    # still counts as a change); text identical with no stale refs is a
+    # ZERO-EVENT write -- nothing updates, nothing mints (a successful
+    # write modifying no in-scope row). The header `updated` sidekick
+    # rides only on that actual change.
+    text_changed = row["text"] != text
+    if text_changed or deleted:
+        conn.execute(
+            "UPDATE chain_blades SET text = ?, updated = ? WHERE id = ?",
+            (text, tx.now, bid))
+        if text_changed:
+            _rev(tx, bid, "text", row["text"], text)
+        conn.execute(
+            "UPDATE chain_headers SET updated = ? WHERE id = ?", (tx.now, cid))
     pos = conn.execute(
         "SELECT pos FROM blade_order WHERE chain_id = ? AND blade_id = ?", (cid, bid)
     ).fetchone()["pos"]
@@ -760,24 +981,49 @@ def _h_blade_move(conn, args, tx):
             "invalid_index",
             f"index {index} out of range: destination has {limit} blades after removal (valid 0..{limit})",
         )
+    pre_dst = [b["id"] for b in _ordered_blades(conn, dst_cid)]
+    pre_src = [b["id"] for b in _ordered_blades(conn, src_cid)]
     if dst_cid != src_cid:
         conn.execute(
             "UPDATE chain_blades SET chain_id = ?, updated = ? WHERE id = ?",
             (dst_cid, tx.now, bid),
         )
+        # the travel: the blade row's `chain` field claims the move
+        _rev(tx, bid, "chain", src_cid, dst_cid, op="blade_move")
         src_ids = [b["id"] for b in _ordered_blades(conn, src_cid)]
         dst_ids = [b["id"] for b in _ordered_blades(conn, dst_cid)]
         conn.execute("UPDATE chain_headers SET updated = ? WHERE id = ?", (tx.now, src_cid))
         _rebuild_order(conn, src_cid, src_ids)
+        touched = [src_cid, dst_cid]  # both slot lists change (removal + insertion)
     else:
-        dst_ids = [b["id"] for b in _ordered_blades(conn, src_cid) if b["id"] != bid]
+        # same-chain reposition: no `chain_id` change, but the move still
+        # claims the blade row in the O1 shape (the primary field,
+        # old == new; appended directly -- _rev dedups those) -- a verb
+        # that changes a chain's order always mints >=1 row, so the
+        # snapshot's anchor always exists
+        tx.revisions.append(("blade_move", bid, "chain", src_cid, dst_cid))
+        dst_ids = [b for b in pre_src if b != bid]
+        touched = None  # resolved below: snapshot only on an actual order change
     dst_ids.insert(index, bid)
     _rebuild_order(conn, dst_cid, dst_ids)
     conn.execute("UPDATE chain_headers SET updated = ? WHERE id = ?", (tx.now, dst_cid))
+    if touched is not None:
+        tx.snapshot_order(conn, touched)
+    else:  # same-chain: snapshot only when the slot list actually changed
+        post = [r["blade_id"] for r in conn.execute(
+            "SELECT blade_id FROM blade_order WHERE chain_id = ? ORDER BY pos",
+            (dst_cid,))]
+        if post != pre_dst:
+            tx.snapshot_order(conn, [dst_cid])
     return {"blade": {"id": bid, "pos": index, "text": row["text"], "chain_id": dst_cid}}
 
 
 def _h_blade_delete(conn, args, tx):
+    """blade_delete: the J6 forensic row for the deleted blade (text ->
+    NULL) + one `reblade_remove` row per cascade-deleted OUTGOING reblade
+    (reblades are first-class; the row dies -> dst -> NULL; the same
+    family as chain_delete's cascade outgoing rows). Incoming reblades
+    are preserved and reported, no rows."""
     bid = args.get("id")
     if not isinstance(bid, str) or not bid:
         raise VerbError("validation_failed", "id is required (blade uuid)")
@@ -786,13 +1032,23 @@ def _h_blade_delete(conn, args, tx):
         raise VerbError("not_found", f"blade {bid} not found")
     cid = row["chain_id"]
     incoming = conn.execute("SELECT * FROM reblades WHERE dst_uuid = ?", (bid,)).fetchall()
+    outgoing = [
+        (r["src_uuid"], r["kind"], r["dst_uuid"])
+        for r in conn.execute(
+            "SELECT src_uuid, kind, dst_uuid FROM reblades WHERE src_uuid = ?", (bid,)
+        )
+    ]
     conn.execute("DELETE FROM reblades WHERE src_uuid = ?", (bid,))  # outgoing
     conn.execute("DELETE FROM chain_blades WHERE id = ?", (bid,))
     _rev(tx, bid, "text", row["text"], None)
+    for src, kind, dst in outgoing:
+        _rev(tx, src, kind, dst, None, op="reblade_remove")
     remaining = [b["id"] for b in _ordered_blades(conn, cid)]
     _rebuild_order(conn, cid, remaining)
     conn.execute("UPDATE chain_headers SET updated = ? WHERE id = ?", (tx.now, cid))
     tx.deleted.add(bid)
+    # the touched chain's post-verb slot list (may end EMPTY -> zero rows)
+    tx.snapshot_order(conn, [cid])
     return {"incoming": [_reblade_dict(r) for r in incoming]}
 
 
@@ -875,6 +1131,7 @@ def _h_batch(conn, args, tx):
             raise VerbError("validation_failed", f"op {i}: args must be an object")
         saved_op = tx.op
         tx.op = name
+        tx.start_block()  # each op instance anchors its own event set / snapshots
         try:
             res = _WRITE_DISPATCH[name](conn, oargs, tx)
         except VerbError as e:
@@ -1100,6 +1357,12 @@ def _h_open_item_delete(conn, args, tx):
     row = _find_open_item(conn, args)
     oid, oname = row["id"], row["name"]
     incoming = conn.execute("SELECT * FROM reblades WHERE dst_uuid = ?", (oid,)).fetchall()
+    outgoing = [
+        (r["src_uuid"], r["kind"], r["dst_uuid"])
+        for r in conn.execute(
+            "SELECT src_uuid, kind, dst_uuid FROM reblades WHERE src_uuid = ?", (oid,)
+        )
+    ]
     conn.execute("DELETE FROM reblades WHERE src_uuid = ?", (oid,))  # outgoing
     conn.execute("DELETE FROM open_items WHERE id = ?", (oid,))
     tx.deleted.add(oid)
@@ -1107,6 +1370,11 @@ def _h_open_item_delete(conn, args, tx):
     # history_id -- the identity field (name -> NULL). Per-field
     # NULL-ings are phase-2 side-table material.
     _rev(tx, oid, "name", oname, None)
+    # reblades are first-class: each cascade-deleted outgoing link mints
+    # its reblade_remove row (the same family as blade_delete /
+    # chain_delete's cascade outgoing rows)
+    for src, kind, dst in outgoing:
+        _rev(tx, src, kind, dst, None, op="reblade_remove")
     return (
         {"id": oid, "name": oname, "incoming": [_reblade_dict(r) for r in incoming]}
     )
@@ -2054,13 +2322,20 @@ def _h_intention_put(conn, args, tx):
         if no_autolink is not None and row["no_autolink"] != no_autolink:
             changed.append(("no_autolink", no_autolink))
         if changed:
-            # orientation / no_autolink are refining variables: the UPDATE
-            # stands, but no events mint.
+            # The row was modified (refining-variable-only: no identity
+            # column changed) -> it claims exactly ONE event, O1 shape:
+            # the identity field, old == new (the full-bijection ruling
+            # of 2026-12-01 resolved the open_item/intention
+            # disagreement in favor of the open_item shape; J1
+            # superseded). The refining values themselves mint no
+            # dedicated field rows (phase-2 material).
             cols = ", ".join(c + " = ?" for c, _ in changed)
             conn.execute(
                 f"UPDATE chain_intentions SET {cols}, updated = ? WHERE id = ?",
                 [v for _, v in changed] + [tx.now, sid],
             )
+            tx.revisions.append(
+                ("intention", sid, "name", row["name"], row["name"]))
     fresh = conn.execute(
         "SELECT * FROM chain_intentions WHERE id = ?", (sid,)).fetchone()
     out = _bare(fresh)
@@ -2159,6 +2434,10 @@ def _h_intention_delete(conn, args, tx):
     rec = _bare(row)
     conn.execute("DELETE FROM chain_intentions WHERE id = ?", (sid,))
     tx.deleted.add(sid)
+    # the deleted row claims ONE forensic event (the J6 precedent: the
+    # row's identity field -> NULL; the 2026-12-01 full-bijection ruling
+    # closes the step-27 violator in this shape)
+    _rev(tx, sid, "name", sname, None, op="intention")
     return rec
 
 
