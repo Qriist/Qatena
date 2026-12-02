@@ -548,8 +548,10 @@ class BladeMinting(Base):
 class ChainMinting(Base):
     """SPEC 3.17 chain-header rows: `name` only when supplied and
     changed; intention membership one row per name changed (an
-    orientation-only change mints nothing); split/merge mint ONLY a
-    header's name; delete mints the header name and EVERY blade's text
+    orientation-only change mints nothing); split mints the new header's
+    name + the driver + the travels; merge mints the driver (the fold's
+    header claims the verb, ruling 2026-12-01 22:21) + the travels + the
+    map rows; delete mints the header name and EVERY blade's text
     (the rows survive the entity — the forensic surface)."""
 
     def test_creation_mints_name_and_each_intention(self):
@@ -720,17 +722,22 @@ class ChainMinting(Base):
             [r[:4] for r in self.rows_for(key, b2) if r[1] == "name-ref"],
             [])
 
-    def test_merge_mints_travels_and_no_death_row(self):
+    def test_merge_mints_the_driver_then_the_travels(self):
         key = self.make()
         va = self.w(key, "chain_put", name="A")["id"]
         vb = self.w(key, "chain_put", name="B")["id"]
         b = self.w(key, "blade_insert", chain=vb, text="one")["blade"]["id"]
         res = self.w(key, "chain_merge", into=va, fold=vb)
-        # NO chain-death row: the dissolved header claims no history_id
-        # (fold/into slot into the travel row's value slots; replay is
-        # verb-aware). The blade travels (family `blade_move`).
+        # The driver mints FIRST and CLAIMS the dissolved header (ruling
+        # 2026-12-01 22:21: the header death IS the chain_merge -- the
+        # replay unit is the verb, so the record carries the verb's
+        # identity + both parameters). The blade travels (family
+        # `blade_move`).
         self.assertEqual([r[:4] for r in self.rows_for(key, vb)],
-                         [(vb, "name", None, "B")])
+                         [(vb, "name", None, "B"),
+                          (vb, "chain_merge", None, va)])
+        self.assertEqual([r[7] for r in self.rows_for(key, vb)
+                          if r[1] == "chain_merge"], ["chain_merge"])
         self.assertEqual([r[:4] for r in self.rows_for(key, va)],
                          [(va, "name", None, "A")])
         self.assertEqual([r[:4] for r in self.rows_for(key, b)],
@@ -739,11 +746,12 @@ class ChainMinting(Base):
         self.assertEqual([r[7] for r in self.rows_for(key, b)
                           if r[1] == "chain"], ["blade_move"])
         # the survivor's post-merge slot list, anchored on the merge's
-        # first row (the travel)
-        anchor = self.rows_for(key, b)[1][4]
+        # first row (the driver)
+        driver = [r for r in self.rows_for(key, vb)
+                  if r[1] == "chain_merge"][0]
         self.assertEqual(
-            self.order_snapshots(key, history_id=anchor),
-            [(anchor, res["write_id"], va, b, 0)])
+            self.order_snapshots(key, history_id=driver[4]),
+            [(driver[4], res["write_id"], va, b, 0)])
 
     def test_delete_mints_the_header_name_only(self):
         key = self.make()

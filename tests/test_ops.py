@@ -181,16 +181,18 @@ class Merge(QatenaTestCase):
         self.expect_error("not_found", "get", id=did)
         self.assertEqual(self.pkeys(src_uuid=did), set())
         self.assertEqual(self.pkeys(dst_uuid=did), set())
-        # NO chain-death row: the dissolved header claims no history_id
-        # (replay is verb-aware, merge not special) -- its deletion
-        # survives in history as the CASCADE MAP DEATHS (the map rows
-        # die; the header row claims nothing)
+        # The driver mints FIRST and claims the dissolved header (ruling
+        # 2026-12-01 22:21: the header death IS the chain_merge -- the
+        # replay unit is the verb, so the driver carries the verb's
+        # identity + both parameters; the cascade MAP DEATHS still mint,
+        # the fold's outgoing reblade does not)
         # the map deaths are ordered by the dissolved header's map
         # names (ORDER BY name COLLATE NOCASE): Core before Extra
         self.assertEqual(
             [(r[4], r[5], r[6], r[7], r[3]) for r in
              self.sidecar_history_rows() if r[1] == res["write_id"]],
-            [(f1, "chain", did, vid, "blade_move"),
+            [(did, "chain_merge", None, vid, "chain_merge"),
+             (f1, "chain", did, vid, "blade_move"),
              (f2, "chain", did, vid, "blade_move"),
              (vid, "intention", None, "Extra", "chain_put"),
              (tid, "source", did, None, "reblade_remove"),
@@ -199,10 +201,10 @@ class Merge(QatenaTestCase):
              (did, "intention", "Extra", None, "intention")])
         self.assertEqual(
             [(r[2], r[3]) for r in self.history_ref_rows(res["write_id"])],
-            [(1, f1), (2, f2), (3, vid), (4, tid), (5, tid), (6, did),
-             (7, did)])
+            [(1, did), (2, f1), (3, f2), (4, vid), (5, tid), (6, tid),
+             (7, did), (8, did)])
         # the survivor's post-merge slot list, anchored on the merge's
-        # first row (the first travel)
+        # first row (the driver)
         self.assertEqual(
             self.order_snapshot_rows(
                 history_id=self.history_ref_rows(res["write_id"])[0][0]),
@@ -212,6 +214,33 @@ class Merge(QatenaTestCase):
               res["write_id"], vid, f1, 1),
              (self.history_ref_rows(res["write_id"])[0][0],
               res["write_id"], vid, f2, 2)])
+
+    def test_merge_empty_fold_mints_only_the_driver(self):
+        # Ruling 2026-12-01 22:21: the header death IS the chain_merge --
+        # the driver mints FIRST and claims the dissolved header, so a
+        # fully empty fold (no blades, no intentions, no reblades) is a
+        # one-row write that appears in the timeline, no longer a
+        # zero-event write
+        self.attach_sidecar()
+        vid = self.verb("chain_put", name="Main")["id"]
+        did = self.verb("chain_put", name="Fold")["id"]
+        res = self.verb("chain_merge", into=vid, fold=did)
+        self.assertEqual(res["retargeted"], [])
+        self.assertEqual([b["id"] for b in res["survivor"]["blades"]], [])
+        # the write's ENTIRE row set: exactly the driver
+        self.assertEqual(
+            [(r[4], r[5], r[6], r[7], r[3]) for r in
+             self.sidecar_history_rows() if r[1] == res["write_id"]],
+            [(did, "chain_merge", None, vid, "chain_merge")])
+        # the 1:1 mirror carries the single subject row (the write
+        # appears in the timeline)
+        self.assertEqual(
+            [(r[2], r[3]) for r in self.history_ref_rows(res["write_id"])],
+            [(1, did)])
+        # no chain's order changed -> no snapshot rows
+        self.assertEqual(self.order_snapshot_rows(), [])
+        # the fold header is gone from the main db
+        self.expect_error("not_found", "get", id=did)
 
     def test_merge_dedupe_when_target_reblade_exists(self):
         vid = self.verb("chain_put", name="Main")["id"]

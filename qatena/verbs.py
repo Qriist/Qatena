@@ -784,18 +784,29 @@ def _h_chain_merge(conn, args, tx):
     vid, did = survivor["id"], dissolved["id"]
     if vid == did:
         raise VerbError("validation_failed", "cannot merge a chain into itself")
-    # Row set (settled 2026-12-01 08:47): NO chain-death row (the
-    # dissolved header claims no history_id -- fold/into already slot
-    # into the travel rows' old/new value slots; replay is verb-aware,
-    # merge not special) and NO driver row. In emission order: per moved
-    # blade, the travel (`chain`, fold -> into, family `blade_move`); per
-    # newly mapped intention on the survivor, the map insert (family
-    # `chain_put`); per incoming reblade on the dissolved header, the
-    # RETARGET PAIR -- the old link dies (`reblade_remove`) and the new
-    # link is born (`reblade_add`, the closed vocabulary's NULL <-> dst
-    # death + birth); per dissolved-header intention map death, the
-    # membership (name -> NULL, family `intention`). The outgoing-cascade
-    # DELETE mints no rows (subsumed).
+    # Row set (user ruling 2026-12-01 22:21, supersedes the 08:47
+    # "NO death row, NO driver row" ruling): the header death IS the
+    # chain_merge -- the verb is a single logical action (put the fold
+    # with the survivor) and the replay unit is the verb, so the record
+    # carries it: (uuid = the dying chain, field = the 'chain_merge'
+    # placeholder [the op repeated; provisional, Phase 2 revisits the
+    # table], old = NULL, new = the destination chain's uuid,
+    # op = chain_merge). Minted FIRST, so the verb names itself (the
+    # timeline's ops derive from the rows' ops, and no other merge row
+    # carries the request's verb) and it anchors the
+    # historical_blade_order snapshot, exactly like the split's driver.
+    # The dissolved header is CLAIMED by this row (the 18:11 unclaimed
+    # carve-out for the merge header is superseded); the fold's OUTGOING
+    # reblades remain unclaimed (cascades ride on the verb). In emission
+    # order after the driver: per moved blade, the travel (`chain`, fold
+    # -> into, family `blade_move`); per newly mapped intention on the
+    # survivor, the map insert (family `chain_put`); per incoming reblade
+    # on the dissolved header, the RETARGET PAIR -- the old link dies
+    # (`reblade_remove`) and the new link is born (`reblade_add`); per
+    # dissolved-header intention map death, the membership (name -> NULL,
+    # family `intention`). The outgoing-cascade DELETE mints no rows.
+    tx.set_anchor()
+    _rev(tx, did, "chain_merge", None, vid, op="chain_merge")
     vid_ids = [b["id"] for b in _ordered_blades(conn, vid)]
     did_ids = [b["id"] for b in _ordered_blades(conn, did)]
     for bid in did_ids:  # appended in the dissolved chain's order

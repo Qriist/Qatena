@@ -168,10 +168,10 @@ class AutoexportTests(QatenaTestCase):
         self.assertIsNone(self._register_row(cid, out))  # nothing was stored
         # content writes only: the validation failures mint nothing
         # (birth + Alpha chain + blade + the dissolved-root subtest's
-        # chain; the empty-fold merge is a ZERO-event write -- its only
-        # modified row, the dissolved header, is the user-ruled no-row
-        # exception, so it stores no history_refs row)
-        self.assertEqual(self._stored_writes(), 4)
+        # chain + the empty-fold merge's driver row -- ruling 2026-12-01
+        # 22:21: the header death IS the chain_merge, so the write mints
+        # exactly ONE history_refs row)
+        self.assertEqual(self._stored_writes(), 5)
 
     # -- register: file, state, timeline ----------------------------------------
     def test_register_file_state_and_timeline(self):

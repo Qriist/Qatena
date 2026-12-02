@@ -30,7 +30,8 @@ Per write the test asserts:
           cascade consequences of every delete/dissolve verb are modified
           but claim no row -- re-derived on replay from verb + subject +
           state (rewinds cut at write_id boundaries): chain_merge's
-          dissolved header and the fold's OUTGOING reblades;
+          fold's OUTGOING reblades (the dissolved header IS claimed --
+          by the driver row, ruling 2026-12-01 22:21);
           chain_delete's blades, intention-map rows, and outgoing
           reblades (the header's and the blades'); blade_delete's
           outgoing reblades; open_item delete's outgoing reblades.
@@ -44,8 +45,8 @@ Per write the test asserts:
       blade_order); a chain ending a verb empty contributes zero rows;
       the set of snapshot chains == touched chains with a changed,
       surviving post order; only touched chains change order; no rows for
-      non-snapshot verbs. Anchors: the op's first minted row (chain_split:
-      its driver row).
+      non-snapshot verbs. Anchors: the op's first minted row
+      (chain_split / chain_merge: the driver row).
   (d) reblade add/remove triple diffs == the reblade_add / reblade_remove
       event rows (spontaneous name-refs included).
 
@@ -304,9 +305,9 @@ class StressBijection(unittest.TestCase):
             if ov == "chain_split" and r["op"] == "chain_split" \
                     and r["field"] == "chain_split":
                 return r["history_id"]
-            if ov == "chain_merge" and r["op"] == "blade_move" \
-                    and r["field"] == "chain" \
-                    and r["old_val"] == om["fold_id"] \
+            if ov == "chain_merge" and r["op"] == "chain_merge" \
+                    and r["field"] == "chain_merge" \
+                    and r["uuid"] == om["fold_id"] \
                     and r["new_val"] == om["into_id"]:
                 return r["history_id"]
         self.fail(f"anchor row for {ov} not found among the write's rows")
@@ -331,9 +332,9 @@ class StressBijection(unittest.TestCase):
             # re-derived on replay from verb + subject + state (rewinds
             # cut at write_id boundaries). One rule covers the deletes
             # and the dissolve:
-            #   chain_merge: the dissolved header + the fold's OUTGOING
-            #       reblades (the subsumed cascade; a dissolve claims
-            #       NO death row);
+            #   chain_merge: the fold's OUTGOING reblades (the subsumed
+            #       cascade; the dissolved header IS claimed -- the
+            #       driver row, ruling 2026-12-01 22:21);
             #   chain_delete: the doomed chain's blades, its
             #       intention-map rows, and the OUTGOING reblades (the
             #       header's and the blades'); the header IS the
@@ -346,9 +347,6 @@ class StressBijection(unittest.TestCase):
             for ov, oa, om in ops:
                 if ov == "chain_merge":
                     fold = om["fold_id"]
-                    if (fold,) in removed["chain_headers"]:
-                        removed["chain_headers"].remove((fold,))
-                        mod_count -= 1
                     for k in [k for k in removed["reblades"] if k[0] == fold]:
                         removed["reblades"].remove(k)
                         mod_count -= 1
@@ -388,9 +386,11 @@ class StressBijection(unittest.TestCase):
                         removed["reblades"].remove(k)
                         mod_count -= 1
             # user-ruled claimed rows: the split's driver row (claims the
-            # unmodified source header) and the same-chain move's O1 row
+            # UNMODIFIED source header) and the same-chain move's O1 row
             # (the blade row moves in place; only the excluded order table
-            # changed -- the snapshot's anchor must exist). A
+            # changed -- the snapshot's anchor must exist). The merge's
+            # driver claims a MODIFIED row (the fold header's death), so
+            # it adds nothing here. A
             # positionally-identical same-chain move is a TRUE NO-OP
             # (2026-12-01 ruling: zero rows) -- detected data-driven:
             # its chain's pre and post slot lists agree.
@@ -755,7 +755,8 @@ class StressBijection(unittest.TestCase):
             "ORDER BY id LIMIT 1")
         self.assertIsNotNone(efold, "the fixture needs a fully empty chain")
         intoc2 = self._other_chain(efold, 0)
-        self._write("S24 chain_merge empty fold (zero-event)", "chain_merge",
+        self._write("S24 chain_merge empty fold (driver-only: exactly "
+                    "one row)", "chain_merge",
                     {"into": intoc2, "fold": efold["id"]},
                     {"into_id": intoc2, "fold_id": efold["id"],
                      "touched": [intoc2, efold["id"]]})
