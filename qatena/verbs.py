@@ -962,6 +962,16 @@ def _h_blade_move(conn, args, tx):
         )
     pre_dst = [b["id"] for b in _ordered_blades(conn, dst_cid)]
     pre_src = [b["id"] for b in _ordered_blades(conn, src_cid)]
+    if dst_cid == src_cid and index == pre_src.index(bid):
+        # true no-op (2026-12-01 ruling): the blade is already at its
+        # destination -- the normalized index already encodes the
+        # omitted index as end -- so the disk has not changed and there
+        # is literally nothing to record: zero events, no order churn,
+        # no timestamp bumps. The zero-event shape of the no-op
+        # chain_put / identical-text blade_edit: the write_id stays
+        # minted-but-unrecorded and is returned by _run_write.
+        return {"blade": {"id": bid, "pos": index, "text": row["text"],
+                          "chain_id": dst_cid}}
     if dst_cid != src_cid:
         conn.execute(
             "UPDATE chain_blades SET chain_id = ?, updated = ? WHERE id = ?",

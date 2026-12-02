@@ -480,6 +480,70 @@ class BladeMinting(Base):
             [(anchor, res["write_id"], a, c, 0),
              (anchor, res["write_id"], a, b, 1)])
 
+    def test_same_chain_move_positionally_identical_is_true_noop(self):
+        # 2026-12-01 ruling: a same-chain move to the blade's current
+        # position changes no disk state -- ZERO history rows, ZERO
+        # historical_blade_order rows, ZERO history_refs rows, and no
+        # `updated` bump on the blade or the chain header. The write_id
+        # is minted-but-unrecorded and still returned (the zero-event
+        # shape of the no-op chain_put / identical-text blade_edit).
+        key = self.make()
+        a = self.w(key, "chain_put", name="A")["id"]
+        b = self.w(key, "blade_insert", chain=a, text="one")["blade"]["id"]
+        c = self.w(key, "blade_insert", chain=a, text="two")["blade"]["id"]
+        conn = db.connect(self.live_path(key))
+        try:
+            blade_updated = conn.execute(
+                "SELECT updated FROM chain_blades WHERE id = ?",
+                (c,)).fetchone()[0]
+            header_updated = conn.execute(
+                "SELECT updated FROM chain_headers WHERE id = ?",
+                (a,)).fetchone()[0]
+            refs = conn.execute(
+                "SELECT COUNT(*) FROM history_refs").fetchone()[0]
+        finally:
+            conn.close()
+        hconn = db.connect(self.sidecar_path(key))
+        try:
+            hbo = hconn.execute(
+                "SELECT COUNT(*) FROM historical_blade_order").fetchone()[0]
+        finally:
+            hconn.close()
+        before = self.rev_rows(self.sidecar_path(key))
+
+        # explicit index == the current index (c is at 1)
+        res = self.w(key, "blade_move", id=c, index=1)
+        self.assertEqual(
+            res["blade"], {"id": c, "pos": 1, "text": "two", "chain_id": a})
+        self.assertIn("write_id", res)
+        # omitted index == end: c is already at the end
+        res = self.w(key, "blade_move", id=c, to_chain=a)
+        self.assertEqual(
+            res["blade"], {"id": c, "pos": 1, "text": "two", "chain_id": a})
+        self.assertIn("write_id", res)
+
+        # zero rows everywhere
+        self.assertEqual(self.rev_rows(self.sidecar_path(key)), before)
+        conn = db.connect(self.live_path(key))
+        try:
+            self.assertEqual(conn.execute(
+                "SELECT COUNT(*) FROM history_refs").fetchone()[0], refs)
+            self.assertEqual(conn.execute(
+                "SELECT updated FROM chain_blades WHERE id = ?",
+                (c,)).fetchone()[0], blade_updated)
+            self.assertEqual(conn.execute(
+                "SELECT updated FROM chain_headers WHERE id = ?",
+                (a,)).fetchone()[0], header_updated)
+        finally:
+            conn.close()
+        hconn = db.connect(self.sidecar_path(key))
+        try:
+            self.assertEqual(hconn.execute(
+                "SELECT COUNT(*) FROM historical_blade_order").fetchone()[0],
+                hbo)
+        finally:
+            hconn.close()
+
 
 class ChainMinting(Base):
     """SPEC 3.17 chain-header rows: `name` only when supplied and

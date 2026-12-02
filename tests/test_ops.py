@@ -316,13 +316,14 @@ class Batch(QatenaTestCase):
         self.assertEqual(len(res["ops"]), 3)
         # one write_id per request: every per-op result carries it, and
         # the batch's events share it with write_index 1..N in dispatch
-        # order (each op carrying its own family op; the same-chain move
-        # claims its O1 `chain` row, so the index runs 1..3)
+        # order (each op carrying its own family op; the positionally-
+        # identical same-chain move is a TRUE NO-OP -- 2026-12-01 ruling:
+        # zero rows -- so the index runs 1..2)
         for o in res["ops"]:
             self.assertEqual(o["write_id"], res["write_id"])
         self.assertEqual(
             self.sidecar_rev_rows(bid)[-1],
-            ("blade_move", bid, "chain", cid, cid))
+            ("blade_edit", bid, "text", "first line", "first line edited"))
         self.assertEqual(
             self.sidecar_rev_rows(cid)[-1],
             ("reblade_remove", cid, "see", tid, None))
@@ -330,14 +331,47 @@ class Batch(QatenaTestCase):
             [(r[2], r[4], r[3]) for r in
              self.sidecar_history_rows() if r[1] == res["write_id"]],
             [(1, bid, "blade_edit"),
-             (2, bid, "blade_move"),
-             (3, cid, "reblade_remove")])
-        # the positionally-identical same-chain move changed no slot
-        # list: NO historical_blade_order rows for this write
+             (2, cid, "reblade_remove")])
+        # the positionally-identical same-chain move is a true no-op:
+        # NO history rows, NO historical_blade_order rows for this write
         self.assertEqual(
             self.order_snapshot_rows(write_id=res["write_id"]), [])
         self.assertEqual(self.verb("get", id=bid)["text"], "first line edited")
         self.assertEqual(self.pkeys(), set())
+
+    def test_batch_real_and_noop_moves_only_real_mints(self):
+        self.attach_sidecar()
+        cid = self.verb("chain_put", name="Alpha")["id"]
+        a = insert(self, cid, "first line")["blade"]["id"]
+        b = insert(self, cid, "second line")["blade"]["id"]
+        # [a, b]: move b to 0 (a REAL same-chain move: the O1 row + the
+        # post-verb snapshot), then move a to 1 (a positionally-
+        # identical same-chain move: true no-op -- 2026-12-01 ruling:
+        # zero rows)
+        res = self.verb("batch", ops=[
+            {"op": "blade_move", "args": {"id": b, "index": 0}},
+            {"op": "blade_move", "args": {"id": a, "index": 1}},
+        ])
+        self.assertEqual(len(res["ops"]), 2)
+        for o in res["ops"]:
+            self.assertEqual(o["write_id"], res["write_id"])
+        self.assertEqual(res["ops"][0]["blade"]["pos"], 0)
+        self.assertEqual(res["ops"][1]["blade"]["pos"], 1)
+        # only the real move's O1 row mints (write_index 1); the no-op
+        # move mints nothing
+        self.assertEqual(
+            [(r[2], r[4], r[3]) for r in
+             self.sidecar_history_rows() if r[1] == res["write_id"]],
+            [(1, b, "blade_move")])
+        # the snapshot: the touched chain's post-verb slot list,
+        # anchored on the real move's row
+        rows = self.history_ref_rows(res["write_id"])
+        self.assertEqual([(r[2], r[3]) for r in rows], [(1, b)])
+        anchor = rows[0][0]
+        self.assertEqual(
+            self.order_snapshot_rows(history_id=anchor),
+            [(anchor, res["write_id"], cid, b, 0),
+             (anchor, res["write_id"], cid, a, 1)])
 
     def test_unknown_op_not_found(self):
         self.expect_error("not_found", "batch",

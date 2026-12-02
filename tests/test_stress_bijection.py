@@ -22,8 +22,10 @@ Per write the test asserts:
       no row without a modified row), with the user-ruled exceptions made
       explicit here:
         - chain_split's driver row claims the (unmodified) source header;
-        - a same-chain blade_move claims the blade row in the O1 shape
-          (old == new) -- the snapshot's anchor must exist;
+        - a same-chain blade_move to a DIFFERENT position claims the
+          blade row in the O1 shape (old == new) -- the snapshot's
+          anchor must exist; a positionally-identical same-chain move
+          is a TRUE NO-OP (2026-12-01 ruling: zero rows, no snapshot);
         - cascades ride on the verb (ruling 2026-12-01 18:11): the
           cascade consequences of every delete/dissolve verb are modified
           but claim no row -- re-derived on replay from verb + subject +
@@ -388,12 +390,17 @@ class StressBijection(unittest.TestCase):
             # user-ruled claimed rows: the split's driver row (claims the
             # unmodified source header) and the same-chain move's O1 row
             # (the blade row moves in place; only the excluded order table
-            # changed -- the snapshot's anchor must exist)
+            # changed -- the snapshot's anchor must exist). A
+            # positionally-identical same-chain move is a TRUE NO-OP
+            # (2026-12-01 ruling: zero rows) -- detected data-driven:
+            # its chain's pre and post slot lists agree.
             extra = 0
             for ov, oa, om in ops:
                 if ov == "chain_split":
                     extra += 1
-                elif ov == "blade_move" and om.get("same_chain"):
+                elif ov == "blade_move" and om.get("same_chain") and any(
+                        pre_o.get(c) != post_o.get(c)
+                        for c in om.get("touched", [])):
                     extra += 1
 
             rows = self._hist_rows(wid)
@@ -681,7 +688,7 @@ class StressBijection(unittest.TestCase):
         src = self._chain_with(3)
         o = self._orders(src)
         self._write("S18 blade_move same-chain positionally identical "
-                    "(O1, no snapshot)", "blade_move",
+                    "(true no-op: zero-event)", "blade_move",
                     {"id": o[1], "to_chain": src, "index": 1},
                     {"same_chain": True, "touched": [src]})
         one = self._q(
