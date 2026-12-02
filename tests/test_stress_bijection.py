@@ -19,24 +19,37 @@ reblades).
 Per write the test asserts:
   (a) FULL BIJECTION at request grain: history rows minted == in-scope
       main-db rows modified (both directions: no unclaimed modified row,
-      no row without a modified row), with the user-ruled exceptions made
-      explicit here:
-        - chain_split's driver row claims the (unmodified) source header;
-        - a same-chain blade_move to a DIFFERENT position claims the
-          blade row in the O1 shape (old == new) -- the snapshot's
-          anchor must exist; a positionally-identical same-chain move
-          is a TRUE NO-OP (2026-12-01 ruling: zero rows, no snapshot);
-        - cascades ride on the verb (ruling 2026-12-01 18:11): the
-          cascade consequences of every delete/dissolve verb are modified
-          but claim no row -- re-derived on replay from verb + subject +
-          state (rewinds cut at write_id boundaries): chain_merge's
-          fold's OUTGOING reblades (the dissolved header IS claimed --
-          by the driver row, ruling 2026-12-01 22:21);
-          chain_delete's blades, intention-map rows, and outgoing
-          reblades (the header's and the blades'); blade_delete's
-          outgoing reblades; open_item delete's outgoing reblades.
-      `updated` / `created` are machine columns (excluded); blade_order is
-      outside the subject set (claimed by the snapshot instead).
+      no row without a modified row). One user-requestable verb = one
+      history_id (ruled 2026-12-02): the write's rows are the PRIMARY
+      (the verb's own row) + the RIDE-ALONGS (parameters that
+      independently describe a discrete action, each recorded in its own
+      family op -- e.g. the intention entities supplied to a chain_put /
+      chain_split). Everything INHERENT to the verb is modified-but-
+      unclaimed, made explicit per verb here:
+        - chain_put: the map rows (chain_intention_map inserts);
+        - chain_split: the new header, the map rows (inherited +
+          supplied), the travels, the traveler autolink name-refs (the
+          driver row claims the UNMODIFIED source header -- the one
+          ruled extra);
+        - chain_merge: the travels, the map union (inserts under the
+          survivor, deaths under the fold), the reblade retarget pair,
+          the fold's OUTGOING reblades (the dissolved header IS claimed
+          -- by the driver row, the merge's only row, ruling
+          2026-12-01 22:21);
+        - chain_delete: the doomed chain's blades, its intention-map
+          rows, and the OUTGOING reblades;
+        - blade_delete / open_item delete: the subject's OUTGOING
+          reblades;
+        - blade_insert / blade_edit: the autolink name-refs (minted +
+          stale removals).
+      All are re-derived when the recorded verb is re-fired on replay
+      (rewinds cut at write_id boundaries). The one other claimed extra:
+      a same-chain blade_move to a DIFFERENT position claims the blade
+      row in the O1 shape (the snapshot's anchor must exist); a
+      positionally-identical same-chain move is a TRUE NO-OP (2026-12-01
+      ruling: zero rows, no snapshot). `updated` / `created` are machine
+      columns (excluded); blade_order is outside the subject set
+      (claimed by the snapshot instead).
   (b) every history row's uuid is a live (pre or post) entity; the
       write_index sequence is 1..N; the history_id run is dense; and the
       main history_refs mirror matches the sidecar row-for-row.
@@ -45,10 +58,13 @@ Per write the test asserts:
       blade_order); a chain ending a verb empty contributes zero rows;
       the set of snapshot chains == touched chains with a changed,
       surviving post order; only touched chains change order; no rows for
-      non-snapshot verbs. Anchors: the op's first minted row
-      (chain_split / chain_merge: the driver row).
-  (d) reblade add/remove triple diffs == the reblade_add / reblade_remove
-      event rows (spontaneous name-refs included).
+      non-snapshot verbs. Anchors: the op's first minted row -- for
+      chain_split / chain_merge that is the driver row (the ride-along
+      rows, minted before it, anchor nothing).
+  (d) the reblade event rows == the EXPLICIT reblade_add / reblade_remove
+      ops of the write (an idempotent duplicate add claims nothing; the
+      autolink name-refs, the split's traveler refs, and the merge's
+      retarget pair are disk-only).
 
 Plus: the deflection cache still parks a failed write (args, not history
 rows) and the manual clear flips it (the shipped two-value state; the
@@ -326,29 +342,81 @@ class StressBijection(unittest.TestCase):
             for table in IN_SCOPE:
                 mod_count += (len(added[table]) + len(removed[table])
                               + len(changed[table]))
-            # user-ruled unclaimed rows (ruling 2026-12-01 18:11,
-            # "cascades ride on the verb"): the cascade consequences of
-            # every delete/dissolve verb are modified-but-unclaimed --
-            # re-derived on replay from verb + subject + state (rewinds
-            # cut at write_id boundaries). One rule covers the deletes
-            # and the dissolve:
-            #   chain_merge: the fold's OUTGOING reblades (the subsumed
-            #       cascade; the dissolved header IS claimed -- the
-            #       driver row, ruling 2026-12-01 22:21);
-            #   chain_delete: the doomed chain's blades, its
-            #       intention-map rows, and the OUTGOING reblades (the
-            #       header's and the blades'); the header IS the
-            #       claimed subject row (the actual-deletion forensic
-            #       row stands);
-            #   blade_delete: the deleted blade's OUTGOING reblades (the
-            #       blade is the claimed subject row);
-            #   open_item delete: the deleted item's OUTGOING reblades
-            #       (the item is the claimed subject row).
-            for ov, oa, om in ops:
-                if ov == "chain_merge":
-                    fold = om["fold_id"]
-                    for k in [k for k in removed["reblades"] if k[0] == fold]:
+            # unclaimed rows: everything INHERENT to a verb is disk-only
+            # (ruled 2026-12-02, one user-requestable verb = one
+            # history_id) -- re-derived when the recorded verb is
+            # re-fired on replay (rewinds cut at write_id boundaries).
+            # Per verb (see the module docstring): chain_put map rows;
+            # chain_split's new header + map rows + travels + traveler
+            # autolinks; chain_merge's travels + map union + retarget
+            # pair + fold's outgoing reblades; the deletes' cascades;
+            # the blade writes' autolink name-refs.
+            resolved = self._resolve_touched(ops, pre_t, post_t)
+            pre_names = {v[1]: k[0] for k, v in pre_t["chain_headers"].items()}
+            pre_hdr_ids = set(pre_names.values())
+            for (ov, oa, om), (_rov, rch) in zip(ops, resolved):
+                if ov == "chain_put":
+                    cid = (om.get("cid") or oa.get("id")
+                           or pre_names.get(oa.get("name")))
+                    if cid is None:  # a fresh chain: the sole new header
+                        self.assertEqual(len(added["chain_headers"]), 1)
+                        cid = added["chain_headers"][0][0]
+                    for k in [k for k in added["chain_intention_map"]
+                              if k[0] == cid]:
+                        added["chain_intention_map"].remove(k)
+                        mod_count -= 1
+                elif ov == "chain_split":
+                    new_c = [c for c in rch if c not in pre_hdr_ids]
+                    self.assertEqual(len(new_c), 1, f"{label}: split chain")
+                    ncid, srcs = new_c[0], set(rch) - set(new_c)
+                    self.assertEqual(len(srcs), 1, f"{label}: split source")
+                    src = srcs.pop()
+                    for k in [k for k in added["chain_headers"]
+                              if k[0] == ncid]:
+                        added["chain_headers"].remove(k)
+                        mod_count -= 1
+                    for k in [k for k in added["chain_intention_map"]
+                              if k[0] == ncid]:
+                        added["chain_intention_map"].remove(k)
+                        mod_count -= 1
+                    travelers = [k for k in changed["chain_blades"]
+                                 if pre_t["chain_blades"][k][1] == src
+                                 and post_t["chain_blades"][k][1] == ncid]
+                    for k in travelers:
+                        changed["chain_blades"].remove(k)
+                        mod_count -= 1
+                    tset = {t[0] for t in travelers}
+                    for k in [k for k in added["reblades"]
+                              if k[2] == "name-ref" and k[0] in tset]:
+                        added["reblades"].remove(k)
+                        mod_count -= 1
+                elif ov == "chain_merge":
+                    fold, into = om["fold_id"], om["into_id"]
+                    for k in [k for k in changed["chain_blades"]
+                              if pre_t["chain_blades"][k][1] == fold
+                              and post_t["chain_blades"][k][1] == into]:
+                        changed["chain_blades"].remove(k)
+                        mod_count -= 1
+                    pre_fold_map = {k[1] for k in pre_t["chain_intention_map"]
+                                    if k[0] == fold}
+                    for k in [k for k in added["chain_intention_map"]
+                              if k[0] == into and k[1] in pre_fold_map]:
+                        added["chain_intention_map"].remove(k)
+                        mod_count -= 1
+                    for k in [k for k in removed["chain_intention_map"]
+                              if k[0] == fold]:
+                        removed["chain_intention_map"].remove(k)
+                        mod_count -= 1
+                    retargeted = set()
+                    for k in [k for k in removed["reblades"]
+                              if k[1] == fold or k[0] == fold]:
                         removed["reblades"].remove(k)
+                        mod_count -= 1
+                        if k[1] == fold:  # an incoming link retargets
+                            retargeted.add((k[0], k[2]))
+                    for k in [k for k in added["reblades"]
+                              if k[1] == into and (k[0], k[2]) in retargeted]:
+                        added["reblades"].remove(k)
                         mod_count -= 1
                 elif ov == "blade_delete":
                     for k in [k for k in removed["reblades"]
@@ -383,6 +451,24 @@ class StressBijection(unittest.TestCase):
                         self.assertEqual(len(removed["open_items"]), 1)
                         oid = removed["open_items"][0][0]
                     for k in [k for k in removed["reblades"] if k[0] == oid]:
+                        removed["reblades"].remove(k)
+                        mod_count -= 1
+                elif ov in ("blade_insert", "blade_edit"):
+                    # the autolink name-refs: mints + stale removals,
+                    # src = the blade this op wrote (disk-only, ruled
+                    # 2026-12-02 -- replay re-fires the blade write)
+                    if ov == "blade_edit":
+                        written = {oa["id"]}
+                    else:  # the blade(s) inserted into this op's chain
+                        written = {k[0] for k in added["chain_blades"]
+                                   if post_t["chain_blades"][k][1]
+                                   == oa.get("chain")}
+                    for k in [k for k in added["reblades"]
+                              if k[2] == "name-ref" and k[0] in written]:
+                        added["reblades"].remove(k)
+                        mod_count -= 1
+                    for k in [k for k in removed["reblades"]
+                              if k[2] == "name-ref" and k[0] in written]:
                         removed["reblades"].remove(k)
                         mod_count -= 1
             # user-ruled claimed rows: the split's driver row (claims the
@@ -441,7 +527,6 @@ class StressBijection(unittest.TestCase):
                     hbo, [],
                     f"{label}: a zero-event write leaves no snapshot rows")
             else:
-                resolved = self._resolve_touched(ops, pre_t, post_t)
                 changed_order = {c for c, l in post_o.items()
                                  if pre_o.get(c, []) != l}
                 touched_all = {c for _ov, t in resolved for c in t}
@@ -497,18 +582,37 @@ class StressBijection(unittest.TestCase):
                     f"{label}: snapshot groups {set(groups)} != "
                     f"{set(expect_tagged)}")
 
-            # -- (d) the reblade triple diffs -----------------------------
+            # -- (d) the reblade rows == the explicit reblade ops --------
+            # (ruled 2026-12-02: the autolink name-refs, the split's
+            # traveler refs, and the merge's retarget pair are disk-only
+            # -- only EXPLICIT reblade_add / reblade_remove claim rows,
+            # and an idempotent duplicate add claims none.) The row
+            # carries (uuid=src, field=kind, dst in new_val/old_val).
             add_rows = {(r["uuid"], r["field"], r["new_val"])
                         for r in rows if r["op"] == "reblade_add"}
             rem_rows = {(r["uuid"], r["field"], r["old_val"])
                         for r in rows if r["op"] == "reblade_remove"}
-            # diff keys are (src, dst, kind); the rows carry (src, kind, dst)
-            self.assertEqual(
-                {(s, k, d) for (s, d, k) in added["reblades"]}, add_rows,
-                f"{label}: reblade_add rows != reblades added")
-            self.assertEqual(
-                {(s, k, d) for (s, d, k) in removed["reblades"]}, rem_rows,
-                f"{label}: reblade_remove rows != reblades removed")
+            exp_add, exp_rem = set(), set()
+            live = set(pre_t["reblades"])  # running: a batched op's
+            for ov, oa, _om in ops:        # pre-state is the prior op's post
+                if ov == "reblade_add":
+                    t = (oa["src"], oa["dst"], oa["kind"])
+                    if t not in live:
+                        exp_add.add((oa["src"], oa["kind"], oa["dst"]))
+                    # else an idempotent duplicate: zero-event
+                    live.add(t)
+                elif ov == "reblade_remove":
+                    t = (oa["src"], oa["dst"], oa["kind"])
+                    self.assertIn(t, live,
+                                  f"{label}: reblade_remove of an absent link")
+                    exp_rem.add((oa["src"], oa["kind"], oa["dst"]))
+                    live.discard(t)
+            self.assertEqual(add_rows, exp_add,
+                             f"{label}: reblade_add rows != the explicit "
+                             f"reblade_add ops {add_rows ^ exp_add}")
+            self.assertEqual(rem_rows, exp_rem,
+                             f"{label}: reblade_remove rows != the explicit "
+                             f"reblade_remove ops {rem_rows ^ exp_rem}")
 
     # ------------------------------------------------------------------
     # pickers (live state, deterministic per seed)

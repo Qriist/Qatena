@@ -248,33 +248,29 @@ class AutoLink(QatenaTestCase):
         tid = self.insert_open_item("anvil")
         bid = insert(self, cid, "the anvil glows")["blade"]["id"]
         self.assertEqual(self.pkeys(), {(bid, tid, "name-ref")})
-        # the insert minted the text row, then the autolinked name-ref
-        # (FAMILY op `reblade_add` -- the row modified is a reblade row,
-        # not the blade write that carried it)
+        # the insert mints its ONE row (the text row); the autolinked
+        # name-ref is a disk-only consequence (ruled 2026-12-02, one
+        # user-requestable verb = one history_id; explicit reblade_add is
+        # the first-class path)
         self.assertEqual(
             self.sidecar_rev_rows(uuid=bid),
-            [("blade_insert", bid, "text", None, "the anvil glows"),
-             ("reblade_add", bid, "name-ref", None, tid)])
-        # old match drops out -> stale ref deleted (family op
-        # `reblade_remove`; the stale-ref row is emitted before the
-        # text row within the edit request)
+            [("blade_insert", bid, "text", None, "the anvil glows")])
+        # old match drops out -> stale ref deleted (disk only; NO row --
+        # the autolink consequence)
         res = self.verb("blade_edit", id=bid, text="the hammer glows")
         self.assertEqual(res["minted"], [])
         self.assertEqual(self.pkeys(), set())
         self.assertEqual(
-            self.sidecar_rev_rows(uuid=bid)[-2:],
-            [("reblade_remove", bid, "name-ref", tid, None),
-             ("blade_edit", bid, "text", "the anvil glows", "the hammer glows")])
-        # a match reappears -> ref minted again (family op `reblade_add`;
-        # minted-ref before text)
+            self.sidecar_rev_rows(uuid=bid)[-1:],
+            [("blade_edit", bid, "text", "the anvil glows", "the hammer glows")])
+        # a match reappears -> ref minted again (disk only; NO row)
         res = self.verb("blade_edit", id=bid, text="anvil again")
         self.assertEqual(res["minted"],
                          [{"src": bid, "dst": tid, "kind": "name-ref"}])
         self.assertEqual(self.pkeys(), {(bid, tid, "name-ref")})
         self.assertEqual(
-            self.sidecar_rev_rows(uuid=bid)[-2:],
-            [("reblade_add", bid, "name-ref", None, tid),
-             ("blade_edit", bid, "text", "the hammer glows", "anvil again")])
+            self.sidecar_rev_rows(uuid=bid)[-1:],
+            [("blade_edit", bid, "text", "the hammer glows", "anvil again")])
 
     def test_edit_same_text_keeps_ref_without_remint(self):
         self.attach_sidecar()

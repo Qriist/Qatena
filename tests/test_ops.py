@@ -42,28 +42,23 @@ class Split(QatenaTestCase):
         self.assertEqual(self.pkeys(), before)
         self.assertEqual(self.verb("get", id=nid)["name"], "Offcut")
         self.assertEqual([b["id"] for b in self.verb("get", id=sid)["blades"]], [b1])
-        # the four-phase shape: the effective chain_put (header name,
-        # family `chain_put`) + the driver row (subject = the source,
-        # family `chain_split`) + the travels (family `blade_move`, in
-        # the blades' listed order). The historical_blade_order snapshot
-        # is anchored on the driver row: both touched chains' post-verb
-        # slot lists (the source may end EMPTY -> zero rows for it).
-        self.assertEqual(
-            self.sidecar_rev_rows(nid),
-            [("chain_put", nid, "name", None, "Offcut")])
+        # ruled 2026-12-02 (one verb = one history_id): the write's ONLY
+        # row is the driver (subject = the source). The header birth and
+        # the travels are disk-only consequences. The historical_blade_
+        # order snapshot is anchored on the driver row: both touched
+        # chains' post-verb slot lists (the source may end EMPTY -> zero
+        # rows for it).
+        self.assertEqual(self.sidecar_rev_rows(nid), [])
         rows = self.history_ref_rows(res["write_id"])
         self.assertEqual(
             [(r[2], r[3]) for r in rows],
-            [(1, nid), (2, sid), (3, b3), (4, b2)])
+            [(1, sid)])
         wrows = [r for r in self.sidecar_history_rows()
                  if r[1] == res["write_id"]]
         self.assertEqual(
             [(r[4], r[5], r[3]) for r in wrows],
-            [(nid, "name", "chain_put"),
-             (sid, "chain_split", "chain_split"),
-             (b3, "chain", "blade_move"),
-             (b2, "chain", "blade_move")])
-        anchor = rows[1][0]  # the driver row
+            [(sid, "chain_split", "chain_split")])
+        anchor = rows[0][0]  # the driver row
         self.assertEqual(
             self.order_snapshot_rows(history_id=anchor),
             [(anchor, res["write_id"], sid, b1, 0),
@@ -181,28 +176,20 @@ class Merge(QatenaTestCase):
         self.expect_error("not_found", "get", id=did)
         self.assertEqual(self.pkeys(src_uuid=did), set())
         self.assertEqual(self.pkeys(dst_uuid=did), set())
-        # The driver mints FIRST and claims the dissolved header (ruling
-        # 2026-12-01 22:21: the header death IS the chain_merge -- the
-        # replay unit is the verb, so the driver carries the verb's
-        # identity + both parameters; the cascade MAP DEATHS still mint,
-        # the fold's outgoing reblade does not)
-        # the map deaths are ordered by the dissolved header's map
-        # names (ORDER BY name COLLATE NOCASE): Core before Extra
+        # The driver is the write's ONLY row (ruled 2026-12-02, one verb
+        # = one history_id; supersedes the 22:21 sub-row set): it claims
+        # the dissolved header (the header death IS the chain_merge --
+        # the replay unit is the verb, so the driver carries the verb's
+        # identity + both parameters); the travels, the map union, the
+        # retarget pair, and the cascade map deaths are disk-only
+        # consequences
         self.assertEqual(
             [(r[4], r[5], r[6], r[7], r[3]) for r in
              self.sidecar_history_rows() if r[1] == res["write_id"]],
-            [(did, "chain_merge", None, vid, "chain_merge"),
-             (f1, "chain", did, vid, "blade_move"),
-             (f2, "chain", did, vid, "blade_move"),
-             (vid, "intention", None, "Extra", "chain_put"),
-             (tid, "source", did, None, "reblade_remove"),
-             (tid, "source", None, vid, "reblade_add"),
-             (did, "intention", "Core", None, "intention"),
-             (did, "intention", "Extra", None, "intention")])
+            [(did, "chain_merge", None, vid, "chain_merge")])
         self.assertEqual(
             [(r[2], r[3]) for r in self.history_ref_rows(res["write_id"])],
-            [(1, did), (2, f1), (3, f2), (4, vid), (5, tid), (6, tid),
-             (7, did), (8, did)])
+            [(1, did)])
         # the survivor's post-merge slot list, anchored on the merge's
         # first row (the driver)
         self.assertEqual(

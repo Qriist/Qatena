@@ -370,16 +370,17 @@ def _rollback(conn):
 
 def _rev(tx, uuid, field, old, new, op=None):
     """Mint one event (SPEC 3.17, three-id model); a no-op change
-    (old == new, incl. None == None) mints nothing. The event carries its
-    family op -- op names the row-modification FAMILY, not the request
-    that carried it (2026-12-01 ruling; the vocabulary stays closed over
-    the existing verb names): cascade rows inside a chain_split /
-    chain_merge carry their family's verb (blade_move, chain_put,
-    intention, reblade_add / reblade_remove), and the request that
-    carried the row is recoverable from write_id -> the timeline's ops.
-    op=None defaults to tx.op (the verb -- for a batch, the op's verb,
-    set by _h_batch around each dispatch), which IS the family for
-    non-cascade events."""
+    (old == new, incl. None == None) mints nothing. One user-requestable
+    verb = one history_id (ruled 2026-12-02): each write's rows are its
+    PRIMARY (the requested verb's own row) plus RIDE-ALONGS -- parameters
+    that independently describe a discrete action (the saga on equip, the
+    intention mints on chain_put / chain_split), each in its own family op.
+    Everything inherent to the verb itself (the split's header / maps /
+    travels / autolinks, the merge's travels / map union / retargets /
+    cascade deaths, the chain_put's map rows, the blade writes' autolink
+    refs) mints NO row: re-derived on replay when the recorded verb is
+    re-fired. op=None defaults to tx.op (the verb -- for a batch, the op's
+    verb, set by _h_batch around each dispatch)."""
     if old != new:
         tx.revisions.append((op if op is not None else tx.op,
                              uuid, field, old, new))
@@ -542,38 +543,23 @@ def _intention_entries(conn, tx, intentions):
 
 
 def _map_intentions(conn, tx, chain_id, members):
-    """The upsert MAP phase (SPEC 3.1; the chain_split phase 2 membership
-    rows). Memberships not already mapped are inserted (add-only); each
-    membership newly mapped mints one (field='intention', NULL->name)
-    row under the chain's uuid with the FAMILY op `chain_put` (the
-    map-insert family -- NOT the request that carried it, e.g. a
-    chain_split / chain_merge union). Returns changed = any map row
-    inserted."""
+    """The upsert MAP phase (SPEC 3.1; the chain_split / chain_put
+    membership rows). Memberships not already mapped are inserted
+    (add-only). NO history rows (ruled 2026-12-02, one user-requestable
+    verb = one history_id): the map rows are a derived consequence
+    inherent to the carrying verb -- replay re-fires the verb and the
+    union re-derives. Returns changed = any map row inserted (it gates
+    the owning chain's updated sidekick)."""
     changed = False
-    for sid, mname, _flag in members:
+    for sid, _mname, _flag in members:
         cur = conn.execute(
             "INSERT OR IGNORE INTO chain_intention_map (chain_id, intention_id) VALUES (?, ?)",
             (chain_id, sid),
         )
         if cur.rowcount == 1:  # a membership newly mapped to this chain
-            _rev(tx, chain_id, "intention", None, mname, op="chain_put")
             changed = True
     return changed
 
-
-def _apply_intentions(conn, tx, chain_id, intentions):
-    """chain_put.intentions upsert semantics (SPEC 3.1): the entity phase
-    then the map phase, then the owning chain's updated sidekick -- the
-    header bump is SKIPPED when the call made no row change (no entity
-    update, no map insert): a no-op chain_put is a zero-event write and
-    moves no machine timestamp either (the 2026-12-01 timestamp guard)."""
-    if intentions is None:
-        return
-    members, ent_changed = _intention_entries(conn, tx, intentions)
-    map_changed = _map_intentions(conn, tx, chain_id, members)
-    if ent_changed or map_changed:
-        conn.execute("UPDATE chain_headers SET updated = ? WHERE id = ?",
-                     (tx.now, chain_id))
 
 
 def _autolink(conn, tx, src_blade_id, text):
@@ -585,10 +571,10 @@ def _autolink(conn, tx, src_blade_id, text):
     """
     exact, candidates = analyze(text, load_aliases(conn))
     minted = mint_name_refs(conn, src_blade_id, exact, tx.now)
-    for m in minted:
-        # family op `reblade_add`: the row modified is a reblade row
-        # (NULL -> dst), carried by a blade write request
-        _rev(tx, m["src"], m["kind"], None, m["dst"], op="reblade_add")
+    # NO history rows for the minted refs (ruled 2026-12-02, one verb =
+    # one history_id): the autolink is an automatic consequence inherent
+    # to the carrying blade verb -- replay re-fires the verb and the
+    # autolink re-derives. Explicit reblade_add keeps its first-class row.
     return {h["id"] for h in exact}, minted, candidates
 
 
@@ -609,15 +595,24 @@ def _h_chain_put(conn, args, tx):
         # from the resolved name is a rename, not a validation failure.
     elif name is not None:
         row = conn.execute("SELECT * FROM chain_headers WHERE name = ?", (name,)).fetchone()
+    if row is None and name is None:
+        raise VerbError("validation_failed", "name is required to create a chain")
+    # Ride-alongs lead (ruled 2026-12-02): the supplied intention entities
+    # are checked/minted BEFORE the chain_put itself -- the entity phase
+    # needs no chain id; the map phase (a disk-only consequence) runs
+    # after the header exists. One row per ride-along (family `intention`);
+    # the primary (the header row below) is the write's single chain_put row.
+    members = None
+    ent_changed = False
+    if intentions is not None:
+        members, ent_changed = _intention_entries(conn, tx, intentions)
     if row is None:
-        if name is None:
-            raise VerbError("validation_failed", "name is required to create a chain")
         cid = new_uuid7()
         conn.execute(
             "INSERT INTO chain_headers (id, name, created, updated) VALUES (?, ?, ?, ?)",
             (cid, name, tx.now, tx.now),
         )
-        _rev(tx, cid, "name", None, name)  # a first appearance is a change
+        _rev(tx, cid, "name", None, name)  # the primary: a first appearance is a change
         final_name = name
     else:
         cid = row["id"]
@@ -632,13 +627,17 @@ def _h_chain_put(conn, args, tx):
                 "UPDATE chain_headers SET name = ?, updated = ? WHERE id = ?",
                 (name, tx.now, cid),
             )
-            _rev(tx, cid, "name", row["name"], name)
+            _rev(tx, cid, "name", row["name"], name)  # the primary (the rename)
         final_name = name if renamed else row["name"]
-    if intentions is not None:
-        # Membership rows mint inside _apply_intentions (one NULL->name row
-        # per member newly mapped; merge is add-only, so nothing is removed
-        # here -- a removal row mints on intention detach).
-        _apply_intentions(conn, tx, cid, intentions)
+    if members is not None:
+        # the map phase: disk-only consequence, NO rows (ruled 2026-12-02).
+        # The owning chain's updated sidekick rides only on an actual row
+        # change (no entity update, no map insert -> no bump: a no-op
+        # chain_put is a zero-event write, the 2026-12-01 timestamp guard).
+        map_changed = _map_intentions(conn, tx, cid, members)
+        if ent_changed or map_changed:
+            conn.execute("UPDATE chain_headers SET updated = ? WHERE id = ?",
+                         (tx.now, cid))
     return _chain_composite(conn, cid)
 
 
@@ -717,7 +716,7 @@ def _h_chain_split(conn, args, tx):
     # plus the supplied additions -- split and merge are map-symmetric
     # (merge unions the dissolved chain's memberships into the survivor).
     # Inherited rows lead (name order); a supplied intention already in
-    # the source's membership mints once, at the inherited slot
+    # the source's membership maps once, at the inherited slot
     # (INSERT OR IGNORE dedupes the second occurrence).
     inherited = [
         (r["id"], r["name"], r["no_autolink"])
@@ -726,15 +725,15 @@ def _h_chain_split(conn, args, tx):
             "JOIN chain_intentions s ON s.id = m.intention_id "
             "WHERE m.chain_id = ? ORDER BY s.name COLLATE NOCASE", (sid,))
     ]
-    # Phase 2: the effective chain_put (header birth + the newly mapped
-    # intentions; both carry the family op `chain_put`, NOT the request's
-    # chain_split -- the map-insert / header-birth families).
+    # Phase 2: the effective chain_put (disk-only consequence, NO rows --
+    # ruled 2026-12-02: the header birth and the map rows are inherent to
+    # the split and re-derive on replay; the ride-along entity mints of
+    # phase 1 are the write's other rows).
     nid = new_uuid7()
     conn.execute(
         "INSERT INTO chain_headers (id, name, created, updated) VALUES (?, ?, ?, ?)",
         (nid, name, tx.now, tx.now),
     )
-    _rev(tx, nid, "name", None, name, op="chain_put")
     _map_intentions(conn, tx, nid, inherited + members)
     # Phase 3: the split proper.
     # 3a: the driver row -- subject = the source ("it is being split
@@ -743,15 +742,15 @@ def _h_chain_split(conn, args, tx):
     # This row is the historical_blade_order anchor.
     tx.set_anchor()
     _rev(tx, sid, "chain_split", None, nid, op="chain_split")
-    # 3b: the travels (blade UUIDs and their reblades travel intact;
-    # each moved blade row claims the `chain` field, family `blade_move`).
+    # 3b: the travels (blade UUIDs and their reblades travel intact; the
+    # moved blade rows are a derived consequence -- NO rows, ruled
+    # 2026-12-02; the post-verb order lives in the snapshot below).
     moved_set = set(moved)
     for bid in moved:
         conn.execute(
             "UPDATE chain_blades SET chain_id = ?, updated = ? WHERE id = ?",
             (nid, tx.now, bid),
         )
-        _rev(tx, bid, "chain", sid, nid, op="blade_move")
     # 3c: name-refs from the traveling blades to THE SPLIT'S OWN SUPPLIED
     # INTENTIONS (registry semantics: word-boundary exact, no_autolink
     # excluded, idempotent (src,dst,kind) dedupe) -- the same-request
@@ -766,10 +765,9 @@ def _h_chain_split(conn, args, tx):
             for bid in moved:
                 exact, _cands = analyze(by_id[bid]["text"], aliases)
                 if exact:
-                    minted = mint_name_refs(conn, bid, exact, tx.now)
-                    for m in minted:
-                        _rev(tx, m["src"], m["kind"], None, m["dst"],
-                             op="reblade_add")
+                    # disk-only (NO rows -- the autolink consequence,
+                    # ruled 2026-12-02; re-derived on replay)
+                    mint_name_refs(conn, bid, exact, tx.now)
     _rebuild_order(conn, sid, [b["id"] for b in by_id.values() if b["id"] not in moved_set])
     _rebuild_order(conn, nid, moved)
     # the post-verb slot lists of both touched chains (the source may end
@@ -784,37 +782,30 @@ def _h_chain_merge(conn, args, tx):
     vid, did = survivor["id"], dissolved["id"]
     if vid == did:
         raise VerbError("validation_failed", "cannot merge a chain into itself")
-    # Row set (user ruling 2026-12-01 22:21, supersedes the 08:47
-    # "NO death row, NO driver row" ruling): the header death IS the
-    # chain_merge -- the verb is a single logical action (put the fold
-    # with the survivor) and the replay unit is the verb, so the record
-    # carries it: (uuid = the dying chain, field = the 'chain_merge'
-    # placeholder [the op repeated; provisional, Phase 2 revisits the
-    # table], old = NULL, new = the destination chain's uuid,
-    # op = chain_merge). Minted FIRST, so the verb names itself (the
-    # timeline's ops derive from the rows' ops, and no other merge row
-    # carries the request's verb) and it anchors the
-    # historical_blade_order snapshot, exactly like the split's driver.
-    # The dissolved header is CLAIMED by this row (the 18:11 unclaimed
-    # carve-out for the merge header is superseded); the fold's OUTGOING
-    # reblades remain unclaimed (cascades ride on the verb). In emission
-    # order after the driver: per moved blade, the travel (`chain`, fold
-    # -> into, family `blade_move`); per newly mapped intention on the
-    # survivor, the map insert (family `chain_put`); per incoming reblade
-    # on the dissolved header, the RETARGET PAIR -- the old link dies
-    # (`reblade_remove`) and the new link is born (`reblade_add`); per
-    # dissolved-header intention map death, the membership (name -> NULL,
-    # family `intention`). The outgoing-cascade DELETE mints no rows.
+    # Row set (ruled 2026-12-02, one user-requestable verb = one
+    # history_id; supersedes the 2026-12-01 22:21 sub-row set): a single
+    # chain_merge mints EXACTLY ONE row -- the driver, (uuid = the dying
+    # chain, field = the 'chain_merge' placeholder [the op repeated;
+    # provisional, Phase 2 revisits the table], old = NULL, new = the
+    # destination chain's uuid, op = chain_merge). The verb is a single
+    # logical action (put the fold with the survivor) and the replay unit
+    # is the verb, so the record carries it and nothing derived: the
+    # travels, the map union (inserts on the survivor, deaths on the
+    # fold), the retarget pairs, and the fold's outgoing reblades are all
+    # automatic consequences inherent to the verb -- unclaimed, re-derived
+    # when the driver is re-fired on replay; the post-merge order lives in
+    # the historical_blade_order snapshot the driver anchors. The dissolved
+    # header is claimed by the driver (it IS the chain_merge).
     tx.set_anchor()
     _rev(tx, did, "chain_merge", None, vid, op="chain_merge")
     vid_ids = [b["id"] for b in _ordered_blades(conn, vid)]
     did_ids = [b["id"] for b in _ordered_blades(conn, did)]
     for bid in did_ids:  # appended in the dissolved chain's order
+        # (the travel is a derived consequence -- NO rows, ruled 2026-12-02)
         conn.execute(
             "UPDATE chain_blades SET chain_id = ?, updated = ? WHERE id = ?",
             (vid, tx.now, bid),
         )
-        _rev(tx, bid, "chain", did, vid, op="blade_move")
     _rebuild_order(conn, vid, vid_ids + did_ids)
     # intention memberships are unioned into the survivor
     fold_secs = [
@@ -825,13 +816,12 @@ def _h_chain_merge(conn, args, tx):
             "WHERE m.chain_id = ? ORDER BY i.name COLLATE NOCASE", (did,)
         )
     ]
-    for sec_id, sname in fold_secs:
-        cur = conn.execute(
+    for sec_id, _sname in fold_secs:
+        # (the map union is a derived consequence -- NO rows, ruled 2026-12-02)
+        conn.execute(
             "INSERT OR IGNORE INTO chain_intention_map (chain_id, intention_id) VALUES (?, ?)",
             (vid, sec_id),
         )
-        if cur.rowcount == 1:  # a membership newly mapped to the survivor
-            _rev(tx, vid, "intention", None, sname, op="chain_put")
     # reblades aimed at the dissolved header are retargeted onto the
     # survivor: the dst change is the death + birth pair the framework's
     # NULL <-> dst value form already covers (no new op tokens).
@@ -842,26 +832,25 @@ def _h_chain_merge(conn, args, tx):
             "SELECT 1 FROM reblades WHERE src_uuid = ? AND dst_uuid = ? AND kind = ?",
             (p["src_uuid"], vid, p["kind"]),
         ).fetchone()
+        # (the retarget is a derived consequence -- NO rows, ruled 2026-12-02)
         conn.execute(
             "DELETE FROM reblades WHERE src_uuid = ? AND dst_uuid = ? AND kind = ?",
             (p["src_uuid"], did, p["kind"]),
         )
-        _rev(tx, p["src_uuid"], p["kind"], did, None, op="reblade_remove")
         if clash is None:  # (src, survivor, kind) absent: the new link is born
             conn.execute(
                 "INSERT INTO reblades (src_uuid, dst_uuid, kind, note, created) "
                 "VALUES (?, ?, ?, ?, ?)",
                 (p["src_uuid"], vid, p["kind"], p["note"], p["created"]),
             )
-            _rev(tx, p["src_uuid"], p["kind"], None, vid, op="reblade_add")
             retargeted.append(
                 _pd(p["src_uuid"], vid, p["kind"], p["note"], p["created"])
             )
         # else: clash-dedupe -- the remove half only
     conn.execute("DELETE FROM reblades WHERE src_uuid = ?", (did,))  # its outgoing: NO rows
-    for _sid, sname in fold_secs:  # the cascade map deaths
-        _rev(tx, did, "intention", sname, None, op="intention")
-    conn.execute("DELETE FROM chain_headers WHERE id = ?", (did,))   # stops resolving: NO row
+    # the fold's map rows die with the header (cascade; NO rows -- ruled
+    # 2026-12-02; the driver claims the dissolved header)
+    conn.execute("DELETE FROM chain_headers WHERE id = ?", (did,))   # stops resolving
     tx.deleted.add(did)
     # the survivor's post-merge slot list (a fold that ended EMPTY changed
     # no order -> no snapshot; the dissolved chain contributes no rows)
@@ -929,11 +918,12 @@ def _h_blade_edit(conn, args, tx):
         if d not in expected
     ]
     for p in deleted:
+        # (the stale-ref deletion is an autolink consequence -- NO rows,
+        # ruled 2026-12-02; the write still claims its one primary below)
         conn.execute(
             "DELETE FROM reblades WHERE src_uuid = ? AND dst_uuid = ? AND kind = 'name-ref'",
             (p["src"], p["dst"]),
         )
-        _rev(tx, p["src"], "name-ref", p["dst"], None, op="reblade_remove")
     # Timestamp guard (2026-12-01, the CHANGEREQ wart): the text UPDATE
     # runs only when the text actually differs (a stale-ref deletion
     # still counts as a change); text identical with no stale refs is a
@@ -946,7 +936,14 @@ def _h_blade_edit(conn, args, tx):
             "UPDATE chain_blades SET text = ?, updated = ? WHERE id = ?",
             (text, tx.now, bid))
         if text_changed:
-            _rev(tx, bid, "text", row["text"], text)
+            _rev(tx, bid, "text", row["text"], text)   # the primary
+        else:
+            # a state-changing edit with identical text (stale-ref
+            # reconciliation only): the row was modified -> the verb still
+            # claims its ONE history_id, O1 shape on the identity field,
+            # old == new (ruled 2026-12-02; appended directly -- _rev
+            # dedups those)
+            tx.revisions.append((tx.op, bid, "text", text, text))
         conn.execute(
             "UPDATE chain_headers SET updated = ? WHERE id = ?", (tx.now, cid))
     pos = conn.execute(

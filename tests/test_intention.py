@@ -422,9 +422,9 @@ class EntityRows(QatenaTestCase):
 
     def test_chain_put_upsert_mints_the_name_rows(self):
         # a fresh upsert mints the name row under the intention's uuid
-        # (FAMILY op `intention` -- the row-modification family, not the
-        # request's chain_put) in the SAME write as the chain's name +
-        # membership rows (family op `chain_put`)
+        # (FAMILY op `intention` -- the ride-along, not the request's
+        # chain_put) in the SAME write as the chain's name row (the
+        # primary; the map rows are disk-only, ruled 2026-12-02)
         res = self.verb("chain_put", name="Alpha", intentions=[
             {"name": "vault"},
             {"name": "depot", "orientation": "W", "no_autolink": 1}])
@@ -436,10 +436,11 @@ class EntityRows(QatenaTestCase):
         self.assertEqual(self.section_no_autolink("depot"), 1)
         self.assertEqual(self.sidecar_rev_rows(dsid),
                          [("intention", dsid, "name", None, "depot")])
+        # the chain claims only the primary header row (the map rows are
+        # disk-only, ruled 2026-12-02; the ride-alongs are above, under
+        # the intentions' own uuids)
         self.assertEqual(self.sidecar_rev_rows(cid),
-                         [("chain_put", cid, "name", None, "Alpha"),
-                          ("chain_put", cid, "intention", None, "vault"),
-                          ("chain_put", cid, "intention", None, "depot")])
+                         [("chain_put", cid, "name", None, "Alpha")])
         # an existing upsert that changes only orientation: the CHAIN
         # mints nothing (no map change) but the modified entity row
         # claims its ONE O1 event (identity field, old == new)
@@ -457,9 +458,11 @@ class EntityRows(QatenaTestCase):
         vsid = self._sid("vault")
         res = self.verb("intention", action="detach", id=vsid, chain=cid)
         self.assertTrue(res["detached"])
+        # the map-add row is disk-only; only the header birth (the
+        # chain_put primary) and the detach (whose primary IS the
+        # membership row) claim rows under the chain's uuid
         self.assertEqual(self.sidecar_rev_rows(cid),
                          [("chain_put", cid, "name", None, "Alpha"),
-                          ("chain_put", cid, "intention", None, "vault"),
                           ("intention", cid, "intention", "vault", None)])
         # the intention entity itself mints nothing on detach (the entity
         # row's name row above carries the FAMILY op `intention`)
