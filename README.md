@@ -89,8 +89,8 @@ server-controlled waylay dir; a three-step destroy) — the file location is the
 - Refusals leave memory, not a queue: a failed content write is parked in the per-vambrace
   **deflected write** cache for the next session — never auto-replayed, because creative work
   is not a financial record to be reconciled.
-- The surface a confused agent can touch is deliberately small and hard-guarded: the 20 verbs
-  are the whole write surface (raw SQL is never exposed), the invariants — gapless ordering,
+- The surface a confused agent can touch is deliberately small and hard-guarded: the 21 verbs
+  are the whole surface (raw SQL is never exposed), the invariants — gapless ordering,
   links that must resolve — are enforced server-side, and the human-driven open-items space is
   one item per call: a nameless write can never mint a new item, and a repeated name returns
   the existing one instead of duplicating it.
@@ -102,14 +102,14 @@ server-controlled waylay dir; a three-step destroy) — the file location is the
 
 ## Repo layout
 
-- `qatena/` — the package: `server.py` (stdio MCP loop + the 20 tool definitions),
-  `verbs.py` (the 19 routed verbs), `schema.py` (DDL + seeded registers), `autolink.py`
+- `qatena/` — the package: `server.py` (stdio MCP loop + the 21 tool definitions),
+  `verbs.py` (the 20 routed verbs), `schema.py` (DDL + seeded registers), `autolink.py`
   (auto-linking), `db.py` (connection + timestamp helpers), `armory.py` (the armory
   ledger, inventory, and saga management), `snapshot.py` (the mythos whole-vambrace
   snapshot codec), `autoexport.py` (register rendering + the child process), `uuid7.py`,
   `__main__.py`.
 - `tests/` — stdlib `unittest` suite (no third-party dependencies).
-- `SPEC.md` — the contract: conventions, DDL, the 20 tool schemas, error codes.
+- `SPEC.md` — the contract: conventions, DDL, the 21 tool schemas, error codes.
   `DESIGN.md` — the settled design it implements. `AGENTS.md` — local agent orientation
   (gitignored).
 
@@ -154,7 +154,7 @@ extensions:
 
 ## Write surface
 
-The 20 verbs are the only write surface; raw SQL is deliberately not exposed. The agent
+The 21-tool surface is the only write surface; raw SQL is deliberately not exposed. The agent
 gets named, shape-checked operations instead: every write runs in one all-or-nothing
 transaction, the DB path is never advertised in any tool, and invariants (gapless blade
 order, endpoint validation, system history) are enforced server-side — so a bypassed write

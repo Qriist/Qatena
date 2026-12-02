@@ -13,10 +13,12 @@ the autoexport child process' single small per-export transaction (§3.18).
 
 - All IDs are UUIDv7, canonical lowercase hyphenated 36-char strings. The server mints them
   (`uuid.uuid7()`-equivalent); clients never generate IDs.
-- Stored as `TEXT(36)` for v1. **Finalizing step (end of project):** convert all ID columns to
-  `BLOB(16)`. Storage-only change; the tool surface keeps 36-char strings either way.
-- The only non-UUID IDs: the sidecar timeline's dense `history_id` (per-row) and `write_id`
-  (per-write), strictly sequential integers. Timeline rows are never reblade endpoints.
+- Stored as `TEXT(36)` for v1. The `BLOB(16)` conversion (storage-only; the tool surface keeps
+  36-char strings either way) is **deferred** until the features get properly fixed up
+  (ruled 2026-12-02) — text verifies cleanly in a regular db viewer; binary blobs would not.
+- The only non-UUID ID: the sidecar timeline's dense `history_id` (per event, global emission
+  order). `write_id` is a UUIDv7 minted per request (§1.5). Timeline rows are never reblade
+  endpoints.
 
 ### 1.2 Timestamps
 
@@ -45,21 +47,39 @@ the autoexport child process' single small per-export transaction (§3.18).
 
 ### 1.5 System-minted history
 
-Every committed write mints, in the same spanning transaction (main db + sidecar, §3.17):
+The timeline is system-minted and lives in TWO files of the vambrace: the sidecar
+`<key>.history.db` (the `history` event rows + the `genesis` birth frames + the
+`historical_blade_order` snapshot log, §3.17) and the main db's `history_refs` —
+a 1:1 mirror of the sidecar's event keys, landed in the SAME spanning transaction.
 
-- **A dense `write_id`** — one per committed write, whether or not it mints any row.
-  `write_id` is the timeline's time coordinate: gapless and monotonic; a rewind cut
-  (deferred) lands on a `write_id` boundary.
-- **`history` rows** (sidecar): one per changed content field — `write_id` · `op`
-  (the write's op) · `uuid` · `field` · `old_val` → `new_val` (NULL = absent) ·
-  `created`. All-scalar, no JSON: the rows are the record, and there is no raw body
-  to keep (the former `logs` table is retired, §3.17).
-- **`history_refs` rows** (main db): one per UUID whose row was created / modified /
-  deleted, or that new data in the transaction references without changing it —
-  `write_id` · `uuid` · `op` ∈ `created` | `modified` | `deleted` | `referenced`.
-  (`referenced` = e.g. the endpoints of a new reblade row.) `history_refs` is the
-  join index that keeps entity-scoped history queries local to the main db; it is
-  append-only and permanent — a write's refs outlive every entity it names.
+**Three ids.**
+
+- **`write_id`** — a UUIDv7 minted ONCE per MCP-level request (a `batch` is one
+  request; every event of the request shares it). Indexed, not unique; it is the
+  request's time coordinate — rewind cuts (deferred) land on `write_id`
+  boundaries.
+- **`write_index`** — the event's 1-based ordinal within its request; it spans the
+  request's batched ops in emission order.
+- **`history_id`** — a dense, strictly-increasing integer, one per row-modifying
+  event. It is the PRIMARY KEY of the sidecar `history` and of the main
+  `history_refs` — the SAME set in both files, never out of sync — and its order is
+  the global emission order (which keeps `write_id`s in intended order, even within
+  a millisecond).
+
+**What is an event.** A request's `history` rows are the PRIMARY (the requested
+verb's own row) plus the RIDE-ALONGS — the request's parameters that
+independently describe a discrete, unrelated action (`saga` on `equip`,
+`intentions` on `chain_put` / `chain_split`), each in its own family `op` under its
+own entity's `uuid`. EVERYTHING INHERENT to the verb mints no row: it is
+re-derived when the recorded verb is re-fired on replay (§3.17 mint map). A
+request that modifies no in-scope row mints no row — a true no-op is not an event;
+its `write_id` is minted but unrecorded.
+
+**`history_refs`** (main db) — one row per `history` event:
+`(history_id, write_id, write_index, uuid)` — `uuid` is the SUBJECT entity. It is
+a 1:1 mirror of join keys, not a fan-out: cross-entity effects live in the entity
+tables and in the event's `new_val`. Append-only and permanent — a request's refs
+outlive every entity they name; a rewind rewrites entity tables only, never refs.
 
 The settled verb surface has **no history-write verb**: there is no reason for a user
 to drive the timeline at all — the system's own footprint.
@@ -220,16 +240,19 @@ is the source of truth; the armory ledger is a display cache (§3.18).
 
 ```sql
 -- No `logs` table: the timeline lives in the sidecar `<key>.history.db`
--- (`history` + `genesis`, §3.17). The main db carries the live projection plus
--- the join index below.
-CREATE TABLE history_refs (
-  write_id INTEGER NOT NULL,   -- the write's dense write_id (§1.5); deliberately NOT a foreign key:
-                               -- it points at the sidecar timeline, not this db
-  uuid     TEXT(36) NOT NULL,  -- deliberately NOT a foreign key: must outlive deleted entities
-  op       TEXT      NOT NULL CHECK (op IN ('created', 'modified', 'deleted', 'referenced')),
-  PRIMARY KEY (write_id, uuid, op)
+-- (`history` + `genesis` + `historical_blade_order`, §3.17). The main db
+-- carries the live projection plus the 1:1 event mirror below: the SAME
+-- history_id set as the sidecar's history table, never out of sync (one
+-- spanning transaction over both files). No UNIQUE constraint: the server
+-- is the sole writer.
+CREATE TABLE IF NOT EXISTS history_refs (
+  history_id  INTEGER PRIMARY KEY,          -- dense per-event id, global emission order
+  write_id    TEXT(36) NOT NULL,            -- the request's UUIDv7; indexed, NOT unique
+  write_index INTEGER NOT NULL,             -- the event's 1-based ordinal within its request
+  uuid        TEXT(36) NOT NULL             -- the SUBJECT entity; deliberately NOT a foreign key
 );
-CREATE INDEX idx_history_refs_uuid ON history_refs (uuid);
+CREATE INDEX IF NOT EXISTS idx_history_refs_write ON history_refs (write_id);
+CREATE INDEX IF NOT EXISTS idx_history_refs_uuid  ON history_refs (uuid, write_id);
 
 CREATE TABLE open_item_states (
   name TEXT NOT NULL PRIMARY KEY
@@ -306,7 +329,7 @@ speculative indexes. `search` is LIKE-probe based in v1 (FTS5 is a later optimiz
 
 ```sql
 CREATE TABLE IF NOT EXISTS deflected_writes (
-  id          INTEGER PRIMARY KEY AUTOINCREMENT,  -- dense id, like the timeline's write_id; NOT a UUID; never a reblade endpoint
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,  -- dense id; NOT a UUID; never a reblade endpoint
   created     INTEGER NOT NULL,                   -- Unix ns
   group_id    TEXT(36),                           -- UUIDv7; shared by the ops of one failed batch; NULL for a single call
   op          TEXT    NOT NULL,                   -- verb name; for batch rows: the op's name
@@ -346,7 +369,7 @@ an idempotent upsert, not an error.
 ```jsonc
 // write verbs:
 {
-  "write_id": 128,                        // the write's dense write_id (§1.5)
+  "write_id": "0193…",                    // the request's write_id — a UUIDv7 minted per request (§1.5); a zero-event write still carries its minted (unrecorded) id
   "...": "changed entity echo — composite for chains (header + ordered blades + intention names), bare record otherwise",
   "minted":     [ {"src": "…", "dst": "…", "kind": "name-ref"} ],   // auto-linking ops only
   "candidates": [ {"name": "…", "space": "chain", "token": "…"} ]   // auto-linking ops only
@@ -634,7 +657,7 @@ change. Renames and refiling are just this.
 ```json
 {
   "name": "search",
-  "description": "Multi-probe union search across entity spaces: chain names, blade text, intention names, open item names/text, ruling numbers/names/bodies, log titles/bodies. Probes are OR'd (substring, case-insensitive). Results are unioned, each with its entity space, UUID, name, and a context window around the match. Returns up to limit hits.",
+  "description": "Multi-probe union search across entity spaces: chain names, blade text, intention names, open item names/text, ruling numbers/names/bodies, the write timeline (event op / field / values). Probes are OR'd (substring, case-insensitive). Results are unioned, each with its entity space, UUID, name, and a context window around the match. Returns up to limit hits.",
   "inputSchema": {
     "type": "object",
     "properties": {
@@ -663,7 +686,7 @@ change. Renames and refiling are just this.
 ```json
 {
   "name": "list",
-  "description": "List an entity space with filters. Returns bare records (chains as headers plus intention names; blade bodies only if include_blades). Filters are space-specific keys, ignored (with a warning in the response) where inapplicable: chains: intention (name), name_prefix; intentions: orientation; open items / rulings: state; the write timeline (`log`): uuid (via history_refs), since, until (iso); deflected writes: state, since, until (iso); any space: name_prefix where the space has a name/alias field.",
+  "description": "List an entity space with filters. Returns bare records (chains as headers plus intention names; blade bodies only if include_blades). Filters are space-specific keys, ignored (with a warning in the response) where inapplicable: chains: intention (name), name_prefix; intentions: orientation; open items / rulings: state; the write timeline (`log`): one entry per request, keyed by the request's write_id (UUIDv7; entries carry write_id, ops, created, events); filters uuid (the request touched that entity), since, until (iso); deflected writes: state, since, until (iso); any space: name_prefix where the space has a name/alias field.",
   "inputSchema": {
     "type": "object",
     "properties": {
@@ -738,124 +761,200 @@ change. Renames and refiling are just this.
 
 Field-level old→new history for any UUID — and, with it, the vambrace's timeline.
 The contract formerly reserved is now settled and built: the history layer owns
-the timeline. Content writes mint **history rows** into a per-vambrace
-**sidecar** `<key>.history.db` beside `<key>.db`; `history` returns them with
-the entity's full write trace, so one response carries both layers.
+the timeline. Content writes mint **event rows** into a per-vambrace
+**sidecar** `<key>.history.db` beside `<key>.db`, mirrored 1:1 into the main
+db's `history_refs`; `history` returns them with the entity's full write trace,
+so one response carries both layers.
 
 **Storage — the sidecar owns the timeline.** The sidecar is `ATTACH`ed to the same
 connection at every routed open: the attached main db and the sidecar participate in
-ONE spanning `BEGIN IMMEDIATE`..`COMMIT` (§1.4), so a write's `history` rows, its
-`history_refs`, and the entities they describe land or roll back together. WAL, as
-the main db. The only true limit is power loss / OS crash exactly mid-commit — there
+ONE spanning `BEGIN IMMEDIATE`..`COMMIT` (§1.4), so a request's `history` rows,
+their `history_refs` mirror, and the entities they describe land or roll back
+together. WAL, as the main db. The only true limit is power loss / OS crash exactly mid-commit — there
 is deliberately no recovery machinery; Qatena is personal creative-project tooling,
 not business-grade ops.
 
 The sidecar is created **eagerly at birth**: `equip` and `acquire` seed it with a
 **genesis row** (the vambrace's birth frame — NOT a `history` row): `kind`
 (`equip` | `acquire` | `regenesis`) · `detail` (acquire = the mythos source path;
-equip = null) · `write_id` (the birth write — 1) · `created`. `genesis` is an
-**append-only birth-frame index** — one row per lineage birth: today `equip` and
-`acquire`; `regenesis` (the deferred rewind) appends its own row without touching
-the earlier ones. If the sidecar is missing at a routed open, it is created and its
+equip = null) · `history_id` (the birth event — 1 on a fresh lineage; the rows
+are the truth, this is the index) · `created`. It references the birth event by
+`history_id` only — the birth frame and the `history` table share one file, so
+no `write_id` is needed here. `genesis` is an **append-only birth-frame index** —
+one row per lineage birth: today `equip` and `acquire`; `regenesis` (the
+deferred rewind) appends its own row without touching the earlier ones. If the sidecar is missing at a routed open, it is created and its
 schema bootstrapped **at open** with NO genesis row — the response's `genesis` is
 empty; no false birth claim.
 
 ```sql
 -- the sidecar <key>.history.db (attached beside the main db at every routed open)
 CREATE TABLE IF NOT EXISTS genesis (
-  kind     TEXT    NOT NULL CHECK (kind IN ('equip', 'acquire', 'regenesis')),
-  detail   TEXT,               -- acquire: the mythos source path; equip: NULL
-  write_id INTEGER,            -- the birth write (1); the rows are the truth, this is the index
-  created  INTEGER NOT NULL    -- Unix ns
+  kind       TEXT NOT NULL CHECK (kind IN ('equip', 'acquire', 'regenesis')),
+  detail     TEXT,               -- acquire: the mythos source path; equip: NULL
+  history_id INTEGER,            -- the birth event (1 on a fresh lineage); the rows are the truth, this is the index
+  created    INTEGER NOT NULL    -- Unix ns
 );
 
 CREATE TABLE IF NOT EXISTS history (
-  history_id INTEGER PRIMARY KEY,  -- dense per-row, append-only; never a reblade endpoint
-  write_id   INTEGER NOT NULL,     -- dense per-write (§1.5); rows sharing a write_id are atomic
-  op         TEXT    NOT NULL,     -- the write's op: the row carries its own event identity
-  uuid       TEXT(36) NOT NULL,    -- the entity the field belongs to
-  field      TEXT    NOT NULL,     -- the content field name ('intention' for membership)
-  old_val    TEXT,                 -- NULL = absent before
-  new_val    TEXT,                 -- NULL = absent after
-  created    INTEGER NOT NULL      -- Unix ns
+  history_id  INTEGER PRIMARY KEY,  -- dense per-event id, append-only, global emission order
+  write_id    TEXT(36) NOT NULL,    -- the request's UUIDv7; every event of the request shares it
+  write_index INTEGER NOT NULL,     -- the event's 1-based ordinal within its request
+  op          TEXT NOT NULL,        -- the verb that produced this event (a batch's op, per op)
+  uuid        TEXT(36) NOT NULL,    -- the SUBJECT entity the field belongs to
+  field       TEXT NOT NULL,        -- the content field name ('intention' for membership, kind for reblades)
+  old_val     TEXT,                 -- NULL = absent before
+  new_val     TEXT,                 -- NULL = absent after
+  created     INTEGER NOT NULL      -- Unix ns
 );
-CREATE INDEX IF NOT EXISTS idx_history_uuid  ON history (uuid, field, created);
 CREATE INDEX IF NOT EXISTS idx_history_write ON history (write_id);
+CREATE INDEX IF NOT EXISTS idx_history_uuid  ON history (uuid, field, created);
+
+-- the blade-order snapshot log: a strictly append-only copy of the post-verb slot
+-- lists of every chain whose order a successful verb changes, tagged with the
+-- verb's ANCHOR history_id (the verb's first minted history row) + the request's
+-- write_id. No PK / index / constraint ceremony: a log, not a database (single
+-- server writer, per-request spanning tx, designated rollback). Rows mint NO
+-- history_refs row -- the anchor is a pointer, not a claim; the table sits
+-- outside the full-bijection subject set.
+CREATE TABLE IF NOT EXISTS historical_blade_order (
+  history_id INTEGER NOT NULL,
+  write_id   TEXT(36),
+  chain_id   TEXT(36),
+  blade_id   TEXT(36),
+  pos        INTEGER NOT NULL
+);
 ```
 
 All-scalar, no JSON. No `reason` column: the write IS the why — `op` on the row,
-the touched uuids in `history_refs` (main db), joined by `write_id`. One truth,
-and no body to drown in.
+the subject in `history_refs` (main db), joined by `write_id`. One truth, and no
+body to drown in.
 
-**Minting — content fields, entity rows, and the events that are state.** A write
-mints one `history` row per changed content field, `old_val` → `new_val`
-(NULL = absent); every row carries the write's `write_id` + `op`:
+**The three ids and the one-verb law.** A request mints a UUIDv7 `write_id`
+(§1.5) and — for every row-modifying event it causes — one `history` row plus
+its `history_refs` mirror. The row's `write_index` is its 1-based ordinal within
+the request; its `history_id` is the dense global emission sequence. **One
+user-requestable verb = one `history_id`:** a request's rows are the PRIMARY
+(the requested verb's own row) plus the RIDE-ALONGS — the request's parameters
+that independently describe a discrete, unrelated action (`saga` on `equip`,
+`intentions` on `chain_put` / `chain_split`), each ride-along in its own family
+`op` under its own entity's `uuid`. EVERYTHING INHERENT to the verb mints NO row
+— replay re-fires the recorded verb and re-derives the consequence (the full
+bijection closes: the unclaimed set IS the re-derived set). A request that
+modifies no in-scope row mints nothing — a true no-op is not an event.
 
-- **Blades** — field `text`: `blade_insert` NULL→v · `blade_edit` old→new (a
-  no-op write mints nothing — the old value is read first) · `blade_delete`
-  v→NULL.
-- **Chain headers** — field `name` (only when supplied and changed) + intention
-  membership as ONE row per name changed (field `intention`: added NULL→name,
-  removed name→NULL). `chain_put`: name + added names (merge/add-only);
-  `intention` `detach`: removed names. `chain_split`: ONLY the new header's
-  name NULL→name (moving blades is structural — nothing). `chain_delete`: the
-  header name v→NULL **and every blade's** text v→NULL — the rows survive the
-  entity (the forensic surface). `chain_merge`: ONLY the dissolved header's name
-  v→NULL (blades travel — nothing for them). An ordinary `chain_put` creation
-  DOES mint rows: a first appearance is a change; only the birth is special.
-- **Intentions (entity rows)** — `intention` `put`: `name` (a rename) ·
-  `orientation` · `no_autolink` — one row per changed field, the value recorded
-  so a replay cannot lose a non-default. `intention` `rename` mints the `name`
-  row. The equip `seed` stratum mints the same rows in the birth write (write 1)
-  — the stratum is born **on** the timeline, not beside it.
-- **Open items** — `open_item` `put`: `name` (a rename) · `state` (changed) ·
-  `text` (NULL→v, v→NULL, or changed) · each changed freeform column —
-  `freeform_current` / `freeform_pending` / `freeform_total` (INTEGER),
-  `freeform_next` / `freeform_last` / `freeform_due` / `freeform_priority`
-  (TEXT) — one row per changed column, `field` = the column name.
-  `open_item` `delete`: every non-null field → NULL.
-- **Rulings** — `state` + `body`. The table exists (UUID id) and `history`
-  supports it; its write verb lands later (§5) — nothing mints today.
-- **Sagas** — the vambrace is a first-class entity in its own timeline: `saga`
-  set/clear mints one row under the vambrace's own key (field `saga`: NULL→name
-  on set, name→NULL on clear) + a `history_refs` row (the key, `modified`).
-- **Birth** — write 1. `equip` mints its `history` row (history_id 1: `op`
-  `equip`, uuid = the vambrace's own key, field `birth`, no values) + a self-key
-  `history_refs` row + the genesis row (write_id 1). `acquire` the same — `op`
-  `acquire` — plus its import rows. The timeline is self-identifying: replay
-  reads the key from row 1.
-- **`acquire` import** — every imported entity mints its `history` rows in write
-  1 (`op` `acquire`): the chain header's name, each blade's text, each
-  intention's entity rows, each open item's non-null fields, each ruling's
-  name / number / state / body — the rows are the import record. The imported
-  entities' `history_refs` are re-minted under write 1 (op `created`, plus the
-  self-key ref). The source's own timeline is NOT imported — the mythos payload
-  carries no history layer; it is provenance of the source file.
-- **Autoexport** — `register_autoexport` / `deregister_autoexport` mint one row
-  under the root: field `autoexport`, NULL→emit_path on register,
-  emit_path→NULL on deregister. A sig-gated re-export mints nothing (the
-  register row + the file are the record); `furnish` (one-shot) mints nothing.
-- **Nothing mints** — reblade rows (deferred structural pass — the fit is
-  pinned: a reblade is `(uuid = src, field = kind, NULL↔dst)`, one row per
-  (kind, dst), the intention-membership convention; the only reblade datum
-  without a slot is the note) · machine columns (`created` / `updated`, ids,
-  `blade_order`; blade order + split/merge travel await the structural pass) ·
-  moves and retargeting (structural) · failed / deflected writes (history
-  records what landed — the deflected cache is its own space, §3.20) · no-op
-  writes (they occupy their `write_id` in the dense sequence and mint no rows —
-  the axis is total; a change is not an event).
+**The per-verb row sets** (all test-pinned):
+
+- **`chain_put`** — the primary header row: birth `name` NULL→name on a fresh
+  chain, `name` old→new on a rename — plus the RIDE-ALONG intention-entity mints
+  (fresh `intentions` entries: `name` NULL→name, `op` `intention`, under the
+  intention's own uuid). The ride-alongs LEAD the primary (the entity phase
+  needs no chain id); the map rows (`chain_intention_map` inserts) mint nothing.
+  A plain `chain_put` = 1 row.
+- **`chain_split`** — the DRIVER row `(source uuid, 'chain_split', NULL→the new
+  chain's uuid, op chain_split)`, minted after the ride-alongs and ANCHORED (it
+  anchors the `historical_blade_order` snapshot below) — plus the RIDE-ALONG mints
+  for the fresh SUPPLIED intentions only (inherited strata already exist from
+  write time). UNCLAIMED: the new header's birth, the map rows (inherited source
+  members + supplied additions — J3 map semantics stand, the rows don't), the
+  travels (the moved blades' `chain_id`), and the travelers' new name-refs. A
+  plain split = 1 row.
+- **`chain_merge`** — EXACTLY ONE row: the DRIVER `(the fold/dissolving chain,
+  'chain_merge', NULL→the survivor's uuid, op chain_merge)`, minted first and
+  anchored; it claims the dissolved header. UNCLAIMED: the travels, the map
+  union (inserts under the survivor, deaths under the fold), the reblade
+  retarget pairs (old link dies, new link born — both disk-only), and the fold's
+  outgoing reblades. An empty-fold merge is still exactly 1 row —
+  timeline-visible.
+- **`blade_insert`** — the blade row (`text` NULL→text). The autolink
+  `name-ref` mints mint nothing — replay re-fires the blade write and re-derives
+  them.
+- **`blade_edit`** — the blade row (`text` old→new); a STATE-CHANGING
+  identical-text edit (stale-ref reconciliation only) claims its row with
+  `text` old == new. The autolink mints + stale removals mint nothing.
+- **`blade_move`** — one row: cross-chain = (`chain` src uuid→dst uuid,
+  `op` `blade_move`); a same-chain reposition = the same row with `chain`
+  old == new. A same-chain move to the blade's current position is a TRUE
+  NO-OP: zero rows, zero snapshots, no `updated` bump.
+- **`blade_delete`** — one forensic row (`text` v→NULL); the cascade (outgoing
+  reblades, the order rewrite) mints nothing.
+- **`reblade_add` / `reblade_remove`** — first-class rows: `(src, kind,
+  NULL→dst)` / `(src, kind, dst→NULL)`. `reblade_add` is idempotent on
+  `(src, dst, kind)` — an existing edge is returned, not re-minted. The reblade
+  NOTE mints nothing (the only reblade datum without a slot — Phase 2 material).
+- **`open_item` `put`** — one row per MODIFIED `open_items` row, uniformly the
+  identity field `name`: mint ∅→name, rename old→new, a non-rename update
+  old == new. A no-op put mints nothing. **`open_item` `delete`** — one
+  forensic row (`name` v→NULL); the cascade mints nothing.
+- **`intention` `put`** — the entity row: a fresh mint `name` NULL→name; an
+  existing entity whose refining variables change claims one row (`name`
+  old == new). A no-op upsert mints nothing. **`rename`** — the `name` row
+  (old→new); a rename onto the own name is a zero-event write. **`detach`** —
+  ONE row on the OWNING CHAIN (field `intention`, name→NULL, `op` `intention`);
+  the intention entity itself mints nothing; a no-op detach is zero-event.
+  **`delete`** — one forensic row (`name` v→NULL, `op` `intention`); rejected
+  `not_empty` while member chains exist.
+- **`equip`** — the birth frame: the birth event `(key, birth, no values,
+  op equip)` + the saga event `(key, saga, NULL→name, op saga)` ONLY when a
+  saga is supplied — one `write_id`, per-event `write_index`; one genesis row.
+  The default stratum seeding (a server constant, each `no_autolink=1` —
+  §5 item 2) is the open follow-up; `equip` currently mints no stratum rows.
+- **`acquire`** — the birth event ONLY (`op` `acquire`) + the genesis row
+  (`detail` = the source path). No per-entity import rows, no saga row: the
+  export already exists and the import itself is a new timeline — nothing
+  changed in the acquired vambrace, so nothing is recorded beyond the birth.
+  The source's own timeline is NOT imported (the mythos carries no history
+  layer — provenance of the source file); subsequent rows read their `old_val`
+  from the imported state.
+- **`saga`** — set/change = one row under the vambrace's own key (field
+  `saga`: NULL→name on first set, name→name' on change, `op` `saga`); a label
+  equal to the current value is a ZERO-EVENT write (the `write_id` is minted
+  but unrecorded); a label omitted is a READ, not a write. A saga can never be
+  cleared (`null` / `""` rejects `validation_failed` before the connection).
+- **`register_autoexport` / `deregister_autoexport`** — one row under the root
+  (field `autoexport`: NULL→emit_path on register, emit_path→NULL on
+  deregister) when the path changes; a same-path format/fidelity replace, a
+  sig-gated re-export, and `furnish` (one-shot) mint nothing.
+- **`rulings`** — the table exists (UUID id) and `history` supports it; its
+  write verb lands later (§5) — nothing mints today.
+- **Nothing mints** — the machine columns (`created` / `updated`, ids), the
+  live `blade_order` table (its post-verb truth is the `historical_blade_order`
+  copy, not event rows), the intention-map rows, every verb-inherent cascade
+  (delete / dissolve consequences — re-derived on replay from verb + subject +
+  state), failed / deflected writes (the deflected cache mints no timeline row
+  and occupies no `write_id` — its own space is the record, §3.20), and no-op
+  writes (a true no-op mints nothing — "if the disk hasn't changed then
+  there's literally nothing to record").
+
+**`historical_blade_order` — the order's post-verb truth.** Any successful
+verb whose POST-STATE changes a chain's order writes the touched chain's
+complete post-verb slot list into the sidecar — every row tagged with that
+verb's ANCHOR `history_id` (the verb's FIRST minted `history` row: the
+split/merge driver; the ride-alongs mint before it but anchor nothing) + the
+request's `write_id` — in the same spanning transaction. The main db's
+per-chain DELETE + re-INSERT becomes an INSERT-only copy in the sidecar;
+sidecar rows are never deleted (append-only across writes). A write that
+changes no order writes nothing; a chain that ends a verb empty contributes
+zero rows (its last list stays readable at its last anchor, and the emptying is
+visible in the main `history`). The consumer rule: for every request W and
+chain C, the (W, C) group with the MAXIMUM anchor `history_id` equals C's
+actual post-write slot list, and every group is gapless — max-anchor is safe
+because the anchor is the first row the VERB mints, `history_id` is dense in
+emission order, and earlier groups within W are the intermediate post-op
+states of a batch's earlier ops. Direct lookup: `SELECT … FROM
+historical_blade_order WHERE chain_id = C AND write_id = W ORDER BY pos`.
 
 **Retention.** `history` rows never cascade with the entity: they survive
 `chain_delete`, `blade_delete`, and `chain_merge` dissolution. `history_refs`
-rows never cascade either — they are the permanent write→entity edges of the
+rows never cascade either — the 1:1 mirror is the permanent event index of the
 FULL timeline, kept in the main db for join locality; a rewind (deferred)
-rewrites entity tables only, never refs. The contract's promise that a
-dissolved header is recoverable via history stands on this.
+rewrites entity tables only, never refs, and cuts at `write_id` boundaries.
+The contract's promise that a dissolved header is recoverable via history
+stands on this.
 
 ```json
 {
   "name": "history",
-  "description": "Field-level old→new history for a UUID. Returns {genesis, history, trace}: genesis = the vambrace's sidecar birth-frame index as an ordered array (empty when the sidecar was bootstrapped at open without a birth); history = limit-governed field rows (default 20) — each row self-describing (field, old, new, op, write_id, created; no join, no body); trace = every write touching the UUID via the main db's history_refs, each deepened with that write's history rows — the write is the why, one truth. Carries no live state (current state is get's job); no include_live. The read-surface keys (count / emit_path / emit_format) apply — the section after this one.",
+     "description": "Field-level old→new history for a UUID. Returns {genesis, history, trace}: genesis = the vambrace's sidecar birth-frame index as an ordered array (empty when no birth frame), each entry carrying kind, detail, history_id, created; history = limit-governed event rows (default 20), each self-describing (field, old, new, op, write_id, write_index, history_id, created) — no join, no body; trace = every request touching the UUID via history_refs, each deepened with that request's event rows (the field deltas across every uuid the request touched) — the write is the why, one truth, same time window as the history page when it exists, else default 20. Carries no live state (current state is get's job); no include_live. The read-surface keys (count / emit_path / emit_format) apply — the section after this one.",
   "inputSchema": {
     "type": "object",
     "properties": {
@@ -874,31 +973,31 @@ dissolved header is recoverable via history stands on this.
 **Response shape** — `{genesis, history, trace}`:
 
 - `genesis` — the sidecar's birth-frame index as an **ordered array** (empty
-  when the sidecar was bootstrapped at open without a birth): each frame
-  `kind`, `detail`, `write_id`, `created`. Present even for dissolved entities;
-  frames are never counted by `count` / `total`.
-- `history` — the limit-governed page of field rows (default 20; `limit` as in
-  the schema): `field`, `old`, `new`, `op`, `write_id`, `created`. The row is
-  the record — no join, no body duplication.
-- `trace` — the coarse trace deepened: every write touching the UUID via
-  `history_refs` — `write_id`, `op` — each with that write's `history` rows
-  (the field deltas across every uuid the write touched). Same time window as
-  the history page when history rows exist; else default 20, as before. A write
-  with `history_refs` but no `history` rows in the window is a **trace-only
-  entry** (a gap) — pointers always resolve within one response.
+  when no birth frame): each frame `kind`, `detail`, `history_id`, `created`.
+  Present even for dissolved entities; frames are never counted by `count` /
+  `total`.
+- `history` — the limit-governed page of event rows (default 20; `limit` as in
+  the schema): `field`, `old`, `new`, `op`, `write_id`, `write_index`,
+  `history_id`, `created`. The row is the record — no join, no body duplication.
+- `trace` — the full trace: every REQUEST touching the UUID via
+  `history_refs` — `write_id`, `ops`, `created` — each deepened with that
+  request's `history` rows (the field deltas across every uuid the request
+  touched). Same time window as the history page when history rows exist; else
+  default 20, as before.
 
 No live state in the response: current state is `get`'s single plane, and this
 shape carries no `include_live`.
 
-**Timeline access.** The timeline stays system-minted with dense integer
-`write_id`s (§1.5): `history`'s trace is the deepened per-entity read; `list`
-(space `log` — the legacy name for the write timeline) stays the vault-wide
-view: every write with `history` rows or `history_refs`, as `write_id` · `op` ·
-`created` + its refs, filters `uuid` (via `history_refs`) / `since` / `until`
-(a no-op write occupies its `write_id` without rows — not a timeline entry);
-`search` probes the timeline (`op`, `field`, values) alongside the entity
-spaces. There is NO `get` for writes — `write_id` stays a dense integer join
-key, not an address. No new verbs: the tool surface stays 21.
+**Timeline access.** The timeline stays system-minted (§1.5): `history`'s
+trace is the deepened per-entity read; `list` (space `log` — the legacy name
+for the write timeline) stays the vault-wide view: one entry per REQUEST, keyed
+by the request's `write_id` (a UUIDv7; entries carry `write_id` · `ops` ·
+`created` · `events`), filters `uuid` (the request touched that entity, via
+`history_refs`) / `since` / `until` (a zero-event request occupies no entry —
+nothing recorded, nothing to show); `search` probes the timeline (event `op`,
+`field`, values) alongside the entity spaces. There is NO `get` for requests —
+`write_id` stays a join key, not an address. No new verbs: the tool surface
+stays 21.
 
 ### Read-surface keys (`count` / `emit_path` / `emit_format`)
 
@@ -952,8 +1051,10 @@ live at the armory top (`<armory>/<key>.db`), waylaid in `<armory>/waylay/<key>.
 `saga` accepts a live or waylaid key, `waylay` takes live keys only, `recover` / `dismantle`
 take waylaid keys only, and `register_autoexport` / `deregister_autoexport` / `furnish` take
 live keys only (the routed-verb validation). Armory-level actions mint **no `history` rows** —
-the armory ledger and the responses are their record; the exceptions are `acquire`'s
-birth + import rows (below) and `saga` set/clear (one row under the vambrace's own key — the saga is state, §3.17).
+the armory ledger and the responses are their record; the exceptions are the
+birth frames (`equip` / `acquire` — the birth event + the genesis row, one
+`write_id`, §3.17) and `saga` set/change (one row under the vambrace's own key
+— the saga is state, §3.17).
 
 `inventory` (key-less, no parameters): both populations — live and waylaid. Live entries
 `{key, saga, size_bytes, modified}`; waylaid entries add `waylaid_at`, `dismantle_requests` (the
@@ -964,11 +1065,16 @@ counts (fail-closed), rewrites the ledger, and flags `ledger_rebuilt: true`. Res
 `{"live": [...], "waylaid": [...]}` + `ledger_rebuilt?`.
 
 `saga` (key-bearing; live or waylaid; unknown key → `not_found`, not `unknown_vambrace`): `label`
-presence-masked — omitted = no-change (returns the current value), `""` = clear, a name = set. The
-set path runs a case-insensitive conflict check against the OTHER known sags (self excluded, live +
-waylaid); a conflict rejects `duplicate_name` naming the offending key. One small RW tx on the db
-(upsert or delete the meta `saga` row + the `history` row under the vambrace's own key, §3.17), then the ledger mirror (a cleared saga clears the
-entry). Response: `{"key", "saga": <effective>, "write_id"}` + `ledger_warning?` when `label` was supplied.
+presence-masked — omitted = no-change (a READ, not a write: returns the current value, no
+`write_id`), `null` or `""` is rejected `validation_failed` (a saga can NEVER be cleared — a
+saga existing at all implies a human who cared to set it), a non-empty name = set/change. The
+set path runs a case-insensitive conflict check against the OTHER known sags (self excluded,
+live + waylaid; the dbs are truth, not the ledger); a conflict rejects `duplicate_name` naming
+the offending key. One small RW tx on the db (upsert the meta `saga` row + the `history` row
+under the vambrace's own key — field `saga`, NULL→name on first set, name→name' on change,
+§3.17), then the ledger mirror. A label equal to the current value is a ZERO-EVENT write
+(the `write_id` is minted but unrecorded). Response: `{"key", "saga": <effective>}` +
+`write_id` when `label` was supplied + `ledger_warning?`.
 
 `acquire` (key-less; import): REQUIRED `path` (non-empty source file path) + `format`
 (`md`|`csv`|`json`|`ndjson` — the same codec as `furnish`). Strictly ordered, pre-mint pipeline:
@@ -982,14 +1088,18 @@ rejects `duplicate_name` naming the offending key; (5) mint a NEW UUIDv7 + boots
 reblades and the graph land intact; reblade endpoints NOT resolved (polymorphic by
 design); value registers `reblade_kinds` / `open_item_states` / `ruling_states` upserted from
 imported rows (import extends a register, never fails on an unknown value). Then the **birth
-write** (write 1) in the same tx: the per-entity import `history` rows (`op` `acquire` — the rows
-are the import record, §3.17), the imported entities' `history_refs` (op `created`) + the
-self-key ref, and the genesis row (`kind` `acquire`, `detail` = the source path, write_id 1). The
-source's own timeline is NOT imported — the mythos payload carries no history layer; it is
-provenance of the source file. The effective saga (when any) is written to meta — it rides the
-carry-over set, not the timeline (the first `saga` set/clear mints the first `saga` row). A failed import removes the new `<key>.db` + sidecars (zero file
-litter) → `validation_failed` or `db_error`; then a best-effort ledger mirror (failure →
-`ledger_warning`; never fails the action — the in-db saga is truth). Response:
+frame** in the same tx: the birth `history` event under the new key (`op` `acquire`,
+field `birth`, no values) + its `history_refs` mirror + the genesis row (`kind` `acquire`,
+`detail` = the source path) — one `write_id`. The import mints NO per-entity rows and NO
+saga row: the export already exists and the import itself is a new timeline — nothing
+changed in the acquired vambrace, so nothing is recorded beyond the birth; subsequent
+rows read their `old_val` from the imported state. The source's own timeline is NOT
+imported — the mythos payload carries no history layer; it is provenance of the source
+file. The effective saga (when any) is written to meta — it rides the carry-over set, not
+the timeline (the first `saga` set mints the first `saga` row). A failed import removes
+the new `<key>.db` + sidecars (zero file litter) → `validation_failed` or `db_error`;
+then a best-effort ledger mirror (failure → `ledger_warning`; never fails the action —
+the in-db saga is truth). Response:
 `{"key", "saga"?, "imported": {chains, blades, reblades, intentions, open_items, rulings — each a count}, "write_id"}` + `ledger_warning?`.
 
 **Autoexport.** A register names a *stack* — root + descendants, over intention → chain → blade
@@ -1104,7 +1214,7 @@ codec, two directions: the same `md` / `csv` / `json` / `ndjson` render serves `
 the presence of the meta records; a stack-shaped payload (root/stack/counts/reblades, no
 meta) is rejected, and corrupt input fails cleanly (`validation_failed`), never a crash.
 **Round-trip**: `furnish(mythos)` → `acquire` → `furnish(mythos)` is identical in all four
-formats except `exported_at`, the new key, and the acquired db's birth (write 1 + its genesis row).
+formats except `exported_at`, the new key, and the acquired db's birth frame (the birth event + its genesis row).
 
 **Export lifecycle (convention).** Re-exports are sig-gated: the file is rewritten only when
 the stack signature actually changed. Self-healing: any failed export (disk full, path lost,
@@ -1176,17 +1286,17 @@ action — the in-db saga stays truth, and the response carries `ledger_warning`
 ```json
 {
   "name": "vambrace",
-  "description": "Armory control. action=equip mints a UUIDv7, instantiates an empty Qatena database file named <UUIDv7>.db in the armory dir, bootstraps its schema, and returns exactly {\"vambrace\": \"<UUIDv7>\"} — the vambrace's key, required on every other verb's call; it takes an optional 'saga' (the human-facing name), conflict-checked case-insensitively against the known sags before anything is minted. inventory is key-less with no parameters: both populations (live and waylaid) with saga, size, mtime, and the waylay dismantle counts. saga is key-bearing (live or waylaid keys; an unknown key is not_found): 'label' is presence-masked — omitted = no-change, \"\" = clear, a name = set. acquire is key-less: REQUIRED 'path' (an existing readable file) + 'format' (md|csv|json|ndjson) import a whole-vambrace snapshot as a NEW vambrace - the mythos shape is required (stack-shaped files are rejected), entity UUIDs are preserved verbatim (reblades and the graph land intact), value registers are upserted from the imported rows, one birth write (write 1: per-entity import history rows + the entities' history_refs + the self-key ref) and one genesis row are minted, and the effective saga (supplied > file-carried > none) conflict-checks before the mint. register_autoexport, deregister_autoexport, and furnish are key-bearing vambrace actions: alongside 'action' they take the vambrace's key as the 'vambrace' argument (validated fail-closed exactly like every routed verb — missing_vambrace / malformed_vambrace / unknown_vambrace), plus 'root' and 'emit_path', and 'emit_format' for register and furnish. furnish is one-shot: root = a live intention/chain/blade uuid exports that stack to emit_path immediately; root = the literal 'mythos' snapshots the whole vambrace (all six spaces + meta). Both are read-only against the vambrace (no register row, no history row, no stored signature). The lifecycle actions manage the file location, which IS the state: waylay is key-bearing, live keys only, with REQUIRED emit_path + emit_format — an inline whole-vambrace snapshot (root = 'mythos') to emit_path, verified non-empty, before the db moves to the server-controlled waylay dir; recover is key-bearing, waylaid keys only — moves the file back and resets the dismantle count; dismantle is key-bearing, waylaid keys only — requests 1-2 warn (dismantled: false) and request 3 destroys (a live key is rejected with 'waylay first'). Armory-level actions mint no history rows (acquire's birth + import rows and saga set/clear are the exceptions). See SPEC 3.18.",
+  "description": "Armory control. action=equip mints a UUIDv7, instantiates an empty Qatena database file named <UUIDv7>.db in the armory dir, bootstraps its schema, and returns exactly {\"vambrace\": \"<UUIDv7>\"} — the vambrace's key, required on every other verb's call; it takes an optional 'saga' (the human-facing name), conflict-checked case-insensitively against the known sags before anything is minted. inventory is key-less with no parameters: both populations (live and waylaid) with saga, size, mtime, and the waylay dismantle counts. saga is key-bearing (live or waylaid keys; an unknown key is not_found): 'label' is presence-masked — omitted = no-change, a non-empty name = set/change; null or \"\" is rejected (validation_failed) - a saga can never be cleared. A supplied label that changes the stored saga mints one field-`saga` event under the vambrace's own key (NULL->name on first set, name->name' on change), carrying the write id in the response; a label equal to the current value is a zero-event write (the id is minted but unrecorded); an omitted label is not a write. acquire is key-less: REQUIRED 'path' (an existing readable file) + 'format' (md|csv|json|ndjson) import a whole-vambrace snapshot as a NEW vambrace - the mythos shape is required (stack-shaped files are rejected), entity UUIDs are preserved verbatim (reblades and the graph land intact; the source's timeline is NOT imported — the mythos carries no history layer), value registers are upserted from the imported rows, the birth frame is minted (the birth event under the new key + the genesis row, one write_id, riding the import's one spanning tx), and the effective saga (supplied > file-carried > none) conflict-checks before the mint. register_autoexport, deregister_autoexport, and furnish are key-bearing vambrace actions: alongside 'action' they take the vambrace's key as the 'vambrace' argument (validated fail-closed exactly like every routed verb — missing_vambrace / malformed_vambrace / unknown_vambrace), plus 'root' and 'emit_path', and 'emit_format' for register and furnish. register mints one field-`autoexport` event under the root (the previously registered emit_path -> this emit_path, NULL on a first registration; op register_autoexport) when the path changes, and deregister mints the mirror (emit_path -> NULL; op deregister_autoexport); a same-path format/fidelity replace, a sig-gated re-export, and furnish mint no event. furnish is one-shot: root = a live intention/chain/blade uuid exports that stack to emit_path immediately; root = the literal 'mythos' snapshots the whole vambrace (all six spaces + meta). Both are read-only against the vambrace (no register row, no timeline row, no stored signature). The lifecycle actions manage the file location, which IS the state: waylay is key-bearing, live keys only, with REQUIRED emit_path + emit_format — an inline whole-vambrace snapshot (root = 'mythos') to emit_path, verified non-empty, before the db moves to the server-controlled waylay dir; recover is key-bearing, waylaid keys only — moves the file back and resets the dismantle count; dismantle is key-bearing, waylaid keys only — requests 1-2 warn (dismantled: false) and request 3 destroys (a live key is rejected with 'waylay first'). equip and acquire each mint the birth frame (the birth event + the genesis row, one write_id, one spanning tx). The saga set/change and the register/deregister events join the timeline (SPEC 3.17); the other armory actions mint nothing. See SPEC 3.18.",
   "inputSchema": {
     "type": "object",
     "properties": {
-      "action": {"type": "string", "enum": ["equip", "inventory", "saga", "acquire", "register_autoexport", "deregister_autoexport", "furnish", "waylay", "recover", "dismantle"], "description": "equip: key-less — mints a new vambrace (optional 'saga'). inventory: key-less, no other parameters — lists both populations (live and waylaid). saga: key-bearing (live or waylaid key; unknown key -> not_found) — 'label' presence-masked: omitted = no-change, \"\" = clear, a name = set. acquire: key-less - REQUIRED 'path' + 'format', imports a whole-vambrace snapshot (the mythos shape; stack-shaped rejected) as a new vambrace with a birth write (write 1) + a genesis row; the effective saga (supplied > file-carried > none) conflict-checks pre-mint. register_autoexport / deregister_autoexport / furnish: key-bearing — also pass 'vambrace' (the vambrace's key), 'root', and 'emit_path'; register_autoexport and furnish additionally require 'emit_format'. furnish is one-shot: root = a live intention/chain/blade uuid exports that stack to emit_path immediately, read-only against the vambrace (no register row, no history row, no signature; reblade_fidelity selects the reblade layer for this render, default out); root = the literal 'mythos' snapshots the whole vambrace (reblade_fidelity is rejected if supplied). waylay: key-bearing, live keys only, REQUIRED 'emit_path' + 'emit_format' — the inline whole-vambrace snapshot (root = 'mythos') to emit_path, verified non-empty, before the db moves to the server-controlled waylay dir (the suspended autoexport register count is info, not rejection). recover: key-bearing, waylaid keys only — moves the file back and resets the dismantle count (the intent chain broke). dismantle: key-bearing, waylaid keys only — requests 1-2 succeed with escalating warnings (dismantled: false) naming recover as the escape hatch; request 3 destroys the waylaid database and its ledger entries (a live key is rejected with 'waylay first'). Armory-level actions mint no history rows (acquire's birth + import rows and saga set/clear are the exceptions)."},
+      "action": {"type": "string", "enum": ["equip", "inventory", "saga", "acquire", "register_autoexport", "deregister_autoexport", "furnish", "waylay", "recover", "dismantle"], "description": "equip: key-less — mints a new vambrace (optional 'saga'). inventory: key-less, no other parameters — lists both populations (live and waylaid). saga: key-bearing (live or waylaid key; unknown key -> not_found) — 'label' presence-masked: omitted = no-change, a name = set/change; null or \"\" is rejected (a saga can never be cleared). acquire: key-less - REQUIRED 'path' + 'format', imports a whole-vambrace snapshot (the mythos shape; stack-shaped rejected) as a new vambrace with the birth frame (the birth event under the new key + the genesis row, one write_id; the source's timeline is not imported); the effective saga (supplied > file-carried > none) conflict-checks pre-mint. register_autoexport / deregister_autoexport / furnish: key-bearing — also pass 'vambrace' (the vambrace's key), 'root', and 'emit_path'; register_autoexport and furnish additionally require 'emit_format'. furnish is one-shot: root = a live intention/chain/blade uuid exports that stack to emit_path immediately, read-only against the vambrace (no register row, no log, no signature; reblade_fidelity selects the reblade layer for this render, default out); root = the literal 'mythos' snapshots the whole vambrace (reblade_fidelity is rejected if supplied). waylay: key-bearing, live keys only, REQUIRED 'emit_path' + 'emit_format' — the inline whole-vambrace snapshot (root = 'mythos') to emit_path, verified non-empty, before the db moves to the server-controlled waylay dir (the suspended autoexport register count is info, not rejection). recover: key-bearing, waylaid keys only — moves the file back and resets the dismantle count (the intent chain broke). dismantle: key-bearing, waylaid keys only — requests 1-2 succeed with escalating warnings (dismantled: false) naming recover as the escape hatch; request 3 destroys the waylaid database and its ledger entries (a live key is rejected with 'waylay first'). equip and acquire each mint the birth frame (the birth event + the genesis row, one write_id, one spanning tx)."},
       "vambrace": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$", "description": "For the key-bearing actions (register_autoexport / deregister_autoexport / furnish / saga / waylay / recover / dismantle): the vambrace's key (returned by action=equip; saga accepts live or waylaid keys; waylay takes live keys only; recover and dismantle take waylaid keys only). Not used by equip or inventory."},
       "root": {"type": "string", "description": "The stack root. furnish: the UUID of a live intention/chain/blade, or the literal 'mythos' (the whole-vambrace snapshot). register_autoexport: a LIVE intention, chain, or blade (the literal 'mythos' is rejected). deregister_autoexport: the registered root. Not used by equip, inventory, or saga."},
       "emit_path": {"type": "string", "minLength": 1, "description": "For register_autoexport / deregister_autoexport / furnish / waylay: destination file path, used exactly as given; the parent directory must exist. Not used by equip, inventory, saga, recover, or dismantle."},
       "emit_format": {"type": "string", "enum": ["md", "csv", "json", "ndjson"], "description": "For register_autoexport, furnish, and waylay: export format. register: re-registering the same root+path with a different format replaces it. Not used by equip or deregister."},
       "reblade_fidelity": {"type": "string", "enum": ["none", "in", "out", "both"], "description": "For register_autoexport and furnish only: reblade layer (none|in|out|both). register: 'out' at creation, presence-masked on re-register, signed into the stack signature. furnish: the mode for this one-off stack render; omitted = 'out'; rejected if supplied with the mythos root. Not used by equip or deregister."},
-      "label": {"type": "string", "description": "For action=saga only: the saga (the human-facing name of the vambrace), presence-masked — omitted = no-change, \"\" = clear, a name = set. A set runs a case-insensitive conflict check against the OTHER known sags (self excluded, live + waylaid). Not used by any other action."},
+      "label": {"type": "string", "description": "For action=saga only: the saga (the human-facing name of the vambrace), presence-masked — omitted = no-change, a non-empty name = set/change; null or \"\" is rejected (validation_failed) - a saga can never be cleared. A set runs a case-insensitive conflict check against the OTHER known sags (self excluded, live + waylaid). Not used by any other action."},
       "saga": {"type": "string", "description": "For action=equip or acquire: the human-facing name of the vambrace - stored in the database itself (meta 'saga'; it travels with the file) and mirrored in the armory ledger. equip: omitted = no saga. acquire: omitted = the file-carried saga (or none); '' = deliberate none (beats file-carried); a conflicting name (case-insensitive, across live and waylaid) rejects before anything is minted. Not used by any other action."},
       "path": {"type": "string", "minLength": 1, "description": "For action=acquire only: source file path of the whole-vambrace (mythos) snapshot to import, used exactly as given; the file must exist and be readable. acquire mints a NEW vambrace key - the key carried by the file is provenance, not identity. Not used by any other action."},
       "format": {"type": "string", "enum": ["md", "csv", "json", "ndjson"], "description": "For action=acquire only: the snapshot format (the same codec as furnish: md|csv|json|ndjson). Not used by any other action."}
@@ -1221,7 +1331,7 @@ agent interpretation. The table below explains this verb’s divergent behaviors
 | addressing | `id` (uuid, shape-checked) takes precedence over `name`; neither supplied → `validation_failed` |
 | repeated name | idempotent: supplied fields apply as an update of the found item — repeated names are lookups, not faults; the response is the full row, all non-null fields (NULLs omitted, not zero-filled; a sparse row comes back sparse) — no clobber, no error |
 | `created` marker | always on the name-addressed response (`true` fresh mint / `false` found); it takes the `created` key slot there, so the row’s created timestamp is omitted (recoverable via `get`); id-addressed responses render `created` as the ISO timestamp, no marker |
-| no-op put | mints its write_id as any write (no `history` row) but refs nothing; does not bump `updated` |
+| no-op put | a zero-event write: the `write_id` is minted but unrecorded (no `history` row, no refs); does not bump `updated` |
 | rename | `id` + a differing `name` on `put` (as `chain_put` is); a rename onto another item’s name fails `duplicate_name` |
 | presence-mask | `name`, `state`, body, all seven freeform — all OPTIONAL; an explicit `null` clears a stored field, an absent one leaves it unchanged; `state` defaults to `open` on creation |
 | state | validates against the `open_item_states` register (`validation_failed` otherwise); not clearable; defaults to `open` on mint |
@@ -1237,9 +1347,11 @@ unresolvable is `not_found`). The row is deleted; its **outgoing** reblades are
 cascade-deleted (no dangling endpoints) and its **incoming** reblades are preserved and
 reported, as `chain_delete` reports them. Response: `{id, name, incoming: [...]}` + `write_id`.
 
-Both actions mint a `write_id` (+ `history` rows for changed fields, §3.17) and join the routed write path, so the
-post-commit autoexport check runs (an open item can never be an autoexport root, so the
-check is a no-op for them).
+Both actions join the routed write path (one `write_id` per request, §1.5): a `put` that
+modifies the row claims exactly one `history` row (the identity field `name` — mint
+∅→name, rename old→new, a non-rename update old==new, §3.17), a no-op put claims none,
+and a `delete` claims its one forensic row — and the post-commit autoexport check runs
+(an open item can never be an autoexport root, so the check is a no-op for them).
 
 ```json
 {
@@ -1353,15 +1465,19 @@ re-validated against the current state).
 - Source `pins` prose references → `reblades` rows (`name-ref` for bare mentions; `source` /
   `part-of` where the prose is structural).
 - Source `open_items.refs` and `ruling_tags` → dissolved into `reblades` (the one-graph design).
-- Source history → the import's birth write: imported entities mint their `history` rows + `history_refs` in write 1 (§3.17); source log rows are not imported — the timeline starts fresh at the import.
+- Source history → the import's birth frame: the acquired vambrace's timeline starts with its birth event only (`op` `acquire`, §3.17); the source's own timeline is not imported — provenance of the source file.
 - State registers are seeded as in §2; unknown source state strings are a migration error, not a silent passthrough.
 
 ### 3.21 `intention`
 
 `intention` is the write surface for the intention space (SPEC 3.21). Actions: `put` /
-`rename` / `detach` / `delete`; only `put` mints; the other three address existing
-intentions. Every call mints a `write_id` (row or not, §1.5); a no-op `put` / `detach`
-mints no `history` row, refs nothing, and bumps nothing, as a found `open_item` put does.
+`rename` / `detach` / `delete`; only `put` can mint the entity — the other three
+address existing intentions. Every call mints a `write_id` (row or not, §1.5); the
+per-action `history` rows follow the one-verb mint map (§3.17): `put` claims the
+entity row (a no-op upsert claims none), `rename` claims the `name` row, `detach`
+claims the owning chain's membership row (the entity mints nothing), and `delete`
+claims the forensic row. A no-op action is a zero-event write: no `history` row, no
+refs, no bump.
 
 - `put` — open_item-style presence-masked upsert by name. `id` takes precedence and must
   agree with a supplied `name` (an id-addressed put is not a rename — rename is the
@@ -1375,23 +1491,26 @@ mints no `history` row, refs nothing, and bumps nothing, as a found `open_item` 
   no_autolink=1 intention is excluded entirely (exact-mint and candidate both silenced —
   1.6). Returns the intention record + the minted write id.
 
-- `rename` — address by `id` (takes precedence) or `name`; `new_name` required.
-  Case-insensitive collision with ANOTHER intention is `duplicate_name` (self excluded —
-  a rename onto the current name is a no-op write). Only the name column changes: the
-  membership rows and the `no_autolink` flag travel (membership is keyed by intention
-  id); a no_autolink=0 intention aliases under the new name automatically. Returns the
-  record + write id.
+- `rename` — address by `id` (takes precedence) or `name`; `new_name` required; mints
+  the `name` row (old→new, §3.17). Case-insensitive collision with ANOTHER intention
+  is `duplicate_name` (self excluded — a rename onto the current name is a zero-event
+  write). Only the name column changes: the membership rows and the `no_autolink` flag
+  travel (membership is keyed by intention id); a no_autolink=0 intention aliases under
+  the new name automatically. Returns the record + write id.
 
 - `detach` — required `chain` (id or name string) + the intention addressed by `id` /
   `name`. Deletes the membership row if present. Idempotent: the response carries
-  `detached: true|false`; a no-op still mints its write_id (no `history` row, no refs). An actual removal moves the
-  owning chain's `updated` and mints a chain `history` row (name→NULL, per 3.17). Unknown
+  `detached: true|false`; a no-op is a zero-event write (the `write_id` is minted but
+  unrecorded — no `history` row, no refs). An actual removal moves the owning chain's
+  `updated` and mints ONE row on the owning chain (field `intention`, name→NULL,
+  `op` `intention`, per §3.17) — the intention entity itself mints nothing. Unknown
   intention or unresolvable chain is `not_found`. Returns the intention record + write id.
 
 - `delete` — address by `id` or `name`. While member chains exist, reject `not_empty`
   (the message carries the member count + a few names) and delete nothing — emptiness
   must be established by prior detaches, never asserted; there is no one-call path from
-  non-empty to gone. Otherwise delete the row; returns the deleted record + write id.
+  non-empty to gone. Otherwise delete the row, claiming its one forensic `history` row
+  (`name` v→NULL, `op` `intention`, per §3.17); returns the deleted record + write id.
 
 The tool never touches any chain's content (blades, name); membership is its only
 chain-side effect.
@@ -1399,7 +1518,7 @@ chain-side effect.
 ```json
 {
   "name": "intention",
-  "description": "The write surface for the intention space (SPEC 3.21). action=put: open_item-style presence-masked upsert by name - the only action that mints; id takes precedence and must agree with a supplied name (an id-addressed put is not a rename - rename is the name-change path; disagreement is validation_failed); a missing/empty name plus an id that does not resolve is not_found - a nameless put can never mint; a name-addressed put whose name already resolves is idempotent (no clobber, no error) and its response always carries the created marker (true on a fresh mint, false on a found one); orientation (W|B) and no_autolink (0|1) are presence-masked, defaulting to B/0 on mint; a no_autolink=0 intention enters the autolink alias registry automatically, a no_autolink=1 intention is excluded entirely (1.6). action=rename: by id or name; new_name required; case-insensitive collision with another intention is duplicate_name (self excluded - a rename onto the current name is a no-op write); the membership rows and the no_autolink value travel (membership is keyed by intention id); a no_autolink=0 intention aliases under the new name automatically. action=detach: required chain (id or name) + the intention by id/name; deletes the membership row if present; idempotent - the response carries detached: true|false, a no-op still mints its write_id (no `history` row, no refs); an actual removal moves the owning chain's updated and mints a chain `history` row (name->NULL, per 3.17); unknown intention or unresolvable chain is not_found. action=delete: by id or name; while member chains exist, rejected not_empty (the message carries the count + a few names) and nothing is deleted - emptiness must be established by prior detaches, never asserted; there is no one-call path from non-empty to gone. The tool never touches any chain's content (blades, name); membership is its only chain-side effect. Returns the intention record with the minted write id (put / rename / detach) or the deleted record (delete).",
+  "description": "The write surface for the intention space. Actions: put (presence-masked upsert by name; id takes precedence and must agree with a supplied name; a nameless put with an unresolvable id is not_found and can never mint; the name-addressed response carries the created marker; orientation W|B default B and no_autolink 0|1 default 0 on mint; put mints the entity row on the intention's own uuid - field name NULL->name on a fresh mint (a first appearance is a change), ONE row for an existing entity whose refining variables change (the identity field, old == new - the open_item O1 shape; the refining values mint no dedicated field rows), a no-op put mints nothing), rename (id/name + required new_name; case-insensitive collision with another intention is duplicate_name, self excluded; mints the field-name old->new row; a rename onto the own name is a no-op write without a row; membership rows and the no_autolink flag travel), detach (required chain by id or name; deletes the membership row if present; idempotent - the response carries detached true|false and a no-op still occupies its write id; an actual removal mints ONLY the owning chain's field-`intention` membership row (name->NULL) - the intention entity itself mints nothing on detach; unknown intention or unresolvable chain is not_found), delete (rejects not_empty while member chains exist; nothing is deleted). Only put mints. Returns the intention record and the minted write id.",
   "inputSchema": {
     "type": "object",
     "properties": {
@@ -1419,9 +1538,9 @@ chain-side effect.
 
 ## 5. Open items
 
-1. **UUID storage → `BLOB(16)`** — the project's finalizing step (storage-only; tool surface unchanged).
-2. **Agent-authored entries — RESOLVED (2026-11-28)**: settled as the strata/context-view model. Entryless chains are the registered-name layer: reblade endpoints with globally unique names (one surface string = one referent; strata are memberships, not separate referents). Stratum intentions are seeded context views: `vambrace equip` takes an optional `seed` — a per-vambrace list of intention names, no hard-coded default set — and mints each with `no_autolink=1`, excluding it from the autolink alias registry entirely (the exact-mint and the candidate suggestion are both silenced). Ad-hoc working sets are plain intentions minted lazily on first filing. Autolink stays flat and wide: an exact name match mints a name-ref reblade automatically inside blade_insert/blade_edit; candidates are returned but never linked; every non-name-ref kind requires an explicit reblade_add. Known boundary: cross-stratum homonyms (the same string carrying a different referent per stratum) are not representable under global name uniqueness; the named future option is stratum-scoped matching (recorded, not built). v1's timeline is system-minted only.
+1. **UUID storage → `BLOB(16)`** — DEFERRED (ruled 2026-12-02): storage stays `TEXT(36)` until the features get properly fixed up — text verifies cleanly in a regular db viewer; binary blobs would not render well. Storage-only change; the tool surface is unaffected either way. Not a scheduled finalizing step.
+2. **Agent-authored entries — RESOLVED (2026-11-28)**: settled as the strata/context-view model. Entryless chains are the registered-name layer: reblade endpoints with globally unique names (one surface string = one referent; strata are memberships, not separate referents). Stratum intentions are seeded context views: seeding is SERVER DEFAULT behavior, not a request parameter — the original `seed` parameter (a per-vambrace list of intention names, no hard-coded set) is REMOVED (2026-11-30); `equip` will mint the backbone strata as a server constant, each with `no_autolink=1`, excluding it from the autolink alias registry entirely (the exact-mint and the candidate suggestion are both silenced). The constant-set minting is the open follow-up (the default term list is provisional until built); `equip` currently mints no stratum rows. Ad-hoc working sets are plain intentions minted lazily on first filing. Autolink stays flat and wide: an exact name match mints a name-ref reblade automatically inside blade_insert/blade_edit; candidates are returned but never linked; every non-name-ref kind requires an explicit reblade_add. Known boundary: cross-stratum homonyms (the same string carrying a different referent per stratum) are not representable under global name uniqueness; the named future option is stratum-scoped matching (recorded, not built). v1's timeline is system-minted only.
 3. **FTS5 for `search`** — only if LIKE-probe latency ever matters at this scale; if built, as a vambrace toggle (index tables in each `<key>.db`, maintained by the write verbs).
-4. **`terms` entity disposition** — RESOLVED: the space is dropped (DDL, autolink union, space enums, mythos eight → seven spaces); a concept is a messy multi-fact closure the agent needs whole, or it invents from statistically likely priors, and that shape is a chain's (facet per blade, relations as reblades, `follow` traverses the closure, name-ref autolink targets the chain by name). Replacement, three layers: **chains** crystallise one idea; **intentions** are context views — seeded permanent strata (chosen per-vambrace at equip) plus ad-hoc working sets minted on first filing, the many-to-many membership with chains *being* the strata mechanism; **reblades** connect. A name with no body of its own is an **entryless chain** (`chain_put` with a name only) — registered name and reblade endpoint; the shallow registry view is `list(space="chain", filter={"intention": <stratum>})`. Matching: names are globally unique (one string = one referent), the alias union is flat and wide, exact matches mint name-refs automatically inside `blade_insert` / `blade_edit`, candidates are returned never linked, every non-name-ref kind is an explicit `reblade_add`; a cross-stratum homonym (one string, different referents) is the recorded boundary — stratum-scoped matching is the future option, not built.
+4. **`terms` entity disposition** — RESOLVED: the space is dropped (DDL, autolink union, space enums, mythos eight → seven spaces — the later proper-logs build dropped `logs` from mythos: seven → six); a concept is a messy multi-fact closure the agent needs whole, or it invents from statistically likely priors, and that shape is a chain's (facet per blade, relations as reblades, `follow` traverses the closure, name-ref autolink targets the chain by name). Replacement, three layers: **chains** crystallise one idea; **intentions** are context views — seeded permanent strata (chosen per-vambrace at equip) plus ad-hoc working sets minted on first filing, the many-to-many membership with chains *being* the strata mechanism; **reblades** connect. A name with no body of its own is an **entryless chain** (`chain_put` with a name only) — registered name and reblade endpoint; the shallow registry view is `list(space="chain", filter={"intention": <stratum>})`. Matching: names are globally unique (one string = one referent), the alias union is flat and wide, exact matches mint name-refs automatically inside `blade_insert` / `blade_edit`, candidates are returned never linked, every non-name-ref kind is an explicit `reblade_add`; a cross-stratum homonym (one string, different referents) is the recorded boundary — stratum-scoped matching is the future option, not built.
 5. **Verb terminology: `furnish` → `supply`, `autoexport` → `resupply`** — DECIDED 2026-11-28, not started: the one-shot export action `furnish` and the autoexport registration surface (table + register/deregister actions) are renamed to `supply` / `resupply` across the project (tool schemas, server, docs, tests, gitignored harness).
 6. **Rulings: own space vs intention-space** — UNDER CONSIDERATION (2026-11-28), not started: leaning to keep `rulings` in its own entity space (discretely stateful, per-item parentage) over folding rulings into a "rulings" intention with states as blades under a seeded ruling-state chain; explore before committing either way.
