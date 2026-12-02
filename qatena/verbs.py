@@ -712,6 +712,20 @@ def _h_chain_split(conn, args, tx):
     supplied = args.get("intentions")
     if supplied is not None:
         members, _ent_changed = _intention_entries(conn, tx, supplied)
+    # Inheritance + additions (user ruling 2026-12-01 21:25): the new
+    # chain starts tied to EVERY intention the source chain is tied to,
+    # plus the supplied additions -- split and merge are map-symmetric
+    # (merge unions the dissolved chain's memberships into the survivor).
+    # Inherited rows lead (name order); a supplied intention already in
+    # the source's membership mints once, at the inherited slot
+    # (INSERT OR IGNORE dedupes the second occurrence).
+    inherited = [
+        (r["id"], r["name"], r["no_autolink"])
+        for r in conn.execute(
+            "SELECT s.id, s.name, s.no_autolink FROM chain_intention_map m "
+            "JOIN chain_intentions s ON s.id = m.intention_id "
+            "WHERE m.chain_id = ? ORDER BY s.name COLLATE NOCASE", (sid,))
+    ]
     # Phase 2: the effective chain_put (header birth + the newly mapped
     # intentions; both carry the family op `chain_put`, NOT the request's
     # chain_split -- the map-insert / header-birth families).
@@ -721,7 +735,7 @@ def _h_chain_split(conn, args, tx):
         (nid, name, tx.now, tx.now),
     )
     _rev(tx, nid, "name", None, name, op="chain_put")
-    _map_intentions(conn, tx, nid, members)
+    _map_intentions(conn, tx, nid, inherited + members)
     # Phase 3: the split proper.
     # 3a: the driver row -- subject = the source ("it is being split
     # from"), new_val = the uuid of phase 2's chain, field = the

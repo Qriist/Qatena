@@ -666,6 +666,32 @@ class ChainMinting(Base):
             [(driver[4], res["write_id"], cid, b2, 0),
              (driver[4], res["write_id"], nid, b1, 0)])
 
+    def test_split_mints_inherited_map_rows_before_additions(self):
+        # 2026-12-01 ruling (inheritance + additions): the new chain's
+        # phase 2 map rows = the source's existing members (name order)
+        # followed by the supplied additions; all family `chain_put`.
+        key = self.make()
+        cid = self.w(key, "chain_put", name="A",
+                     intentions=[{"name": "fruit"}])["id"]
+        b1 = self.w(key, "blade_insert", chain=cid, text="one")["blade"]["id"]
+        res = self.w(key, "chain_split", source=cid, name="B",
+                     blades=[b1], intentions=[{"name": "alpha"}])
+        nid = res["new"]["id"]
+        # header birth + inherited 'fruit' + added 'alpha' (inherited rows
+        # lead, so 'alpha' -- earlier in name order -- mints after)
+        self.assertEqual([r[:4] for r in self.rows_for(key, nid)],
+                         [(nid, "name", None, "B"),
+                          (nid, "intention", None, "fruit"),
+                          (nid, "intention", None, "alpha")])
+        self.assertEqual([r[7] for r in self.rows_for(key, nid)],
+                         ["chain_put", "chain_put", "chain_put"])
+        # the source keeps its membership untouched: its own rows are the
+        # birth pair plus the split's driver row
+        self.assertEqual([r[:4] for r in self.rows_for(key, cid)],
+                         [(cid, "name", None, "A"),
+                          (cid, "intention", None, "fruit"),
+                          (cid, "chain_split", None, nid)])
+
     def test_split_mints_own_intention_name_refs(self):
         key = self.make()
         cid = self.w(key, "chain_put", name="A")["id"]

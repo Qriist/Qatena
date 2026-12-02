@@ -115,7 +115,7 @@ TOOLS = [
     },
     {
         "name": "chain_split",
-        "description": "Carve a set of blades out of a source chain into a new chain. Blade UUIDs and their reblades travel intact. Blades are removed from the source and appended to the new chain in the order listed. The new chain's intentions are set from the optional intentions param (upsert semantics, as in chain_put). Returns both chain composites and the minted write id.",
+        "description": "Carve a set of blades out of a source chain into a new chain. Blade UUIDs and their reblades travel intact. Blades are removed from the source and appended to the new chain in the order listed. The new chain starts tied to every intention the source chain is tied to, plus the optional intentions param's additions (entity upsert semantics, as in chain_put). Returns both chain composites and the minted write id.",
         "inputSchema": {
             "type": "object",
             "properties": {

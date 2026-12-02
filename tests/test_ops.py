@@ -79,6 +79,23 @@ class Split(QatenaTestCase):
         self.assertEqual(self.section_orientation("Core"), "W")
         self.assertEqual(res["source"]["intentions"], [])
 
+    def test_split_inherits_source_intentions_plus_additions(self):
+        # 2026-12-01 ruling: the new chain starts tied to EVERY intention
+        # the source is tied to, plus the supplied additions (split and
+        # merge are map-symmetric); the source keeps its full membership.
+        sid = self.verb("chain_put", name="Source",
+                        intentions=[{"name": "Fruit"}])["id"]
+        b1 = insert(self, sid, "first line")["blade"]["id"]
+        b2 = insert(self, sid, "second line")["blade"]["id"]
+        res = self.verb("chain_split", source=sid, blades=[b1], name="Offcut",
+                        intentions=[{"name": "Green Object"}])
+        self.assertEqual(res["new"]["intentions"], ["Fruit", "Green Object"])
+        self.assertEqual(res["source"]["intentions"], ["Fruit"])
+        # no supplied param: pure inheritance
+        res = self.verb("chain_split", source=sid, blades=[b2], name="Offcut 2")
+        self.assertEqual(res["new"]["intentions"], ["Fruit"])
+        self.assertEqual(res["source"]["intentions"], ["Fruit"])
+
     def test_split_no_autolink_presence_masked(self):
         # chain_split.intentions takes no_autolink with the same
         # presence-masking as chain_put (SPEC 3.3)
