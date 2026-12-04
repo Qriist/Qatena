@@ -910,10 +910,14 @@ modifies no in-scope row mints nothing — a true no-op is not an event.
   equal to the current value is a ZERO-EVENT write (the `write_id` is minted
   but unrecorded); a label omitted is a READ, not a write. A saga can never be
   cleared (`null` / `""` rejects `validation_failed` before the connection).
-- **`register_autoexport` / `deregister_autoexport`** — one row under the root
-  (field `autoexport`: NULL→emit_path on register, emit_path→NULL on
-  deregister) when the path changes; a same-path format/fidelity replace, a
-  sig-gated re-export, and `furnish` (one-shot) mint nothing.
+- **`register_autoexport` / `deregister_autoexport`** — NO timeline event
+  (ruled 2026-12-04: out of history tracking — not relevant to rebuilding
+  a vambrace, and a replay would harm the user-facing tracking of desired
+  exports): an EMPTY write — the `write_id` is minted but unrecorded (no
+  sidecar `history` row, no `history_refs` row, no timeline entry); the
+  `autoexport_registers` row is the record. A same-path format/fidelity
+  replace, a sig-gated re-export, and `furnish` (one-shot) likewise mint
+  nothing.
 - **`rulings`** — the table exists (UUID id) and `history` supports it; its
   write verb lands later (§5) — nothing mints today.
 - **Nothing mints** — the machine columns (`created` / `updated`, ids), the
@@ -1168,14 +1172,20 @@ exactly once (under its `src` owner), never duplicated into the block.
 - **Synchronous first export** at registration (the response reports the initial write):
   `exported: false` + `export_error` on failure — the register row is kept with
   `last_sig` NULL, so the next write to the vambrace (changed or not) re-exports.
-- Mints the register's `history` row under the root (field `autoexport`, NULL→emit_path, §3.17). Response:
+- Mints NO timeline event (ruled 2026-12-04: out of history tracking —
+  not relevant to rebuilding a vambrace, and a replay would harm the
+  user-facing tracking of desired exports; the `autoexport_registers` row
+  is the record): an EMPTY write — the `write_id` is minted but
+  unrecorded (no sidecar `history` row, no `history_refs` row, no
+  timeline entry). Response:
   `{root, root_space, emit_path, emit_format, reblade_fidelity, stack: {chains, blades},
   exported, exported_at (iso), replaced, write_id}`.
 
 `deregister_autoexport` (key-bearing): deletes the register row for `(root, emit_path)`
-(`not_found` if absent), mints the row back under the root (emit_path→NULL), and returns
-`{root, emit_path, removed: true, write_id}`. **The exported file is left on disk** — the server
-never deletes user files.
+(`not_found` if absent), mints NO timeline event (ruled 2026-12-04: an EMPTY write — the
+`write_id` is minted but unrecorded; the `autoexport_registers` row was the record), and
+returns `{root, emit_path, removed: true, write_id}`. **The exported file is left on disk** —
+the server never deletes user files.
 
 `furnish` (key-bearing): one-shot export — the renamed `export`. The same fields as
 `register_autoexport` (`root`, `emit_path`, `emit_format`, optional `reblade_fidelity`),
@@ -1286,7 +1296,7 @@ action — the in-db saga stays truth, and the response carries `ledger_warning`
 ```json
 {
   "name": "vambrace",
-  "description": "Armory control. action=equip mints a UUIDv7, instantiates an empty Qatena database file named <UUIDv7>.db in the armory dir, bootstraps its schema, and returns exactly {\"vambrace\": \"<UUIDv7>\"} — the vambrace's key, required on every other verb's call; it takes an optional 'saga' (the human-facing name), conflict-checked case-insensitively against the known sags before anything is minted. inventory is key-less with no parameters: both populations (live and waylaid) with saga, size, mtime, and the waylay dismantle counts. saga is key-bearing (live or waylaid keys; an unknown key is not_found): 'label' is presence-masked — omitted = no-change, a non-empty name = set/change; null or \"\" is rejected (validation_failed) - a saga can never be cleared. A supplied label that changes the stored saga mints one field-`saga` event under the vambrace's own key (NULL->name on first set, name->name' on change), carrying the write id in the response; a label equal to the current value is a zero-event write (the id is minted but unrecorded); an omitted label is not a write. acquire is key-less: REQUIRED 'path' (an existing readable file) + 'format' (md|csv|json|ndjson) import a whole-vambrace snapshot as a NEW vambrace - the mythos shape is required (stack-shaped files are rejected), entity UUIDs are preserved verbatim (reblades and the graph land intact; the source's timeline is NOT imported — the mythos carries no history layer), value registers are upserted from the imported rows, the birth frame is minted (the birth event under the new key + the genesis row, one write_id, riding the import's one spanning tx), and the effective saga (supplied > file-carried > none) conflict-checks before the mint. register_autoexport, deregister_autoexport, and furnish are key-bearing vambrace actions: alongside 'action' they take the vambrace's key as the 'vambrace' argument (validated fail-closed exactly like every routed verb — missing_vambrace / malformed_vambrace / unknown_vambrace), plus 'root' and 'emit_path', and 'emit_format' for register and furnish. register mints one field-`autoexport` event under the root (the previously registered emit_path -> this emit_path, NULL on a first registration; op register_autoexport) when the path changes, and deregister mints the mirror (emit_path -> NULL; op deregister_autoexport); a same-path format/fidelity replace, a sig-gated re-export, and furnish mint no event. furnish is one-shot: root = a live intention/chain/blade uuid exports that stack to emit_path immediately; root = the literal 'mythos' snapshots the whole vambrace (all six spaces + meta). Both are read-only against the vambrace (no register row, no timeline row, no stored signature). The lifecycle actions manage the file location, which IS the state: waylay is key-bearing, live keys only, with REQUIRED emit_path + emit_format — an inline whole-vambrace snapshot (root = 'mythos') to emit_path, verified non-empty, before the db moves to the server-controlled waylay dir; recover is key-bearing, waylaid keys only — moves the file back and resets the dismantle count; dismantle is key-bearing, waylaid keys only — requests 1-2 warn (dismantled: false) and request 3 destroys (a live key is rejected with 'waylay first'). equip and acquire each mint the birth frame (the birth event + the genesis row, one write_id, one spanning tx). The saga set/change and the register/deregister events join the timeline (SPEC 3.17); the other armory actions mint nothing. See SPEC 3.18.",
+  "description": "Armory control. action=equip mints a UUIDv7, instantiates an empty Qatena database file named <UUIDv7>.db in the armory dir, bootstraps its schema, and returns exactly {\"vambrace\": \"<UUIDv7>\"} — the vambrace's key, required on every other verb's call; it takes an optional 'saga' (the human-facing name), conflict-checked case-insensitively against the known sags before anything is minted. inventory is key-less with no parameters: both populations (live and waylaid) with saga, size, mtime, and the waylay dismantle counts. saga is key-bearing (live or waylaid keys; an unknown key is not_found): 'label' is presence-masked — omitted = no-change, a non-empty name = set/change; null or \"\" is rejected (validation_failed) - a saga can never be cleared. A supplied label that changes the stored saga mints one field-`saga` event under the vambrace's own key (NULL->name on first set, name->name' on change), carrying the write id in the response; a label equal to the current value is a zero-event write (the id is minted but unrecorded); an omitted label is not a write. acquire is key-less: REQUIRED 'path' (an existing readable file) + 'format' (md|csv|json|ndjson) import a whole-vambrace snapshot as a NEW vambrace - the mythos shape is required (stack-shaped files are rejected), entity UUIDs are preserved verbatim (reblades and the graph land intact; the source's timeline is NOT imported — the mythos carries no history layer), value registers are upserted from the imported rows, the birth frame is minted (the birth event under the new key + the genesis row, one write_id, riding the import's one spanning tx), and the effective saga (supplied > file-carried > none) conflict-checks before the mint. register_autoexport, deregister_autoexport, and furnish are key-bearing vambrace actions: alongside 'action' they take the vambrace's key as the 'vambrace' argument (validated fail-closed exactly like every routed verb — missing_vambrace / malformed_vambrace / unknown_vambrace), plus 'root' and 'emit_path', and 'emit_format' for register and furnish. register and deregister mint NO timeline event (ruled 2026-12-04: out of history tracking — not relevant to rebuilding a vambrace, and a replay would harm the user-facing tracking of desired exports; the autoexport_registers row is the record); a same-path format/fidelity replace, a sig-gated re-export, and furnish likewise mint no event. furnish is one-shot: root = a live intention/chain/blade uuid exports that stack to emit_path immediately; root = the literal 'mythos' snapshots the whole vambrace (all six spaces + meta). Both are read-only against the vambrace (no register row, no timeline row, no stored signature). The lifecycle actions manage the file location, which IS the state: waylay is key-bearing, live keys only, with REQUIRED emit_path + emit_format — an inline whole-vambrace snapshot (root = 'mythos') to emit_path, verified non-empty, before the db moves to the server-controlled waylay dir; recover is key-bearing, waylaid keys only — moves the file back and resets the dismantle count; dismantle is key-bearing, waylaid keys only — requests 1-2 warn (dismantled: false) and request 3 destroys (a live key is rejected with 'waylay first'). equip and acquire each mint the birth frame (the birth event + the genesis row, one write_id, one spanning tx). The saga set/change joins the timeline (SPEC 3.17); the other armory actions (incl. register/deregister) mint nothing. See SPEC 3.18.",
   "inputSchema": {
     "type": "object",
     "properties": {

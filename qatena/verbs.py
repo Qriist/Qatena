@@ -386,8 +386,6 @@ _OP_TOKENS = {
     "equip": "vambrace / equip",
     "acquire": "vambrace / acquire",
     "saga": "vambrace / saga",
-    "register_autoexport": "vambrace / register_autoexport",
-    "deregister_autoexport": "vambrace / deregister_autoexport",
     "chain_put": "chain / put",
     "chain_split": "chain / split",
     "chain_merge": "chain / merge",
@@ -412,8 +410,9 @@ def _op_token(verb, action=None):
     (`open_item / put`, `intention / detach`, ...) -- with no action
     supplied, the bare class stands as a pre-validation placeholder (the
     dispatchers validate the action before any row can mint, so a bare or
-    unvalidated token is never recorded). A verb that mints no rows of its
-    own (batch / deflected_write) returns its own name."""
+    unvalidated token is never recorded). A verb that mints no rows of
+    its own (batch / deflected_write / register_autoexport /
+    deregister_autoexport) returns its own name."""
     if verb in _OP_TOKENS:
         return _OP_TOKENS[verb]
     if verb in _OP_CLASSES:

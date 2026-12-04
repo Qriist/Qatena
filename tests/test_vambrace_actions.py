@@ -390,12 +390,15 @@ class Saga(Base):
 
 
 class AutoexportMinting(Base):
-    """P3 (SPEC 3.17 "Autoexport"): register / deregister mint one
-    field-`autoexport` row under the ROOT (register: the previously
-    registered emit_path -> this emit_path, NULL on a first registration;
-    deregister: emit_path -> NULL) + a modified root ref, on their own
-    write ids. A format/fidelity replace (old == new) occupies its id
-    without a row; a sig-gated re-export and furnish mint nothing."""
+    """SPEC 3.17/3.18: register / deregister mint NO timeline row (ruled
+    2026-12-04 -- out of history tracking; not relevant to rebuilding a
+    vambrace, and a replay would harm the user-facing tracking of desired
+    exports; the `autoexport_registers` row is the record): EMPTY writes
+    -- the write_id is minted but unrecorded (no sidecar `history` row,
+    no `history_refs` row, no timeline entry), while the main-db
+    `autoexport_registers` upsert / delete proceeds as before. A
+    same-path format/fidelity replace, a sig-gated re-export, and furnish
+    likewise mint nothing."""
 
     def _register(self, key, root, emit_path, **extra):
         args = {"action": "register_autoexport", "vambrace": key,
@@ -408,21 +411,30 @@ class AutoexportMinting(Base):
                           "vambrace": key, "root": root,
                           "emit_path": emit_path})
 
-    def test_register_mints_null_to_path(self):
+    def test_register_mints_no_event(self):
         key = self.make()
         cid = self.routed_write(key, "chain_put", name="A")["id"]
         out = self.emit_path("reg.md")
         payload, is_error = self._register(key, cid, out)
         self.assertFalse(is_error, repr(payload))
-        # the register mints its field-autoexport event (NULL -> path)
-        # on its own write (the birth frame is the first write)
+        # EMPTY write (ruled 2026-12-04): the write_id is minted but
+        # unrecorded -- no sidecar row, no main mirror row (the birth
+        # frame is the first write) -- while the autoexport_registers
+        # row lands
         self.assertRegex(payload["write_id"], UUID7_RE)
         self.assertNotEqual(payload["write_id"], self.rev_rows(key)[0][4])
         self.assertEqual(
-            [r for r in self.rev_rows(key) if r[0] == cid and r[1] == "autoexport"],
-            [(cid, "autoexport", None, out, payload["write_id"],
-              "vambrace / register_autoexport")])
-        self.assertEqual(self.db_refs(key, payload["write_id"]), [cid])
+            [r for r in self.rev_rows(key) if r[1] == "autoexport"],
+            [])
+        self.assertEqual(self.db_refs(key, payload["write_id"]), [])
+        conn = db.connect(self.live_path(key))
+        try:
+            row = conn.execute(
+                "SELECT 1 FROM autoexport_registers WHERE root_uuid = ? "
+                "AND emit_path = ?", (cid, out)).fetchone()
+        finally:
+            conn.close()
+        self.assertIsNotNone(row)
 
     def test_replace_same_path_mints_no_row(self):
         key = self.make()
@@ -433,17 +445,17 @@ class AutoexportMinting(Base):
         p2, e2 = self._register(key, cid, out, emit_format="json")
         self.assertFalse(e2, repr(p2))
         self.assertTrue(p2["replaced"])
-        # old == new (same emit_path): a zero-event write -- the write_id
-        # is minted but unrecorded; the stored count stays at birth +
-        # chain + the first register
+        # both writes are EMPTY (ruled 2026-12-04): the write_ids are
+        # minted but unrecorded; the stored count stays at birth +
+        # chain
         self.assertEqual(
-            [r for r in self.rev_rows(key) if r[0] == cid and r[1] == "autoexport"],
-            [(cid, "autoexport", None, out, p1["write_id"],
-              "vambrace / register_autoexport")])
-        self.assertEqual(self.db_log_count(key), 3)
+            [r for r in self.rev_rows(key) if r[1] == "autoexport"],
+            [])
+        self.assertEqual(self.db_log_count(key), 2)
+        self.assertEqual(self.db_refs(key, p1["write_id"]), [])
         self.assertEqual(self.db_refs(key, p2["write_id"]), [])
 
-    def test_second_path_carries_the_previously_registered_path(self):
+    def test_second_path_keeps_both_register_rows(self):
         key = self.make()
         cid = self.routed_write(key, "chain_put", name="A")["id"]
         out1 = self.emit_path("one.md")
@@ -452,14 +464,23 @@ class AutoexportMinting(Base):
         self.assertFalse(e1, repr(p1))
         p2, e2 = self._register(key, cid, out2)
         self.assertFalse(e2, repr(p2))
+        # EMPTY writes (ruled 2026-12-04): no timeline rows; the main-db
+        # register rows are the record -- one per (root, emit_path)
         self.assertEqual(
-            [r for r in self.rev_rows(key) if r[0] == cid and r[1] == "autoexport"],
-            [(cid, "autoexport", None, out1, p1["write_id"],
-              "vambrace / register_autoexport"),
-             (cid, "autoexport", out1, out2, p2["write_id"],
-              "vambrace / register_autoexport")])
+            [r for r in self.rev_rows(key) if r[1] == "autoexport"],
+            [])
+        self.assertEqual(self.db_refs(key, p1["write_id"]), [])
+        self.assertEqual(self.db_refs(key, p2["write_id"]), [])
+        conn = db.connect(self.live_path(key))
+        try:
+            rows = conn.execute(
+                "SELECT emit_path FROM autoexport_registers "
+                "WHERE root_uuid = ? ORDER BY emit_path", (cid,)).fetchall()
+        finally:
+            conn.close()
+        self.assertEqual([r["emit_path"] for r in rows], sorted([out1, out2]))
 
-    def test_deregister_mints_the_mirror(self):
+    def test_deregister_mints_no_event(self):
         key = self.make()
         cid = self.routed_write(key, "chain_put", name="A")["id"]
         out = self.emit_path("reg.md")
@@ -467,14 +488,23 @@ class AutoexportMinting(Base):
         self.assertFalse(e1, repr(p1))
         payload, is_error = self._deregister(key, cid, out)
         self.assertFalse(is_error, repr(payload))
+        # EMPTY writes (ruled 2026-12-04): the register and the
+        # deregister mint no timeline rows; the write_ids are minted but
+        # unrecorded; the autoexport_registers row is gone
         self.assertRegex(payload["write_id"], UUID7_RE)
         self.assertEqual(
-            [r for r in self.rev_rows(key) if r[0] == cid and r[1] == "autoexport"],
-            [(cid, "autoexport", None, out, p1["write_id"],
-              "vambrace / register_autoexport"),
-             (cid, "autoexport", out, None, payload["write_id"],
-              "vambrace / deregister_autoexport")])
-        self.assertEqual(self.db_refs(key, payload["write_id"]), [cid])
+            [r for r in self.rev_rows(key) if r[1] == "autoexport"],
+            [])
+        self.assertEqual(self.db_refs(key, p1["write_id"]), [])
+        self.assertEqual(self.db_refs(key, payload["write_id"]), [])
+        conn = db.connect(self.live_path(key))
+        try:
+            row = conn.execute(
+                "SELECT 1 FROM autoexport_registers WHERE root_uuid = ? "
+                "AND emit_path = ?", (cid, out)).fetchone()
+        finally:
+            conn.close()
+        self.assertIsNone(row)
 
 
 class Inventory(Base):

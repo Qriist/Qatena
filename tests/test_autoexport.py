@@ -98,17 +98,18 @@ class AutoexportTests(QatenaTestCase):
 
     def _stored_writes(self):
         # stored-write count over the main history_refs mirror (a
-        # zero-event write mints its id but records no row): a
-        # register/deregister path change mints a field-autoexport event;
-        # a same-path replace, a sig-gated re-export, and furnish mint
-        # nothing (SPEC 3.17 "Nothing mints")
+        # zero-event write mints its id but records no row): register /
+        # deregister mint NO timeline event (ruled 2026-12-04: out of
+        # history tracking; the autoexport_registers row is the record);
+        # a same-path replace, a sig-gated re-export, and furnish
+        # likewise mint nothing (SPEC 3.17 "Nothing mints")
         return self.conn.execute(
             "SELECT COUNT(DISTINCT write_id) c FROM history_refs").fetchone()["c"]
 
     def _root_writes(self, root):
-        # event rows minted on this subject uuid (content writes + the
-        # register/deregister field-autoexport events); a sig-gated
-        # re-export mints nothing
+        # event rows minted on this subject uuid (content writes only --
+        # register / deregister mint NO timeline event, ruled
+        # 2026-12-04); a sig-gated re-export mints nothing
         return self.conn.execute(
             "SELECT COUNT(*) c FROM history_refs WHERE uuid = ?",
             (root,)).fetchone()["c"]
@@ -199,19 +200,20 @@ class AutoexportTests(QatenaTestCase):
         self.assertIsNotNone(row)
         self.assertIsNotNone(row["last_sig"])
         self.assertIsNotNone(row["last_emitted"])
-        # the register mints its field-autoexport event (NULL -> path) on
-        # its own write; the first export itself mints nothing:
-        # birth + chain + 2 blades + register
-        self.assertEqual(self._stored_writes(), 5)
+        # the register is an EMPTY write (ruled 2026-12-04: out of history
+        # tracking; the autoexport_registers row is the record): the
+        # write_id is minted but unrecorded -- no sidecar history row, no
+        # history_refs row, no timeline entry; the first export itself
+        # mints nothing: birth + chain + 2 blades
+        self.assertEqual(self._stored_writes(), 4)
         self.assertEqual(
-            [(r[3], r[5], r[6], r[7]) for r in self.sidecar_history_rows(cid)
-             if r[5] == "autoexport"],
-            [("vambrace / register_autoexport", "autoexport", None, out)])
-        # the 1:1 mirror: the main db carries the same single row
-        # (subject uuid only -- no op, no created)
+            [r for r in self.sidecar_history_rows(cid) if r[5] == "autoexport"],
+            [])
+        # the 1:1 mirror: the main db carries no row for the empty write
+        # either (the minted write_id stays unrecorded)
         self.assertEqual(
-            [(r[1], r[2], r[3]) for r in self.history_ref_rows(p["write_id"])],
-            [(p["write_id"], 1, cid)])
+            self.history_ref_rows(p["write_id"]),
+            [])
         # no torn/temp file left behind
         self.assertEqual([f for f in os.listdir(self._tmp) if ".tmp-" in f], [])
 
@@ -278,10 +280,10 @@ class AutoexportTests(QatenaTestCase):
                              "write_id": p["write_id"]})
         self.assertIsNone(self._register_row(cid, out))
         self.assertTrue(os.path.exists(out))  # the server never deletes files
-        # the chain name + the register + the deregister events ride the
-        # root uuid (the blade's text event rides the blade uuid; the
-        # export itself mints nothing)
-        self.assertEqual(self._root_writes(cid), 3)
+        # only the chain name rides the root uuid (the blade's text event
+        # rides the blade uuid; register / deregister are EMPTY writes,
+        # ruled 2026-12-04; the export itself mints nothing)
+        self.assertEqual(self._root_writes(cid), 1)
 
         file_before = self._read(out)
         root_before = self._root_writes(cid)
@@ -308,9 +310,9 @@ class AutoexportTests(QatenaTestCase):
         for out in (out1, out2):
             p, e = self._register(cid if out is out1 else bid, out)
             self.assertFalse(e, p)
-        # birth + chain + blade + the two register events (first exports
-        # mint nothing)
-        self.assertEqual(self._stored_writes(), 5)
+        # birth + chain + blade (the two registers are EMPTY writes,
+        # ruled 2026-12-04; the first exports mint nothing)
+        self.assertEqual(self._stored_writes(), 3)
 
         p, e = self._write("chain_delete", id=cid)
         self.assertFalse(e, p)
@@ -358,9 +360,9 @@ class AutoexportTests(QatenaTestCase):
 
         self.assertIn("## Alpha", self._read(out_sec))
         self.assertIn("## Beta", self._read(out_sec))
-        # birth + 2 chain writes + 2 blade writes + 2 register events (the
-        # first exports mint nothing)
-        self.assertEqual(self._stored_writes(), 7)
+        # birth + 2 chain writes + 2 blade writes (the two registers are
+        # EMPTY writes, ruled 2026-12-04; the first exports mint nothing)
+        self.assertEqual(self._stored_writes(), 5)
 
         # detach Beta from Arc: membership is content -> both stacks change
         p, e = self._write("intention", action="detach", name="Arc", chain=c2)
@@ -374,7 +376,7 @@ class AutoexportTests(QatenaTestCase):
                          ["Side"])
         # the detach write only: the re-exports mint nothing (the
         # register rows + the files are the record)
-        self.assertEqual(self._stored_writes(), 8)
+        self.assertEqual(self._stored_writes(), 6)
 
     # -- blade roots: signature is (uuid, text) only ------------------------------------
     def test_blade_root_semantics(self):

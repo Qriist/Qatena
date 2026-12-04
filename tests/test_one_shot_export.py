@@ -153,10 +153,10 @@ class OneShotExportTests(QatenaTestCase):
         out = os.path.join(self._tmp, "sig.json")
         p, e = self._register(cid, out)
         self.assertFalse(e, p)
-        # registration mints ONE event row (autoexport NULL->path); the
-        # synchronous first export mints nothing (the register row + the
-        # file are the record)
-        self.assertEqual(self._root_writes(cid), 2)
+        # registration is an EMPTY write (ruled 2026-12-04: out of
+        # history tracking; the autoexport_registers row is the record)
+        # and the synchronous first export mints nothing
+        self.assertEqual(self._root_writes(cid), 1)
         row = self._register_row(cid, out)
         self.assertIsNotNone(row["last_sig"])
         sig_before = row["last_sig"]
@@ -170,7 +170,7 @@ class OneShotExportTests(QatenaTestCase):
             row = self._register_row(cid, out)
             self.assertEqual(row["last_sig"], sig_before)
             self.assertEqual(row["last_emitted"], emitted_before)
-            self.assertEqual(self._root_writes(cid), 2)  # one-shot mints nothing
+            self.assertEqual(self._root_writes(cid), 1)  # one-shot mints nothing
         with self.subTest("a write re-exports via the register normally"):
             self._write("blade_insert", chain=cid, text="second")
             row = self._register_row(cid, out)
@@ -178,7 +178,7 @@ class OneShotExportTests(QatenaTestCase):
             self.assertIsNotNone(row["last_emitted"])
             doc = json.loads(self._read(out))
             self.assertEqual(len(doc["stack"]["chains"][0]["blades"]), 2)
-            self.assertEqual(self._root_writes(cid), 2)  # the content write mints under the blade; the re-export mints nothing
+            self.assertEqual(self._root_writes(cid), 1)  # the content write mints under the blade; the re-export mints nothing
 
     def test_export_fidelity_modes(self):
         inside = self._make_chain("Inside", ("i one", "i two"))
