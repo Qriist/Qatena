@@ -163,7 +163,7 @@ class Birth(Base):
         self.assertIsInstance(created, int)
         self.assertGreater(created, 0)
         # the birth write: the self-key mirror row (history_id 1) + the
-        # birth event row (op 'equip', field 'birth', no values)
+        # birth event row (op 'vambrace / equip', field 'birth', no values)
         conn = db.connect(self.live_path(key))
         try:
             ref = conn.execute(
@@ -185,7 +185,7 @@ class Birth(Base):
         self.assertEqual(row_write_id, ref["write_id"])
         self.assertEqual(row_write_index, 1)
         self.assertIsInstance(row_created, int)
-        self.assertEqual(op, "equip")
+        self.assertEqual(op, "vambrace / equip")
 
     def test_equip_sidecar_schema_is_complete(self):
         key = self.make()
@@ -447,7 +447,7 @@ class BladeMinting(Base):
         bid = self.w(key, "blade_insert", chain=a, text="one")["blade"]["id"]
         res = self.w(key, "blade_move", id=bid, to_chain=b, index=0)
         # the travel: the blade row's `chain` field claims the move
-        # (family `blade_move`); the destination's post-verb slot list
+        # (family `blade / move`); the destination's post-verb slot list
         # is the historical_blade_order snapshot, anchored on the
         # travel row. The source chain ends the verb EMPTY: zero
         # snapshot rows for it (its last list stays readable at its
@@ -592,7 +592,7 @@ class ChainMinting(Base):
         # an orientation-only change adds no membership (add-only): the
         # CHAIN mints nothing, but the modified entity row (refining-
         # variable-only) claims exactly ONE event, O1 shape (identity
-        # field, old == new) with the family op `intention`
+        # field, old == new) with the family op `intention / put`
         key = self.make()
         cid = self.w(key, "chain_put", name="A",
                      intentions=[{"name": "alpha"}])["id"]
@@ -635,7 +635,8 @@ class ChainMinting(Base):
         finally:
             conn.close()
         # the ride-along: the supplied intention entity (family
-        # `intention`, under the intention's own uuid). The new chain's
+        # `intention / put`, under the intention's own uuid). The new
+        # chain's
         # header birth, map rows, the travel, and the traveler autolinks
         # are disk-only consequences (ruled 2026-12-02: one verb = one
         # history_id; everything inherent to the split mints no row).
@@ -649,8 +650,9 @@ class ChainMinting(Base):
                          [(b1, "text", None, "one")])
         self.assertEqual([r[:4] for r in self.rows_for(key, b2)],
                          [(b2, "text", None, "two")])
-        # the write's ONLY ops: the ride-along `intention` + the
-        # `chain_split` driver (the family-op rows are gone, ruled 2026-12-02)
+        # the write's ONLY ops: the ride-along `intention / put` + the
+        # `chain / split` driver (the family-op rows are gone, ruled
+        # 2026-12-02)
         self.assertEqual(
             [r[7] for r in self.rows_for(key, nid)], [])
         self.assertEqual(
@@ -745,7 +747,7 @@ class ChainMinting(Base):
                          [(vb, "name", None, "B"),
                           (vb, "chain_merge", None, va)])
         self.assertEqual([r[7] for r in self.rows_for(key, vb)
-                          if r[1] == "chain_merge"], ["chain_merge"])
+                          if r[1] == "chain_merge"], ["chain / merge"])
         self.assertEqual([r[:4] for r in self.rows_for(key, va)],
                          [(va, "name", None, "A")])
         self.assertEqual([r[:4] for r in self.rows_for(key, b)],
@@ -974,12 +976,12 @@ class BatchMinting(Base):
             (cid, "name", "A", "B"),
         ]))
         # every row of the batch carries the batch's one write_id, with
-        # write_index 1..3 in dispatch order, and each op's own verb as
-        # the event's op (not the literal "batch")
+        # write_index 1..3 in dispatch order, and each op's own recorded
+        # token as the event's op (not the literal "batch")
         self.assertTrue(all(r[5] == write_id for r in rows))
         self.assertEqual(sorted(r[6] for r in rows), [1, 2, 3])
         self.assertEqual(sorted(r[7] for r in rows),
-                         sorted(["blade_insert", "blade_edit", "chain_put"]))
+                         sorted(["blade / insert", "blade / edit", "chain / put"]))
         self._assert_rows_share_the_write_created(key, rows)
 
 
@@ -1025,12 +1027,12 @@ class HistoryResponse(Base):
             (newest["field"], newest["old"], newest["new"],
              newest["op"], newest["write_id"], newest["write_index"],
              newest["history_id"]),
-            ("name", "A", "B", "chain_put", second["write_id"], 1, 3))
+            ("name", "A", "B", "chain / put", second["write_id"], 1, 3))
         self.assertEqual(
             (oldest["field"], oldest["old"], oldest["new"],
              oldest["op"], oldest["write_id"], oldest["write_index"],
              oldest["history_id"]),
-            ("name", None, "A", "chain_put", first["write_id"], 1, 2))
+            ("name", None, "A", "chain / put", first["write_id"], 1, 2))
 
     def test_history_newest_first_and_limit_governs_the_page_only(self):
         key = self.make()
@@ -1070,7 +1072,7 @@ class HistoryResponse(Base):
         # range: every touching write inside it, newest first
         self.assertEqual(
             [t["ops"] for t in payload["trace"]],
-            [["chain_put"], ["reblade_add"], ["chain_put"]])
+            [["chain / put"], ["reblade / add"], ["chain / put"]])
         for row in payload["trace"]:
             self.assertEqual(sorted(row),
                              ["created", "ops", "rows", "write_id"])
@@ -1089,7 +1091,7 @@ class HistoryResponse(Base):
             [(r["old"], r["new"]) for r in payload["history"]],
             [(None, "B")])
         self.assertEqual([t["ops"] for t in payload["trace"]],
-                         [["chain_put"]])
+                         [["chain / put"]])
         # a gap entry (a refs row with no sidecar rows): the default-20
         # window (empty page) keeps it, ops [] / created NULL / rows []
         ghost = new_uuid7()
@@ -1130,14 +1132,14 @@ class HistoryResponse(Base):
             [second["write_id"], first["write_id"]])
         self.assertEqual(
             [t["ops"] for t in payload["trace"]],
-            [["chain_put"], ["chain_put"]])
+            [["chain / put"], ["chain / put"]])
         # the same blade_insert write, seen from the blade: in its window
         payload, is_error = self.r(key, "history", id=bid)
         self.assertFalse(is_error, repr(payload))
         self.assertEqual(
             [t["write_id"] for t in payload["trace"]],
             [third["write_id"]])
-        self.assertEqual(payload["trace"][0]["ops"], ["blade_insert"])
+        self.assertEqual(payload["trace"][0]["ops"], ["blade / insert"])
 
     def test_trace_window_follows_the_history_page(self):
         key = self.make()
@@ -1189,7 +1191,7 @@ class HistoryResponse(Base):
             conn.execute(
                 "INSERT INTO history (history_id, write_id, write_index, "
                 "op, uuid, field, old_val, new_val, created) "
-                "VALUES (999999, ?, 1, 'chain_put', ?, 'name', 'B', "
+                "VALUES (999999, ?, 1, 'chain / put', ?, 'name', 'B', "
                 "'ORPHAN', ?)",
                 (new_uuid7(), cid, db.now_ns()))
         finally:
@@ -1256,7 +1258,7 @@ class HistoryResponse(Base):
         self.assertEqual(row["field"], "birth")
         self.assertIsNone(row["old"])
         self.assertIsNone(row["new"])
-        self.assertEqual(row["op"], "equip")
+        self.assertEqual(row["op"], "vambrace / equip")
         self.assertRegex(row["created"], ISO_RE)
         # the genesis array carries the birth frame at history_id 1
         self.assertEqual(len(payload["genesis"]), 1)

@@ -216,7 +216,7 @@ class PutNoOp(QatenaTestCase):
         # side-table material)
         self.assertEqual(
             self.sidecar_rev_rows(oid)[-1],
-            ("open_item", oid, "name", "Alpha", "Alpha"))
+            ("open_item / put", oid, "name", "Alpha", "Alpha"))
 
 
 class Delete(QatenaTestCase):
@@ -281,7 +281,7 @@ class Timeline(QatenaTestCase):
         # mint nothing in phase 1
         self.assertEqual(
             self.sidecar_rev_rows(res["id"]),
-            [("open_item", res["id"], "name", None, "Alpha")])
+            [("open_item / put", res["id"], "name", None, "Alpha")])
         self.assertEqual(
             self.history_ref_rows(res["write_id"]),
             [(1, res["write_id"], 1, res["id"])])
@@ -291,7 +291,7 @@ class Timeline(QatenaTestCase):
         self.assertEqual(self.log_count(), before + 2)
         self.assertEqual(
             self.sidecar_rev_rows(res2["id"]),
-            [("open_item", res2["id"], "name", None, "Track")])
+            [("open_item / put", res2["id"], "name", None, "Track")])
 
     def test_update_mints_exactly_one_row_event(self):
         oid = self.verb("open_item", action="put", name="Alpha")["id"]
@@ -303,7 +303,7 @@ class Timeline(QatenaTestCase):
         self.assertEqual(self.log_count(), before + 1)
         self.assertEqual(
             self.sidecar_rev_rows(oid)[-1],
-            ("open_item", oid, "name", "Alpha", "Alpha"))
+            ("open_item / put", oid, "name", "Alpha", "Alpha"))
         self.assertEqual(
             self.history_ref_rows(res["write_id"]),
             [(2, res["write_id"], 1, oid)])
@@ -314,7 +314,7 @@ class Timeline(QatenaTestCase):
         self.assertEqual(self.log_count(), before + 2)
         self.assertEqual(
             self.sidecar_rev_rows(oid)[-1],
-            ("open_item", oid, "name", "Alpha", "Beta"))
+            ("open_item / put", oid, "name", "Alpha", "Beta"))
 
     def test_delete_mints_one_forensic_event(self):
         oid = self.verb("open_item", action="put", name="Alpha",
@@ -326,7 +326,7 @@ class Timeline(QatenaTestCase):
         # (name -> NULL); the per-field NULL-ings mint nothing in phase 1
         self.assertEqual(
             self.sidecar_rev_rows(oid)[-1],
-            ("open_item", oid, "name", "Alpha", None))
+            ("open_item / delete", oid, "name", "Alpha", None))
         self.assertEqual(
             self.history_ref_rows(res["write_id"]),
             [(2, res["write_id"], 1, oid)])
@@ -384,7 +384,7 @@ class RowGrainPermutation(QatenaTestCase):
                             **{f: self._values(i)[f]})["id"]
             self.assertEqual(
                 [tuple(r[3:8]) for r in self.sidecar_history_rows(oid)],
-                [("open_item", oid, "name", None, name)])
+                [("open_item / put", oid, "name", None, name)])
         self.assertEqual(len(self.sidecar_history_rows()),
                          len(self.FIELDS) - 1)
 
@@ -400,7 +400,7 @@ class RowGrainPermutation(QatenaTestCase):
             self.assertEqual(
                 (rows[-1][3], rows[-1][4], rows[-1][5], rows[-1][6],
                  rows[-1][7]),
-                ("open_item", oid, "name", "walk", "walk"))
+                ("open_item / put", oid, "name", "walk", "walk"))
         self.assertEqual(len(self.sidecar_history_rows()),
                          len(self.FIELDS) - 1)
 
@@ -423,7 +423,7 @@ class RowGrainPermutation(QatenaTestCase):
                 rows = self.sidecar_history_rows(res["id"])
                 self.assertEqual(
                     [tuple(r[3:8]) for r in rows],
-                    [("open_item", res["id"], "name", None, args["name"])])
+                    [("open_item / put", res["id"], "name", None, args["name"])])
                 # the 1:1 mirror: one ref for the request's write_id
                 self.assertEqual(
                     self.history_ref_rows(res["write_id"]),
@@ -460,7 +460,7 @@ class RowGrainPermutation(QatenaTestCase):
                 self.assertEqual(
                     (rows[-1][3], rows[-1][4], rows[-1][5], rows[-1][6],
                      rows[-1][7]),
-                    ("open_item", oid, "name", cur_name,
+                    ("open_item / put", oid, "name", cur_name,
                      vals["name"] if present["name"] else cur_name))
                 self.assertEqual(
                     self.history_ref_rows(res["write_id"]),
@@ -484,8 +484,8 @@ class RowGrainPermutation(QatenaTestCase):
         rows = self.sidecar_history_rows(res["id"])
         self.assertEqual(
             [tuple(r[3:8]) for r in rows],
-            [("open_item", res["id"], "name", None, "perm-0000"),
-             ("open_item", res["id"], "name", "perm-0000", None)])
+            [("open_item / put", res["id"], "name", None, "perm-0000"),
+             ("open_item / delete", res["id"], "name", "perm-0000", None)])
         self.assertEqual(
             self.history_ref_rows(resd["write_id"]),
             [(rows[-1][0], resd["write_id"], 1, res["id"])])
@@ -495,8 +495,8 @@ class RowGrainPermutation(QatenaTestCase):
         rows2 = self.sidecar_history_rows(oid2)
         self.assertEqual(
             [tuple(r[3:8]) for r in rows2],
-            [("open_item", oid2, "name", None, "Vestige"),
-             ("open_item", oid2, "name", "Vestige", None)])
+            [("open_item / put", oid2, "name", None, "Vestige"),
+             ("open_item / delete", oid2, "name", "Vestige", None)])
         self.assertEqual(
             self.history_ref_rows(resd2["write_id"]),
             [(rows2[-1][0], resd2["write_id"], 1, oid2)])

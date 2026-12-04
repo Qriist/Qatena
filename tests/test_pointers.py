@@ -114,8 +114,8 @@ class TimelineMinting(QatenaTestCase):
         res = self.verb("reblade_add", src=cid, dst=tid, kind="see")
         self.assertEqual(
             self.sidecar_rev_rows(),
-            [("chain_put", cid, "name", None, "The Forge"),
-             ("reblade_add", cid, "see", None, tid)])
+            [("chain / put", cid, "name", None, "The Forge"),
+             ("reblade / add", cid, "see", None, tid)])
         # the 1:1 mirror: the same history_ids in the main db, subject
         # uuid only (the dst is not a row there -- it is the event's value)
         self.assertEqual(
@@ -133,9 +133,9 @@ class TimelineMinting(QatenaTestCase):
         # each write carrying its own event with write_index 1
         self.assertEqual(
             self.sidecar_rev_rows(),
-            [("chain_put", cid, "name", None, "The Forge"),
-             ("reblade_add", cid, "see", None, tid),
-             ("reblade_remove", cid, "see", tid, None)])
+            [("chain / put", cid, "name", None, "The Forge"),
+             ("reblade / add", cid, "see", None, tid),
+             ("reblade / remove", cid, "see", tid, None)])
         self.assertEqual(
             self.history_ref_rows(),
             [(1, put["write_id"], 1, cid),

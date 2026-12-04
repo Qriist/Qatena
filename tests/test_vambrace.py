@@ -125,7 +125,7 @@ class Equip(VambraceTestCase):
             self.assertEqual(rev[0]["history_id"], 1)
             self.assertEqual(rev[0]["write_id"], birth_wid)  # 1:1 mirror
             self.assertEqual(rev[0]["write_index"], 1)
-            self.assertEqual(rev[0]["op"], "equip")
+            self.assertEqual(rev[0]["op"], "vambrace / equip")
             self.assertEqual(rev[0]["uuid"], key)
             self.assertEqual(rev[0]["field"], "birth")
             self.assertIsNone(rev[0]["old_val"])

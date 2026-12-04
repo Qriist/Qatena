@@ -309,19 +309,19 @@ class StressBijection(unittest.TestCase):
         """The op's ANCHOR history row (the verb's first minted row; the
         split's driver row), identified by its event identity."""
         for r in rows:  # emission order: the first match is the op's
-            if ov == "blade_insert" and r["op"] == "blade_insert" \
+            if ov == "blade_insert" and r["op"] == "blade / insert" \
                     and r["field"] == "text" and r["new_val"] == oa["text"]:
                 return r["history_id"]
-            if ov == "blade_move" and r["op"] == "blade_move" \
+            if ov == "blade_move" and r["op"] == "blade / move" \
                     and r["uuid"] == oa["id"] and r["field"] == "chain":
                 return r["history_id"]
-            if ov == "blade_delete" and r["op"] == "blade_delete" \
+            if ov == "blade_delete" and r["op"] == "blade / delete" \
                     and r["uuid"] == oa["id"] and r["field"] == "text":
                 return r["history_id"]
-            if ov == "chain_split" and r["op"] == "chain_split" \
+            if ov == "chain_split" and r["op"] == "chain / split" \
                     and r["field"] == "chain_split":
                 return r["history_id"]
-            if ov == "chain_merge" and r["op"] == "chain_merge" \
+            if ov == "chain_merge" and r["op"] == "chain / merge" \
                     and r["field"] == "chain_merge" \
                     and r["uuid"] == om["fold_id"] \
                     and r["new_val"] == om["into_id"]:
@@ -589,9 +589,9 @@ class StressBijection(unittest.TestCase):
             # and an idempotent duplicate add claims none.) The row
             # carries (uuid=src, field=kind, dst in new_val/old_val).
             add_rows = {(r["uuid"], r["field"], r["new_val"])
-                        for r in rows if r["op"] == "reblade_add"}
+                        for r in rows if r["op"] == "reblade / add"}
             rem_rows = {(r["uuid"], r["field"], r["old_val"])
-                        for r in rows if r["op"] == "reblade_remove"}
+                        for r in rows if r["op"] == "reblade / remove"}
             exp_add, exp_rem = set(), set()
             live = set(pre_t["reblades"])  # running: a batched op's
             for ov, oa, _om in ops:        # pre-state is the prior op's post

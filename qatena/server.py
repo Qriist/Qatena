@@ -18,6 +18,7 @@ from .verbs import (
     VerbError,
     _WRITE_DISPATCH,
     _hist_attached,
+    _op_token,
     _resolve_endpoint,
     canon_args,
     execute,
@@ -981,7 +982,7 @@ TOOLS = [
     },
     {
         "name": "vambrace",
-        "description": "Armory control. action=equip mints a UUIDv7, instantiates an empty Qatena database file named <UUIDv7>.db in the armory dir, bootstraps its schema, and returns exactly {\"vambrace\": \"<UUIDv7>\"} — the vambrace's key, required on every other verb's call; it takes an optional 'saga' (the human-facing name), conflict-checked case-insensitively against the known sags before anything is minted. inventory is key-less with no parameters: both populations (live and waylaid) with saga, size, mtime, and the waylay dismantle counts. saga is key-bearing (live or waylaid keys; an unknown key is not_found): 'label' is presence-masked — omitted = no-change, a non-empty name = set/change; null or \"\" is rejected (validation_failed) - a saga can never be cleared. A supplied label that changes the stored saga mints one field-`saga` event under the vambrace's own key (NULL->name on first set, name->name' on change), carrying the write id in the response; a label equal to the current value is a zero-event write (the id is minted but unrecorded); an omitted label is not a write. acquire is key-less: REQUIRED 'path' (an existing readable file) + 'format' (md|csv|json|ndjson) import a whole-vambrace snapshot as a NEW vambrace - the mythos shape is required (stack-shaped files are rejected), entity UUIDs are preserved verbatim (reblades and the graph land intact; the source's timeline is NOT imported — the mythos carries no history layer), value registers are upserted from the imported rows, the birth frame is minted (the birth event under the new key + the genesis row, one write_id, riding the import's one spanning tx), and the effective saga (supplied > file-carried > none) conflict-checks before the mint. register_autoexport, deregister_autoexport, and furnish are key-bearing vambrace actions: alongside 'action' they take the vambrace's key as the 'vambrace' argument (validated fail-closed exactly like every routed verb — missing_vambrace / malformed_vambrace / unknown_vambrace), plus 'root' and 'emit_path', and 'emit_format' for register and furnish. register mints one field-`autoexport` event under the root (the previously registered emit_path -> this emit_path, NULL on a first registration; op register_autoexport) when the path changes, and deregister mints the mirror (emit_path -> NULL; op deregister_autoexport); a same-path format/fidelity replace, a sig-gated re-export, and furnish mint no event. furnish is one-shot: root = a live intention/chain/blade uuid exports that stack to emit_path immediately; root = the literal 'mythos' snapshots the whole vambrace (all six spaces + meta). Both are read-only against the vambrace (no register row, no timeline row, no stored signature). The lifecycle actions manage the file location, which IS the state: waylay is key-bearing, live keys only, with REQUIRED emit_path + emit_format — an inline whole-vambrace snapshot (root = 'mythos') to emit_path, verified non-empty, before the db moves to the server-controlled waylay dir; recover is key-bearing, waylaid keys only — moves the file back and resets the dismantle count; dismantle is key-bearing, waylaid keys only — requests 1-2 warn (dismantled: false) and request 3 destroys (a live key is rejected with 'waylay first'). equip and acquire each mint the birth frame (the birth event + the genesis row, one write_id, one spanning tx). The saga set/change and the register/deregister events join the timeline (SPEC 3.17); the other armory actions mint nothing. See SPEC 3.18.",
+        "description": "Armory control. action=equip mints a UUIDv7, instantiates an empty Qatena database file named <UUIDv7>.db in the armory dir, bootstraps its schema, and returns exactly {\"vambrace\": \"<UUIDv7>\"} — the vambrace's key, required on every other verb's call; it takes an optional 'saga' (the human-facing name), conflict-checked case-insensitively against the known sags before anything is minted. inventory is key-less with no parameters: both populations (live and waylaid) with saga, size, mtime, and the waylay dismantle counts. saga is key-bearing (live or waylaid keys; an unknown key is not_found): 'label' is presence-masked — omitted = no-change, a non-empty name = set/change; null or \"\" is rejected (validation_failed) - a saga can never be cleared. A supplied label that changes the stored saga mints one field-`saga` event under the vambrace's own key (NULL->name on first set, name->name' on change), carrying the write id in the response; a label equal to the current value is a zero-event write (the id is minted but unrecorded); an omitted label is not a write. acquire is key-less: REQUIRED 'path' (an existing readable file) + 'format' (md|csv|json|ndjson) import a whole-vambrace snapshot as a NEW vambrace - the mythos shape is required (stack-shaped files are rejected), entity UUIDs are preserved verbatim (reblades and the graph land intact; the source's timeline is NOT imported — the mythos carries no history layer), value registers are upserted from the imported rows, the birth frame is minted (the birth event under the new key + the genesis row, one write_id, riding the import's one spanning tx), and the effective saga (supplied > file-carried > none) conflict-checks before the mint. register_autoexport, deregister_autoexport, and furnish are key-bearing vambrace actions: alongside 'action' they take the vambrace's key as the 'vambrace' argument (validated fail-closed exactly like every routed verb — missing_vambrace / malformed_vambrace / unknown_vambrace), plus 'root' and 'emit_path', and 'emit_format' for register and furnish. register mints one field-`autoexport` event under the root (the previously registered emit_path -> this emit_path, NULL on a first registration; op vambrace / register_autoexport) when the path changes, and deregister mints the mirror (emit_path -> NULL; op vambrace / deregister_autoexport); a same-path format/fidelity replace, a sig-gated re-export, and furnish mint no event. furnish is one-shot: root = a live intention/chain/blade uuid exports that stack to emit_path immediately; root = the literal 'mythos' snapshots the whole vambrace (all six spaces + meta). Both are read-only against the vambrace (no register row, no timeline row, no stored signature). The lifecycle actions manage the file location, which IS the state: waylay is key-bearing, live keys only, with REQUIRED emit_path + emit_format — an inline whole-vambrace snapshot (root = 'mythos') to emit_path, verified non-empty, before the db moves to the server-controlled waylay dir; recover is key-bearing, waylaid keys only — moves the file back and resets the dismantle count; dismantle is key-bearing, waylaid keys only — requests 1-2 warn (dismantled: false) and request 3 destroys (a live key is rejected with 'waylay first'). equip and acquire each mint the birth frame (the birth event + the genesis row, one write_id, one spanning tx). The saga set/change and the register/deregister events join the timeline (SPEC 3.17); the other armory actions mint nothing. See SPEC 3.18.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -1227,9 +1228,9 @@ def _call_equip(armory_dir, arguments):
         conn.execute("BEGIN IMMEDIATE")
         try:
             first = next_history_id(conn)
-            events = [("equip", key, "birth", None, None)]
+            events = [(_op_token("equip"), key, "birth", None, None)]
             if saga:
-                events.append(("saga", key, "saga", None, saga))
+                events.append((_op_token("saga"), key, "saga", None, saga))
             for i, (op, uuid, field, old, new) in enumerate(events, 1):
                 hid = first + i - 1
                 conn.execute(
@@ -1398,7 +1399,7 @@ def _saga_tx(conn, key, saga):
     'saga' row upsert (``saga`` is always a non-empty string: null/"" is
     rejected by the caller -- a saga can never be cleared) + the timeline.
     One write_id (UUIDv7) per call. When the label CHANGES the stored
-    saga, one event is minted under the VAMBRACE'S OWN KEY (op `saga`,
+    saga, one event is minted under the VAMBRACE'S OWN KEY (op `vambrace / saga`,
     field `saga`: NULL->name on first set, name->name' on change) -- the
     sidecar history row + its 1:1 history_refs mirror (dense history_id
     via next_history_id, write_index 1). A label equal to the current
@@ -1420,8 +1421,9 @@ def _saga_tx(conn, key, saga):
             conn.execute(
                 "INSERT INTO hist.history (history_id, write_id, "
                 "write_index, op, uuid, field, old_val, new_val, created) "
-                "VALUES (?, ?, 1, 'saga', ?, 'saga', ?, ?, ?)",
-                (hid, write_id, key, current, saga, db.now_ns()))
+                "VALUES (?, ?, 1, ?, ?, 'saga', ?, ?, ?)",
+                (hid, write_id, _op_token("saga"), key, current,
+                 saga, db.now_ns()))
             conn.execute(
                 "INSERT INTO history_refs (history_id, write_id, "
                 "write_index, uuid) VALUES (?, ?, 1, ?)",
@@ -1632,9 +1634,10 @@ def _register_tx(conn, now, root, space, emit_path, emit_format, reblade_fidelit
             conn.execute(
                 "INSERT INTO hist.history (history_id, write_id, "
                 "write_index, op, uuid, field, old_val, new_val, created) "
-                "VALUES (?, ?, 1, 'register_autoexport', ?, 'autoexport', "
+                "VALUES (?, ?, 1, ?, ?, 'autoexport', "
                 "?, ?, ?)",
-                (hid, write_id, root, old, emit_path, now),
+                (hid, write_id, _op_token("register_autoexport"), root, old,
+                 emit_path, now),
             )
             conn.execute(
                 "INSERT INTO history_refs (history_id, write_id, "
@@ -1654,7 +1657,8 @@ def _register_tx(conn, now, root, space, emit_path, emit_format, reblade_fidelit
 def _deregister_tx(conn, now, root, emit_path):
     """Delete the register row, mint its field-`autoexport` event under
     the root (the deregistered emit_path -> NULL, op
-    `deregister_autoexport` -- the mirror of _register_tx), one spanning
+    `vambrace / deregister_autoexport` -- the mirror of _register_tx), one
+    spanning
     tx: one write_id (UUIDv7) per call, the event the sidecar history row
     + its 1:1 history_refs mirror (dense history_id via next_history_id,
     write_index 1). Returns the write_id."""
@@ -1670,9 +1674,10 @@ def _deregister_tx(conn, now, root, emit_path):
             conn.execute(
                 "INSERT INTO hist.history (history_id, write_id, "
                 "write_index, op, uuid, field, old_val, new_val, created) "
-                "VALUES (?, ?, 1, 'deregister_autoexport', ?, 'autoexport', "
+                "VALUES (?, ?, 1, ?, ?, 'autoexport', "
                 "?, NULL, ?)",
-                (hid, write_id, root, emit_path, now),
+                (hid, write_id, _op_token("deregister_autoexport"), root,
+                 emit_path, now),
             )
             conn.execute(
                 "INSERT INTO history_refs (history_id, write_id, "

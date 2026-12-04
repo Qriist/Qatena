@@ -216,11 +216,11 @@ class Saga(Base):
         self.assertEqual(self.db_log_count(key), 2)
         birth = self.rev_rows(key)[0]
         self.assertEqual(birth[:4], (key, "birth", None, None))
-        self.assertEqual(birth[5], "equip")
+        self.assertEqual(birth[5], "vambrace / equip")
         self.assertEqual(
             self.rev_rows(key),
             [birth, (key, "saga", None, "The Forge",
-                     payload["write_id"], "saga")])
+                     payload["write_id"], "vambrace / saga")])
         self.assertEqual(self.db_refs(key, payload["write_id"]), [key])
 
     def test_clear_is_rejected_a_saga_can_never_be_cleared(self):
@@ -249,9 +249,9 @@ class Saga(Base):
         self.assertEqual(self.db_log_count(key), 1)
         rows = self.rev_rows(key)
         self.assertEqual(rows[0][:4], (key, "birth", None, None))
-        self.assertEqual(rows[0][5], "equip")
+        self.assertEqual(rows[0][5], "vambrace / equip")
         self.assertEqual(rows[1][:4], (key, "saga", None, "The Forge"))
-        self.assertEqual(rows[1][5], "saga")
+        self.assertEqual(rows[1][5], "vambrace / saga")
         self.assertEqual(len(rows), 2)
         bare = self.make()
         payload, is_error = self.call({"action": "saga", "vambrace": bare})
@@ -285,7 +285,7 @@ class Saga(Base):
         self.assertEqual(
             [r for r in self.rev_rows(key) if r[2] == "The Forge"],
             [(key, "saga", "The Forge", "the FORGE",
-              payload["write_id"], "saga")])
+              payload["write_id"], "vambrace / saga")])
 
     def test_conflict_names_the_offender(self):
         offender = self.make(saga="The Forge")
@@ -337,7 +337,7 @@ class Saga(Base):
             rows,
             [rows[0], rows[1],
              (key, "saga", "Retired Story", "Reinstated",
-              payload["write_id"], "saga")])
+              payload["write_id"], "vambrace / saga")])
 
     def test_unknown_key_is_not_found(self):
         payload, is_error = self.call(
@@ -421,7 +421,7 @@ class AutoexportMinting(Base):
         self.assertEqual(
             [r for r in self.rev_rows(key) if r[0] == cid and r[1] == "autoexport"],
             [(cid, "autoexport", None, out, payload["write_id"],
-              "register_autoexport")])
+              "vambrace / register_autoexport")])
         self.assertEqual(self.db_refs(key, payload["write_id"]), [cid])
 
     def test_replace_same_path_mints_no_row(self):
@@ -439,7 +439,7 @@ class AutoexportMinting(Base):
         self.assertEqual(
             [r for r in self.rev_rows(key) if r[0] == cid and r[1] == "autoexport"],
             [(cid, "autoexport", None, out, p1["write_id"],
-              "register_autoexport")])
+              "vambrace / register_autoexport")])
         self.assertEqual(self.db_log_count(key), 3)
         self.assertEqual(self.db_refs(key, p2["write_id"]), [])
 
@@ -455,9 +455,9 @@ class AutoexportMinting(Base):
         self.assertEqual(
             [r for r in self.rev_rows(key) if r[0] == cid and r[1] == "autoexport"],
             [(cid, "autoexport", None, out1, p1["write_id"],
-              "register_autoexport"),
+              "vambrace / register_autoexport"),
              (cid, "autoexport", out1, out2, p2["write_id"],
-              "register_autoexport")])
+              "vambrace / register_autoexport")])
 
     def test_deregister_mints_the_mirror(self):
         key = self.make()
@@ -471,9 +471,9 @@ class AutoexportMinting(Base):
         self.assertEqual(
             [r for r in self.rev_rows(key) if r[0] == cid and r[1] == "autoexport"],
             [(cid, "autoexport", None, out, p1["write_id"],
-              "register_autoexport"),
+              "vambrace / register_autoexport"),
              (cid, "autoexport", out, None, payload["write_id"],
-              "deregister_autoexport")])
+              "vambrace / deregister_autoexport")])
         self.assertEqual(self.db_refs(key, payload["write_id"]), [cid])
 
 
@@ -1453,9 +1453,9 @@ class Acquire(Base):
         finally:
             conn.close()
         # the birth frame rides the import tx: the sidecar's birth
-        # event (op 'acquire', field 'birth', history_id 1) + the
-        # genesis row (detail = the source path), both pointing at the
-        # birth event
+        # event (op 'vambrace / acquire', field 'birth', history_id 1) +
+        # the genesis row (detail = the source path), both pointing at
+        # the birth event
         sconn = db.connect(os.path.join(self.armory, key2 + ".history.db"))
         try:
             rev = sconn.execute(
@@ -1465,7 +1465,7 @@ class Acquire(Base):
             self.assertEqual(
                 [(r["history_id"], r["write_index"], r["op"], r["uuid"],
                   r["field"], r["old_val"], r["new_val"]) for r in rev],
-                [(1, 1, "acquire", key2, "birth", None, None)])
+                [(1, 1, "vambrace / acquire", key2, "birth", None, None)])
             self.assertEqual(rev[0]["write_id"], p["write_id"])
             gen2 = sconn.execute(
                 "SELECT kind, detail, history_id FROM genesis").fetchall()

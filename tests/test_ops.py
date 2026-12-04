@@ -57,7 +57,7 @@ class Split(QatenaTestCase):
                  if r[1] == res["write_id"]]
         self.assertEqual(
             [(r[4], r[5], r[3]) for r in wrows],
-            [(sid, "chain_split", "chain_split")])
+            [(sid, "chain_split", "chain / split")])
         anchor = rows[0][0]  # the driver row
         self.assertEqual(
             self.order_snapshot_rows(history_id=anchor),
@@ -186,7 +186,7 @@ class Merge(QatenaTestCase):
         self.assertEqual(
             [(r[4], r[5], r[6], r[7], r[3]) for r in
              self.sidecar_history_rows() if r[1] == res["write_id"]],
-            [(did, "chain_merge", None, vid, "chain_merge")])
+            [(did, "chain_merge", None, vid, "chain / merge")])
         self.assertEqual(
             [(r[2], r[3]) for r in self.history_ref_rows(res["write_id"])],
             [(1, did)])
@@ -218,7 +218,7 @@ class Merge(QatenaTestCase):
         self.assertEqual(
             [(r[4], r[5], r[6], r[7], r[3]) for r in
              self.sidecar_history_rows() if r[1] == res["write_id"]],
-            [(did, "chain_merge", None, vid, "chain_merge")])
+            [(did, "chain_merge", None, vid, "chain / merge")])
         # the 1:1 mirror carries the single subject row (the write
         # appears in the timeline)
         self.assertEqual(
@@ -275,7 +275,7 @@ class ChainDelete(QatenaTestCase):
         self.assertEqual(
             [(r[4], r[5], r[6], r[7], r[3]) for r in
              self.sidecar_history_rows() if r[1] == res["write_id"]],
-            [(cid, "name", "Doomed", None, "chain_delete")])
+            [(cid, "name", "Doomed", None, "chain / delete")])
         self.assertEqual(
             [(r[2], r[3]) for r in self.history_ref_rows(res["write_id"])],
             [(1, cid)])
@@ -356,15 +356,15 @@ class Batch(QatenaTestCase):
             self.assertEqual(o["write_id"], res["write_id"])
         self.assertEqual(
             self.sidecar_rev_rows(bid)[-1],
-            ("blade_edit", bid, "text", "first line", "first line edited"))
+            ("blade / edit", bid, "text", "first line", "first line edited"))
         self.assertEqual(
             self.sidecar_rev_rows(cid)[-1],
-            ("reblade_remove", cid, "see", tid, None))
+            ("reblade / remove", cid, "see", tid, None))
         self.assertEqual(
             [(r[2], r[4], r[3]) for r in
              self.sidecar_history_rows() if r[1] == res["write_id"]],
-            [(1, bid, "blade_edit"),
-             (2, cid, "reblade_remove")])
+            [(1, bid, "blade / edit"),
+             (2, cid, "reblade / remove")])
         # the positionally-identical same-chain move is a true no-op:
         # NO history rows, NO historical_blade_order rows for this write
         self.assertEqual(
@@ -395,7 +395,7 @@ class Batch(QatenaTestCase):
         self.assertEqual(
             [(r[2], r[4], r[3]) for r in
              self.sidecar_history_rows() if r[1] == res["write_id"]],
-            [(1, b, "blade_move")])
+            [(1, b, "blade / move")])
         # the snapshot: the touched chain's post-verb slot list,
         # anchored on the real move's row
         rows = self.history_ref_rows(res["write_id"])
@@ -492,7 +492,7 @@ class SystemLogs(QatenaTestCase):
         self.verb("blade_insert", chain=cid, text="first line")
         self.verb("reblade_add", src=cid, dst=tid, kind="see")
         for r in self.sidecar_history_rows():
-            self.assertIn(r[3], ("chain_put", "blade_insert", "reblade_add"))
+            self.assertIn(r[3], ("chain / put", "blade / insert", "reblade / add"))
         # each of the three writes stored at least one event row
         self.assertEqual(self.log_count(), 3)
 
@@ -506,8 +506,8 @@ class SystemLogs(QatenaTestCase):
         self.assertEqual(res["count"], 1)
         item = res["items"][0]
         self.assertRegex(item["write_id"], UUID7_RE)
-        self.assertEqual(item["ops"], ["chain_put"])
+        self.assertEqual(item["ops"], ["chain / put"])
         self.assertRegex(item["created"], ISO_RE)
         self.assertEqual(item["events"], [
-            {"uuid": cid, "field": "name", "op": "chain_put",
+            {"uuid": cid, "field": "name", "op": "chain / put",
              "old": None, "new": "The Forge", "created": item["created"]}])

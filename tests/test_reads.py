@@ -100,7 +100,7 @@ class Search(QatenaTestCase):
         self.assertIn("log", by_space)
         log = by_space["log"]
         self.assertRegex(log["id"], UUID7_RE)
-        self.assertEqual(log["name"], "chain_put")
+        self.assertEqual(log["name"], "chain / put")
 
     def test_case_insensitive_substring(self):
         self.verb("chain_put", name="The Forge")
@@ -241,10 +241,10 @@ class ListLogs(QatenaTestCase):
         self.assertEqual(res["count"], 1)
         item = res["items"][0]
         self.assertRegex(item["write_id"], UUID7_RE)
-        self.assertEqual(item["ops"], ["chain_put"])
+        self.assertEqual(item["ops"], ["chain / put"])
         self.assertRegex(item["created"], ISO_RE)
         self.assertEqual(item["events"], [
-            {"uuid": cid, "field": "name", "op": "chain_put",
+            {"uuid": cid, "field": "name", "op": "chain / put",
              "old": None, "new": "Zephyr", "created": item["created"]}])
         # since/until are ISO ranges over the request's created
         res = self.verb("list", space="log",
@@ -413,13 +413,13 @@ class History(QatenaTestCase):
         # the page is newest first, self-describing rows
         self.assertEqual(
             [(r["field"], r["old"], r["new"], r["op"]) for r in res["history"]],
-            [("name", "Alpha", "Beta", "chain_put"),
-             ("name", None, "Alpha", "chain_put")])
+            [("name", "Alpha", "Beta", "chain / put"),
+             ("name", None, "Alpha", "chain / put")])
         self.assertGreater(res["history"][0]["history_id"],
                            res["history"][1]["history_id"])
         self.assertEqual(len(res["trace"]), 2)
         e0, e1 = res["trace"]  # newest request first
-        self.assertEqual(e0["ops"], ["chain_put"])
+        self.assertEqual(e0["ops"], ["chain / put"])
         self.assertRegex(e0["created"], ISO_RE)
         self.assertEqual((e0["rows"][0]["old"], e0["rows"][0]["new"]),
                          ("Alpha", "Beta"))

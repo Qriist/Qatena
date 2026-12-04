@@ -36,7 +36,7 @@ class Put(QatenaTestCase):
         # change); the B/0 defaults are refining variables: no events
         self.assertEqual(
             self.sidecar_rev_rows(res["id"]),
-            [("intention", res["id"], "name", None, "Vault")])
+            [("intention / put", res["id"], "name", None, "Vault")])
 
     def test_supplied_orientation_and_no_autolink_honored_at_mint(self):
         res = self.verb("intention", action="put", name="Vault",
@@ -76,7 +76,7 @@ class Put(QatenaTestCase):
             [(1, res["write_id"], 1, sid)])
         self.assertEqual(
             self.sidecar_rev_rows(sid)[-1],
-            ("intention", sid, "name", "Vault", "Vault"))
+            ("intention / put", sid, "name", "Vault", "Vault"))
 
     def test_same_value_update_is_noop(self):
         self.attach_sidecar()
@@ -149,7 +149,7 @@ class Rename(QatenaTestCase):
         # (the chain_put upsert's own name row precedes it)
         self.assertEqual(
             self.sidecar_rev_rows(sid)[-1],
-            ("intention", sid, "name", "Vault", "Depot"))
+            ("intention / rename", sid, "name", "Vault", "Depot"))
 
     def test_by_name(self):
         self.insert_section("Vault")
@@ -219,7 +219,7 @@ class Detach(QatenaTestCase):
         # itself mints nothing on detach
         self.assertEqual(
             self.sidecar_rev_rows(cid)[-1],
-            ("intention", cid, "intention", "Vault", None))
+            ("intention / detach", cid, "intention", "Vault", None))
         # the tool never touches chain content
         self.assertEqual(self.verb("chain_put", name="Alpha")["id"], cid)
 
@@ -279,7 +279,7 @@ class Delete(QatenaTestCase):
             [(1, res["write_id"], 1, sid)])
         self.assertEqual(
             self.sidecar_rev_rows(sid),
-            [("intention", sid, "name", "Vault", None)])
+            [("intention / delete", sid, "name", "Vault", None)])
         self.assertEqual(self.log_count(), before + 1)
         self.assertEqual(self.section_orientation("Vault"), None)
 
@@ -357,11 +357,11 @@ class EntityRows(QatenaTestCase):
     variable-only) mints exactly ONE O1 event (identity field, old ==
     new) -- the refining values themselves mint no dedicated field
     rows; rename mints the name old->new row; the chain_put
-    merge-upsert mints the name row (family op `intention`) in the same
-    write (the chain's membership rows ride the chain's uuid, family op
-    `chain_put`); detach mints ONLY the chain's membership row (name ->
-    NULL under the chain's uuid); delete mints one forensic row
-    (name -> NULL, the J6 precedent)."""
+    merge-upsert mints the name row (family op `intention / put`) in the
+    same write (the chain's membership rows ride the chain's uuid,
+    family op `chain / put`); detach mints ONLY the chain's membership
+    row (name -> NULL under the chain's uuid); delete mints one forensic
+    row (name -> NULL, the J6 precedent)."""
 
     def setUp(self):
         super().setUp()
@@ -378,7 +378,7 @@ class EntityRows(QatenaTestCase):
         self.verb("intention", action="put", name="Vault")
         sid = self._sid("Vault")
         self.assertEqual(self.sidecar_rev_rows(sid),
-                         [("intention", sid, "name", None, "Vault")])
+                         [("intention / put", sid, "name", None, "Vault")])
         # supplied orientation / no_autolink stand as state but mint
         # NOTHING: the fresh mint is still the single name row
         res = self.verb("intention", action="put", name="Depot",
@@ -386,7 +386,7 @@ class EntityRows(QatenaTestCase):
         self.assertEqual(res["orientation"], "W")
         self.assertEqual(res["no_autolink"], 1)
         self.assertEqual(self.sidecar_rev_rows(res["id"]),
-                         [("intention", res["id"], "name", None, "Depot")])
+                         [("intention / put", res["id"], "name", None, "Depot")])
 
     def test_update_mints_the_o1_row_when_the_name_is_unchanged(self):
         self.verb("intention", action="put", name="Vault", orientation="W")
@@ -405,7 +405,7 @@ class EntityRows(QatenaTestCase):
         self.assertEqual(self.section_orientation("Vault"), "B")
         self.assertEqual(self.section_no_autolink("Vault"), 1)
         self.assertEqual(self.sidecar_rev_rows(sid),
-                         before + [("intention", sid, "name",
+                         before + [("intention / put", sid, "name",
                                     "Vault", "Vault")])
 
     def test_rename_mints_the_name_row(self):
@@ -413,8 +413,8 @@ class EntityRows(QatenaTestCase):
         sid = self._sid("Vault")
         self.verb("intention", action="rename", id=sid, new_name="Coffer")
         self.assertEqual(self.sidecar_rev_rows(sid),
-                         [("intention", sid, "name", None, "Vault"),
-                          ("intention", sid, "name", "Vault", "Coffer")])
+                         [("intention / put", sid, "name", None, "Vault"),
+                          ("intention / rename", sid, "name", "Vault", "Coffer")])
         # onto the own name (Coffer, post-rename): a no-op write, no row
         before = self.sidecar_rev_rows(sid)
         self.verb("intention", action="rename", id=sid, new_name="Coffer")
@@ -422,25 +422,25 @@ class EntityRows(QatenaTestCase):
 
     def test_chain_put_upsert_mints_the_name_rows(self):
         # a fresh upsert mints the name row under the intention's uuid
-        # (FAMILY op `intention` -- the ride-along, not the request's
-        # chain_put) in the SAME write as the chain's name row (the
-        # primary; the map rows are disk-only, ruled 2026-12-02)
+        # (FAMILY op `intention / put` -- the ride-along, not the
+        # request's chain_put) in the SAME write as the chain's name row
+        # (the primary; the map rows are disk-only, ruled 2026-12-02)
         res = self.verb("chain_put", name="Alpha", intentions=[
             {"name": "vault"},
             {"name": "depot", "orientation": "W", "no_autolink": 1}])
         cid, vsid, dsid = res["id"], self._sid("vault"), self._sid("depot")
         self.assertEqual(self.sidecar_rev_rows(vsid),
-                         [("intention", vsid, "name", None, "vault")])
+                         [("intention / put", vsid, "name", None, "vault")])
         # the supplied refining variables stand as state, mint nothing
         self.assertEqual(self.section_orientation("depot"), "W")
         self.assertEqual(self.section_no_autolink("depot"), 1)
         self.assertEqual(self.sidecar_rev_rows(dsid),
-                         [("intention", dsid, "name", None, "depot")])
+                         [("intention / put", dsid, "name", None, "depot")])
         # the chain claims only the primary header row (the map rows are
         # disk-only, ruled 2026-12-02; the ride-alongs are above, under
         # the intentions' own uuids)
         self.assertEqual(self.sidecar_rev_rows(cid),
-                         [("chain_put", cid, "name", None, "Alpha")])
+                         [("chain / put", cid, "name", None, "Alpha")])
         # an existing upsert that changes only orientation: the CHAIN
         # mints nothing (no map change) but the modified entity row
         # claims its ONE O1 event (identity field, old == new)
@@ -449,7 +449,7 @@ class EntityRows(QatenaTestCase):
                   intentions=[{"name": "vault", "orientation": "W"}])
         self.assertEqual(self.section_orientation("vault"), "W")
         self.assertEqual(self.sidecar_rev_rows(),
-                         before + [("intention", vsid, "name",
+                         before + [("intention / put", vsid, "name",
                                     "vault", "vault")])
 
     def test_detach_mints_only_the_chain_membership_row(self):
@@ -462,12 +462,12 @@ class EntityRows(QatenaTestCase):
         # chain_put primary) and the detach (whose primary IS the
         # membership row) claim rows under the chain's uuid
         self.assertEqual(self.sidecar_rev_rows(cid),
-                         [("chain_put", cid, "name", None, "Alpha"),
-                          ("intention", cid, "intention", "vault", None)])
+                         [("chain / put", cid, "name", None, "Alpha"),
+                          ("intention / detach", cid, "intention", "vault", None)])
         # the intention entity itself mints nothing on detach (the entity
-        # row's name row above carries the FAMILY op `intention`)
+        # row's name row above carries the FAMILY op `intention / put`)
         self.assertEqual(self.sidecar_rev_rows(vsid),
-                         [("intention", vsid, "name", None, "vault")])
+                         [("intention / put", vsid, "name", None, "vault")])
 
 
 if __name__ == "__main__":

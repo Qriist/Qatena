@@ -35,7 +35,7 @@ import secrets
 import sqlite3
 
 from . import autoexport, db, schema, uuid7
-from .verbs import _bare, _intention_names, next_history_id
+from .verbs import _bare, _intention_names, _op_token, next_history_id
 
 ALLOWED_FORMATS = autoexport.ALLOWED_FORMATS
 
@@ -723,8 +723,8 @@ def import_mythos(vambrace_path, key, payload, source_path, saga=None):
             conn.execute(
                 "INSERT INTO hist.history (history_id, write_id, "
                 "write_index, op, uuid, field, old_val, new_val, created) "
-                "VALUES (?, ?, 1, 'acquire', ?, 'birth', NULL, NULL, ?)",
-                (hid, write_id, key, db.now_ns()))
+                "VALUES (?, ?, 1, ?, ?, 'birth', NULL, NULL, ?)",
+                (hid, write_id, _op_token("acquire"), key, db.now_ns()))
             conn.execute(
                 "INSERT INTO history_refs (history_id, write_id, "
                 "write_index, uuid) VALUES (?, ?, 1, ?)",

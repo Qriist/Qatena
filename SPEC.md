@@ -799,7 +799,7 @@ CREATE TABLE IF NOT EXISTS history (
   history_id  INTEGER PRIMARY KEY,  -- dense per-event id, append-only, global emission order
   write_id    TEXT(36) NOT NULL,    -- the request's UUIDv7; every event of the request shares it
   write_index INTEGER NOT NULL,     -- the event's 1-based ordinal within its request
-  op          TEXT NOT NULL,        -- the verb that produced this event (a batch's op, per op)
+  op          TEXT NOT NULL,        -- the verb's recorded class / action token (a batch's op, per op)
   uuid        TEXT(36) NOT NULL,    -- the SUBJECT entity the field belongs to
   field       TEXT NOT NULL,        -- the content field name ('intention' for membership, kind for reblades)
   old_val     TEXT,                 -- NULL = absent before
@@ -846,12 +846,12 @@ modifies no in-scope row mints nothing — a true no-op is not an event.
 
 - **`chain_put`** — the primary header row: birth `name` NULL→name on a fresh
   chain, `name` old→new on a rename — plus the RIDE-ALONG intention-entity mints
-  (fresh `intentions` entries: `name` NULL→name, `op` `intention`, under the
+  (fresh `intentions` entries: `name` NULL→name, `op` `intention / put`, under the
   intention's own uuid). The ride-alongs LEAD the primary (the entity phase
   needs no chain id); the map rows (`chain_intention_map` inserts) mint nothing.
   A plain `chain_put` = 1 row.
 - **`chain_split`** — the DRIVER row `(source uuid, 'chain_split', NULL→the new
-  chain's uuid, op chain_split)`, minted after the ride-alongs and ANCHORED (it
+  chain's uuid, op chain / split)`, minted after the ride-alongs and ANCHORED (it
   anchors the `historical_blade_order` snapshot below) — plus the RIDE-ALONG mints
   for the fresh SUPPLIED intentions only (inherited strata already exist from
   write time). UNCLAIMED: the new header's birth, the map rows (inherited source
@@ -859,7 +859,7 @@ modifies no in-scope row mints nothing — a true no-op is not an event.
   travels (the moved blades' `chain_id`), and the travelers' new name-refs. A
   plain split = 1 row.
 - **`chain_merge`** — EXACTLY ONE row: the DRIVER `(the fold/dissolving chain,
-  'chain_merge', NULL→the survivor's uuid, op chain_merge)`, minted first and
+  'chain_merge', NULL→the survivor's uuid, op chain / merge)`, minted first and
   anchored; it claims the dissolved header. UNCLAIMED: the travels, the map
   union (inserts under the survivor, deaths under the fold), the reblade
   retarget pairs (old link dies, new link born — both disk-only), and the fold's
@@ -872,7 +872,7 @@ modifies no in-scope row mints nothing — a true no-op is not an event.
   identical-text edit (stale-ref reconciliation only) claims its row with
   `text` old == new. The autolink mints + stale removals mint nothing.
 - **`blade_move`** — one row: cross-chain = (`chain` src uuid→dst uuid,
-  `op` `blade_move`); a same-chain reposition = the same row with `chain`
+  `op` `blade / move`); a same-chain reposition = the same row with `chain`
   old == new. A same-chain move to the blade's current position is a TRUE
   NO-OP: zero rows, zero snapshots, no `updated` bump.
 - **`blade_delete`** — one forensic row (`text` v→NULL); the cascade (outgoing
@@ -889,16 +889,16 @@ modifies no in-scope row mints nothing — a true no-op is not an event.
   existing entity whose refining variables change claims one row (`name`
   old == new). A no-op upsert mints nothing. **`rename`** — the `name` row
   (old→new); a rename onto the own name is a zero-event write. **`detach`** —
-  ONE row on the OWNING CHAIN (field `intention`, name→NULL, `op` `intention`);
+  ONE row on the OWNING CHAIN (field `intention`, name→NULL, `op` `intention / detach`);
   the intention entity itself mints nothing; a no-op detach is zero-event.
-  **`delete`** — one forensic row (`name` v→NULL, `op` `intention`); rejected
+  **`delete`** — one forensic row (`name` v→NULL, `op` `intention / delete`); rejected
   `not_empty` while member chains exist.
 - **`equip`** — the birth frame: the birth event `(key, birth, no values,
-  op equip)` + the saga event `(key, saga, NULL→name, op saga)` ONLY when a
+  op vambrace / equip)` + the saga event `(key, saga, NULL→name, op vambrace / saga)` ONLY when a
   saga is supplied — one `write_id`, per-event `write_index`; one genesis row.
   The default stratum seeding (a server constant, each `no_autolink=1` —
   §5 item 2) is the open follow-up; `equip` currently mints no stratum rows.
-- **`acquire`** — the birth event ONLY (`op` `acquire`) + the genesis row
+- **`acquire`** — the birth event ONLY (`op` `vambrace / acquire`) + the genesis row
   (`detail` = the source path). No per-entity import rows, no saga row: the
   export already exists and the import itself is a new timeline — nothing
   changed in the acquired vambrace, so nothing is recorded beyond the birth.
@@ -906,7 +906,7 @@ modifies no in-scope row mints nothing — a true no-op is not an event.
   layer — provenance of the source file); subsequent rows read their `old_val`
   from the imported state.
 - **`saga`** — set/change = one row under the vambrace's own key (field
-  `saga`: NULL→name on first set, name→name' on change, `op` `saga`); a label
+  `saga`: NULL→name on first set, name→name' on change, `op` `vambrace / saga`); a label
   equal to the current value is a ZERO-EVENT write (the `write_id` is minted
   but unrecorded); a label omitted is a READ, not a write. A saga can never be
   cleared (`null` / `""` rejects `validation_failed` before the connection).
@@ -1088,7 +1088,7 @@ rejects `duplicate_name` naming the offending key; (5) mint a NEW UUIDv7 + boots
 reblades and the graph land intact; reblade endpoints NOT resolved (polymorphic by
 design); value registers `reblade_kinds` / `open_item_states` / `ruling_states` upserted from
 imported rows (import extends a register, never fails on an unknown value). Then the **birth
-frame** in the same tx: the birth `history` event under the new key (`op` `acquire`,
+frame** in the same tx: the birth `history` event under the new key (`op` `vambrace / acquire`,
 field `birth`, no values) + its `history_refs` mirror + the genesis row (`kind` `acquire`,
 `detail` = the source path) — one `write_id`. The import mints NO per-entity rows and NO
 saga row: the export already exists and the import itself is a new timeline — nothing
@@ -1465,7 +1465,7 @@ re-validated against the current state).
 - Source `pins` prose references → `reblades` rows (`name-ref` for bare mentions; `source` /
   `part-of` where the prose is structural).
 - Source `open_items.refs` and `ruling_tags` → dissolved into `reblades` (the one-graph design).
-- Source history → the import's birth frame: the acquired vambrace's timeline starts with its birth event only (`op` `acquire`, §3.17); the source's own timeline is not imported — provenance of the source file.
+- Source history → the import's birth frame: the acquired vambrace's timeline starts with its birth event only (`op` `vambrace / acquire`, §3.17); the source's own timeline is not imported — provenance of the source file.
 - State registers are seeded as in §2; unknown source state strings are a migration error, not a silent passthrough.
 
 ### 3.21 `intention`
@@ -1503,14 +1503,14 @@ refs, no bump.
   `detached: true|false`; a no-op is a zero-event write (the `write_id` is minted but
   unrecorded — no `history` row, no refs). An actual removal moves the owning chain's
   `updated` and mints ONE row on the owning chain (field `intention`, name→NULL,
-  `op` `intention`, per §3.17) — the intention entity itself mints nothing. Unknown
+  `op` `intention / detach`, per §3.17) — the intention entity itself mints nothing. Unknown
   intention or unresolvable chain is `not_found`. Returns the intention record + write id.
 
 - `delete` — address by `id` or `name`. While member chains exist, reject `not_empty`
   (the message carries the member count + a few names) and delete nothing — emptiness
   must be established by prior detaches, never asserted; there is no one-call path from
   non-empty to gone. Otherwise delete the row, claiming its one forensic `history` row
-  (`name` v→NULL, `op` `intention`, per §3.17); returns the deleted record + write id.
+  (`name` v→NULL, `op` `intention / delete`, per §3.17); returns the deleted record + write id.
 
 The tool never touches any chain's content (blades, name); membership is its only
 chain-side effect.

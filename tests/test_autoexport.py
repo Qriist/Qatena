@@ -206,7 +206,7 @@ class AutoexportTests(QatenaTestCase):
         self.assertEqual(
             [(r[3], r[5], r[6], r[7]) for r in self.sidecar_history_rows(cid)
              if r[5] == "autoexport"],
-            [("register_autoexport", "autoexport", None, out)])
+            [("vambrace / register_autoexport", "autoexport", None, out)])
         # the 1:1 mirror: the main db carries the same single row
         # (subject uuid only -- no op, no created)
         self.assertEqual(

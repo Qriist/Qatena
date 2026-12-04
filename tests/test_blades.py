@@ -123,7 +123,7 @@ class Move(QatenaTestCase):
         self.assertEqual([(r[2], r[3]) for r in rows], [(1, c)])
         self.assertEqual(
             self.sidecar_rev_rows(c)[-1],
-            ("blade_move", c, "chain", cid, cid))
+            ("blade / move", c, "chain", cid, cid))
         self.assertEqual(self.log_count(), n + 1)
         anchor = rows[0][0]
         self.assertEqual(
@@ -194,7 +194,7 @@ class Delete(QatenaTestCase):
         # subject + state. Incoming (tid -> a) is preserved, no row.
         self.assertEqual(
             self.sidecar_rev_rows(uuid=a)[-1:],
-            [("blade_delete", a, "text", "first line", None)])
+            [("blade / delete", a, "text", "first line", None)])
         self.assertEqual(
             [(r[2], r[3]) for r in self.history_ref_rows(res["write_id"])],
             [(1, a)])
@@ -254,7 +254,7 @@ class AutoLink(QatenaTestCase):
         # the first-class path)
         self.assertEqual(
             self.sidecar_rev_rows(uuid=bid),
-            [("blade_insert", bid, "text", None, "the anvil glows")])
+            [("blade / insert", bid, "text", None, "the anvil glows")])
         # old match drops out -> stale ref deleted (disk only; NO row --
         # the autolink consequence)
         res = self.verb("blade_edit", id=bid, text="the hammer glows")
@@ -262,7 +262,7 @@ class AutoLink(QatenaTestCase):
         self.assertEqual(self.pkeys(), set())
         self.assertEqual(
             self.sidecar_rev_rows(uuid=bid)[-1:],
-            [("blade_edit", bid, "text", "the anvil glows", "the hammer glows")])
+            [("blade / edit", bid, "text", "the anvil glows", "the hammer glows")])
         # a match reappears -> ref minted again (disk only; NO row)
         res = self.verb("blade_edit", id=bid, text="anvil again")
         self.assertEqual(res["minted"],
@@ -270,7 +270,7 @@ class AutoLink(QatenaTestCase):
         self.assertEqual(self.pkeys(), {(bid, tid, "name-ref")})
         self.assertEqual(
             self.sidecar_rev_rows(uuid=bid)[-1:],
-            [("blade_edit", bid, "text", "the hammer glows", "anvil again")])
+            [("blade / edit", bid, "text", "the hammer glows", "anvil again")])
 
     def test_edit_same_text_keeps_ref_without_remint(self):
         self.attach_sidecar()

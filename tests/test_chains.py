@@ -166,16 +166,16 @@ class Delete(QatenaTestCase):
         # subject + state. Incoming (tid -> cid) is preserved: no row.
         self.assertEqual(
             self.sidecar_rev_rows(uuid=cid),
-            [("chain_put", cid, "name", None, "Alpha"),
-             ("reblade_add", cid, "part-of", None, b),
-             ("chain_delete", cid, "name", "Alpha", None)])
+            [("chain / put", cid, "name", None, "Alpha"),
+             ("reblade / add", cid, "part-of", None, b),
+             ("chain / delete", cid, "name", "Alpha", None)])
         self.assertEqual(
             self.sidecar_rev_rows(uuid=a),
-            [("blade_insert", a, "text", None, "first line"),
-             ("reblade_add", a, "source", None, other)])
+            [("blade / insert", a, "text", None, "first line"),
+             ("reblade / add", a, "source", None, other)])
         self.assertEqual(
             self.sidecar_rev_rows(uuid=b),
-            [("blade_insert", b, "text", None, "second line")])
+            [("blade / insert", b, "text", None, "second line")])
         # exactly one mirror row: the subject header, write_index 1
         refs = self.history_ref_rows(res["write_id"])
         self.assertEqual([(r[2], r[3]) for r in refs], [(1, cid)])

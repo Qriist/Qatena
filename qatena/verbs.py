@@ -243,9 +243,9 @@ class _Tx:
     subject uuid, never a role).
 
     ``revisions`` holds (op, uuid, field, old, new) tuples in emission
-    order; ``op`` is the per-event verb -- for a batch, the specific
-    op's verb (set by _h_batch around each dispatch), else the write's
-    verb.
+    order; ``op`` is the per-event recorded token (the `class / action`
+    placeholder, _OP_TOKENS) -- for a batch, the specific op's token (set
+    by _h_batch around each dispatch), else the write's token.
 
     ``blocks`` partitions the request's revisions into per-verb-instance
     runs (one block per batch op; one block for a standalone write). A
@@ -368,6 +368,60 @@ def _rollback(conn):
         pass
 
 
+# ------------------------------------------------------------------ op tokens
+
+# The recorded-op vocabulary (ruled 2026-12-03 -- stage 1 of the two-stage
+# op-token shape): every history row's op is the verb's `class / action`
+# placeholder token (space-slash-space separator). The single op column
+# stays (no DDL); stage 2 (the Phase 3 normalization) splits it into a
+# lookup register with distinct class / action fields. The decomposition
+# is a pure function over the closed vocabulary: flat verbs look up their
+# whole token; the two action verbs (open_item / intention) qualify their
+# class with the request's action at mint time. Mint behavior (which rows,
+# how many, in what order) is bit-identical -- only the recorded token
+# changes. The deflection cache's request-level op stays the tool-surface
+# verb name (a separate concern); batch / deflected_write mint no rows of
+# their own (batch swaps tx.op per op; the cache is memory, not truth).
+_OP_TOKENS = {
+    "equip": "vambrace / equip",
+    "acquire": "vambrace / acquire",
+    "saga": "vambrace / saga",
+    "register_autoexport": "vambrace / register_autoexport",
+    "deregister_autoexport": "vambrace / deregister_autoexport",
+    "chain_put": "chain / put",
+    "chain_split": "chain / split",
+    "chain_merge": "chain / merge",
+    "chain_delete": "chain / delete",
+    "blade_insert": "blade / insert",
+    "blade_edit": "blade / edit",
+    "blade_move": "blade / move",
+    "blade_delete": "blade / delete",
+    "reblade_add": "reblade / add",
+    "reblade_remove": "reblade / remove",
+}
+_OP_CLASSES = {  # action verbs: class + " / " + the request's action
+    "open_item": "open_item",
+    "intention": "intention",
+}
+
+
+def _op_token(verb, action=None):
+    """The recorded op for a verb (the closed vocabulary above). Flat verbs
+    look up their whole token (the action, if supplied, is ignored); the
+    action verbs qualify their class with the request's action
+    (`open_item / put`, `intention / detach`, ...) -- with no action
+    supplied, the bare class stands as a pre-validation placeholder (the
+    dispatchers validate the action before any row can mint, so a bare or
+    unvalidated token is never recorded). A verb that mints no rows of its
+    own (batch / deflected_write) returns its own name."""
+    if verb in _OP_TOKENS:
+        return _OP_TOKENS[verb]
+    if verb in _OP_CLASSES:
+        cls = _OP_CLASSES[verb]
+        return f"{cls} / {action}" if action is not None else cls
+    return verb
+
+
 def _rev(tx, uuid, field, old, new, op=None):
     """Mint one event (SPEC 3.17, three-id model); a no-op change
     (old == new, incl. None == None) mints nothing. One user-requestable
@@ -379,8 +433,8 @@ def _rev(tx, uuid, field, old, new, op=None):
     travels / autolinks, the merge's travels / map union / retargets /
     cascade deaths, the chain_put's map rows, the blade writes' autolink
     refs) mints NO row: re-derived on replay when the recorded verb is
-    re-fired. op=None defaults to tx.op (the verb -- for a batch, the op's
-    verb, set by _h_batch around each dispatch)."""
+    re-fired. op=None defaults to tx.op (the verb's recorded token -- for a
+    batch, the op's token, set by _h_batch around each dispatch)."""
     if old != new:
         tx.revisions.append((op if op is not None else tx.op,
                              uuid, field, old, new))
@@ -394,7 +448,9 @@ def _hist_attached(conn):
 
 
 def _run_write(handler, conn, args, name):
-    tx = _Tx(now_ns(), name)
+    # action verbs carry their action from the request; the dispatchers
+    # validate it before any row can mint
+    tx = _Tx(now_ns(), _op_token(name, args.get("action")))
     write_id = new_uuid7()
     _begin(conn)
     try:
@@ -506,9 +562,9 @@ def _intention_entries(conn, tx, intentions):
                 (sid, name, orientation or "B", no_autolink or 0, tx.now, tx.now),
             )
             # The name always mints (a first appearance is a change),
-            # family op `intention`; orientation / no_autolink ride the
-            # INSERT as replay data (no dedicated field rows).
-            _rev(tx, sid, "name", None, name, op="intention")
+            # family op `intention / put`; orientation / no_autolink ride
+            # the INSERT as replay data (no dedicated field rows).
+            _rev(tx, sid, "name", None, name, op=_op_token("intention", "put"))
             changed = True
         else:
             sid = row["id"]
@@ -530,7 +586,7 @@ def _intention_entries(conn, tx, intentions):
                 # claims exactly ONE event, O1 shape: the identity field,
                 # old == new (appended directly -- _rev dedups those).
                 tx.revisions.append(
-                    ("intention", sid, "name", name, name))
+                    (_op_token("intention", "put"), sid, "name", name, name))
                 changed = True
         if row is None:
             eff_flag = no_autolink or 0
@@ -738,10 +794,10 @@ def _h_chain_split(conn, args, tx):
     # Phase 3: the split proper.
     # 3a: the driver row -- subject = the source ("it is being split
     # from"), new_val = the uuid of phase 2's chain, field = the
-    # placeholder 'chain_split' (op repeated; Phase 2 revisits the table).
-    # This row is the historical_blade_order anchor.
+    # placeholder 'chain_split' (the verb repeated; Phase 2 revisits the
+    # table). This row is the historical_blade_order anchor.
     tx.set_anchor()
-    _rev(tx, sid, "chain_split", None, nid, op="chain_split")
+    _rev(tx, sid, "chain_split", None, nid, op=_op_token("chain_split"))
     # 3b: the travels (blade UUIDs and their reblades travel intact; the
     # moved blade rows are a derived consequence -- NO rows, ruled
     # 2026-12-02; the post-verb order lives in the snapshot below).
@@ -785,9 +841,9 @@ def _h_chain_merge(conn, args, tx):
     # Row set (ruled 2026-12-02, one user-requestable verb = one
     # history_id; supersedes the 2026-12-01 22:21 sub-row set): a single
     # chain_merge mints EXACTLY ONE row -- the driver, (uuid = the dying
-    # chain, field = the 'chain_merge' placeholder [the op repeated;
+    # chain, field = the 'chain_merge' placeholder [the verb repeated;
     # provisional, Phase 2 revisits the table], old = NULL, new = the
-    # destination chain's uuid, op = chain_merge). The verb is a single
+    # destination chain's uuid, op = chain / merge). The verb is a single
     # logical action (put the fold with the survivor) and the replay unit
     # is the verb, so the record carries it and nothing derived: the
     # travels, the map union (inserts on the survivor, deaths on the
@@ -797,7 +853,7 @@ def _h_chain_merge(conn, args, tx):
     # the historical_blade_order snapshot the driver anchors. The dissolved
     # header is claimed by the driver (it IS the chain_merge).
     tx.set_anchor()
-    _rev(tx, did, "chain_merge", None, vid, op="chain_merge")
+    _rev(tx, did, "chain_merge", None, vid, op=_op_token("chain_merge"))
     vid_ids = [b["id"] for b in _ordered_blades(conn, vid)]
     did_ids = [b["id"] for b in _ordered_blades(conn, did)]
     for bid in did_ids:  # appended in the dissolved chain's order
@@ -1000,7 +1056,7 @@ def _h_blade_move(conn, args, tx):
             (dst_cid, tx.now, bid),
         )
         # the travel: the blade row's `chain` field claims the move
-        _rev(tx, bid, "chain", src_cid, dst_cid, op="blade_move")
+        _rev(tx, bid, "chain", src_cid, dst_cid, op=_op_token("blade_move"))
         src_ids = [b["id"] for b in _ordered_blades(conn, src_cid)]
         dst_ids = [b["id"] for b in _ordered_blades(conn, dst_cid)]
         conn.execute("UPDATE chain_headers SET updated = ? WHERE id = ?", (tx.now, src_cid))
@@ -1012,7 +1068,7 @@ def _h_blade_move(conn, args, tx):
         # old == new; appended directly -- _rev dedups those) -- a verb
         # that changes a chain's order always mints >=1 row, so the
         # snapshot's anchor always exists
-        tx.revisions.append(("blade_move", bid, "chain", src_cid, dst_cid))
+        tx.revisions.append((_op_token("blade_move"), bid, "chain", src_cid, dst_cid))
         dst_ids = [b for b in pre_src if b != bid]
         touched = None  # resolved below: snapshot only on an actual order change
     dst_ids.insert(index, bid)
@@ -1135,7 +1191,7 @@ def _h_batch(conn, args, tx):
         if not isinstance(oargs, dict):
             raise VerbError("validation_failed", f"op {i}: args must be an object")
         saved_op = tx.op
-        tx.op = name
+        tx.op = _op_token(name)
         tx.start_block()  # each op instance anchors its own event set / snapshots
         try:
             res = _WRITE_DISPATCH[name](conn, oargs, tx)
@@ -2212,18 +2268,18 @@ def _h_intention(conn, args, tx):
     found open_item put does.
     """
     action = args.get("action")
+    if action not in ("put", "rename", "detach", "delete"):
+        raise VerbError(
+            "unsupported_action",
+            f"unsupported intention action {action!r} - supported: put, rename, "
+            "detach, delete")
     if action == "put":
         return _h_intention_put(conn, args, tx)
     if action == "rename":
         return _h_intention_rename(conn, args, tx)
     if action == "detach":
         return _h_intention_detach(conn, args, tx)
-    if action == "delete":
-        return _h_intention_delete(conn, args, tx)
-    raise VerbError(
-        "unsupported_action",
-        f"unsupported intention action {action!r} - supported: put, rename, "
-        "detach, delete")
+    return _h_intention_delete(conn, args, tx)
 
 
 def _find_intention(conn, args):
@@ -2332,7 +2388,8 @@ def _h_intention_put(conn, args, tx):
                 [v for _, v in changed] + [tx.now, sid],
             )
             tx.revisions.append(
-                ("intention", sid, "name", row["name"], row["name"]))
+                (_op_token("intention", "put"), sid, "name",
+                 row["name"], row["name"]))
     fresh = conn.execute(
         "SELECT * FROM chain_intentions WHERE id = ?", (sid,)).fetchone()
     out = _bare(fresh)
@@ -2434,7 +2491,7 @@ def _h_intention_delete(conn, args, tx):
     # the deleted row claims ONE forensic event (the J6 precedent: the
     # row's identity field -> NULL; the 2026-12-01 full-bijection ruling
     # closes the step-27 violator in this shape)
-    _rev(tx, sid, "name", sname, None, op="intention")
+    _rev(tx, sid, "name", sname, None, op=_op_token("intention", "delete"))
     return rec
 
 
