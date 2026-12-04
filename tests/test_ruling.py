@@ -173,6 +173,23 @@ class RulingPut(QatenaTestCase):
         self.expect_error("validation_failed", "ruling", action="put",
                           name="Rule", parents=[])
 
+    def test_update_without_parents_allowed(self):
+        # ruled 2026-12-04: parents is fresh-only blocked -- a found
+        # ruling already has at least one parent established
+        c1 = self._chain("Alpha")
+        rid = self.verb("ruling", action="put", name="Rule",
+                        parents=[c1])["id"]
+        before = self.log_count()
+        res = self.verb("ruling", action="put", id=rid, state="final")
+        # content-only update: one O1 row, parentage untouched
+        self.assertEqual(self.log_count(), before + 1)
+        self.assertEqual(res["parents"], [c1])
+        # unchanged, no parents: a pure no-op (zero rows)
+        before = self.log_count()
+        res = self.verb("ruling", action="put", id=rid, state="final")
+        self.assertEqual(self.log_count(), before)
+        self.assertEqual(res["parents"], [c1])
+
     def test_parents_non_uuid_rejected(self):
         self.expect_error("validation_failed", "ruling", action="put",
                           name="Rule", parents=["not-a-uuid"])

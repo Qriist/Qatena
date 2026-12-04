@@ -2977,8 +2977,11 @@ def _h_ruling(conn, args, tx):
 def _h_ruling_put(conn, args, tx):
     """put: {name, state?, body?, parents[]} -- presence-masked upsert by
     name (open_item style; a nameless put can never mint); parents =
-    UUID-only array, >= 1, deduped silently, each a chain / blade /
-    open_item. Fresh = ONE primary row (R, name, NULL -> name); a
+    UUID-only array, deduped silently, each a chain / blade / open item
+    -- REQUIRED on a fresh mint, optional on an update (ruled
+    2026-12-04: a found ruling already has at least one parent
+    established; supplied = upserts fresh edges, absent = no parent
+    change). Fresh = ONE primary row (R, name, NULL -> name); a
     row-changing update (a content column OR a gained parent) = ONE O1
     row (name -> name); a no-op = ZERO rows. Parent edges are DISK-ONLY
     ruled-at reblades (unclaimed; replay re-fires the put); a gained
@@ -2998,7 +3001,6 @@ def _h_ruling_put(conn, args, tx):
         raise VerbError("validation_failed", "id must be a uuid string")
     if name is None and i is None:
         raise VerbError("validation_failed", "ruling put requires id or name")
-    parents = _check_parents(conn, args.get("parents"))
     state = _ruling_check_state(conn, args.get("state"))
     body = args.get("body")
     if body is not None and not isinstance(body, str):
@@ -3018,6 +3020,15 @@ def _h_ruling_put(conn, args, tx):
     elif name is not None:
         row = conn.execute(
             "SELECT * FROM rulings WHERE name = ?", (name,)).fetchone()
+
+    # `parents` (ruled 2026-12-04): REQUIRED on a fresh mint (a
+    # free-floating ruling cannot exist); OPTIONAL on an update -- a
+    # found ruling already has at least one parent established (supplied
+    # = upserts fresh edges; absent = no parent change).
+    if row is not None and args.get("parents") is None:
+        parents = []
+    else:
+        parents = _check_parents(conn, args.get("parents"))
 
     if row is None:
         # Mint: always through a non-empty name. ONE primary row -- a
