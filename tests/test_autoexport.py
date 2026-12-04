@@ -126,7 +126,7 @@ class AutoexportTests(QatenaTestCase):
     # -- validation ------------------------------------------------------------
     def test_register_validation_errors(self):
         cid = self._make_chain("Alpha", ("first",))
-        rid = self.insert_ruling("R-001", "A Ruling")
+        rid = self.insert_ruling("A Ruling")
         out = os.path.join(self._tmp, "out.json")
 
         with self.subTest("emit_format outside the allowed set"):

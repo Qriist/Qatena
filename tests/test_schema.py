@@ -19,7 +19,8 @@ class Bootstrap(QatenaTestCase):
             "SELECT name FROM sqlite_master WHERE type='table'")}
         expected = {
             "chain_headers", "chain_intentions", "chain_intention_map", "chain_blades",
-            "blade_order", "reblades", "reblade_kinds", "history_refs",
+            "blade_order", "ruling_order", "reblades", "reblade_kinds",
+            "history_refs",
             "open_item_states", "open_items", "ruling_states", "rulings",
             "autoexport_registers", "deflected_writes", "meta"}
         self.assertTrue(expected.issubset(tables))
@@ -40,11 +41,49 @@ class Bootstrap(QatenaTestCase):
         self.assertEqual(
             self.conn.execute("SELECT COUNT(*) c FROM chain_headers").fetchone()["c"], 0)
 
+    def test_ruling_order_columns(self):
+        # the fourth ordering axis (ruled 2026-12-03): the main-db slot
+        # table, essentially identical to blade_order -- the parent is
+        # polymorphic (chain / blade / open_item), so no FK
+        cols = {r["name"]: r["type"] for r in self.conn.execute(
+            "PRAGMA table_info(ruling_order)")}
+        self.assertEqual(list(cols), ["parent_id", "ruling_id", "pos"])
+        self.assertEqual(cols["parent_id"], "TEXT(36)")
+        self.assertEqual(cols["ruling_id"], "TEXT(36)")
+        self.assertEqual(cols["pos"], "INTEGER")
+        notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
+            "PRAGMA table_info(ruling_order)")}
+        self.assertEqual(notnull["parent_id"], 1)
+        self.assertEqual(notnull["ruling_id"], 1)
+        self.assertEqual(notnull["pos"], 1)
+        # the PK is (parent_id, pos); the (parent_id, ruling_id) pair is
+        # unique; NO foreign keys (polymorphic parent)
+        pk = [(r["name"], r["pk"]) for r in self.conn.execute(
+            "PRAGMA table_info(ruling_order)") if r["pk"]]
+        self.assertEqual(pk, [("parent_id", 1), ("pos", 2)])
+        self.assertEqual(
+            [r["table"] for r in self.conn.execute(
+                "PRAGMA foreign_key_list(ruling_order)")], [])
+        # the PK and the UNIQUE constraint materialize as the two
+        # auto-indexes; no user-defined indexes (PRAGMA takes no bound
+        # parameters: the name is from this connection's own index_list)
+        got = {tuple(r["name"] for r in self.conn.execute(
+                     f"PRAGMA index_info({i['name']})"))
+               for i in self.conn.execute("PRAGMA index_list(ruling_order)")}
+        self.assertEqual(got, {("parent_id", "pos"),
+                               ("parent_id", "ruling_id")})
+        user_idx = [r["name"] for r in self.conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'index' "
+            "AND tbl_name = 'ruling_order' AND name NOT LIKE 'sqlite_%'")]
+        self.assertEqual(user_idx, [])
+
 
 class SeededRegisters(QatenaTestCase):
     def test_reblade_kinds_exact(self):
         got = {r["kind"] for r in self.conn.execute("SELECT kind FROM reblade_kinds")}
-        self.assertEqual(got, {"name-ref", "supersedes", "part-of", "source", "see", "conflict", "depends-on"})
+        self.assertEqual(
+            got, {"name-ref", "supersedes", "part-of", "source", "see",
+                  "conflict", "depends-on", "ruled-at"})
 
     def test_open_item_states_exact(self):
         got = {r["name"] for r in self.conn.execute("SELECT name FROM open_item_states")}
@@ -329,4 +368,33 @@ class SidecarDdl(unittest.TestCase):
         idx = [r["name"] for r in self.conn.execute(
             "SELECT name FROM sqlite_master WHERE type = 'index' "
             "AND tbl_name = 'historical_blade_order'")]
+        self.assertEqual(idx, [])
+
+    def test_historical_ruling_order_columns(self):
+        # the fourth ordering axis (ruled 2026-12-03): the kind-mirror of
+        # historical_blade_order, verbatim
+        cols = {r["name"]: r["type"] for r in self.conn.execute(
+            "PRAGMA table_info(historical_ruling_order)")}
+        self.assertEqual(
+            list(cols), ["history_id", "write_id", "parent_id", "ruling_id", "pos"])
+        self.assertEqual(cols["history_id"], "INTEGER")
+        self.assertEqual(cols["write_id"], "TEXT (36)")
+        self.assertEqual(cols["parent_id"], "TEXT (36)")
+        self.assertEqual(cols["ruling_id"], "TEXT (36)")
+        self.assertEqual(cols["pos"], "INTEGER")
+        notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
+            "PRAGMA table_info(historical_ruling_order)")}
+        self.assertEqual(notnull["history_id"], 1)
+        self.assertEqual(notnull["write_id"], 0)
+        self.assertEqual(notnull["parent_id"], 0)
+        self.assertEqual(notnull["ruling_id"], 0)
+        self.assertEqual(notnull["pos"], 1)
+
+    def test_historical_ruling_order_no_pk_no_index(self):
+        pk = [r["name"] for r in self.conn.execute(
+            "PRAGMA table_info(historical_ruling_order)") if r["pk"]]
+        self.assertEqual(pk, [])
+        idx = [r["name"] for r in self.conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'index' "
+            "AND tbl_name = 'historical_ruling_order'")]
         self.assertEqual(idx, [])

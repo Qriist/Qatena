@@ -1,10 +1,10 @@
-"""The 19-verb surface of SPEC 3, behind one dispatch.
+"""The 21-verb surface of SPEC 3, behind one dispatch.
 
     execute(conn, verb, args) -> dict   (pure JSON-serializable result)
 
 Raises VerbError(code, message) with code in:
     not_found | duplicate_name | not_empty | unresolvable_endpoint | invalid_index |
-    validation_failed | not_implemented | db_error
+    validation_failed | unsupported_action | protected_kind | not_implemented | db_error
 
 Structural rules implemented here (SPEC 1):
   * one transaction per write verb: BEGIN IMMEDIATE ... COMMIT, ROLLBACK on
@@ -251,10 +251,11 @@ class _Tx:
     runs (one block per batch op; one block for a standalone write). A
     block carries the order-snapshot data of its verb instance
     (``snapshots``: (chain_id, [post-verb blade ids]) pairs, post-verb
-    slot lists) and the offset of its ANCHOR revision -- the block's
-    first minted history row by default; a verb may re-point the anchor
-    (set_anchor) to a later row of its own (chain_split anchors the
-    historical_blade_order snapshot on its driver row)."""
+    slot lists; ``ruling_snapshots``: the (parent_id, [post-verb ruling
+    ids]) twin for the fourth ordering axis) and the offset of its
+    ANCHOR revision -- the block's first minted history row by default;
+    a verb may re-point the anchor (set_anchor) to a later row of its
+    own (chain_split anchors the order snapshots on its driver row)."""
 
     def __init__(self, now, op):
         self.now = now
@@ -268,7 +269,8 @@ class _Tx:
         """Open a new verb-instance block at the current revision count."""
         self._current = {"start": len(self.revisions),
                          "anchor": len(self.revisions),
-                         "snapshots": []}
+                         "snapshots": [],
+                         "ruling_snapshots": []}
         self.blocks.append(self._current)
 
     def set_anchor(self):
@@ -288,6 +290,19 @@ class _Tx:
                 "SELECT blade_id FROM blade_order "
                 "WHERE chain_id = ? ORDER BY pos", (cid,))]
             self._current["snapshots"].append((cid, ids))
+
+    def snapshot_ruling_order(self, conn, parent_ids):
+        """The ruling-order twin of snapshot_order (the fourth ordering
+        axis, ruled 2026-12-03): the complete POST-VERB slot lists of
+        the touched parents (the historical_ruling_order material,
+        landed by _mint_events in the same spanning tx, tagged with the
+        block's ANCHOR). A parent that ends a verb empty contributes
+        nothing; the parity invariants are verbatim."""
+        for pid in dict.fromkeys(parent_ids):
+            ids = [r["ruling_id"] for r in conn.execute(
+                "SELECT ruling_id FROM ruling_order "
+                "WHERE parent_id = ? ORDER BY pos", (pid,))]
+            self._current["ruling_snapshots"].append((pid, ids))
 
 
 def next_history_id(conn):
@@ -341,17 +356,28 @@ def _mint_events(conn, write_id, tx):
     # mint NO history_refs row -- the anchor is a pointer, not a claim;
     # the table sits outside the 1:1 mirror.
     for block in tx.blocks:
-        snaps = block["snapshots"]
-        if not snaps or block["anchor"] >= len(tx.revisions):
+        if block["anchor"] >= len(tx.revisions):
             continue
         anchor = first + block["anchor"]
-        for cid, ids in snaps:
+        for cid, ids in block["snapshots"]:
             for pos, bid in enumerate(ids):
                 conn.execute(
                     "INSERT INTO hist.historical_blade_order "
                     "(history_id, write_id, chain_id, blade_id, pos) "
                     "VALUES (?, ?, ?, ?, ?)",
                     (anchor, write_id, cid, bid, pos))
+        # historical_ruling_order (the fourth ordering axis, ruled
+        # 2026-12-03): the same parity invariants verbatim -- the
+        # complete post-verb slot lists of the touched parents, every row
+        # tagged with the block's ANCHOR (+ the request's write_id),
+        # strictly append-only, no history_refs mirror.
+        for pid, ids in block["ruling_snapshots"]:
+            for pos, rid in enumerate(ids):
+                conn.execute(
+                    "INSERT INTO hist.historical_ruling_order "
+                    "(history_id, write_id, parent_id, ruling_id, pos) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    (anchor, write_id, pid, rid, pos))
 
 
 def _begin(conn):
@@ -376,8 +402,9 @@ def _rollback(conn):
 # stays (no DDL); stage 2 (the Phase 3 normalization) splits it into a
 # lookup register with distinct class / action fields. The decomposition
 # is a pure function over the closed vocabulary: flat verbs look up their
-# whole token; the two action verbs (open_item / intention) qualify their
-# class with the request's action at mint time. Mint behavior (which rows,
+# whole token; the three action verbs (open_item / intention / ruling)
+# qualify their class with the request's action at mint time. Mint
+# behavior (which rows,
 # how many, in what order) is bit-identical -- only the recorded token
 # changes. The deflection cache's request-level op stays the tool-surface
 # verb name (a separate concern); batch / deflected_write mint no rows of
@@ -400,6 +427,7 @@ _OP_TOKENS = {
 _OP_CLASSES = {  # action verbs: class + " / " + the request's action
     "open_item": "open_item",
     "intention": "intention",
+    "ruling": "ruling",
 }
 
 
@@ -516,6 +544,21 @@ def _run_write(handler, conn, args, name):
 
 
 # --------------------------------------------------------------- write verbs
+
+# The ruling verb family's kind (ruled 2026-12-03): direction
+# PARENT -> RULING (the registry-pointing convention, cf. name-ref).
+# Rulings are never autolink targets; the only ruled-at edge ops live in
+# the ruling verb family plus the structural verbs (the reblade closure
+# rejects the kind on the public reblade surface: protected_kind).
+RULED_AT = "ruled-at"
+
+# The orphan-rescue holding pen (ruled 2026-12-03): a server constant,
+# deliberately verbose (the invented name "Qatena" keeps it from coming
+# up as a natural chain). A detach that would leave a ruling with zero
+# live parents lands the ruling here instead of dying; the pen drains
+# one ruling/move at a time.
+ORPHANED_CHAIN = "Orphaned Qatena Rulings"
+
 
 def _intention_entries(conn, tx, intentions):
     """The upsert ENTITY phase (SPEC 3.1; the chain_split phase 1 /
@@ -661,6 +704,10 @@ def _h_chain_put(conn, args, tx):
     ent_changed = False
     if intentions is not None:
         members, ent_changed = _intention_entries(conn, tx, intentions)
+    # The ruling-order snapshot (the host-side `rulings` array) anchors
+    # the PRIMARY -- the next row minted (a no-op host anchors its first
+    # ruling ride-along instead: the default position already holds).
+    tx.set_anchor()
     if row is None:
         cid = new_uuid7()
         conn.execute(
@@ -693,7 +740,13 @@ def _h_chain_put(conn, args, tx):
         if ent_changed or map_changed:
             conn.execute("UPDATE chain_headers SET updated = ? WHERE id = ?",
                          (tx.now, cid))
-    return _chain_composite(conn, cid)
+    # The host-side `rulings` array (ruled 2026-12-03, §4.2): entries
+    # upserted by NAME (rulings are created by name, host side), each
+    # fresh entry riding the host's primary row (array order).
+    out = _chain_composite(conn, cid)
+    if args.get("rulings") is not None:
+        out["rulings"] = _host_rulings(conn, tx, cid, args["rulings"])
+    return out
 
 
 def _h_chain_delete(conn, args, tx):
@@ -719,6 +772,12 @@ def _h_chain_delete(conn, args, tx):
         r["id"] for r in conn.execute(
             "SELECT id FROM chain_blades WHERE chain_id = ?", (cid,))
     ]
+    # The ruling cascade (ruled 2026-12-03: the trigger set is EXACTLY the
+    # three delete verbs): the chain and its cascade blades die as
+    # parents; child rulings left with zero live parents die with them
+    # (inherent, unclaimed). Runs BEFORE the outgoing reblades (the
+    # ruled-at edges) are gone.
+    killed_rulings = _ruling_cascade(conn, [cid] + blade_ids)
     conn.execute("DELETE FROM reblades WHERE src_uuid = ?", (cid,))  # outgoing (header)
     conn.execute(
         "DELETE FROM reblades WHERE src_uuid IN "
@@ -730,7 +789,8 @@ def _h_chain_delete(conn, args, tx):
     _rev(tx, cid, "name", cname, None)  # survives the entity (the forensic surface)
     for bid in blade_ids:  # cascade blades: the delete set only, no rows
         tx.deleted.add(bid)
-    return {"incoming": [_reblade_dict(r) for r in incoming]}
+    return {"incoming": [_reblade_dict(r) for r in incoming],
+            "killed_rulings": killed_rulings}
 
 
 def _h_chain_split(conn, args, tx):
@@ -758,6 +818,45 @@ def _h_chain_split(conn, args, tx):
         if bid in moved:
             raise VerbError("validation_failed", f"blade {bid} listed more than once")
         moved.append(bid)
+    # The ruling disposition (ruled 2026-12-03, §4.1): the clone set =
+    # the rulings carrying the SOURCE chain as a live parent (the source
+    # parentage specifically; a ruling's other parents are untouched).
+    # Default = automatic duplication (clone: keeps S, gains S', one
+    # `ruling / put` row); move_rulings = a parentage transfer S -> S'
+    # (one `ruling / move` row); stay_rulings = zero rows (stays under S
+    # only). A split NEVER cascade-kills a ruling (every path ends with
+    # >= 1 parent).
+    def _check_ruling_list(value, what):
+        if value is None:
+            return []
+        if not isinstance(value, list):
+            raise VerbError("validation_failed", f"{what} must be an array of ruling uuids")
+        out = []
+        for r in value:
+            if not isinstance(r, str) or not _UUID_RE.match(r):
+                raise VerbError("validation_failed", f"{what} entries must be uuid strings")
+            if r in out:
+                raise VerbError("validation_failed", f"ruling {r} listed more than once")
+            out.append(r)
+        return out
+
+    move_rulings = _check_ruling_list(args.get("move_rulings"), "move_rulings")
+    stay_rulings = _check_ruling_list(args.get("stay_rulings"), "stay_rulings")
+    if set(move_rulings) & set(stay_rulings):
+        raise VerbError(
+            "validation_failed",
+            "move_rulings and stay_rulings must be disjoint: "
+            + ", ".join(sorted(set(move_rulings) & set(stay_rulings))))
+    clone_set = _parent_list(conn, sid)  # the live S -> R edges, slot order
+    for r in move_rulings + stay_rulings:
+        if conn.execute("SELECT 1 FROM rulings WHERE id = ?", (r,)).fetchone() is None:
+            raise VerbError("not_found", f"ruling {r} not found")
+        if r not in clone_set:
+            raise VerbError(
+                "validation_failed",
+                f"ruling {r} does not carry the source chain as a live parent")
+    move_set, stay_set = set(move_rulings), set(stay_rulings)
+    clones = [r for r in clone_set if r not in move_set and r not in stay_set]
     # The four-phase shape (user-ruled 2026-12-01): 1 -> 2 -> 3, referent
     # rows lead the rows that reference them.
     # Phase 1: the supplied intention entities (absent ones created; the
@@ -797,6 +896,24 @@ def _h_chain_split(conn, args, tx):
     # table). This row is the historical_blade_order anchor.
     tx.set_anchor()
     _rev(tx, sid, "chain_split", None, nid, op=_op_token("chain_split"))
+    # 3a2: the ruling disposition rows -- the clone rows (deterministic
+    # order: the source's slot list) then the move rows (param order);
+    # stay rulings mint nothing. The edges + slots are disk work; the
+    # rows are the CLAIMED events (the clone's parent-gain =
+    # `ruling / put`; the transfer = `ruling / move` -- they do not join
+    # the unclaimed set). The driver above anchors BOTH order snapshots.
+    for r in clones:
+        _rev(tx, r, RULED_AT, None, nid, op=_op_token("ruling", "put"))
+        _ruled_at_edge(conn, nid, r, tx.now)
+        _rebuild_ruling_order(conn, nid, _parent_list(conn, nid) + [r])
+    for r in move_rulings:
+        _rev(tx, r, RULED_AT, sid, nid, op=_op_token("ruling", "move"))
+        conn.execute(
+            "DELETE FROM reblades WHERE src_uuid = ? AND dst_uuid = ? AND kind = ?",
+            (sid, r, RULED_AT))
+        _ruled_at_edge(conn, nid, r, tx.now)
+        _rebuild_ruling_order(conn, sid, [x for x in _parent_list(conn, sid) if x != r])
+        _rebuild_ruling_order(conn, nid, _parent_list(conn, nid) + [r])
     # 3b: the travels (blade UUIDs and their reblades travel intact; the
     # moved blade rows are a derived consequence -- NO rows, ruled
     # 2026-12-02; the post-verb order lives in the snapshot below).
@@ -828,7 +945,21 @@ def _h_chain_split(conn, args, tx):
     # the post-verb slot lists of both touched chains (the source may end
     # EMPTY -> zero rows for it; the new chain is never empty: >=1 blade)
     tx.snapshot_order(conn, [sid, nid])
-    return {"source": _chain_composite(conn, sid), "new": _chain_composite(conn, nid)}
+    # the ruling-order snapshots ride the SAME driver anchor: the
+    # source's list changes only when a ruling is moved out; the new
+    # chain's fresh list (empty when every ruling stayed -> zero rows).
+    r_touched = []
+    if move_rulings:
+        r_touched.append(sid)
+    if _parent_list(conn, nid):
+        r_touched.append(nid)
+    tx.snapshot_ruling_order(conn, r_touched)
+    return {
+        "source": _chain_composite(conn, sid),
+        "new": _chain_composite(conn, nid),
+        "cloned": clones,
+        "moved": move_rulings,
+    }
 
 
 def _h_chain_merge(conn, args, tx):
@@ -902,10 +1033,37 @@ def _h_chain_merge(conn, args, tx):
                 _pd(p["src_uuid"], vid, p["kind"], p["note"], p["created"])
             )
         # else: clash-dedupe -- the remove half only
+    # The ruling relink (ruled 2026-12-03): the fold's live rulings move
+    # onto the survivor -- the edge retargets (the fold's outgoing
+    # ruled-at edge dies, the survivor's is born) and the slot is
+    # appended in the fold's relative order. A (survivor, ruling) pair
+    # already present in the survivor's sequence keeps its original
+    # position (the duplicate slot is dropped). DISK-ONLY: no rows
+    # (ruled 2026-12-02 -- the driver is the merge's only row; the
+    # relink re-derives when the driver is re-fired on replay).
+    fold_rulings = _parent_list(conn, did)
+    vid_list = _parent_list(conn, vid)
+    pre_vid = list(vid_list)
+    have = set(vid_list)
+    for r in fold_rulings:
+        if r in have:
+            continue  # the duplicate slot is dropped; the original position keeps
+        conn.execute(
+            "DELETE FROM reblades WHERE src_uuid = ? AND dst_uuid = ? AND kind = ?",
+            (did, r, RULED_AT))
+        _ruled_at_edge(conn, vid, r, tx.now)
+        vid_list.append(r)
+        have.add(r)
+    if vid_list != pre_vid:
+        _rebuild_ruling_order(conn, vid, vid_list)
+        tx.snapshot_ruling_order(conn, [vid])
     conn.execute("DELETE FROM reblades WHERE src_uuid = ?", (did,))  # its outgoing: NO rows
     # the fold's map rows die with the header (cascade; NO rows -- ruled
     # 2026-12-02; the driver claims the dissolved header)
     conn.execute("DELETE FROM chain_headers WHERE id = ?", (did,))   # stops resolving
+    # the fold's ruling slots die with the header (the relinked rulings'
+    # slots now live under the survivor; the deduped ones' drop)
+    conn.execute("DELETE FROM ruling_order WHERE parent_id = ?", (did,))
     tx.deleted.add(did)
     # the survivor's post-merge slot list (a fold that ended EMPTY changed
     # no order -> no snapshot; the dissolved chain contributes no rows)
@@ -942,11 +1100,17 @@ def _h_blade_insert(conn, args, tx):
     _, minted, candidates = _autolink(conn, tx, bid, text)
     # the touched chain's post-verb slot list (never empty: one added)
     tx.snapshot_order(conn, [cid])
-    return {
+    # The host-side `rulings` array (ruled 2026-12-03, §4.2): the
+    # ride-alongs FOLLOW the blade's primary row (array order); the
+    # default block anchor (the primary) tags the host's slot snapshot.
+    out = {
         "blade": {"id": bid, "pos": index, "text": text, "chain_id": cid},
         "minted": minted,
         "candidates": candidates,
     }
+    if args.get("rulings") is not None:
+        out["rulings"] = _host_rulings(conn, tx, bid, args["rulings"])
+    return out
 
 
 def _h_blade_edit(conn, args, tx):
@@ -1100,6 +1264,11 @@ def _h_blade_delete(conn, args, tx):
         raise VerbError("not_found", f"blade {bid} not found")
     cid = row["chain_id"]
     incoming = conn.execute("SELECT * FROM reblades WHERE dst_uuid = ?", (bid,)).fetchall()
+    # The ruling cascade (one of the EXACTLY three delete-verb triggers,
+    # ruled 2026-12-03): the blade dies as a parent; child rulings left
+    # with zero live parents die with it (inherent, unclaimed). Runs
+    # BEFORE the outgoing reblades (the ruled-at edges) are gone.
+    killed_rulings = _ruling_cascade(conn, [bid])
     conn.execute("DELETE FROM reblades WHERE src_uuid = ?", (bid,))  # outgoing
     conn.execute("DELETE FROM chain_blades WHERE id = ?", (bid,))
     _rev(tx, bid, "text", row["text"], None)
@@ -1109,7 +1278,8 @@ def _h_blade_delete(conn, args, tx):
     tx.deleted.add(bid)
     # the touched chain's post-verb slot list (may end EMPTY -> zero rows)
     tx.snapshot_order(conn, [cid])
-    return {"incoming": [_reblade_dict(r) for r in incoming]}
+    return {"incoming": [_reblade_dict(r) for r in incoming],
+            "killed_rulings": killed_rulings}
 
 
 def _check_kind(conn, kind):
@@ -1123,6 +1293,20 @@ def _check_kind(conn, kind):
 def _h_reblade_add(conn, args, tx):
     src, dst = args.get("src"), args.get("dst")
     kind, note = args.get("kind"), args.get("note")
+    # The reblade closure (ruled 2026-12-03): ruled-at edges live in the
+    # ruling verb family plus the structural verbs, never the public
+    # reblade surface -- reject + deflect (protected_kind). The guard
+    # sits at the public verb dispatch, so a batch op of this kind fails
+    # the batch (rollback + deflection) exactly like any other op
+    # failure; it stands regardless of the kind register (stale or
+    # hand-rolled calls). The ruling handlers' internal edge path is
+    # server-side SQL in their own spanning txs, unaffected.
+    if kind == RULED_AT:
+        raise VerbError(
+            "protected_kind",
+            "kind 'ruled-at' is protected: ruling parentage lives in the "
+            "ruling verb family (put / move / detach / delete) and the "
+            "structural verbs, not the public reblade surface")
     for label, v in (("src", src), ("dst", dst)):
         if not isinstance(v, str) or not v:
             raise VerbError("validation_failed", f"{label} is required (uuid)")
@@ -1149,6 +1333,14 @@ def _h_reblade_add(conn, args, tx):
 
 def _h_reblade_remove(conn, args, tx):
     src, dst, kind = args.get("src"), args.get("dst"), args.get("kind")
+    # The reblade closure (ruled 2026-12-03): the public surface never touches
+    # ruled-at edges -- reject + deflect (protected_kind), as on reblade_add.
+    if kind == RULED_AT:
+        raise VerbError(
+            "protected_kind",
+            "kind 'ruled-at' is protected: ruling parentage lives in the "
+            "ruling verb family (put / move / detach / delete) and the "
+            "structural verbs, not the public reblade surface")
     for label, v in (("src", src), ("dst", dst)):
         if not isinstance(v, str) or not v:
             raise VerbError("validation_failed", f"{label} is required (uuid)")
@@ -1375,6 +1567,12 @@ def _h_open_item_put(conn, args, tx):
         # A no-op put changes nothing: no row event, updated untouched.
         final_name = name if renamed else row["name"]
 
+    # The host-side `rulings` array (ruled 2026-12-03, §4.2): the
+    # ride-alongs FOLLOW the host's primary row (array order) -- a no-op
+    # host (no primary row minted) anchors them via the default position.
+    host_rulings = None
+    if args.get("rulings") is not None:
+        host_rulings = _host_rulings(conn, tx, oid, args["rulings"])
     fresh = conn.execute("SELECT * FROM open_items WHERE id = ?", (oid,)).fetchone()
     out = _oi_render(fresh)
     if i is None:
@@ -1383,6 +1581,8 @@ def _h_open_item_put(conn, args, tx):
         # It carries the key "created", so on a name-addressed response it
         # stands in for the row's created timestamp (recoverable via get).
         out["created"] = created
+    if host_rulings is not None:
+        out["rulings"] = host_rulings
     return out
 
 
@@ -1417,6 +1617,11 @@ def _h_open_item_delete(conn, args, tx):
     row = _find_open_item(conn, args)
     oid, oname = row["id"], row["name"]
     incoming = conn.execute("SELECT * FROM reblades WHERE dst_uuid = ?", (oid,)).fetchall()
+    # The ruling cascade (one of the EXACTLY three delete-verb triggers,
+    # ruled 2026-12-03): the item dies as a parent; child rulings left
+    # with zero live parents die with it (inherent, unclaimed). Runs
+    # BEFORE the outgoing reblades (the ruled-at edges) are gone.
+    killed_rulings = _ruling_cascade(conn, [oid])
     conn.execute("DELETE FROM reblades WHERE src_uuid = ?", (oid,))  # outgoing
     conn.execute("DELETE FROM open_items WHERE id = ?", (oid,))
     tx.deleted.add(oid)
@@ -1428,7 +1633,8 @@ def _h_open_item_delete(conn, args, tx):
     # side-table material.
     _rev(tx, oid, "name", oname, None)
     return (
-        {"id": oid, "name": oname, "incoming": [_reblade_dict(r) for r in incoming]}
+        {"id": oid, "name": oname, "incoming": [_reblade_dict(r) for r in incoming],
+         "killed_rulings": killed_rulings}
     )
 
 
@@ -1438,7 +1644,7 @@ def _h_open_item_delete(conn, args, tx):
 # SPEC, "Read-surface keys" (the section after 3.17): count / emit_path /
 # emit_format on the six read verbs. A result can be counted before it is
 # fetched, or spilled to a file instead of the agent's context. No new
-# verbs -- the tool surface stays 20.
+# verbs -- the tool surface stays 21.
 
 # The window a fetch renders: the verb's own default (the normal branch,
 # limit omitted), no cap (the emit branch, limit omitted), or an explicit
@@ -1587,7 +1793,7 @@ _SEARCH_SOURCES = {
     "blade": [("chain_blades", "text", "chain_name")],
     "intention": [("chain_intentions", "name", "name")],
     "open_item": [("open_items", "name", "name"), ("open_items", "text", "name")],
-    "ruling": [("rulings", "number", "name"), ("rulings", "name", "name"), ("rulings", "body", "name")],
+    "ruling": [("rulings", "name", "name"), ("rulings", "body", "name")],
 }
 # the timeline probe (SPEC 3.17): the sidecar's event rows -- the
 # request's op, the field name, and the old/new values. A hit's id is
@@ -2494,6 +2700,566 @@ def _h_intention_delete(conn, args, tx):
     return rec
 
 
+# ------------------------------------------------------------------- ruling
+#
+# The ruling verb family (ruled 2026-12-03): parent -> ruling `ruled-at`
+# edges, the fourth ordering axis (ruling_order / historical_ruling_order,
+# identical machinery to the chain -> blade axis), and the orphan rescue.
+# Rulings are never autolink targets; the only ruled-at edge ops live in
+# this family plus the structural verbs (the reblade closure rejects the
+# kind on the public reblade surface: protected_kind). NO state-machine
+# logic of any kind: `state` is a plain value; force1 is the sole death
+# gate.
+
+
+# A ruling's parent space: chain / blade / open_item (a ruling is not a
+# valid parent; blades have no name -- single unambiguous resolution).
+_PARENT_SPACES = (
+    ("chain", "chain_headers"),
+    ("blade", "chain_blades"),
+    ("open_item", "open_items"),
+)
+
+
+def _resolve_parent(conn, uuid):
+    """A ruling-parent uuid -> its parent space, or None (unresolvable, or
+    a ruling / other entity -- rulings are not valid parents)."""
+    for space, table in _PARENT_SPACES:
+        if conn.execute(
+            f"SELECT 1 FROM {table} WHERE id = ?", (uuid,)
+        ).fetchone() is not None:
+            return space
+    return None
+
+
+def _check_parents(conn, parents, what="parents"):
+    """The `parents` param: a UUID-only array, >= 1, deduped silently,
+    each entry resolving to a chain / blade / open item."""
+    if not isinstance(parents, list) or not parents:
+        raise VerbError(
+            "validation_failed",
+            f"{what} is required (a non-empty array of parent uuids)")
+    seen, out = set(), []
+    for p in parents:
+        if not isinstance(p, str) or not _UUID_RE.match(p):
+            raise VerbError(
+                "validation_failed", f"{what} entries must be uuid strings")
+        if p in seen:
+            continue  # dedupe silently
+        if _resolve_parent(conn, p) is None:
+            raise VerbError(
+                "not_found",
+                f"parent {p} does not resolve to a chain, blade, or open item")
+        seen.add(p)
+        out.append(p)
+    return out
+
+
+def _ruling_check_state(conn, state):
+    """state validates against the ruling_states register (a plain value:
+    no terminality, no transition guards). None = absent (the default
+    applies on mint only)."""
+    if state is None:
+        return None
+    if not isinstance(state, str):
+        raise VerbError("validation_failed", "state must be a string")
+    if conn.execute(
+        "SELECT 1 FROM ruling_states WHERE name = ?", (state,)
+    ).fetchone() is None:
+        known = [r["name"] for r in conn.execute(
+            "SELECT name FROM ruling_states ORDER BY name")]
+        raise VerbError(
+            "validation_failed", f"unknown state {state!r} (known: {known})")
+    return state
+
+
+def _parent_list(conn, parent_id):
+    """A parent's live rulings in slot order (ruling_order pos)."""
+    return [r["ruling_id"] for r in conn.execute(
+        "SELECT ruling_id FROM ruling_order WHERE parent_id = ? ORDER BY pos",
+        (parent_id,))]
+
+
+def _ruling_parents(conn, rid):
+    """A ruling's live parents (its slots across parents, deterministic
+    slot order)."""
+    return [r["parent_id"] for r in conn.execute(
+        "SELECT parent_id FROM ruling_order WHERE ruling_id = ? "
+        "ORDER BY pos, parent_id", (rid,))]
+
+
+def _rebuild_ruling_order(conn, parent_id, ruling_ids):
+    """Re-establish gapless 0..n-1 order for a parent (the ruling-order
+    twin of _rebuild_order)."""
+    conn.execute("DELETE FROM ruling_order WHERE parent_id = ?", (parent_id,))
+    for pos, rid in enumerate(ruling_ids):
+        conn.execute(
+            "INSERT INTO ruling_order (parent_id, ruling_id, pos) VALUES (?, ?, ?)",
+            (parent_id, rid, pos))
+
+
+def _ruled_at_edge(conn, parent_id, rid, now):
+    """Mint the parent -> ruling ruled-at edge. DISK-ONLY (no history
+    rows: replay re-fires the ruling verb). Idempotent; returns 1 iff
+    freshly minted."""
+    cur = conn.execute(
+        "INSERT OR IGNORE INTO reblades (src_uuid, dst_uuid, kind, note, created) "
+        "VALUES (?, ?, ?, NULL, ?)", (parent_id, rid, RULED_AT, now))
+    return cur.rowcount
+
+
+def _ruling_response(row, parents, orphaned=None):
+    """A ruling-verb response: the record's fields (created/updated ISO)
+    + the post-verb live parents; `orphaned` (detach only) names the
+    holding pen when the rescue fired."""
+    out = {}
+    for k in row.keys():
+        v = row[k]
+        if v is None:
+            continue
+        out[k] = ns_to_iso(v) if k in ("created", "updated") else v
+    out["parents"] = parents
+    if orphaned is not None:
+        out["orphaned"] = orphaned
+    return out
+
+
+def _ruling_cascade(conn, dying_parents):
+    """The ruling cascade (ruled 2026-12-03): the trigger set is EXACTLY
+    the three delete verbs (chain_delete / blade_delete / open_item
+    delete). A dying parent's ruling_order slots die with it (the
+    polymorphic parent has no FK); a child ruling whose live parents all
+    died dies too -- its row, its OUTGOING reblades, and its slots:
+    INHERENT, UNCLAIMED, re-derived on replay (the subject row stays the
+    parent's own forensic row). Incoming reblades of OTHER kinds on a
+    dying ruling are preserved per the general rule. Call BEFORE the
+    dying parents' outgoing reblades (the ruled-at edges) are deleted.
+    Returns the killed child rulings (uuid + name) for the response."""
+    if not dying_parents:
+        return []
+    for p in dying_parents:
+        conn.execute("DELETE FROM ruling_order WHERE parent_id = ?", (p,))
+    killed = []
+    seen = set()
+    for r in conn.execute(
+            "SELECT DISTINCT r.id, r.name FROM rulings r "
+            "JOIN reblades rb ON rb.dst_uuid = r.id AND rb.kind = ? "
+            "WHERE rb.src_uuid IN ("
+            + ",".join("?" * len(dying_parents)) + ")",
+            (RULED_AT, *dying_parents)):
+        if r["id"] in seen:
+            continue
+        seen.add(r["id"])
+        rest = conn.execute(
+            "SELECT COUNT(*) c FROM ruling_order WHERE ruling_id = ?",
+            (r["id"],)).fetchone()["c"]
+        if rest == 0:  # every live parent died: the ruling dies with them
+            conn.execute("DELETE FROM reblades WHERE src_uuid = ?", (r["id"],))
+            conn.execute("DELETE FROM rulings WHERE id = ?", (r["id"],))
+            killed.append({"id": r["id"], "name": r["name"]})
+    return killed
+
+
+def _host_rulings(conn, tx, host_id, entries):
+    """The host-side `rulings` array (ruled 2026-12-03, §4.2) on
+    chain_put / blade_insert / open_item put: entries upserted by NAME
+    (the put side: rulings are created by name; the ruling put's
+    `parents` array is the UUID side). Each FRESH entry = one
+    `ruling / put` ride-along row (R, name, NULL -> name) FOLLOWING the
+    host's primary row (array order) + a disk-only host -> ruling
+    ruled-at edge + a host ruling_order slot. An EXISTING entry's
+    state/body change claims its one O1 row (the _intention_entries
+    precedent); an unchanged entry is a deduped idempotent upsert (zero
+    rows). The host's post-verb slot list rides the snapshot under the
+    block's anchor. Returns the upserted rulings (uuid + name)."""
+    if not isinstance(entries, list):
+        raise VerbError("validation_failed", "rulings must be an array")
+    out = []
+    touched = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            raise VerbError(
+                "validation_failed", "each ruling entry must be an object with 'name'")
+        name = entry.get("name")
+        _need_str(name, "ruling name")
+        state = _ruling_check_state(conn, entry.get("state"))
+        body = entry.get("body")
+        if body is not None and not isinstance(body, str):
+            raise VerbError("validation_failed", "body must be a string")
+        row = conn.execute(
+            "SELECT * FROM rulings WHERE name = ?", (name,)).fetchone()
+        if row is None:
+            rid = new_uuid7()
+            conn.execute(
+                "INSERT INTO rulings (id, name, state, body, created, updated) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (rid, name, state or "active", body, tx.now, tx.now))
+            # the ride-along: a first appearance is a change (array order)
+            _rev(tx, rid, "name", None, name, op=_op_token("ruling", "put"))
+            final_name = name
+        else:
+            rid, final_name = row["id"], row["name"]
+            changed = []
+            if state is not None and row["state"] != state:
+                changed.append(("state", state))
+            if body is not None and row["body"] != body:
+                changed.append(("body", body))
+            if changed:
+                cols = ", ".join(c + " = ?" for c, _ in changed)
+                conn.execute(
+                    f"UPDATE rulings SET {cols}, updated = ? WHERE id = ?",
+                    [v for _, v in changed] + [tx.now, rid])
+                # the modified row claims its ONE O1 row (the identity
+                # field, old == new -- the refining values mint no rows)
+                tx.revisions.append(
+                    (_op_token("ruling", "put"), rid, "name",
+                     row["name"], row["name"]))
+        # the host edge + slot: disk-only; a FRESH edge touches the host
+        if _ruled_at_edge(conn, host_id, rid, tx.now):
+            _rebuild_ruling_order(
+                conn, host_id, _parent_list(conn, host_id) + [rid])
+            touched.append(host_id)
+        out.append({"id": rid, "name": final_name})
+    if touched:
+        tx.snapshot_ruling_order(conn, touched)
+    return out
+
+
+def _find_ruling(conn, args):
+    """Ruling id/name addressing (put + move/detach/delete): id takes
+    precedence and must agree with a supplied name; both missing is
+    not_found."""
+    i = args.get("id")
+    n = args.get("name")
+    if i is not None:
+        if not isinstance(i, str) or not _UUID_RE.match(i):
+            raise VerbError("validation_failed", "id must be a uuid string")
+        row = conn.execute("SELECT * FROM rulings WHERE id = ?", (i,)).fetchone()
+        if row is None:
+            raise VerbError("not_found", f"ruling {i} not found")
+        if n is not None:
+            _need_str(n, "name")
+            if row["name"].casefold() != n.casefold():
+                raise VerbError(
+                    "validation_failed",
+                    f"name {n!r} does not match ruling {i} "
+                    f"(current name {row['name']!r})")
+        return row
+    if n is not None:
+        _need_str(n, "name")
+        row = conn.execute("SELECT * FROM rulings WHERE name = ?", (n,)).fetchone()
+        if row is None:
+            raise VerbError("not_found", f"ruling {n!r} not found")
+        return row
+    raise VerbError("not_found", "ruling requires id or name")
+
+
+def _h_ruling(conn, args, tx):
+    """The ruling tool (the 21st tool, ruled 2026-12-03): the write
+    surface for the ruling space. Actions: put | move | detach | delete.
+    Every call occupies one write id; a no-op put mints no rows and
+    bumps nothing, as a found open_item put does."""
+    action = args.get("action")
+    if action not in ("put", "move", "detach", "delete"):
+        raise VerbError(
+            "unsupported_action",
+            f"unsupported ruling action {action!r} - supported: put, move, "
+            "detach, delete")
+    if action == "put":
+        return _h_ruling_put(conn, args, tx)
+    if action == "move":
+        return _h_ruling_move(conn, args, tx)
+    if action == "detach":
+        return _h_ruling_detach(conn, args, tx)
+    return _h_ruling_delete(conn, args, tx)
+
+
+def _h_ruling_put(conn, args, tx):
+    """put: {name, state?, body?, parents[]} -- presence-masked upsert by
+    name (open_item style; a nameless put can never mint); parents =
+    UUID-only array, >= 1, deduped silently, each a chain / blade /
+    open_item. Fresh = ONE primary row (R, name, NULL -> name); a
+    row-changing update (a content column OR a gained parent) = ONE O1
+    row (name -> name); a no-op = ZERO rows. Parent edges are DISK-ONLY
+    ruled-at reblades (unclaimed; replay re-fires the put); a gained
+    parent appends a ruling_order slot (snapshot per touched parent,
+    anchored by the row). `updated` bumps only on an actual content
+    change (parentage is not content). No state-machine logic: state is
+    a plain value against the ruling_states register, default active on
+    mint."""
+    name = args.get("name")
+    if name is not None:
+        if not isinstance(name, str):
+            raise VerbError("validation_failed", "name must be a string")
+        if not name:
+            name = None  # hard guard: an empty name is a missing name
+    i = args.get("id")
+    if i is not None and not isinstance(i, str):
+        raise VerbError("validation_failed", "id must be a uuid string")
+    if name is None and i is None:
+        raise VerbError("validation_failed", "ruling put requires id or name")
+    parents = _check_parents(conn, args.get("parents"))
+    state = _ruling_check_state(conn, args.get("state"))
+    body = args.get("body")
+    if body is not None and not isinstance(body, str):
+        raise VerbError("validation_failed", "body must be a string")
+
+    row = None
+    if i is not None:
+        row = conn.execute(
+            "SELECT * FROM rulings WHERE id = ?", (i,)).fetchone()
+        if row is None:
+            raise VerbError("not_found", f"id {i} does not resolve to a ruling")
+        if name is not None and row["name"].casefold() != name.casefold():
+            # an id-addressed put is not a rename: name is the creation key
+            raise VerbError(
+                "validation_failed",
+                f"ruling id {i} is named {row['name']!r}, not {name!r}")
+    elif name is not None:
+        row = conn.execute(
+            "SELECT * FROM rulings WHERE name = ?", (name,)).fetchone()
+
+    if row is None:
+        # Mint: always through a non-empty name. ONE primary row -- a
+        # first appearance is a change.
+        rid = new_uuid7()
+        final_state = state if state is not None else "active"
+        conn.execute(
+            "INSERT INTO rulings (id, name, state, body, created, updated) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (rid, name, final_state, body, tx.now, tx.now))
+        _rev(tx, rid, "name", None, name)
+        created, row_changed = True, False
+    else:
+        rid = row["id"]
+        created = False
+        changed = []
+        if state is not None and row["state"] != state:
+            changed.append(("state", state))
+        if body is not None and row["body"] != body:
+            changed.append(("body", body))
+        if changed:
+            cols = ", ".join(c + " = ?" for c, _ in changed)
+            conn.execute(
+                f"UPDATE rulings SET {cols}, updated = ? WHERE id = ?",
+                [v for _, v in changed] + [tx.now, rid])
+        row_changed = bool(changed)
+
+    # Parent edges: DISK-ONLY (no history rows). A slot is appended per
+    # FRESH edge; a gained parent changes the ruling's state (parentage)
+    # -- when the rulings row itself did not change, the update still
+    # claims its ONE O1 row (the identity field, old == new), which also
+    # anchors the ruling-order snapshot.
+    fresh_parents = []
+    for p in parents:
+        if _ruled_at_edge(conn, p, rid, tx.now):
+            _rebuild_ruling_order(
+                conn, p, _parent_list(conn, p) + [rid])
+            fresh_parents.append(p)
+    if not created and (row_changed or fresh_parents):
+        tx.revisions.append(
+            (tx.op, rid, "name", row["name"], row["name"]))
+    if fresh_parents:
+        tx.snapshot_ruling_order(conn, fresh_parents)
+
+    fresh = conn.execute(
+        "SELECT * FROM rulings WHERE id = ?", (rid,)).fetchone()
+    out = _bare(fresh)
+    if i is None:
+        out["created"] = created
+    out["parents"] = _ruling_parents(conn, rid)
+    return out
+
+
+def _h_ruling_move(conn, args, tx):
+    """move: {id/name, to_parent} -- the 1:1 parentage transfer (the
+    sole-parent re-parent; the batch remove-then-add footgun on the
+    public reblade surface is gone with the reblade closure). ONE row
+    claims the transfer (R, ruled-at, old -> new, ruling / move); the
+    old edge dies, the new edge is minted (both disk-only), the slots
+    swap, and the rulings row is UNMODIFIED (parentage is not content:
+    no updated bump). The cascade is NEVER invoked -- a transfer is not
+    a death. Requires EXACTLY ONE live parent (a multi-parent transfer
+    has no single old parent); a move onto the current parent is a true
+    no-op (zero events, no order churn)."""
+    row = _find_ruling(conn, args)
+    rid, rname = row["id"], row["name"]
+    to_parent = args.get("to_parent")
+    if not isinstance(to_parent, str) or not to_parent:
+        raise VerbError("validation_failed", "to_parent is required (a parent uuid)")
+    if _resolve_parent(conn, to_parent) is None:
+        raise VerbError(
+            "not_found",
+            f"parent {to_parent} does not resolve to a chain, blade, or open item")
+    live = _ruling_parents(conn, rid)
+    if len(live) != 1:
+        raise VerbError(
+            "validation_failed",
+            f"ruling {rname!r} has {len(live)} live parent(s); move is a "
+            "1:1 parentage transfer and requires exactly one")
+    old_parent = live[0]
+    if to_parent == old_parent:
+        # true no-op (2026-12-01 ruling): the disk has not changed, so
+        # there is literally nothing to record.
+        return _ruling_response(row, [old_parent])
+    conn.execute(
+        "DELETE FROM reblades WHERE src_uuid = ? AND dst_uuid = ? AND kind = ?",
+        (old_parent, rid, RULED_AT))
+    _ruled_at_edge(conn, to_parent, rid, tx.now)
+    _rebuild_ruling_order(
+        conn, old_parent, [x for x in _parent_list(conn, old_parent) if x != rid])
+    _rebuild_ruling_order(
+        conn, to_parent, _parent_list(conn, to_parent) + [rid])
+    _rev(tx, rid, RULED_AT, old_parent, to_parent)
+    # both parents (the emptied one contributes nothing), anchored by
+    # the move row
+    tx.snapshot_ruling_order(conn, [old_parent, to_parent])
+    return _ruling_response(row, [to_parent])
+
+
+def _h_ruling_detach(conn, args, tx):
+    """detach: {id/name, parents[]} -- pops the ruling off the listed
+    parents WITHOUT destruction; one row per DETACHED parent, PARAM
+    ORDER (R, ruled-at, P -> NULL, ruling / detach); a listed parent
+    that is not live is a no-op pop (nothing to detach: no row, no
+    error). The rulings row is UNMODIFIED (no updated bump). The ORPHAN
+    RESCUE (ruled 2026-12-03): a detach that would leave zero live
+    parents, in the one spanning tx, in this emission order -- (1)
+    chain_put the server constant `Orphaned Qatena Rulings` (a row only
+    on the first-ever orphanage: (Orphaned, name, NULL -> name,
+    chain / put); a true no-op thereafter; a user chain bearing the
+    name is adopted via the normal upsert); (2) the rescue row
+    (R, ruled-at, NULL -> Orphaned, ruling / put -- the clone row's
+    exact shape: a parent-gain) + the edge + the pen's slot -- minted
+    ONLY on an actual parent-gain (a fresh pen, or an existing pen that
+    is not already a live parent; the edge + slot of an already-live
+    pen stand and are not re-minted); (3) the bulk detach rows. R is never parentless at any point (the would-
+    orphan condition is state-derivable at the boundary: replay
+    re-derives the rescue identically). The pen's snapshot rides the
+    same anchor (the first detach row). REFUSAL: popping the pen as the
+    SOLE live parent (the rescue would cancel the detach) --
+    not_empty-shaped, deflected like every guard refusal; the response
+    routes to ruling delete force1 (the sole death gate)."""
+    row = _find_ruling(conn, args)
+    rid, rname = row["id"], row["name"]
+    listed = _check_parents(conn, args.get("parents"))
+    live = _ruling_parents(conn, rid)
+    live_set = set(live)
+    detached = [p for p in listed if p in live_set]
+    post = [p for p in live if p not in set(detached)]
+
+    o_row = conn.execute(
+        "SELECT id FROM chain_headers WHERE name = ?", (ORPHANED_CHAIN,)
+    ).fetchone()
+    if o_row is not None and live == [o_row["id"]] and o_row["id"] in detached:
+        raise VerbError(
+            "not_empty",
+            f"ruling {rname!r} is held by {ORPHANED_CHAIN!r} as its sole "
+            "live parent: a detach cannot pop it (the rescue would "
+            "re-add it) -- with exactly one parent, ruling delete "
+            "force1 is the verb that finishes the job")
+
+    rescue = not post
+    orphaned_id = None
+    rescue_row = False  # the pen actually GAINED the ruling
+    if rescue:
+        if o_row is None:
+            # (1) the first-ever orphanage: the holding pen is born; its
+            # row (family chain / put) precedes the edge that references
+            # it (the emission-order principle).
+            orphaned_id = new_uuid7()
+            conn.execute(
+                "INSERT INTO chain_headers (id, name, created, updated) "
+                "VALUES (?, ?, ?, ?)",
+                (orphaned_id, ORPHANED_CHAIN, tx.now, tx.now))
+            _rev(tx, orphaned_id, "name", None, ORPHANED_CHAIN,
+                 op=_op_token("chain_put"))
+            rescue_row = True  # a fresh pen is by definition a parent-gain
+        else:
+            orphaned_id = o_row["id"]  # a true no-op: zero rows
+            rescue_row = orphaned_id not in live_set  # already live: no gain
+        if rescue_row:
+            # (2) the rescue row: a parent-gain = ruling / put, + the disk
+            # edge + the pen's slot. An already-live pen gains nothing --
+            # its edge + slot stand, and re-minting them would be a false
+            # claim (and a UNIQUE violation in ruling_order).
+            _rev(tx, rid, RULED_AT, None, orphaned_id,
+                 op=_op_token("ruling", "put"))
+            _ruled_at_edge(conn, orphaned_id, rid, tx.now)
+            _rebuild_ruling_order(
+                conn, orphaned_id, _parent_list(conn, orphaned_id) + [rid])
+    # (3) the bulk detach rows, param order. When the rescue fires the pen
+    # is the LAST WORD: its re-addition stands, so it is out of the
+    # effective detach set -- no P -> NULL row for a parent that ends the
+    # verb live (R is never parentless at any point; a pen-pop here would
+    # be a false claim the rescue immediately re-derives).
+    if rescue:
+        detached = [p for p in detached if p != orphaned_id]
+    tx.set_anchor()  # the anchor = the first detach row
+    for p in detached:
+        _rev(tx, rid, RULED_AT, p, None, op=_op_token("ruling", "detach"))
+    for p in detached:
+        conn.execute(
+            "DELETE FROM reblades WHERE src_uuid = ? AND dst_uuid = ? AND kind = ?",
+            (p, rid, RULED_AT))
+        _rebuild_ruling_order(
+            conn, p, [x for x in _parent_list(conn, p) if x != rid])
+    touched = list(detached)
+    if rescue_row:
+        touched.append(orphaned_id)  # pen snapshot only when its list changed
+    tx.snapshot_ruling_order(conn, touched)
+    return _ruling_response(
+        row, post + ([orphaned_id] if rescue else []),
+        orphaned=ORPHANED_CHAIN if rescue else None)
+
+
+def _h_ruling_delete(conn, args, tx):
+    """delete: {id/name, force1?} -- DEFAULT: REJECT with the
+    not_empty shape RETURNING ALL LIVE PARENT UUIDS (refusals are
+    deflected; the list is the information). force1 succeeds iff
+    EXACTLY ONE live parent: the ruling + its last edge die; exactly
+    ONE forensic row (R, name, name -> NULL, ruling / delete); the edge
+    removal is verb-inherent (disk-only, unclaimed). NO state-machine
+    logic: force1 is the sole death gate (detach structurally cannot
+    reach zero parents -- the rescue inserts first). The sole slot
+    drops; the parent ending empty contributes zero snapshot rows (the
+    emptying reads off the forensic row -- the blade-side rule), a
+    parent retaining other rulings snapshots its post list. A
+    zero-live-parents ruling death is inherent / unclaimed /
+    re-derived (the cascade-killed reporting at the delete verbs)."""
+    row = _find_ruling(conn, args)
+    rid, rname = row["id"], row["name"]
+    live = _ruling_parents(conn, rid)
+    if not args.get("force1") or len(live) != 1:
+        plist = ", ".join(live) if live else "(none)"
+        raise VerbError(
+            "not_empty",
+            f"ruling {rname!r} is not empty: {len(live)} live parent(s): "
+            f"{plist}")
+    sole = live[0]
+    # the incoming reblades of OTHER kinds are preserved (the general
+    # rule) and reported; the sole parent's ruled-at edge dies
+    # verb-inherent.
+    incoming = [
+        r for r in conn.execute(
+            "SELECT * FROM reblades WHERE dst_uuid = ? AND kind <> ?",
+            (rid, RULED_AT))
+    ]
+    conn.execute(
+        "DELETE FROM reblades WHERE src_uuid = ? AND dst_uuid = ? AND kind = ?",
+        (sole, rid, RULED_AT))
+    conn.execute("DELETE FROM reblades WHERE src_uuid = ?", (rid,))
+    conn.execute("DELETE FROM rulings WHERE id = ?", (rid,))
+    tx.deleted.add(rid)
+    _rev(tx, rid, "name", rname, None)
+    _rebuild_ruling_order(
+        conn, sole, [x for x in _parent_list(conn, sole) if x != rid])
+    tx.snapshot_ruling_order(conn, [sole])
+    out = _bare(row)
+    out["incoming"] = [_reblade_dict(r) for r in incoming]
+    return out
+
+
 # ------------------------------------------------------------------ dispatch
 
 _WRITE_DISPATCH = {
@@ -2510,6 +3276,7 @@ _WRITE_DISPATCH = {
     "batch": _h_batch,
     "open_item": _h_open_item,
     "intention": _h_intention,
+    "ruling": _h_ruling,
     "deflected_write": _h_deflected_write,
 }
 
@@ -2522,12 +3289,12 @@ _READ_HANDLERS = {
     "history": _h_history,
 }
 
-# 14 write + 6 read = 20 verbs
+# 15 write + 6 read = 21 verbs
 ALL_VERBS = tuple(_WRITE_DISPATCH) + tuple(_READ_HANDLERS)
 
 
 def execute(conn, verb, args):
-    """Dispatch one of the 20 SPEC 3 verbs. Pure JSON-serializable dict, or VerbError."""
+    """Dispatch one of the 21 SPEC 3 verbs. Pure JSON-serializable dict, or VerbError."""
     if not isinstance(args, dict):
         args = {}
     read = _READ_HANDLERS.get(verb)

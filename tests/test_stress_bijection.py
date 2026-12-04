@@ -9,7 +9,8 @@ entity ids are uuid7 and irrelevant):
   * 1000 chains, each assigned 0-3 intentions (in various ways);
   * 5000 blades in IRREGULAR chain lengths (some chains empty);
   * 50 open items with arbitrary content.
-  * Rulings: ignored (empty).
+  * Rulings: in-scope for the bijection (empty in the fixture; the
+    battery + random tail exercise the ruling verb and its hosts).
 Every level shares the same word pool, and blade / open-item texts embed
 whole alias strings (intention names, chain names, open item names), so
 name-refs fire more or less randomly at blade write time, as under normal
@@ -42,6 +43,20 @@ Per write the test asserts:
           reblades;
         - blade_insert / blade_edit: the autolink name-refs (minted +
           stale removals).
+      Rulings (ruled 2026-12-03): EVERY ruled-at edge add/remove is
+      unclaimed, whatever verb carried it (the reblade closure makes the
+      ruling verb family their only minter -- replay re-fires the ruling
+      verb): the ruling put/move/detach/delete edges, the split's
+      clone/move edges, the merge's relink pair, the host-side `rulings`
+      array's edges, and the cascade's. Every removed rulings row WITHOUT
+      a `ruling / delete` row of its own is a cascade kill (unclaimed,
+      re-derived) -- the killed ruling's outgoing reblades ride with it.
+      Ruling-verb rows that carry no row modification of their own are
+      the ruled extras (the mirror of the split driver): a ruling move
+      (edge pair unclaimed, the rulings row unmodified), a ruling detach
+      (one row per detached parent, the rulings row unmodified), the
+      orphan-rescue row (the fresh pen's header IS claimed 1:1 by its own
+      chain / put row), and the split's clone/move disposition rows.
       All are re-derived when the recorded verb is re-fired on replay
       (rewinds cut at write_id boundaries). The one other claimed extra:
       a same-chain blade_move to a DIFFERENT position claims the blade
@@ -53,7 +68,7 @@ Per write the test asserts:
   (b) every history row's uuid is a live (pre or post) entity; the
       write_index sequence is 1..N; the history_id run is dense; and the
       main history_refs mirror matches the sidecar row-for-row.
-  (c) historical_blade_order: for the five snapshot verbs, the exact
+  (c) historical_blade_order: for the snapshot verbs, the exact
       post-verb slot lists per anchor (gapless pos, equal to the post
       blade_order); a chain ending a verb empty contributes zero rows;
       the set of snapshot chains == touched chains with a changed,
@@ -61,10 +76,25 @@ Per write the test asserts:
       non-snapshot verbs. Anchors: the op's first minted row -- for
       chain_split / chain_merge that is the driver row (the ride-along
       rows, minted before it, anchor nothing).
+      historical_ruling_order: the same parity, mirrored over the fourth
+      ordering axis (parent -> rulings). For every ruling-touching verb
+      (ruling put/move/detach/delete, chain_split, chain_merge, and the
+      host-side `rulings` arrays on chain_put / blade_insert / open_item
+      put) the touched parents' COMPLETE post-verb ruling slot lists are
+      copied, gapless, anchored by the op's first OWN minted row (the
+      fresh pen's birth row anchors nothing on a rescue detach -- the
+      first detach row does; a no-op host anchors its first ride-along).
+      A parent ending a verb with an empty ruling list contributes zero
+      rows. The snapshot rows mint NO history rows and NO history_refs
+      mirror (they are a sibling append-only log, outside the bijection
+      subject set).
   (d) the reblade event rows == the EXPLICIT reblade_add / reblade_remove
       ops of the write (an idempotent duplicate add claims nothing; the
       autolink name-refs, the split's traveler refs, and the merge's
-      retarget pair are disk-only).
+      retarget pair are disk-only). The ruled-at kind is NEVER explicit
+      (the reblade closure rejects it, protected_kind) -- every ruled-at
+      edge is a ruling-verb / split / merge / host-side consequence,
+      disk-only.
 
 Plus: the deflection cache still parks a failed write (args, not history
 rows) and the manual clear flips it (the shipped two-value state; the
@@ -99,20 +129,22 @@ NONCE = [f"nonce{j:03d}" for j in range(300)]
 # the bijection subject set (SPEC §1): every main-db table except
 # bookkeeping/ledger (autoexport_registers, reblade_kinds, open_item_states,
 # ruling_states), deflected_writes (memory, not truth), the timeline
-# (history_refs, genesis, the sidecar), meta, rulings (ignored), and
-# blade_order (OUT of the subject set -- the Option B ruling: claimed by
-# the sidecar historical_blade_order snapshot instead).
+# (history_refs, genesis, the sidecar), meta, and the order tables
+# (blade_order OUT of the subject set -- the Option B ruling: claimed by
+# the sidecar historical_blade_order snapshot instead; ruling_order the
+# same, via historical_ruling_order).
 IN_SCOPE = {
     "chain_headers": ("id",),
     "chain_intentions": ("id",),
     "chain_intention_map": ("chain_id", "intention_id"),
     "chain_blades": ("id",),
     "open_items": ("id",),
+    "rulings": ("id",),
     "reblades": ("src_uuid", "dst_uuid", "kind"),
 }
 EXCLUDE = ("created", "updated")  # machine columns, never content
 SNAP_VERBS = ("blade_insert", "blade_move", "blade_delete",
-              "chain_split", "chain_merge")
+              "chain_split", "chain_merge", "ruling")
 UUID7_RE = re.compile(
     r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
 
@@ -258,7 +290,12 @@ class StressBijection(unittest.TestCase):
                 "SELECT chain_id, blade_id FROM blade_order "
                 "ORDER BY chain_id, pos"):
             orders.setdefault(r["chain_id"], []).append(r["blade_id"])
-        return tables, orders
+        rorders = {}
+        for r in self.main.execute(
+                "SELECT parent_id, ruling_id FROM ruling_order "
+                "ORDER BY parent_id, pos"):
+            rorders.setdefault(r["parent_id"], []).append(r["ruling_id"])
+        return tables, orders, rorders
 
     @staticmethod
     def _diff(pre, post):
@@ -280,19 +317,45 @@ class StressBijection(unittest.TestCase):
         return [(verb, args, meta)]
 
     def _resolve_touched(self, ops, pre, post):
-        """Per-op touched chains, with the split's minted chain resolved
-        from the post state."""
+        """Per-op touched chains (+ ruling touched parents), with the
+        split's minted chain (__new__), the orphanage's holding pen
+        (__pen__), and the host-side array's minted host (__host__)
+        resolved from the post state."""
         new_headers = [k[0] for k in post["chain_headers"]
                        if k not in pre["chain_headers"]]
-        out, ni = [], 0
+        new_blades = [k[0] for k in post["chain_blades"]
+                      if k not in pre["chain_blades"]]
+        new_oi = [k[0] for k in post["open_items"]
+                  if k not in pre["open_items"]]
+        out, r_out = [], []
+        nh, nb, no = 0, 0, 0
         for ov, oa, om in ops:
             touched = list(om.get("touched", []))
             if ov == "chain_split":
-                touched = [new_headers[ni] if t == "__new__" else t
+                touched = [new_headers[nh] if t == "__new__" else t
                            for t in touched]
-                ni += 1
+                nh += 1
             out.append((ov, touched))
-        return out
+            rt = list(om.get("r_touched", []))
+            if ov == "chain_split" and "__new__" in rt:
+                rt = [new_headers[nh - 1] if t == "__new__" else t
+                      for t in rt]
+            elif ov == "ruling" and oa.get("action") == "detach" \
+                    and "__pen__" in rt:
+                rt = [new_headers[nh] if t == "__pen__" else t for t in rt]
+                nh += 1
+            elif ov == "blade_insert" and "__host__" in rt:
+                rt = [new_blades[nb] if t == "__host__" else t for t in rt]
+                nb += 1
+            elif ov == "chain_put" and "__host__" in rt:
+                rt = [new_headers[nh] if t == "__host__" else t for t in rt]
+                nh += 1
+            elif ov == "open_item" and oa.get("action") == "put" \
+                    and "__host__" in rt:
+                rt = [new_oi[no] if t == "__host__" else t for t in rt]
+                no += 1
+            r_out.append((ov, rt))
+        return out, r_out
 
     def _hist_rows(self, wid):
         return [dict(r) for r in self.hist.execute(
@@ -305,9 +368,27 @@ class StressBijection(unittest.TestCase):
             "FROM historical_blade_order WHERE write_id = ? ORDER BY rowid",
             (wid,))]
 
+    def _hro_rows(self, wid):
+        return [dict(r) for r in self.hist.execute(
+            "SELECT history_id, parent_id, ruling_id, pos "
+            "FROM historical_ruling_order WHERE write_id = ? ORDER BY rowid",
+            (wid,))]
+
     def _anchor_hid(self, rows, ov, oa, om):
         """The op's ANCHOR history row (the verb's first minted row; the
-        split's driver row), identified by its event identity."""
+        split's driver row), identified by its event identity. For a
+        ruling-order snapshot the anchor is the op's first OWN minted
+        row: a ruling put/move/delete is its own row, a detach is its
+        FIRST DETACH row (the rescue pen rows lead it and anchor
+        nothing), a split/merge is the driver, a host-side `rulings`
+        array is the host's primary row (or the first ride-along when the
+        host is a no-op)."""
+        if ov == "ruling":
+            op_tok = f"ruling / {oa.get('action')}"
+            for r in rows:  # emission order: the first of the op's own
+                if r["op"] == op_tok and (  # family token is its anchor
+                        "id" not in oa or r["uuid"] == oa["id"]):
+                    return r["history_id"]
         for r in rows:  # emission order: the first match is the op's
             if ov == "blade_insert" and r["op"] == "blade / insert" \
                     and r["field"] == "text" and r["new_val"] == oa["text"]:
@@ -326,12 +407,25 @@ class StressBijection(unittest.TestCase):
                     and r["uuid"] == om["fold_id"] \
                     and r["new_val"] == om["into_id"]:
                 return r["history_id"]
+            if ov == "chain_put" and r["op"] == "chain / put" \
+                    and r["field"] == "name":
+                return r["history_id"]
+            if ov == "open_item" and oa.get("action") == "put" \
+                    and r["op"] == "open_item / put" \
+                    and r["field"] == "name":
+                return r["history_id"]
+        if ov in ("chain_put", "blade_insert", "open_item"):
+            # a no-op host: the default anchor position is the first
+            # ruling ride-along the block mints
+            for r in rows:
+                if r["op"] == "ruling / put" and r["field"] == "name":
+                    return r["history_id"]
         self.fail(f"anchor row for {ov} not found among the write's rows")
 
     def _assert_write(self, label, verb, args, meta, res, pre, post):
         with self.subTest(label):
-            pre_t, pre_o = pre
-            post_t, post_o = post
+            pre_t, pre_o, pre_ro = pre
+            post_t, post_o, post_ro = post
             wid = res["write_id"]
             self.assertRegex(wid, UUID7_RE)
             ops = self._ops_view(verb, args, meta, label)
@@ -351,7 +445,35 @@ class StressBijection(unittest.TestCase):
             # autolinks; chain_merge's travels + map union + retarget
             # pair + fold's outgoing reblades; the deletes' cascades;
             # the blade writes' autolink name-refs.
-            resolved = self._resolve_touched(ops, pre_t, post_t)
+            resolved, r_resolved = self._resolve_touched(ops, pre_t, post_t)
+            rows = self._hist_rows(wid)
+            # ruled-at edges are NEVER claimed (the reblade closure,
+            # ruled 2026-12-03: the ruling verb family is their only
+            # minter -- replay re-fires the ruling verb): every
+            # add/remove is unclaimed, whatever verb carried it (the
+            # ruling put/move/detach/delete edges, the split's clone /
+            # move edges, the merge's relink pair, the host-side array's
+            # edges, the cascade's).
+            for bucket in (added, removed):
+                for k in [k for k in bucket["reblades"]
+                          if k[2] == "ruled-at"]:
+                    bucket["reblades"].remove(k)
+                    mod_count -= 1
+            # ruling rows: a `ruling / delete` row claims its subject 1:1
+            # (the force1 death gate); every OTHER removed rulings row is
+            # a cascade kill (inherent, unclaimed, re-derived) -- and the
+            # killed ruling's outgoing reblades ride with it (the
+            # ruled-at ones above already accounted).
+            deleted_rulings = {r["uuid"] for r in rows
+                               if r["op"] == "ruling / delete"}
+            for k in list(removed["rulings"]):
+                rid = k[0]
+                for e in [e for e in removed["reblades"] if e[0] == rid]:
+                    removed["reblades"].remove(e)
+                    mod_count -= 1
+                if rid not in deleted_rulings:  # a cascade kill: unclaimed
+                    removed["rulings"].remove(k)
+                    mod_count -= 1
             pre_names = {v[1]: k[0] for k, v in pre_t["chain_headers"].items()}
             pre_hdr_ids = set(pre_names.values())
             for (ov, oa, om), (_rov, rch) in zip(ops, resolved):
@@ -488,8 +610,26 @@ class StressBijection(unittest.TestCase):
                         pre_o.get(c) != post_o.get(c)
                         for c in om.get("touched", [])):
                     extra += 1
+            # the ruling-family claimed rows that carry no row
+            # modification of their own: a ruling move (the edge pair is
+            # unclaimed, the rulings row unmodified), a ruling detach
+            # (one row per detached parent), the orphan-rescue row (the
+            # fresh pen's header is claimed 1:1 by its own chain / put
+            # row), the split's clone/move disposition rows, and a
+            # ruling put that gains a parent WITHOUT a content change
+            # (the rulings row is unmodified on disk -- parentage lives
+            # in the excluded ruling_order -- the O1 row is the
+            # snapshot's anchor: the same category as the same-chain
+            # move's O1 row).
+            extra += sum(
+                1 for r in rows
+                if r["op"] in ("ruling / move", "ruling / detach")
+                or (r["op"] == "ruling / put" and r["field"] == "ruled-at")
+                or (r["op"] == "ruling / put" and r["uuid"]
+                    not in {k[0] for k in added["rulings"]}
+                    and r["uuid"] not in {k[0] for k
+                                         in changed["rulings"]}))
 
-            rows = self._hist_rows(wid)
             self.assertEqual(
                 len(rows), mod_count + extra,
                 f"{label}: {len(rows)} history rows vs {mod_count + extra} "
@@ -581,6 +721,71 @@ class StressBijection(unittest.TestCase):
                     set(groups), set(expect_tagged),
                     f"{label}: snapshot groups {set(groups)} != "
                     f"{set(expect_tagged)}")
+
+            # -- (c2) the historical_ruling_order snapshots -------------
+            # the parity mirrored over the fourth ordering axis (the
+            # parent -> rulings slots): same gapless / latest-equals-post /
+            # anchor-grouping invariants; the snapshot rows mint no
+            # history rows and no history_refs mirror (checked in (d)'s
+            # mirror assertion -- they are not sidecar history rows).
+            hro = self._hro_rows(wid)
+            if not rows:
+                self.assertEqual(
+                    hro, [],
+                    f"{label}: a zero-event write leaves no ruling "
+                    "snapshot rows")
+            else:
+                r_changed = {p for p, l in post_ro.items()
+                             if pre_ro.get(p, []) != l}
+                r_touched_all = {p for _ov, t in r_resolved for p in t}
+                self.assertLessEqual(
+                    r_changed, r_touched_all,
+                    f"{label}: a ruling list changed on an untouched "
+                    f"parent {r_changed - r_touched_all}")
+                r_groups = {}  # anchor history_id -> {parent_id: [rows]}
+                for r in hro:
+                    r_groups.setdefault(r["history_id"], {}) \
+                          .setdefault(r["parent_id"], []).append(r)
+                for hid, parents in r_groups.items():
+                    for pid, g in parents.items():
+                        self.assertEqual(
+                            [r["pos"] for r in g], list(range(len(g))),
+                            f"{label}: gapless pos for parent {pid}")
+                # the consumer-side lookup: the state of parent X at write
+                # W is the max-history_id set for X within W
+                r_latest = {}
+                for hid, parents in r_groups.items():
+                    for pid in parents:
+                        if pid not in r_latest or hid > r_latest[pid]:
+                            r_latest[pid] = hid
+                for pid, hid in r_latest.items():
+                    self.assertEqual(
+                        [r["ruling_id"] for r in r_groups[hid][pid]],
+                        post_ro[pid],
+                        f"{label}: the latest ruling snapshot for {pid} "
+                        f"(anchor {hid}) must equal the post slot list")
+                r_expect_tagged = {}
+                for (ov, oa, om), (_ov2, rt) in zip(ops, r_resolved):
+                    if not rt:
+                        continue
+                    op_expect = {p for p in rt
+                                 if p in r_changed and post_ro.get(p)}
+                    if not op_expect:
+                        continue  # unchanged or ended empty: no rows
+                    hid = self._anchor_hid(rows, ov, oa, om)
+                    self.assertIn(
+                        hid, r_groups,
+                        f"{label}: {ov} ruling anchor {hid} has no "
+                        "snapshot rows")
+                    self.assertEqual(
+                        set(r_groups[hid]), op_expect,
+                        f"{label}: {ov} ruling snapshot parents "
+                        f"{set(r_groups[hid])} != {op_expect}")
+                    r_expect_tagged[hid] = op_expect
+                self.assertEqual(
+                    set(r_groups), set(r_expect_tagged),
+                    f"{label}: ruling snapshot groups {set(r_groups)} != "
+                    f"{set(r_expect_tagged)}")
 
             # -- (d) the reblade rows == the explicit reblade ops --------
             # (ruled 2026-12-02: the autolink name-refs, the split's
@@ -927,6 +1132,193 @@ class StressBijection(unittest.TestCase):
                     "open_item", {"action": "delete", "name": "Stress Task One"},
                     {})
 
+        # -- rulings (the 21st tool, ruled 2026-12-03) --------------------
+        rpar1 = self._chain_with(1)
+        rpar2 = self._other_chain(rpar1)
+        rpar3 = self._q(
+            "SELECT id FROM chain_headers WHERE id NOT IN (?, ?) "
+            "ORDER BY id LIMIT 1", (rpar1, rpar2))["id"]
+        self._write("R1 ruling put (fresh, two parents)", "ruling",
+                    {"action": "put", "name": "Stress Ruling One",
+                     "body": "stress ruling body",
+                     "parents": [rpar1, rpar2]},
+                    {"r_touched": [rpar1, rpar2]})
+        self._write("R2 ruling put (no-op: same state, same parents)",
+                    "ruling",
+                    {"action": "put", "name": "Stress Ruling One",
+                     "state": "active",
+                     "parents": [rpar1, rpar2]}, {})
+        self._write("R3 ruling put (state change: O1 row)", "ruling",
+                    {"action": "put", "name": "Stress Ruling One",
+                     "state": "final",
+                     "parents": [rpar1, rpar2]}, {})
+        r1 = self._q(
+            "SELECT id FROM rulings WHERE name = 'Stress Ruling One'")["id"]
+        self._write("R4 ruling put (gained parent: O1 row + slot)",
+                    "ruling",
+                    {"action": "put", "id": r1,
+                     "parents": [rpar1, rpar2, rpar3]},
+                    {"r_touched": [rpar3]})
+        r4p1 = self._chain_with(1)
+        r4p2 = self._other_chain(r4p1)
+        self._write("R5 ruling put (second ruling, two parents)", "ruling",
+                    {"action": "put", "name": "Stress Ruling Two",
+                     "parents": [r4p1, r4p2]},
+                    {"r_touched": [r4p1, r4p2]})
+        r4 = self._q(
+            "SELECT id FROM rulings WHERE name = 'Stress Ruling Two'")["id"]
+        self._write("R6 ruling detach (one of two: no rescue)", "ruling",
+                    {"action": "detach", "id": r4, "parents": [r4p1]},
+                    {"r_touched": [r4p1]})
+        self._write("R7 ruling detach (the last parent: fresh-pen rescue)",
+                    "ruling",
+                    {"action": "detach", "id": r4, "parents": [r4p2]},
+                    {"r_touched": [r4p2, "__pen__"]})
+        pen = self._q(
+            "SELECT id FROM chain_headers "
+            "WHERE name = 'Orphaned Qatena Rulings'")["id"]
+        # the guard refusals + the reblade closure: all deflected
+        with self.subTest("R8 the ruling guard refusals + the reblade "
+                          "closure refuse and deflect"):
+            res, is_err = server._call_routed(self._tmp, "ruling", {
+                "action": "detach", "id": r4, "parents": [pen],
+                "vambrace": self._key})
+            self.assertTrue(is_err, res)
+            self.assertEqual(res["error"]["code"], "not_empty")
+            res, is_err = server._call_routed(self._tmp, "ruling", {
+                "action": "delete", "name": "Stress Ruling One",
+                "force1": True, "vambrace": self._key})
+            self.assertTrue(is_err, res)
+            self.assertEqual(res["error"]["code"], "not_empty")
+            res, is_err = server._call_routed(self._tmp, "ruling", {
+                "action": "delete", "name": "Stress Ruling One",
+                "vambrace": self._key})
+            self.assertTrue(is_err, res)
+            self.assertEqual(res["error"]["code"], "not_empty")
+            self.assertIn(rpar1, res["error"]["message"])
+            res, is_err = server._call_routed(self._tmp, "reblade_add", {
+                "src": rpar3, "dst": r4, "kind": "ruled-at",
+                "vambrace": self._key})
+            self.assertTrue(is_err, res)
+            self.assertEqual(res["error"]["code"], "protected_kind")
+            res, is_err = server._call_routed(self._tmp, "reblade_remove", {
+                "src": pen, "dst": r4, "kind": "ruled-at",
+                "vambrace": self._key})
+            self.assertTrue(is_err, res)
+            self.assertEqual(res["error"]["code"], "protected_kind")
+            rows = self._qa(
+                "SELECT op, state, group_id, error FROM deflected_writes "
+                "ORDER BY id DESC LIMIT 5")
+            self.assertEqual(
+                [r["op"] for r in rows],
+                ["reblade_remove", "reblade_add", "ruling", "ruling",
+                 "ruling"])
+            self.assertTrue(all(r["group_id"] is None for r in rows))
+            self.assertTrue(all(r["state"] == "pending" for r in rows))
+            self.assertIn("protected_kind", rows[0]["error"])
+            self.assertIn("protected_kind", rows[1]["error"])
+            self.assertIn("not_empty", rows[2]["error"])
+            self.assertIn("not_empty", rows[3]["error"])
+            self.assertIn("not_empty", rows[4]["error"])
+            # the ruling verb's own edge stands: the refusals touched
+            # nothing
+            self.assertEqual(
+                [r["parent_id"] for r in self._qa(
+                    "SELECT parent_id FROM ruling_order "
+                    "WHERE ruling_id = ? ORDER BY pos", (r4,))],
+                [pen])
+        self._write("R9 ruling delete force1 (the sole death gate; the "
+                    "pen ends empty: zero snapshot rows)", "ruling",
+                    {"action": "delete", "id": r4, "force1": True},
+                    {"r_touched": [pen]})
+        # the cascade kills: the trigger set is EXACTLY the three delete
+        # verbs (each one reports killed_rulings)
+        rk1 = self._chain_with(1)
+        self._write("R10 ruling put (under a doomed chain)", "ruling",
+                    {"action": "put", "name": "Stress Ruling Doomed",
+                     "parents": [rk1]},
+                    {"r_touched": [rk1]})
+        self._write("R11 chain_delete (cascade-kills the child ruling)",
+                    "chain_delete", {"id": rk1}, {"touched": [rk1]})
+        rk2 = self._chain_with(1)
+        rb1 = self._orders(rk2)[0]
+        self._write("R12 ruling put (under a blade)", "ruling",
+                    {"action": "put", "name": "Stress Ruling Blade",
+                     "parents": [rb1]},
+                    {"r_touched": [rb1]})
+        self._write("R13 blade_delete (cascade-kills the child ruling)",
+                    "blade_delete", {"id": rb1},
+                    {"touched": [rk2]})
+        rk3 = self._q(
+            "SELECT id FROM open_items ORDER BY name LIMIT 1")["id"]
+        self._write("R14 ruling put (under an open item)", "ruling",
+                    {"action": "put", "name": "Stress Ruling Item",
+                     "parents": [rk3]},
+                    {"r_touched": [rk3]})
+        self._write("R15 open_item delete (cascade-kills the child ruling)",
+                    "open_item", {"action": "delete", "id": rk3}, {})
+        # the ruling-bearing split: clone (default) + move + stay
+        sp = self._chain_with(2)
+        sp2 = self._other_chain(sp)
+        self._write("R16a ruling put (split: the moved ruling)", "ruling",
+                    {"action": "put", "name": "Split Move R",
+                     "parents": [sp, sp2]},
+                    {"r_touched": [sp, sp2]})
+        self._write("R16b ruling put (split: the staying ruling)", "ruling",
+                    {"action": "put", "name": "Split Stay R",
+                     "parents": [sp]},
+                    {"r_touched": [sp]})
+        self._write("R16c ruling put (split: the cloned ruling)", "ruling",
+                    {"action": "put", "name": "Split Clone R",
+                     "parents": [sp]},
+                    {"r_touched": [sp]})
+        rm = self._q(
+            "SELECT id FROM rulings WHERE name = 'Split Move R'")["id"]
+        rs = self._q(
+            "SELECT id FROM rulings WHERE name = 'Split Stay R'")["id"]
+        self._write("R16 chain_split (ruling dispositions: clone + move "
+                    "+ stay; the driver anchors BOTH order snapshots)",
+                    "chain_split",
+                    {"source": sp, "blades": self._orders(sp)[:1],
+                     "name": "Stress Ruling Split",
+                     "move_rulings": [rm], "stay_rulings": [rs]},
+                    {"touched": [sp, "__new__"],
+                     "r_touched": [sp, "__new__"]})
+        # the ruled-at relink on merge
+        mf = self._chain_with(1)
+        mi = self._other_chain(mf)
+        self._write("R17a ruling put (merge: the relinked ruling)", "ruling",
+                    {"action": "put", "name": "Merge Relink R",
+                     "parents": [mf]},
+                    {"r_touched": [mf]})
+        self._write("R17 chain_merge (ruled-at relink to the survivor)",
+                    "chain_merge", {"into": mi, "fold": mf},
+                    {"into_id": mi, "fold_id": mf,
+                     "touched": [mi, mf], "r_touched": [mi]})
+        # the host-side `rulings` array (the three hosts)
+        self._write("R18 chain_put (host-side rulings: fresh entries)",
+                    "chain_put",
+                    {"name": "Stress Ruling Host",
+                     "rulings": [{"name": "Host Rule A"},
+                                 {"name": "Host Rule B",
+                                  "state": "corrected", "body": "hb"}]},
+                    {"touched": [], "r_touched": ["__host__"]})
+        hb1 = self._chain_with(0)
+        self._write("R19 blade_insert (host-side rulings: one entry)",
+                    "blade_insert",
+                    {"chain": hb1, "text": txt(),
+                     "rulings": [{"name": "Host Rule C"}]},
+                    {"touched": [hb1], "r_touched": ["__host__"]})
+        hoi = self._q("SELECT id FROM open_items ORDER BY name LIMIT 1")["id"]
+        hoin = self._q("SELECT name FROM open_items WHERE id = ?",
+                       (hoi,))["name"]
+        self._write("R20 open_item put (host-side ruling: an existing "
+                    "entry's state change claims its O1 row)", "open_item",
+                    {"action": "put", "name": hoin,
+                     "rulings": [{"name": "Host Rule A",
+                                  "state": "retracted"}]},
+                    {"r_touched": [hoi]})
+
         # -- batches (per-op blocks: each op anchors its own event set) ----
         bc = self._chain_with(3)
         o = self._orders(bc)
@@ -952,6 +1344,12 @@ class StressBijection(unittest.TestCase):
                     ]})
         ssrc3 = self._chain_with(2)
         bc2 = self._other_chain(ssrc3)
+        # post-R-step: a live ruling under the split source is CLONED
+        # onto the fresh chain (the default disposition) -- its ruling
+        # list is the snapshot's touched parent
+        ssrc3_rulings = [r["ruling_id"] for r in self._qa(
+            "SELECT ruling_id FROM ruling_order WHERE parent_id = ? "
+            "ORDER BY pos", (ssrc3,))]
         self._write("S31 batch (chain_split op: the driver anchors its own "
                     "snapshot set)", "batch",
                     {"ops": [
@@ -963,7 +1361,8 @@ class StressBijection(unittest.TestCase):
                          "args": {"chain": bc2, "text": txt()}},
                     ]},
                     {"ops": [
-                        {"touched": [ssrc3, "__new__"]},
+                        {"touched": [ssrc3, "__new__"],
+                         "r_touched": ["__new__"] if ssrc3_rulings else []},
                         {"touched": [bc2]},
                     ]})
 
@@ -995,7 +1394,7 @@ class StressBijection(unittest.TestCase):
             action = rng.choice([
                 "insert", "edit", "move_cross", "move_same", "delete",
                 "reblade_add", "reblade_dup", "chain_put_noop", "oi_put",
-                "merge_small"])
+                "merge_small", "ru_put", "ru_detach", "ru_delete"])
             if action == "insert":
                 c = self._chain_with(0)
                 self._write(f"T{i:02d} random blade_insert", "blade_insert",
@@ -1067,13 +1466,70 @@ class StressBijection(unittest.TestCase):
                     args["next"] = rng.choice(WORDS)
                 self._write(f"T{i:02d} random open_item put", "open_item",
                             args, {})
+            elif action == "ru_put":
+                # a fresh ruling with 1-2 live chain parents (a name
+                # collision would be an update; the per-i nonce keeps it
+                # a mint)
+                p1 = self._q(
+                    "SELECT id FROM chain_headers ORDER BY id LIMIT 1")["id"]
+                parents = [p1]
+                if rng.random() < 0.5:
+                    p2 = self._q(
+                        "SELECT id FROM chain_headers WHERE id <> ? "
+                        "ORDER BY id LIMIT 1", (p1,))["id"]
+                    parents.append(p2)
+                self._write(f"T{i:02d} random ruling put", "ruling",
+                            {"action": "put",
+                             "name": f"Tail Ruling {i:02d}",
+                             "state": rng.choice(
+                                 ["active", "retracted", "corrected",
+                                  "final"]),
+                             "parents": parents},
+                            {"r_touched": parents})
+            elif action == "ru_detach":
+                # detach one parent of a ruling with >= 2 live parents:
+                # the post-verb list is never empty (no rescue) and a
+                # refusal is impossible
+                rr = self._q(
+                    "SELECT ro.ruling_id, ro.parent_id "
+                    "FROM ruling_order ro "
+                    "WHERE ro.ruling_id IN (SELECT ruling_id FROM "
+                    "ruling_order GROUP BY ruling_id HAVING COUNT(*) >= 2) "
+                    "ORDER BY ro.ruling_id, ro.parent_id LIMIT 1")
+                self.assertIsNotNone(
+                    rr, "the battery leaves a multi-parent ruling")
+                self._write(f"T{i:02d} random ruling detach", "ruling",
+                            {"action": "detach", "id": rr["ruling_id"],
+                             "parents": [rr["parent_id"]]},
+                            {"r_touched": [rr["parent_id"]]})
+            elif action == "ru_delete":
+                # force1 on a ruling with EXACTLY one live parent (the
+                # sole death gate; a refusal is impossible)
+                rr = self._q(
+                    "SELECT ro.ruling_id, ro.parent_id FROM ruling_order ro "
+                    "WHERE ro.ruling_id IN (SELECT ruling_id FROM "
+                    "ruling_order GROUP BY ruling_id HAVING COUNT(*) = 1) "
+                    "ORDER BY ro.ruling_id LIMIT 1")
+                self.assertIsNotNone(
+                    rr, "the battery leaves a sole-parent ruling")
+                self._write(f"T{i:02d} random ruling delete force1",
+                            "ruling",
+                            {"action": "delete", "id": rr["ruling_id"],
+                             "force1": True},
+                            {"r_touched": [rr["parent_id"]]})
             else:  # merge_small
                 f = self._chain_with(1)
                 v = self._other_chain(f)
+                # post-R-step: the fold's live rulings relink onto the
+                # survivor -- its ruling list is the touched parent
+                fold_rulings = [r["ruling_id"] for r in self._qa(
+                    "SELECT ruling_id FROM ruling_order "
+                    "WHERE parent_id = ? ORDER BY pos", (f,))]
                 self._write(f"T{i:02d} random chain_merge", "chain_merge",
                             {"into": v, "fold": f},
                             {"into_id": v, "fold_id": f,
-                             "touched": [v, f]})
+                             "touched": [v, f],
+                             "r_touched": [v] if fold_rulings else []})
 
 
 if __name__ == "__main__":

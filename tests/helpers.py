@@ -145,6 +145,31 @@ class QatenaTestCase(unittest.TestCase):
         return [tuple(r) for r in
                 self.conn.execute(sql, args).fetchall()]
 
+    def ruling_order_snapshot_rows(self, history_id=None, write_id=None,
+                                   parent_id=None):
+        """The sidecar's historical_ruling_order rows as
+        (history_id, write_id, parent_id, ruling_id, pos) in rowid
+        (insertion) order -- the fourth ordering axis (ruled 2026-12-03),
+        the ruling twin of order_snapshot_rows. Empty when attach_sidecar
+        was never called."""
+        if getattr(self, "_sidecar", None) is None:
+            return []
+        sql = ("SELECT history_id, write_id, parent_id, ruling_id, pos "
+               "FROM hist.historical_ruling_order WHERE 1=1")
+        args = []
+        if history_id is not None:
+            sql += " AND history_id=?"
+            args.append(history_id)
+        if write_id is not None:
+            sql += " AND write_id=?"
+            args.append(write_id)
+        if parent_id is not None:
+            sql += " AND parent_id=?"
+            args.append(parent_id)
+        sql += " ORDER BY rowid"
+        return [tuple(r) for r in
+                self.conn.execute(sql, args).fetchall()]
+
     def log_count(self):
         """The stored-write count: DISTINCT write_id over the main
         history_refs (the mirror is 1:1, so the sidecar agrees). A
@@ -198,13 +223,26 @@ class QatenaTestCase(unittest.TestCase):
             (oid, name, state, text, now, now))
         return oid
 
-    def insert_ruling(self, number, name, state="active", body=None):
+    def insert_ruling(self, name, state="active", body=None):
         rid, now = new_uuid7(), self._now()
         self.conn.execute(
-            "INSERT INTO rulings (id,number,name,state,body,created,updated) "
-            "VALUES (?,?,?,?,?,?,?)",
-            (rid, number, name, state, body, now, now))
+            "INSERT INTO rulings (id,name,state,body,created,updated) "
+            "VALUES (?,?,?,?,?,?)",
+            (rid, name, state, body, now, now))
         return rid
+
+    def ruling_parents(self, rid):
+        """A ruling's live parents (ruling_order slot order, the
+        _parent_list twin for tests)."""
+        return [r["parent_id"] for r in self.conn.execute(
+            "SELECT parent_id FROM ruling_order WHERE ruling_id = ? "
+            "ORDER BY pos, parent_id", (rid,))]
+
+    def ruling_slots(self, parent_id):
+        """A parent's live rulings in slot order (ruling_order pos)."""
+        return [r["ruling_id"] for r in self.conn.execute(
+            "SELECT ruling_id FROM ruling_order WHERE parent_id = ? "
+            "ORDER BY pos", (parent_id,))]
 
     def insert_section(self, name, orientation="B", no_autolink=0):
         sid, now = new_uuid7(), self._now()

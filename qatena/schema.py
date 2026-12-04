@@ -45,12 +45,24 @@ STATEMENTS = [
   PRIMARY KEY (chain_id, pos),
   UNIQUE (chain_id, blade_id)
 )""",
+    # The fourth ordering axis (ruled 2026-12-03, the ruling build): the
+    # per-parent slot list of a ruling's live ruled-at parents --
+    # essentially identical to blade_order (0-based gapless per parent).
+    # The parent is polymorphic (chain / blade / open_item), so no FK:
+    # the three delete verbs sweep the slots of a dying parent explicitly.
+    """CREATE TABLE IF NOT EXISTS ruling_order (
+  parent_id TEXT(36) NOT NULL,     -- the ruling's parent entity (polymorphic)
+  ruling_id TEXT(36) NOT NULL,
+  pos       INTEGER NOT NULL,
+  PRIMARY KEY (parent_id, pos),
+  UNIQUE (parent_id, ruling_id)
+)""",
     """CREATE TABLE IF NOT EXISTS reblade_kinds (                        -- seeded register, extensible
   kind TEXT NOT NULL PRIMARY KEY
 )""",
     """INSERT OR IGNORE INTO reblade_kinds (kind) VALUES
   ('name-ref'), ('supersedes'), ('part-of'), ('source'), ('see'),
-  ('conflict'), ('depends-on')""",
+  ('conflict'), ('depends-on'), ('ruled-at')""",
     """CREATE TABLE IF NOT EXISTS reblades (
   src_uuid TEXT(36) NOT NULL,   -- endpoint, validated server-side (polymorphic)
   dst_uuid TEXT(36) NOT NULL,
@@ -98,7 +110,6 @@ STATEMENTS = [
     "INSERT OR IGNORE INTO ruling_states (name) VALUES ('active'), ('retracted'), ('corrected'), ('final')",
     """CREATE TABLE IF NOT EXISTS rulings (
   id      TEXT(36) NOT NULL PRIMARY KEY,
-  number  TEXT    NOT NULL UNIQUE COLLATE NOCASE,  -- human alias, e.g. "R-014"
   name    TEXT    NOT NULL UNIQUE COLLATE NOCASE,
   state   TEXT    NOT NULL REFERENCES ruling_states(name),
   body    TEXT,
@@ -283,6 +294,22 @@ SIDECAR_STATEMENTS = [
     write_id TEXT (36),
     chain_id TEXT (36),
     blade_id TEXT (36),
+    pos      INTEGER NOT NULL
+)""",
+    # The ruling-order twin of the blade-order log (the fourth ordering
+    # axis, ruled 2026-12-03): the same parity invariants verbatim --
+    # strictly append-only, the complete post-verb slot list of every
+    # parent whose ruling list a successful verb changes, every row tagged
+    # with the verb's ANCHOR history_id (the verb's first OWN minted row)
+    # + the request's write_id. No PK / index / constraint ceremony; the
+    # rows mint NO history rows and NO history_refs mirror (the anchor is
+    # a pointer, not a claim); the table sits outside the full-bijection
+    # subject set.
+    """CREATE TABLE IF NOT EXISTS historical_ruling_order (
+    history_id INTEGER NOT NULL,
+    write_id TEXT (36),
+    parent_id TEXT (36),
+    ruling_id TEXT (36),
     pos      INTEGER NOT NULL
 )""",
 ]

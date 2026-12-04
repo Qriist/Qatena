@@ -191,7 +191,7 @@ def _render_md(payload):
     out += ["", "## rulings"]
     for r in spaces["rulings"]:
         out.append(f"- {r['name']} <!-- uuid: {r['id']} -->")
-        out.extend(_field_lines(r, ("number", "state", "body", "created", "updated")))
+        out.extend(_field_lines(r, ("state", "body", "created", "updated")))
     return "\n".join(out) + "\n"
 
 
@@ -345,7 +345,7 @@ def _md_record(section, cur):
                 rec[k] = int(f[k])
         return rec
     if section == "rulings":
-        rec = {"id": f["uuid"], "number": f["number"], "name": cur["name"],
+        rec = {"id": f["uuid"], "name": cur["name"],
                "state": f["state"], "created": f["created"],
                "updated": f["updated"]}
         if "body" in f:
@@ -690,12 +690,12 @@ def import_mythos(vambrace_path, key, payload, source_path, saga=None):
                      rec.get("freeform_priority")))
             # h. rulings (body optional)
             for rec in spaces["rulings"]:
-                _need(rec, "rulings", "id", "number", "name", "state",
+                _need(rec, "rulings", "id", "name", "state",
                       "created", "updated")
                 conn.execute(
-                    "INSERT INTO rulings (id, number, name, state, body, "
-                    "created, updated) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                    (rec["id"], rec["number"], rec["name"], rec["state"],
+                    "INSERT INTO rulings (id, name, state, body, "
+                    "created, updated) VALUES (?, ?, ?, ?, ?, ?)",
+                    (rec["id"], rec["name"], rec["state"],
                      rec.get("body"), db.iso_to_ns(rec["created"]),
                      db.iso_to_ns(rec["updated"])))
             # (the source's timeline/refs are NOT imported: the mythos

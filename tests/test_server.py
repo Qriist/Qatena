@@ -24,7 +24,7 @@ ROUTED_TOOLS = {
     "chain_put", "chain_delete", "chain_split", "chain_merge",
     "blade_insert", "blade_edit", "blade_move", "blade_delete",
     "batch", "reblade_add", "reblade_remove", "open_item",
-    "intention", "deflected_write",
+    "intention", "ruling", "deflected_write",
     "get", "search", "list", "reblades_of", "follow", "history",
 }
 EXPECTED_TOOLS = ROUTED_TOOLS | {"vambrace"}
@@ -176,10 +176,10 @@ class ServerSmoke(unittest.TestCase):
             self.assertIsNone(self._peek_deadlined(1.0),
                               "notifications/initialized produced a response line")
 
-        with self.subTest("tools/list returns 21 tools; 20 routed tools require vambrace"):
+        with self.subTest("tools/list returns 22 tools; 21 routed tools require vambrace"):
             res = self._request("tools/list")
             tools = res["result"]["tools"]
-            self.assertEqual(len(tools), 21)
+            self.assertEqual(len(tools), 22)
             self.assertEqual({t["name"] for t in tools}, EXPECTED_TOOLS)
             for t in tools:
                 self.assertIn("inputSchema", t)
@@ -193,8 +193,8 @@ class ServerSmoke(unittest.TestCase):
                     self.assertNotIn("vambrace", t["inputSchema"]["required"])
                     self.assertIn("action", t["inputSchema"]["required"])
                     # phase 1 (lifecycle draft): the action set grows on the
-                    # existing tool (count stays 20); label drives the saga
-                    # action, saga names an equip
+                    # existing tool (the tool count is unaffected); label
+                    # drives the saga action, saga names an equip
                     self.assertEqual(
                         props["action"]["enum"],
                         ["equip", "inventory", "saga", "acquire",

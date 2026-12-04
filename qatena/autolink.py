@@ -6,8 +6,10 @@ Loaded alias registry (name column of every entity space):
   entirely - a flagged intention silences BOTH the exact-mint and the
   candidate suggestion, not merely minting)
   open_items.name     -> space "open_item"
-  rulings.name        -> space "ruling"
-  rulings.number      -> space "ruling"
+
+Rulings are NOT autolink targets (ruled 2026-12-03): ruling parentage is the
+explicit `ruled-at` edge family (the ruling verb), never word-boundary
+matching.
 
 Exact match: the alias (casefolded) appears in the casefolded text at word
 boundaries — works for multi-word aliases like "The Forge".
@@ -31,8 +33,6 @@ def load_aliases(conn) -> list:
         UNION ALL SELECT name,   id, 'intention'   FROM chain_intentions
         WHERE no_autolink = 0
         UNION ALL SELECT name,   id, 'open_item' FROM open_items
-        UNION ALL SELECT name,   id, 'ruling'    FROM rulings
-        UNION ALL SELECT number, id, 'ruling'    FROM rulings
         """
     ).fetchall()
     return [{"alias": r["alias"], "id": r["id"], "space": r["space"]} for r in rows]
@@ -76,8 +76,7 @@ def analyze(text: str, aliases: list):
 
     Returns (exact, candidates):
       exact      — alias entries whose alias appears in the text at word
-                   boundaries (deduped by entity id, so a ruling matched via
-                   both name and number counts once);
+                   boundaries (deduped by entity id);
       candidates — near-matches, each {"name", "space", "token"}, max 5.
     """
     tcf = text.casefold()

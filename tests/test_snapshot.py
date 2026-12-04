@@ -115,9 +115,9 @@ class Base(unittest.TestCase):
             (f["open_item"], "A Task", "open", "task body", now, now,
              1, "2026-12-01"))
         conn.execute(
-            "INSERT INTO rulings (id, number, name, state, body, created, "
-            "updated) VALUES (?,?,?,?,?,?,?)",
-            (f["ruling"], "R-001", "A Ruling", "active", "ruling body",
+            "INSERT INTO rulings (id, name, state, body, created, "
+            "updated) VALUES (?,?,?,?,?,?)",
+            (f["ruling"], "A Ruling", "active", "ruling body",
              now, now))
         # the source's timeline is just the equip birth write: hand-
         # planted data mints no timeline rows (direct SQL), and the
@@ -247,7 +247,8 @@ class ComputeMythos(Base):
         self.assertEqual(oi["freeform_due"], "2026-12-01")
         self.assertNotIn("freeform_pending", oi)  # NULLs omitted
         ru = p["spaces"]["rulings"][0]
-        self.assertEqual((ru["number"], ru["name"]), ("R-001", "A Ruling"))
+        self.assertEqual(ru["name"], "A Ruling")
+        self.assertNotIn("number", ru)  # the column is retired (ruled 2026-12-03)
         self.assertEqual(ru["body"], "ruling body")
 
     def test_bare_db_omits_saga_and_has_empty_spaces(self):

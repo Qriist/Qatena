@@ -17,7 +17,8 @@ from qatena.verbs import execute
 
 # SPEC 1.9 key format: 36-char lowercase hyphenated, version nibble 7.
 KEY_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$")
-REBLADE_KINDS = {"name-ref", "supersedes", "part-of", "source", "see", "conflict", "depends-on"}
+REBLADE_KINDS = {"name-ref", "supersedes", "part-of", "source", "see",
+                 "conflict", "depends-on", "ruled-at"}
 VAMBRACE_TABLES = {
     "chain_headers", "chain_intentions", "chain_intention_map", "chain_blades",
     "blade_order", "reblades", "reblade_kinds", "history_refs",

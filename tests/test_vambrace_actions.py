@@ -1168,16 +1168,15 @@ class Acquire(Base):
             conn.close()
 
     def seed_ruling(self, key):
-        """One ruling (no routed verb covers that space): the
-        register-upsert path."""
+        """One ruling (seeded directly): the register-upsert path."""
         conn = db.connect(self.live_path(key))
         try:
             now = db.now_ns()
             conn.execute("BEGIN IMMEDIATE")
             conn.execute(
-                "INSERT INTO rulings (id, number, name, state, body, "
-                "created, updated) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (new_uuid7(), "R-001", "First Ruling", "active",
+                "INSERT INTO rulings (id, name, state, body, "
+                "created, updated) VALUES (?, ?, ?, ?, ?, ?)",
+                (new_uuid7(), "First Ruling", "active",
                  "ruling body", now, now))
             conn.execute("COMMIT")
         finally:
@@ -1241,7 +1240,7 @@ class Acquire(Base):
                     "created": iso, "updated": iso,
                 }],
                 "rulings": [{
-                    "id": new_uuid7(), "number": "R-X", "name": "Stale One",
+                    "id": new_uuid7(), "name": "Stale One",
                     "state": rstate, "created": iso, "updated": iso,
                 }],
                 "logs": [],

@@ -261,7 +261,7 @@ class OneShotExportTests(QatenaTestCase):
             self.assertTrue(e)
             self.assertEqual(self._code(p), "not_found")
         with self.subTest("non-stackable root -> validation_failed"):
-            for root in (self.insert_ruling("R-001", "A Ruling"),
+            for root in (self.insert_ruling("A Ruling"),
                          self.insert_open_item("A Task")):
                 p, e = self._export(root, out)
                 self.assertTrue(e)

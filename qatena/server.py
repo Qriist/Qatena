@@ -25,9 +25,9 @@ from .verbs import (
     next_history_id,
 )
 
-# The 21 tools: 19 from SPEC.md 3.1-3.19 (same JSON, no rewording) + the
+# The 22 tools: 19 from SPEC.md 3.1-3.19 (same JSON, no rewording) + the
 # deflected_write cache eraser (SPEC deflected_writes 6) + the intention
-# write surface (SPEC 3.21).
+# write surface (SPEC 3.21) + the ruling write surface (ruled 2026-12-03).
 TOOLS = [
     {
         "name": "chain_put",
@@ -116,7 +116,7 @@ TOOLS = [
     },
     {
         "name": "chain_split",
-        "description": "Carve a set of blades out of a source chain into a new chain. Blade UUIDs and their reblades travel intact. Blades are removed from the source and appended to the new chain in the order listed. The new chain starts tied to every intention the source chain is tied to, plus the optional intentions param's additions (entity upsert semantics, as in chain_put). Returns both chain composites and the minted write id.",
+        "description": "Carve a set of blades out of a source chain into a new chain. Blade UUIDs and their reblades travel intact. Blades are removed from the source and appended to the new chain in the order listed. The new chain starts tied to every intention the source chain is tied to, plus the optional intentions param's additions (entity upsert semantics, as in chain_put). Rulings carrying the source chain as a live parent are by default CLONED (the ruling keeps the source and gains the new chain; one row each); move_rulings transfers them (source -> new; one row each); stay_rulings leaves them under the source (zero rows); a split never cascade-kills a ruling. Returns both chain composites, the cloned/moved lists, and the minted write id.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -171,6 +171,20 @@ TOOLS = [
                         ]
                     },
                     "description": "Optional initial intention membership for the new chain."
+                },
+                "move_rulings": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "description": "Ruling UUIDs to transfer from the source to the new chain (one row each). Must be disjoint from stay_rulings; each must carry the source chain as a live parent."
+                },
+                "stay_rulings": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "description": "Ruling UUIDs that stay under the source chain only (zero rows). Must be disjoint from move_rulings; each must carry the source chain as a live parent."
                 }
             },
             "required": [
@@ -375,7 +389,7 @@ TOOLS = [
     },
     {
         "name": "reblade_add",
-        "description": "Create an explicit typed link between two UUIDs. kind is the semantic relationship, never the endpoint type (that is implicit in the UUID). Endpoints must resolve in the tracked entity space (the timeline and registers are not endpoints). Idempotent on (src, dst, kind): an existing reblade is returned, not duplicated. Returns the reblade and the minted write id.",
+        "description": "Create an explicit typed link between two UUIDs. kind is the semantic relationship, never the endpoint type (that is implicit in the UUID). Endpoints must resolve in the tracked entity space (the timeline and registers are not endpoints). Idempotent on (src, dst, kind): an existing reblade is returned, not duplicated. kind 'ruled-at' is PROTECTED: ruling parentage lives in the ruling verb family and the structural verbs, so reblade_add / reblade_remove with that kind are rejected (protected_kind) and deflected. Returns the reblade and the minted write id.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -407,6 +421,9 @@ TOOLS = [
                 "note": {
                     "type": "string"
                 }
+                # NOTE: 'ruled-at' is deliberately ABSENT from this enum (the
+                # reblade closure, ruled 2026-12-03): the public reblade
+                # surface never touches ruling parentage (protected_kind).
             },
             "required": [
                 "vambrace",
@@ -621,6 +638,74 @@ TOOLS = [
         }
     },
     {
+        "name": "ruling",
+        "description": "The write surface for the ruling space. A ruling sits under one or more parents (chains / blades / open items) via `ruled-at` edges, ordered per parent (the fourth ordering axis). Actions: put (upsert by name; parents = non-empty UUID array, deduped, each a chain / blade / open item; fresh = one primary row, a row-changing update (a content column OR a gained parent) = one O1 row, a no-op = zero rows; parent edges are disk-only and mint nothing), move (the 1:1 parentage transfer: requires EXACTLY one live parent, one row, old -> new; a move onto the current parent is a true no-op; the batch remove-then-add footgun is gone with the reblade closure), detach (pops the listed parents WITHOUT destroying the ruling; one row per detached parent, param order; a detach that would leave ZERO live parents is ORPHAN-RESCUED in the same transaction into the server-constant chain 'Orphaned Qatena Rulings' (the pen is born only on the first-ever orphanage; the response carries the orphaned marker); popping the pen as the SOLE live parent is REFUSED not_empty - with exactly one parent, ruling delete force1 is the verb that finishes the job), delete (default REJECTS not_empty returning ALL live parent UUIDs; force1 succeeds iff EXACTLY one live parent, minting exactly one forensic row - the sole death gate). Rulings are never autolink targets, and kind 'ruled-at' is protected on the public reblade surface (reblade_add / reblade_remove with it are rejected protected_kind and deflected). A parent that ends a verb empty contributes no ordering rows. Returns the ruling record, its post-verb live parents, and the minted write id.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "vambrace": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$",
+                    "description": "Routing key: the UUIDv7 returned by vambrace (action=equip). Required — calls without a known key fail closed; there is no default vambrace."
+                },
+                "action": {
+                    "type": "string",
+                    "enum": [
+                        "put",
+                        "move",
+                        "detach",
+                        "delete"
+                    ]
+                },
+                "id": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+                    "description": "Ruling uuid. Takes precedence over name."
+                },
+                "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Ruling name (the creation key on a put; addresses the ruling otherwise)."
+                },
+                "state": {
+                    "type": "string",
+                    "enum": [
+                        "active",
+                        "retracted",
+                        "corrected",
+                        "final"
+                    ],
+                    "description": "put only: presence-masked; default active on mint; validated against the ruling_states register (a plain value - no transition logic)."
+                },
+                "body": {
+                    "type": "string",
+                    "description": "put only: the ruling's body."
+                },
+                "parents": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "minItems": 1,
+                    "description": "put: the ruling's parents (a non-empty array of chain / blade / open-item UUIDs, deduped). detach: the parents to pop (rows mint in param order)."
+                },
+                "to_parent": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+                    "description": "move only: the target parent uuid (a chain / blade / open item). A 1:1 transfer - the ruling must carry exactly one live parent."
+                },
+                "force1": {
+                    "type": "boolean",
+                    "description": "delete only: permit the death iff the ruling carries EXACTLY one live parent; the default refusal returns the live parent list."
+                }
+            },
+            "required": [
+                "vambrace",
+                "action"
+            ]
+        }
+    },
+    {
         "name": "get",
         "description": "Fetch any tracked entity by UUID. Chains return the composite: header, ordered blades (UUID, index, text), and intention names. Blades return the blade plus its chain's name. Intentions, open items, and rulings return their bare records. A dissolved (merged) UUID returns not_found; the dissolving merge is recoverable via history on that UUID.",
         "inputSchema": {
@@ -658,7 +743,7 @@ TOOLS = [
     },
     {
         "name": "search",
-        "description": "Multi-probe union search across entity spaces: chain names, blade text, intention names, open item names/text, ruling numbers/names/bodies, the write timeline (op, field, values). Probes are OR'd (substring, case-insensitive). Results are unioned, each with its entity space, UUID, name, and a context window around the match. Returns up to limit hits.",
+        "description": "Multi-probe union search across entity spaces: chain names, blade text, intention names, open item names/text, ruling names/bodies, the write timeline (op, field, values). Probes are OR'd (substring, case-insensitive). Results are unioned, each with its entity space, UUID, name, and a context window around the match. Returns up to limit hits.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -845,7 +930,8 @@ TOOLS = [
                         "source",
                         "see",
                         "conflict",
-                        "depends-on"
+                        "depends-on",
+                        "ruled-at"
                     ]
                 },
                 "count": {
@@ -904,7 +990,8 @@ TOOLS = [
                             "source",
                             "see",
                             "conflict",
-                            "depends-on"
+                            "depends-on",
+                            "ruled-at"
                         ]
                     },
                     "description": "Restrict traversal to these kinds; omitted = any kind."

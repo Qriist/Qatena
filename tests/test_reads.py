@@ -52,9 +52,8 @@ class Get(QatenaTestCase):
         g = self.verb("get", id=sid)
         self.assertEqual(g["name"], "Work")
         self.assertEqual(g["orientation"], "B")
-        rid = self.insert_ruling("R-001", "First Ruling")
+        rid = self.insert_ruling("First Ruling")
         g = self.verb("get", id=rid)
-        self.assertEqual(g["number"], "R-001")
         self.assertEqual(g["name"], "First Ruling")
         self.assertEqual(g["state"], "active")
 
@@ -128,11 +127,11 @@ class Search(QatenaTestCase):
         keys = [(h["space"], h["id"]) for h in res["hits"]]
         self.assertEqual(keys, sorted(keys))  # SPEC-pinned sort by (space, id)
 
-    def test_ruling_number_body_and_term_definition(self):
-        self.insert_ruling("R-014", "The Verdict", "active", "body prose here")
+    def test_ruling_name_body_and_term_definition(self):
+        self.insert_ruling("The Verdict", "active", "body prose here")
         self.insert_open_item("quorum", text="the quorum rule")
         self.assertEqual(len(self.verb(
-            "search", probes=["R-014"], spaces=["ruling"])["hits"]), 1)
+            "search", probes=["The Verdict"], spaces=["ruling"])["hits"]), 1)
         self.assertEqual(len(self.verb(
             "search", probes=["body prose"], spaces=["ruling"])["hits"]), 1)
         self.assertEqual(len(self.verb(
@@ -193,12 +192,12 @@ class List(QatenaTestCase):
     def test_open_item_and_ruling_state_filters(self):
         self.insert_open_item("Task One", "open")
         self.insert_open_item("Task Done", "resolved")
-        self.insert_ruling("R-001", "First", "final")
-        self.insert_ruling("R-002", "Second", "active")
+        self.insert_ruling("First", "final")
+        self.insert_ruling("Second", "active")
         res = self.verb("list", space="open_item", filter={"state": "resolved"})
         self.assertEqual([i["name"] for i in res["items"]], ["Task Done"])
         res = self.verb("list", space="ruling", filter={"state": "final"})
-        self.assertEqual([i["number"] for i in res["items"]], ["R-001"])
+        self.assertEqual([i["name"] for i in res["items"]], ["First"])
 
     def test_unknown_filter_key_warning(self):
         self.verb("chain_put", name="Alpha")
