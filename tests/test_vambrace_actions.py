@@ -217,12 +217,12 @@ class Saga(Base):
         # in historical_vambrace_ops)
         self.assertEqual(self.db_log_count(key), 2)
         birth = self.rev_rows(key)[0]
-        self.assertEqual(birth[:4], (key, "--->[PHASE 2]", "--->[PHASE 2]",
-                                     "--->[PHASE 2]"))
+        self.assertEqual(birth[:4], (key, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]",
+                                     "[PHASE 2][COMPLETE]"))
         self.assertEqual(birth[5], "vambrace / equip")
         self.assertEqual(
             self.rev_rows(key),
-            [birth, (key, "--->[PHASE 2]", "--->[PHASE 2]", "--->[PHASE 2]",
+            [birth, (key, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]",
                      payload["write_id"], "vambrace / saga")])
         self.assertEqual(self.db_refs(key, payload["write_id"]), [key])
 
@@ -253,13 +253,13 @@ class Saga(Base):
         rows = self.rev_rows(key)
         # Phase 2 visit 1: both spun-out rows carry the stamp in the
         # value slots (the payload rides in historical_vambrace_ops)
-        self.assertEqual(rows[0][:4], (key, "--->[PHASE 2]",
-                                       "--->[PHASE 2]",
-                                       "--->[PHASE 2]"))
+        self.assertEqual(rows[0][:4], (key, "[PHASE 2][COMPLETE]",
+                                       "[PHASE 2][COMPLETE]",
+                                       "[PHASE 2][COMPLETE]"))
         self.assertEqual(rows[0][5], "vambrace / equip")
-        self.assertEqual(rows[1][:4], (key, "--->[PHASE 2]",
-                                       "--->[PHASE 2]",
-                                       "--->[PHASE 2]"))
+        self.assertEqual(rows[1][:4], (key, "[PHASE 2][COMPLETE]",
+                                       "[PHASE 2][COMPLETE]",
+                                       "[PHASE 2][COMPLETE]"))
         self.assertEqual(rows[1][5], "vambrace / saga")
         self.assertEqual(len(rows), 2)
         bare = self.make()
@@ -278,9 +278,9 @@ class Saga(Base):
         # at the birth write
         self.assertEqual(self.db_log_count(key), 1)
         rows = self.rev_rows(key)
-        self.assertEqual(rows[1][:4], (key, "--->[PHASE 2]",
-                                       "--->[PHASE 2]",
-                                       "--->[PHASE 2]"))
+        self.assertEqual(rows[1][:4], (key, "[PHASE 2][COMPLETE]",
+                                       "[PHASE 2][COMPLETE]",
+                                       "[PHASE 2][COMPLETE]"))
         self.assertEqual(len(rows), 2)
         self.assertEqual(self.db_refs(key, payload["write_id"]), [])
 
@@ -325,8 +325,8 @@ class Saga(Base):
         # value slots carry the Phase 2 visit 1 stamp (the value rides
         # in historical_vambrace_ops)
         self.assertEqual(total, pre + 1)
-        self.assertEqual(tuple(row), (key, "--->[PHASE 2]",
-                                      "--->[PHASE 2]", "--->[PHASE 2]",
+        self.assertEqual(tuple(row), (key, "[PHASE 2][COMPLETE]",
+                                      "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]",
                                       "vambrace / saga"))
 
     def test_conflict_names_the_offender(self):
@@ -375,16 +375,16 @@ class Saga(Base):
         rows = self.rev_rows(key)
         # Phase 2 visit 1: the spun-out rows carry the stamp in the
         # value slots (the payload rides in historical_vambrace_ops)
-        self.assertEqual(rows[0][:4], (key, "--->[PHASE 2]",
-                                       "--->[PHASE 2]",
-                                       "--->[PHASE 2]"))
-        self.assertEqual(rows[1][:4], (key, "--->[PHASE 2]",
-                                       "--->[PHASE 2]",
-                                       "--->[PHASE 2]"))
+        self.assertEqual(rows[0][:4], (key, "[PHASE 2][COMPLETE]",
+                                       "[PHASE 2][COMPLETE]",
+                                       "[PHASE 2][COMPLETE]"))
+        self.assertEqual(rows[1][:4], (key, "[PHASE 2][COMPLETE]",
+                                       "[PHASE 2][COMPLETE]",
+                                       "[PHASE 2][COMPLETE]"))
         self.assertEqual(
             rows,
             [rows[0], rows[1],
-             (key, "--->[PHASE 2]", "--->[PHASE 2]", "--->[PHASE 2]",
+             (key, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]",
               payload["write_id"], "vambrace / saga")])
 
     def test_unknown_key_is_not_found(self):
@@ -468,11 +468,11 @@ class VambraceOpFamilyRows(Base):
         # slots (the payload lives in the family table)
         rows = self.rev_rows(key)
         self.assertEqual(rows[0][:4],
-                         (key, "--->[PHASE 2]",
-                          "--->[PHASE 2]", "--->[PHASE 2]"))
+                         (key, "[PHASE 2][COMPLETE]",
+                          "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]"))
         self.assertEqual(rows[1][:4],
-                         (key, "--->[PHASE 2]",
-                          "--->[PHASE 2]", "--->[PHASE 2]"))
+                         (key, "[PHASE 2][COMPLETE]",
+                          "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]"))
 
     def test_equip_without_saga_mints_one_family_row(self):
         key = self.make()
@@ -517,8 +517,8 @@ class VambraceOpFamilyRows(Base):
         self.assertEqual(self.fam_rows(key2), [(src, None)])
         rows = self.rev_rows(key2)
         self.assertEqual(rows[0][:4],
-                         (key2, "--->[PHASE 2]",
-                          "--->[PHASE 2]", "--->[PHASE 2]"))
+                         (key2, "[PHASE 2][COMPLETE]",
+                          "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]"))
 
     def test_non_vambrace_ops_mint_no_family_row(self):
         key = self.make()
@@ -1636,8 +1636,8 @@ class Acquire(Base):
             self.assertEqual(
                 [(r["history_id"], r["write_index"], r["op"], r["uuid"],
                   r["field"], r["old_val"], r["new_val"]) for r in rev],
-                [(1, 1, "vambrace / acquire", key2, "--->[PHASE 2]",
-                  "--->[PHASE 2]", "--->[PHASE 2]")])
+                [(1, 1, "vambrace / acquire", key2, "[PHASE 2][COMPLETE]",
+                  "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]")])
             self.assertEqual(rev[0]["write_id"], p["write_id"])
             gen2 = sconn.execute(
                 "SELECT kind, detail, history_id FROM genesis").fetchall()

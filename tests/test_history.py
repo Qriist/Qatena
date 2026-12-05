@@ -181,9 +181,9 @@ class Birth(Base):
         self.assertEqual(uuid, key)
         # Phase 2 visit 1: the spun-out op's value slots carry the
         # stamp (the payload rides in historical_vambrace_ops)
-        self.assertEqual(field, "--->[PHASE 2]")
-        self.assertEqual(old, "--->[PHASE 2]")
-        self.assertEqual(new, "--->[PHASE 2]")
+        self.assertEqual(field, "[PHASE 2][COMPLETE]")
+        self.assertEqual(old, "[PHASE 2][COMPLETE]")
+        self.assertEqual(new, "[PHASE 2][COMPLETE]")
         self.assertEqual(row_history_id, 1)
         # the 1:1 mirror: the same write_id as the main db's ref
         self.assertEqual(row_write_id, ref["write_id"])
@@ -894,8 +894,8 @@ class NeverMints(Base):
         # field, the dst the value)
         self.assertEqual(
             [r[:4] for r in after],
-            [(key, "--->[PHASE 2]", "--->[PHASE 2]",
-              "--->[PHASE 2]"),
+            [(key, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]",
+              "[PHASE 2][COMPLETE]"),
              (a, "name", None, "A"),
              (b, "name", None, "B"),
              (a, "see", None, b),
@@ -1262,9 +1262,9 @@ class HistoryResponse(Base):
         row = rows[0]
         # Phase 2 visit 1: the spun-out op's value slots carry the
         # stamp (the payload rides in historical_vambrace_ops)
-        self.assertEqual(row["field"], "--->[PHASE 2]")
-        self.assertEqual(row["old"], "--->[PHASE 2]")
-        self.assertEqual(row["new"], "--->[PHASE 2]")
+        self.assertEqual(row["field"], "[PHASE 2][COMPLETE]")
+        self.assertEqual(row["old"], "[PHASE 2][COMPLETE]")
+        self.assertEqual(row["new"], "[PHASE 2][COMPLETE]")
         self.assertEqual(row["op"], "vambrace / equip")
         self.assertRegex(row["created"], ISO_RE)
         # the genesis array carries the birth frame at history_id 1

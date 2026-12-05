@@ -130,9 +130,9 @@ class Equip(VambraceTestCase):
             self.assertEqual(rev[0]["uuid"], key)
             # Phase 2 visit 1: the spun-out op's value slots carry the
             # stamp (the payload rides in historical_vambrace_ops)
-            self.assertEqual(rev[0]["field"], "--->[PHASE 2]")
-            self.assertEqual(rev[0]["old_val"], "--->[PHASE 2]")
-            self.assertEqual(rev[0]["new_val"], "--->[PHASE 2]")
+            self.assertEqual(rev[0]["field"], "[PHASE 2][COMPLETE]")
+            self.assertEqual(rev[0]["old_val"], "[PHASE 2][COMPLETE]")
+            self.assertEqual(rev[0]["new_val"], "[PHASE 2][COMPLETE]")
             gen = sconn.execute(
                 "SELECT kind, detail, history_id FROM genesis").fetchall()
             self.assertEqual(len(gen), 1)

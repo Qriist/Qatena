@@ -442,12 +442,10 @@ _OP_CLASSES = {  # action verbs: class + " / " + the request's action
 PHASE2_STAMP_IN_DISCUSSION = "--->[PHASE 2]"
 PHASE2_STAMP_COMPLETE = "[PHASE 2][COMPLETE]"
 _PHASE2_STAMPS = {
-    # visit 1 (the vambrace ops):
-    _OP_TOKENS["equip"]: PHASE2_STAMP_IN_DISCUSSION,
-    _OP_TOKENS["acquire"]: PHASE2_STAMP_IN_DISCUSSION,
-    _OP_TOKENS["saga"]: PHASE2_STAMP_IN_DISCUSSION,
-    # when the user confirms historical_vambrace_ops: flip all three
-    # values to PHASE2_STAMP_COMPLETE (one event, whole family).
+    # visit 1 (the vambrace ops) -- CONFIRMED by the user 2026-12-05:
+    _OP_TOKENS["equip"]: PHASE2_STAMP_COMPLETE,
+    _OP_TOKENS["acquire"]: PHASE2_STAMP_COMPLETE,
+    _OP_TOKENS["saga"]: PHASE2_STAMP_COMPLETE,
 }
 
 

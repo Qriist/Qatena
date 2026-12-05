@@ -966,7 +966,7 @@ spin-outs land — the stamps exist for the user's eye-level db-viewer review;
 the `op` is the visual identity of the row's family; the family tables are
 WIDE and new-value-only (the old value is derivable under function replay).
 Ops not yet visited keep their real field/old/new (no stamp — the slots are
-current there). Visit 1 (BUILT, pending user confirmation of the table): the
+current there). Visit 1 (BUILT + CONFIRMED by the user 2026-12-05): the
 vambrace ops (`vambrace / equip`, `vambrace / acquire`, `vambrace / saga`) →
 `historical_vambrace_ops`.
 
