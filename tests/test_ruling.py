@@ -44,14 +44,16 @@ def _rows_for_wid(testcase, wid):
             if r[1] == wid]
 
 
-def _anchor(testcase, wid, uuid, field, op):
-    """The history_id of the first row of (uuid, field, op) within write
-    ``wid`` (the anchor is a per-WRITE row: a uuid can carry the same
-    (field, op) row in several writes)."""
+def _anchor(testcase, pre, uuid, field, op):
+    """The history_id of the FIRST row of (uuid, field, op) minted after
+    the pre-call capture ``pre`` (ruled 2026-12-05: row-level sidecar
+    lookups anchor on history_id, never write_id -- the dense sequence
+    makes the pre-call max the lower bound). The anchor is a per-call
+    row: a uuid can carry the same (field, op) row in several calls."""
     for r in testcase.sidecar_history_rows():
-        if r[1] == wid and r[4] == uuid and r[5] == field and r[3] == op:
+        if r[0] > pre and r[4] == uuid and r[5] == field and r[3] == op:
             return r[0]
-    testcase.fail(f"no ({op}, {field}) row for {uuid} in write {wid}")
+    testcase.fail(f"no ({op}, {field}) row for {uuid} after history_id {pre}")
 
 
 class RulingPut(QatenaTestCase):
@@ -65,6 +67,7 @@ class RulingPut(QatenaTestCase):
     def test_mint_fresh_two_parents(self):
         c1, c2 = self._chain("Alpha"), self._chain("Beta")
         before = self.log_count()
+        pre = self.max_history_id()
         res = self.verb("ruling", action="put", name="First Rule",
                         state="retracted", body="the body",
                         parents=[c1, c2])
@@ -82,7 +85,7 @@ class RulingPut(QatenaTestCase):
         wid = res["write_id"]
         self.assertEqual(
             self.history_ref_rows(wid),
-            [(_anchor(self, wid, rid, "name", "ruling / put"), wid, 1, rid)])
+            [(_anchor(self, pre, rid, "name", "ruling / put"), wid, 1, rid)])
         # the parent slots + the disk-only edges
         self.assertEqual(self.ruling_slots(c1), [rid])
         self.assertEqual(self.ruling_slots(c2), [rid])
@@ -91,7 +94,7 @@ class RulingPut(QatenaTestCase):
             {(c1, rid, "ruled-at")})
         # the snapshot: both parents' complete post lists, anchored by
         # the primary row
-        anchor = _anchor(self, wid, rid, "name", "ruling / put")
+        anchor = _anchor(self, pre, rid, "name", "ruling / put")
         self.assertEqual(
             self.ruling_order_snapshot_rows(write_id=wid),
             [(anchor, wid, c1, rid, 0), (anchor, wid, c2, rid, 0)])
@@ -152,6 +155,7 @@ class RulingPut(QatenaTestCase):
         rid = self.verb("ruling", action="put", name="Rule",
                         parents=[c1])["id"]
         before = self.log_count()
+        pre = self.max_history_id()
         res = self.verb("ruling", action="put", name="Rule",
                         parents=[c1, c2])
         # parentage IS a row change: the O1 row anchors the snapshot
@@ -161,7 +165,7 @@ class RulingPut(QatenaTestCase):
             ("ruling / put", rid, "name", "Rule", "Rule"))
         self.assertEqual(res["parents"], [c1, c2])
         self.assertEqual(self.ruling_slots(c2), [rid])
-        anchor = _anchor(self, res["write_id"], rid, "name",
+        anchor = _anchor(self, pre, rid, "name",
                          "ruling / put")
         self.assertEqual(
             self.ruling_order_snapshot_rows(write_id=res["write_id"]),
@@ -236,6 +240,7 @@ class RulingMove(QatenaTestCase):
         pre_updated = self.conn.execute(
             "SELECT updated FROM rulings WHERE id = ?", (rid,)).fetchone()["updated"]
         before = self.log_count()
+        pre = self.max_history_id()
         res = self.verb("ruling", action="move", id=rid, to_parent=c2)
         self.assertEqual(self.log_count(), before + 1)
         self.assertEqual(
@@ -246,7 +251,7 @@ class RulingMove(QatenaTestCase):
         # the slot swap: the old parent empties (zero rows), the new one
         # appends -- both anchored by the move row
         wid = res["write_id"]
-        anchor = _anchor(self, wid, rid, "ruled-at", "ruling / move")
+        anchor = _anchor(self, pre, rid, "ruled-at", "ruling / move")
         self.assertEqual(
             self.ruling_order_snapshot_rows(write_id=wid),
             [(anchor, wid, c2, rid, 0)])
@@ -351,6 +356,7 @@ class RulingDetach(QatenaTestCase):
         c1 = self._chain("A")
         rid = self.verb("ruling", action="put", name="Rule",
                         parents=[c1])["id"]
+        pre = self.max_history_id()
         res = self.verb("ruling", action="detach", id=rid, parents=[c1])
         # THREE rows: the pen's birth (first-ever orphanage), the rescue
         # row (the clone row's exact shape), the detach row
@@ -370,7 +376,7 @@ class RulingDetach(QatenaTestCase):
         # pen's list rides the SAME anchor (the first detach row)
         self.assertEqual(self.ruling_slots(pen), [rid])
         self.assertEqual(self.ruling_slots(c1), [])
-        anchor = _anchor(self, wid, rid, "ruled-at", "ruling / detach")
+        anchor = _anchor(self, pre, rid, "ruled-at", "ruling / detach")
         self.assertEqual(
             self.ruling_order_snapshot_rows(write_id=wid),
             [(anchor, wid, pen, rid, 0)])
@@ -383,6 +389,7 @@ class RulingDetach(QatenaTestCase):
         pen = self.chain_ids(ORPHANED_CHAIN)[0]
         r2 = self.verb("ruling", action="put", name="Two",
                        parents=[c2])["id"]
+        pre = self.max_history_id()
         res = self.verb("ruling", action="detach", id=r2, parents=[c2])
         # TWO rows: the rescue row + the detach row (the pen is NOT
         # reborn: a true no-op on the chain; r2's live parentage was [c2]
@@ -396,7 +403,7 @@ class RulingDetach(QatenaTestCase):
         self.assertEqual(res["orphaned"], ORPHANED_CHAIN)
         # the pen now holds both orphaned rulings, gapless
         self.assertEqual(self.ruling_slots(pen), [r1, r2])
-        anchor = _anchor(self, res["write_id"], r2, "ruled-at",
+        anchor = _anchor(self, pre, r2, "ruled-at",
                          "ruling / detach")
         self.assertEqual(
             self.ruling_order_snapshot_rows(
@@ -529,11 +536,12 @@ class RulingDelete(QatenaTestCase):
         r2 = self.verb("ruling", action="put", name="Two",
                        parents=[c1])["id"]
         before = self.log_count()
+        pre = self.max_history_id()
         res = self.verb("ruling", action="delete", id=r2, force1=True)
         self.assertEqual(self.log_count(), before + 1)
         # the parent retains r1: the post list is snapshotted, anchored
         # by the forensic row
-        anchor = _anchor(self, res["write_id"], r2, "name",
+        anchor = _anchor(self, pre, r2, "name",
                          "ruling / delete")
         self.assertEqual(
             self.ruling_order_snapshot_rows(write_id=res["write_id"]),
@@ -561,11 +569,12 @@ class RulingOrder(QatenaTestCase):
         c1 = self.verb("chain_put", name="A")["id"]
         r1 = self.verb("ruling", action="put", name="R1",
                        parents=[c1])["id"]
+        pre = self.max_history_id()
         res = self.verb("ruling", action="put", name="R2", parents=[c1])
         r2 = res["id"]
         # the second put's snapshot carries BOTH rulings (a complete list,
         # not a diff) under its own primary anchor
-        anchor = _anchor(self, res["write_id"], r2, "name",
+        anchor = _anchor(self, pre, r2, "name",
                          "ruling / put")
         self.assertEqual(
             self.ruling_order_snapshot_rows(write_id=res["write_id"]),
@@ -584,8 +593,9 @@ class RulingOrder(QatenaTestCase):
                        parents=[c1])["id"]
         rid = self.verb("ruling", action="put", name="R2",
                         parents=[c1])["id"]
+        pre = self.max_history_id()
         res = self.verb("ruling", action="move", id=rid, to_parent=c2)
-        anchor = _anchor(self, res["write_id"], rid, "ruled-at",
+        anchor = _anchor(self, pre, rid, "ruled-at",
                          "ruling / move")
         wid = res["write_id"]
         # the old parent's post list [r1] AND the new parent's [r2]
@@ -749,6 +759,7 @@ class SplitRulings(QatenaTestCase):
         c1 = self.verb("chain_put", name="P1")["id"]
         rid = self.verb("ruling", action="put", name="Rule",
                         parents=[c1, sid])["id"]
+        pre = self.max_history_id()
         res = self.verb("chain_split", source=sid, blades=[blades[0]],
                         name="Split New")
         nid = res["new"]["id"]
@@ -767,7 +778,7 @@ class SplitRulings(QatenaTestCase):
         self.assertEqual(self.ruling_slots(nid), [rid])
         # the driver anchors BOTH the blade-order and the ruling-order
         # snapshots
-        anchor = _anchor(self, res["write_id"], sid, "chain_split",
+        anchor = _anchor(self, pre, sid, "chain_split",
                          "chain / split")
         self.assertEqual(
             self.ruling_order_snapshot_rows(history_id=anchor),
@@ -779,6 +790,7 @@ class SplitRulings(QatenaTestCase):
         sid, blades = self._src()
         rid = self.verb("ruling", action="put", name="Rule",
                         parents=[sid])["id"]
+        pre = self.max_history_id()
         res = self.verb("chain_split", source=sid, blades=[blades[0]],
                         name="Split New", move_rulings=[rid])
         nid = res["new"]["id"]
@@ -793,7 +805,7 @@ class SplitRulings(QatenaTestCase):
         self.assertEqual(self.ruling_parents(rid), [nid])
         self.assertEqual(self.ruling_slots(sid), [])
         self.assertEqual(self.ruling_slots(nid), [rid])
-        anchor = _anchor(self, res["write_id"], sid, "chain_split",
+        anchor = _anchor(self, pre, sid, "chain_split",
                          "chain / split")
         self.assertEqual(
             self.ruling_order_snapshot_rows(history_id=anchor),

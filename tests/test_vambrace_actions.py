@@ -285,21 +285,49 @@ class Saga(Base):
         self.assertEqual(self.db_refs(key, payload["write_id"]), [])
 
     def test_self_is_excluded_from_the_conflict_check(self):
+        # the dedupe pin only: a case-insensitive rename of the
+        # vambrace's OWN saga is not rejected (the check excludes the
+        # caller). The case change's RECORDING is pinned by
+        # test_case_change_counts_as_a_change.
         key = self.make(saga="The Forge")
         payload, is_error = self.call({"action": "saga", "vambrace": key,
                                        "label": "the FORGE"})
         self.assertFalse(is_error, repr(payload))
         self.assertEqual(list(payload), ["key", "saga", "write_id"])
         self.assertEqual(payload["saga"], "the FORGE")
-        # a case change IS a change: the row mints on its own write
-        # (Phase 2 visit 1: the value slots carry the stamp -- the
-        # family row carries the values, so the row is identified by
-        # its write id, not by its old value)
-        self.assertEqual(
-            [r for r in self.rev_rows(key)
-             if r[4] == payload["write_id"]],
-            [(key, "--->[PHASE 2]", "--->[PHASE 2]", "--->[PHASE 2]",
-              payload["write_id"], "vambrace / saga")])
+
+    def test_case_change_counts_as_a_change(self):
+        # a case change IS a change (the set-identical test pins the
+        # no-event side) -- the row it mints is verified by its own
+        # history_id (ruled 2026-12-05: row-level sidecar lookups
+        # anchor on history_id, never write_id; the dense sequence
+        # makes the pre-call max the new row's id).
+        key = self.make(saga="The Forge")
+        sconn = db.connect(self.sidecar_path(key))
+        pre = sconn.execute(
+            "SELECT COALESCE(MAX(history_id), 0) FROM history"
+        ).fetchone()[0]
+        sconn.close()
+        payload, is_error = self.call({"action": "saga", "vambrace": key,
+                                       "label": "the FORGE"})
+        self.assertFalse(is_error, repr(payload))
+        self.assertEqual(payload["saga"], "the FORGE")
+        sconn = db.connect(self.sidecar_path(key))
+        try:
+            total = sconn.execute(
+                "SELECT COUNT(*) FROM history").fetchone()[0]
+            row = sconn.execute(
+                "SELECT uuid, field, old_val, new_val, op FROM history "
+                "WHERE history_id = ?", (pre + 1,)).fetchone()
+        finally:
+            sconn.close()
+        # exactly ONE row minted, at the next dense history_id; the
+        # value slots carry the Phase 2 visit 1 stamp (the value rides
+        # in historical_vambrace_ops)
+        self.assertEqual(total, pre + 1)
+        self.assertEqual(tuple(row), (key, "--->[PHASE 2]",
+                                      "--->[PHASE 2]", "--->[PHASE 2]",
+                                      "vambrace / saga"))
 
     def test_conflict_names_the_offender(self):
         offender = self.make(saga="The Forge")

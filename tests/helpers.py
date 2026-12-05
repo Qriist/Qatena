@@ -180,6 +180,18 @@ class QatenaTestCase(unittest.TestCase):
             "SELECT COUNT(DISTINCT write_id) c FROM history_refs"
         ).fetchone()["c"]
 
+    def max_history_id(self):
+        """The current max history_id over the sidecar (0 when empty):
+        the dense sequence makes it the row count, the pre-call capture
+        for post-call row lookups (ruled 2026-12-05: row-level sidecar
+        lookups anchor on history_id, never write_id). 0 on a bare conn
+        (no attach_sidecar) -- the same degradation as the row helpers."""
+        if getattr(self, "_sidecar", None) is None:
+            return 0
+        return self.conn.execute(
+            "SELECT COALESCE(MAX(history_id), 0) FROM hist.history"
+        ).fetchone()[0]
+
     def reblades(self, **where):
         sql, args = "SELECT src_uuid, dst_uuid, kind, note, created FROM reblades WHERE 1=1", []
         for col in ("src_uuid", "dst_uuid", "kind"):
