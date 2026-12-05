@@ -398,3 +398,27 @@ class SidecarDdl(unittest.TestCase):
             "SELECT name FROM sqlite_master WHERE type = 'index' "
             "AND tbl_name = 'historical_ruling_order'")]
         self.assertEqual(idx, [])
+
+    def test_historical_vambrace_ops_columns(self):
+        # the vambrace-ops family table (Phase 2 visit 1, ruled
+        # 2026-12-05): one row per claiming history row of the vambrace
+        # ops (equip / acquire / the saga rows; regenesis when the
+        # deferred rewind lands) -- WIDE, new-value-only columns
+        cols = {r["name"]: r["type"] for r in self.conn.execute(
+            "PRAGMA table_info(historical_vambrace_ops)")}
+        self.assertEqual(
+            list(cols), ["history_id", "source_uuid", "saga"])
+        self.assertEqual(cols["history_id"], "INTEGER")
+        self.assertEqual(cols["source_uuid"], "TEXT")
+        self.assertEqual(cols["saga"], "TEXT")
+
+    def test_historical_vambrace_ops_pk_and_fk(self):
+        # history_id is the PK (1:1 with the claiming history row) and
+        # the DDL carries the FK onto the sidecar's history
+        pk = [r["name"] for r in self.conn.execute(
+            "PRAGMA table_info(historical_vambrace_ops)") if r["pk"]]
+        self.assertEqual(pk, ["history_id"])
+        sql = self.conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' "
+            "AND name = 'historical_vambrace_ops'").fetchone()["sql"]
+        self.assertIn("REFERENCES history(history_id)", sql)

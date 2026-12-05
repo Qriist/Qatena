@@ -934,11 +934,41 @@ CREATE TABLE IF NOT EXISTS historical_ruling_order (
   ruling_id  TEXT(36),
   pos        INTEGER NOT NULL
 );
+-- the vambrace-ops family table (Phase 2 visit 1, ruled 2026-12-05): one
+-- row per claiming history row of the vambrace ops (equip / acquire /
+-- the saga rows; regenesis when the deferred rewind lands), PK + FK onto
+-- history(history_id) -- 1:1 with the claiming rows. WIDE, new-value-only
+-- columns; the op tells replay which column to read: source_uuid = the
+-- vambrace's own uuid on equip, the SOURCE vambrace's uuid on acquire,
+-- the write_id on regenesis; saga = the value on the saga rows (the
+-- equip's birth row carries none -- sagas mint their own history rows).
+-- No history_refs mirror -- outside the full-bijection subject set (the
+-- order-twin precedent).
+CREATE TABLE IF NOT EXISTS historical_vambrace_ops (
+  history_id INTEGER PRIMARY KEY REFERENCES history(history_id),
+  source_uuid TEXT,
+  saga       TEXT
+);
 ```
 
 All-scalar, no JSON. No `reason` column: the write IS the why — `op` on the row,
 the subject in `history_refs` (main db), joined by `write_id`. One truth, and no
 body to drown in.
+
+**The Phase 2 spin-out stamps.** As each op family is spun out into its own
+sidecar family table (Phase 2, ruled 2026-12-05), that op's `history` rows stop
+carrying the payload in the value slots: while the op's family table is spun
+out but not yet user-confirmed, the rows carry the literal `--->[PHASE 2]` IN
+ALL THREE value columns (`field`, `old_val`, `new_val`); when the user
+confirms the family table, the stamp flips to `[PHASE 2][COMPLETE]` (a later
+pass, one event per family). The `history` columns are NEVER dropped as the
+spin-outs land — the stamps exist for the user's eye-level db-viewer review;
+the `op` is the visual identity of the row's family; the family tables are
+WIDE and new-value-only (the old value is derivable under function replay).
+Ops not yet visited keep their real field/old/new (no stamp — the slots are
+current there). Visit 1 (BUILT, pending user confirmation of the table): the
+vambrace ops (`vambrace / equip`, `vambrace / acquire`, `vambrace / saga`) →
+`historical_vambrace_ops`.
 
 **The three ids and the one-verb law.** A request mints a UUIDv7 `write_id`
 (§1.5) and — for every row-modifying event it causes — one `history` row plus
@@ -1009,20 +1039,28 @@ modifies no in-scope row mints nothing — a true no-op is not an event.
   the intention entity itself mints nothing; a no-op detach is zero-event.
   **`delete`** — one forensic row (`name` v→NULL, `op` `intention / delete`); rejected
   `not_empty` while member chains exist.
-- **`equip`** — the birth frame: the birth event `(key, birth, no values,
-  op vambrace / equip)` + the saga event `(key, saga, NULL→name, op vambrace / saga)` ONLY when a
-  saga is supplied — one `write_id`, per-event `write_index`; one genesis row.
-  The default stratum seeding (a server constant, each `no_autolink=1` —
+- **`equip`** — the birth frame: the birth event `(key, op vambrace / equip)`
+  + the saga event `(key, op vambrace / saga)` ONLY when a saga is supplied —
+  one `write_id`, per-event `write_index`; one genesis row. Phase 2 visit 1
+  (ruled 2026-12-05): both rows are SPUN OUT — the value slots carry the
+  spin-out stamp and the payload rides 1:1 in `historical_vambrace_ops`
+  (the equip row: `source_uuid` = the own key; the saga row: `saga` = the
+  value). The default stratum seeding (a server constant, each `no_autolink=1` —
   §5 item 2) is the open follow-up; `equip` currently mints no stratum rows.
 - **`acquire`** — the birth event ONLY (`op` `vambrace / acquire`) + the genesis row
-  (`detail` = the source path). No per-entity import rows, no saga row: the
+  (`detail` = the source path) + the `historical_vambrace_ops` family row
+  (Phase 2 visit 1: the value slots carry the spin-out stamp; `source_uuid`
+  = the SOURCE vambrace's uuid — the mythos payload carries the exported
+  key). No per-entity import rows, no saga row: the
   export already exists and the import itself is a new timeline — nothing
   changed in the acquired vambrace, so nothing is recorded beyond the birth.
   The source's own timeline is NOT imported (the mythos carries no history
   layer — provenance of the source file); subsequent rows read their `old_val`
   from the imported state.
-- **`saga`** — set/change = one row under the vambrace's own key (field
-  `saga`: NULL→name on first set, name→name' on change, `op` `vambrace / saga`); a label
+- **`saga`** — set/change = one row under the vambrace's own key (`op`
+  `vambrace / saga`; Phase 2 visit 1: the value slots carry the spin-out
+  stamp and the value rides 1:1 in `historical_vambrace_ops` — new-value-
+  only, so the old value is derivable under function replay); a label
   equal to the current value is a ZERO-EVENT write (the `write_id` is minted
   but unrecorded); a label omitted is a READ, not a write. A saga can never be
   cleared (`null` / `""` rejects `validation_failed` before the connection).
@@ -1242,8 +1280,10 @@ reblades and the graph land intact; reblade endpoints NOT resolved (polymorphic 
 design); value registers `reblade_kinds` / `open_item_states` / `ruling_states` upserted from
 imported rows (import extends a register, never fails on an unknown value). Then the **birth
 frame** in the same tx: the birth `history` event under the new key (`op` `vambrace / acquire`,
-field `birth`, no values) + its `history_refs` mirror + the genesis row (`kind` `acquire`,
-`detail` = the source path) — one `write_id`. The import mints NO per-entity rows and NO
+the value slots Phase 2 visit 1–stamped) + its `history_refs` mirror + the genesis row
+(`kind` `acquire`, `detail` = the source path) + the `historical_vambrace_ops` family row
+(`source_uuid` = the SOURCE vambrace's uuid — the mythos payload carries the
+exported key) — one `write_id`. The import mints NO per-entity rows and NO
 saga row: the export already exists and the import itself is a new timeline — nothing
 changed in the acquired vambrace, so nothing is recorded beyond the birth; subsequent
 rows read their `old_val` from the imported state. The source's own timeline is NOT

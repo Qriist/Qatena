@@ -211,15 +211,18 @@ class Saga(Base):
         self.assertEqual(self.db_saga(key), "The Forge")
         self.assertEqual(self.read_ledger(),
                          {"sagas": {key: "The Forge"}, "waylays": {}})
-        # the set mints the field-saga event under the vambrace's own
-        # key on its own write (after the birth frame)
+        # the set mints the saga event under the vambrace's own key on
+        # its own write (after the birth frame); Phase 2 visit 1: the
+        # spun-out rows' value slots carry the stamp (the payload rides
+        # in historical_vambrace_ops)
         self.assertEqual(self.db_log_count(key), 2)
         birth = self.rev_rows(key)[0]
-        self.assertEqual(birth[:4], (key, "birth", None, None))
+        self.assertEqual(birth[:4], (key, "--->[PHASE 2]", "--->[PHASE 2]",
+                                     "--->[PHASE 2]"))
         self.assertEqual(birth[5], "vambrace / equip")
         self.assertEqual(
             self.rev_rows(key),
-            [birth, (key, "saga", None, "The Forge",
+            [birth, (key, "--->[PHASE 2]", "--->[PHASE 2]", "--->[PHASE 2]",
                      payload["write_id"], "vambrace / saga")])
         self.assertEqual(self.db_refs(key, payload["write_id"]), [key])
 
@@ -248,9 +251,15 @@ class Saga(Base):
         # event, on the same write)
         self.assertEqual(self.db_log_count(key), 1)
         rows = self.rev_rows(key)
-        self.assertEqual(rows[0][:4], (key, "birth", None, None))
+        # Phase 2 visit 1: both spun-out rows carry the stamp in the
+        # value slots (the payload rides in historical_vambrace_ops)
+        self.assertEqual(rows[0][:4], (key, "--->[PHASE 2]",
+                                       "--->[PHASE 2]",
+                                       "--->[PHASE 2]"))
         self.assertEqual(rows[0][5], "vambrace / equip")
-        self.assertEqual(rows[1][:4], (key, "saga", None, "The Forge"))
+        self.assertEqual(rows[1][:4], (key, "--->[PHASE 2]",
+                                       "--->[PHASE 2]",
+                                       "--->[PHASE 2]"))
         self.assertEqual(rows[1][5], "vambrace / saga")
         self.assertEqual(len(rows), 2)
         bare = self.make()
@@ -269,7 +278,9 @@ class Saga(Base):
         # at the birth write
         self.assertEqual(self.db_log_count(key), 1)
         rows = self.rev_rows(key)
-        self.assertEqual(rows[1][:4], (key, "saga", None, "The Forge"))
+        self.assertEqual(rows[1][:4], (key, "--->[PHASE 2]",
+                                       "--->[PHASE 2]",
+                                       "--->[PHASE 2]"))
         self.assertEqual(len(rows), 2)
         self.assertEqual(self.db_refs(key, payload["write_id"]), [])
 
@@ -280,11 +291,14 @@ class Saga(Base):
         self.assertFalse(is_error, repr(payload))
         self.assertEqual(list(payload), ["key", "saga", "write_id"])
         self.assertEqual(payload["saga"], "the FORGE")
-        # a case change IS a change: the row mints old -> new on its own
-        # write (the equip-time saga row keeps NULL as its old value)
+        # a case change IS a change: the row mints on its own write
+        # (Phase 2 visit 1: the value slots carry the stamp -- the
+        # family row carries the values, so the row is identified by
+        # its write id, not by its old value)
         self.assertEqual(
-            [r for r in self.rev_rows(key) if r[2] == "The Forge"],
-            [(key, "saga", "The Forge", "the FORGE",
+            [r for r in self.rev_rows(key)
+             if r[4] == payload["write_id"]],
+            [(key, "--->[PHASE 2]", "--->[PHASE 2]", "--->[PHASE 2]",
               payload["write_id"], "vambrace / saga")])
 
     def test_conflict_names_the_offender(self):
@@ -331,12 +345,18 @@ class Saga(Base):
         self.assertEqual(self.read_ledger()["sagas"], {key: "Reinstated"})
         # the row lands on the waylaid sidecar (the sidecar travels)
         rows = self.rev_rows(key)
-        self.assertEqual(rows[0][:4], (key, "birth", None, None))
-        self.assertEqual(rows[1][:4], (key, "saga", None, "Retired Story"))
+        # Phase 2 visit 1: the spun-out rows carry the stamp in the
+        # value slots (the payload rides in historical_vambrace_ops)
+        self.assertEqual(rows[0][:4], (key, "--->[PHASE 2]",
+                                       "--->[PHASE 2]",
+                                       "--->[PHASE 2]"))
+        self.assertEqual(rows[1][:4], (key, "--->[PHASE 2]",
+                                       "--->[PHASE 2]",
+                                       "--->[PHASE 2]"))
         self.assertEqual(
             rows,
             [rows[0], rows[1],
-             (key, "saga", "Retired Story", "Reinstated",
+             (key, "--->[PHASE 2]", "--->[PHASE 2]", "--->[PHASE 2]",
               payload["write_id"], "vambrace / saga")])
 
     def test_unknown_key_is_not_found(self):
@@ -387,6 +407,100 @@ class Saga(Base):
         self.assertIn("ledger_warning", payload)
         self.assertEqual(self.read_ledger(),
                          {"sagas": {key: "New Name"}, "waylays": {}})
+
+
+class VambraceOpFamilyRows(Base):
+    """Phase 2 visit 1 (ruled 2026-12-05): the vambrace op family (the
+    equip / acquire births + the saga rows) is spun out into the
+    sidecar's historical_vambrace_ops -- one row per claiming history
+    row, PK = that row's history_id, WIDE new-value-only columns (the
+    op tells replay which column to read). The claiming history rows
+    carry the spin-out stamp in the value slots (the columns are NOT
+    dropped; the stamp flips when the user confirms the table). The
+    saga read path and a set-identical write mint nothing."""
+
+    def fam_rows(self, key):
+        """The family table's (source_uuid, saga) pairs in history_id
+        order (1:1 with the claiming rows)."""
+        conn = db.connect(self.sidecar_path(key))
+        try:
+            return [tuple(r) for r in conn.execute(
+                "SELECT source_uuid, saga FROM historical_vambrace_ops "
+                "ORDER BY history_id")]
+        finally:
+            conn.close()
+
+    def test_equip_with_saga_mints_two_family_rows(self):
+        key = self.make(saga="The Forge")
+        # the two claiming rows (the equip birth + the saga ride-along)
+        # each carry their family row, in history_id order
+        self.assertEqual(self.fam_rows(key),
+                         [(key, None), (None, "The Forge")])
+        # the claiming history rows carry the stamp in all three value
+        # slots (the payload lives in the family table)
+        rows = self.rev_rows(key)
+        self.assertEqual(rows[0][:4],
+                         (key, "--->[PHASE 2]",
+                          "--->[PHASE 2]", "--->[PHASE 2]"))
+        self.assertEqual(rows[1][:4],
+                         (key, "--->[PHASE 2]",
+                          "--->[PHASE 2]", "--->[PHASE 2]"))
+
+    def test_equip_without_saga_mints_one_family_row(self):
+        key = self.make()
+        self.assertEqual(self.fam_rows(key), [(key, None)])
+
+    def test_saga_action_rows_and_set_identical_mints_nothing(self):
+        key = self.make()
+        before = self.fam_rows(key)
+        p1, e1 = self.call({"action": "saga", "vambrace": key,
+                            "label": "Alpha"})
+        self.assertFalse(e1, repr(p1))
+        self.assertEqual(self.fam_rows(key), before + [(None, "Alpha")])
+        self.assertEqual(len(self.rev_rows(key)), 2)
+        p2, e2 = self.call({"action": "saga", "vambrace": key,
+                            "label": "Beta"})
+        self.assertFalse(e2, repr(p2))
+        self.assertEqual(self.fam_rows(key),
+                         before + [(None, "Alpha"), (None, "Beta")])
+        self.assertEqual(len(self.rev_rows(key)), 3)
+        # set-identical: zero-event write -- no new family row, no new
+        # history row
+        p3, e3 = self.call({"action": "saga", "vambrace": key,
+                            "label": "Beta"})
+        self.assertFalse(e3, repr(p3))
+        self.assertEqual(self.fam_rows(key),
+                         before + [(None, "Alpha"), (None, "Beta")])
+        self.assertEqual(len(self.rev_rows(key)), 3)
+
+    def test_acquire_family_row_carries_the_source_key(self):
+        src = self.make()
+        emit = self.emit_path("mythos.json")
+        payload, is_error = self.call({
+            "action": "furnish", "vambrace": src, "root": "mythos",
+            "emit_path": emit, "emit_format": "json"})
+        self.assertFalse(is_error, repr(payload))
+        payload, is_error = self.call(
+            {"action": "acquire", "path": emit, "format": "json"})
+        self.assertFalse(is_error, repr(payload))
+        key2 = payload["key"]
+        # the birth row claims its family row: source_uuid = the SOURCE
+        # vambrace's uuid (the mythos carries the exported key)
+        self.assertEqual(self.fam_rows(key2), [(src, None)])
+        rows = self.rev_rows(key2)
+        self.assertEqual(rows[0][:4],
+                         (key2, "--->[PHASE 2]",
+                          "--->[PHASE 2]", "--->[PHASE 2]"))
+
+    def test_non_vambrace_ops_mint_no_family_row(self):
+        key = self.make()
+        cid = self.routed_write(key, "chain_put", name="Alpha")["id"]
+        # the table holds only the birth row; the chain_put's history
+        # row keeps its real slots (not spun out -- no stamp)
+        self.assertEqual(self.fam_rows(key), [(key, None)])
+        rows = self.rev_rows(key)
+        self.assertEqual(rows[1][:4], (cid, "name", None, "Alpha"))
+        self.assertEqual(rows[1][5], "chain / put")
 
 
 class AutoexportMinting(Base):
@@ -1482,9 +1596,9 @@ class Acquire(Base):
         finally:
             conn.close()
         # the birth frame rides the import tx: the sidecar's birth
-        # event (op 'vambrace / acquire', field 'birth', history_id 1) +
-        # the genesis row (detail = the source path), both pointing at
-        # the birth event
+        # event (op 'vambrace / acquire', history_id 1; Phase 2 visit 1:
+        # the value slots carry the spin-out stamp) + the genesis row
+        # (detail = the source path), both pointing at the birth event
         sconn = db.connect(os.path.join(self.armory, key2 + ".history.db"))
         try:
             rev = sconn.execute(
@@ -1494,7 +1608,8 @@ class Acquire(Base):
             self.assertEqual(
                 [(r["history_id"], r["write_index"], r["op"], r["uuid"],
                   r["field"], r["old_val"], r["new_val"]) for r in rev],
-                [(1, 1, "vambrace / acquire", key2, "birth", None, None)])
+                [(1, 1, "vambrace / acquire", key2, "--->[PHASE 2]",
+                  "--->[PHASE 2]", "--->[PHASE 2]")])
             self.assertEqual(rev[0]["write_id"], p["write_id"])
             gen2 = sconn.execute(
                 "SELECT kind, detail, history_id FROM genesis").fetchall()

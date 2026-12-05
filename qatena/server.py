@@ -16,10 +16,13 @@ import sys
 from . import __version__, armory, autoexport, db, schema, snapshot, uuid7
 from .verbs import (
     VerbError,
+    _OP_TOKENS,
     _WRITE_DISPATCH,
     _hist_attached,
     _op_token,
+    _phase2_stamp,
     _resolve_endpoint,
+    _vambrace_op_row,
     canon_args,
     execute,
     next_history_id,
@@ -1397,9 +1400,11 @@ def _call_equip(armory_dir, arguments):
         # write_index, and the row's 1:1 twin in the main history_refs --
         # sidecar and mirror land in one spanning tx over both files, so
         # the two never fall out of sync. Order: event 1 = the birth
-        # event under the vambrace's own key (no values; the genesis row
-        # points at its history_id), event 2 = the supplied saga (field
-        # `saga`, NULL->name).
+        # event under the vambrace's own key, event 2 = the supplied
+        # saga (each op's own history row); both are Phase 2 visit 1
+        # spin-out rows -- the value slots carry the spin-out stamp and
+        # the payload rides 1:1 in hist.historical_vambrace_ops (the
+        # genesis row points at the birth event's history_id).
         # No raw body exists anywhere -- the write IS the why.
         now = db.now_ns()
         write_id = uuid7.new_uuid7()
@@ -1411,6 +1416,12 @@ def _call_equip(armory_dir, arguments):
                 events.append((_op_token("saga"), key, "saga", None, saga))
             for i, (op, uuid, field, old, new) in enumerate(events, 1):
                 hid = first + i - 1
+                # Phase 2 visit 1: the vambrace ops are spun out into
+                # historical_vambrace_ops -- the value slots carry the
+                # spin-out stamp (the payload lives in the family row).
+                stamp = _phase2_stamp(op)
+                if stamp is not None:
+                    field, old, new = stamp, stamp, stamp
                 conn.execute(
                     "INSERT INTO hist.history (history_id, write_id, "
                     "write_index, op, uuid, field, old_val, new_val, "
@@ -1420,6 +1431,13 @@ def _call_equip(armory_dir, arguments):
                     "INSERT INTO history_refs (history_id, write_id, "
                     "write_index, uuid) VALUES (?, ?, ?, ?)",
                     (hid, write_id, i, uuid))
+                # the family row (1:1 with the claiming history row):
+                # the equip birth is self-identifying (source_uuid =
+                # self); the saga ride-along carries the value only.
+                if op == _OP_TOKENS["equip"]:
+                    _vambrace_op_row(conn, hid, op, source_uuid=key)
+                elif op == _OP_TOKENS["saga"]:
+                    _vambrace_op_row(conn, hid, op, saga=saga)
             conn.execute(
                 "INSERT INTO hist.genesis (kind, detail, history_id, "
                 "created) VALUES ('equip', NULL, ?, ?)", (first, now))
@@ -1577,10 +1595,12 @@ def _saga_tx(conn, key, saga):
     'saga' row upsert (``saga`` is always a non-empty string: null/"" is
     rejected by the caller -- a saga can never be cleared) + the timeline.
     One write_id (UUIDv7) per call. When the label CHANGES the stored
-    saga, one event is minted under the VAMBRACE'S OWN KEY (op `vambrace / saga`,
-    field `saga`: NULL->name on first set, name->name' on change) -- the
-    sidecar history row + its 1:1 history_refs mirror (dense history_id
-    via next_history_id, write_index 1). A label equal to the current
+    saga, one event is minted under the VAMBRACE'S OWN KEY (op `vambrace / saga`;
+    Phase 2 visit 1: the value slots carry the spin-out stamp and the saga
+    value rides 1:1 in hist.historical_vambrace_ops -- new-value-only, so
+    the old value is derivable under function replay) -- the sidecar history
+    row + its 1:1 history_refs mirror (dense history_id via next_history_id,
+    write_index 1). A label equal to the current
     value is a zero-event write: the write_id is minted but unrecorded,
     never clawed back (a change is not an event). Returns
     (saga, write_id)."""
@@ -1595,17 +1615,22 @@ def _saga_tx(conn, key, saga):
             "ON CONFLICT(k) DO UPDATE SET v = excluded.v",
             (armory.SAGA_KEY, saga))
         if current != saga:
+            op = _OP_TOKENS["saga"]
             hid = next_history_id(conn)
+            # Phase 2 visit 1: the slot set is spun out to
+            # historical_vambrace_ops (the saga column) -- stamped.
+            stamp = _phase2_stamp(op)
             conn.execute(
                 "INSERT INTO hist.history (history_id, write_id, "
                 "write_index, op, uuid, field, old_val, new_val, created) "
-                "VALUES (?, ?, 1, ?, ?, 'saga', ?, ?, ?)",
-                (hid, write_id, _op_token("saga"), key, current,
-                 saga, db.now_ns()))
+                "VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?)",
+                (hid, write_id, op, key, stamp, stamp, stamp,
+                 db.now_ns()))
             conn.execute(
                 "INSERT INTO history_refs (history_id, write_id, "
                 "write_index, uuid) VALUES (?, ?, 1, ?)",
                 (hid, write_id, key))
+            _vambrace_op_row(conn, hid, op, saga=saga)
         conn.execute("COMMIT")
     except BaseException:
         try:

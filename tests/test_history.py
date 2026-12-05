@@ -163,7 +163,9 @@ class Birth(Base):
         self.assertIsInstance(created, int)
         self.assertGreater(created, 0)
         # the birth write: the self-key mirror row (history_id 1) + the
-        # birth event row (op 'vambrace / equip', field 'birth', no values)
+        # birth event row (op 'vambrace / equip'; Phase 2 visit 1: the
+        # value slots carry the spin-out stamp, the payload rides in
+        # historical_vambrace_ops)
         conn = db.connect(self.live_path(key))
         try:
             ref = conn.execute(
@@ -177,9 +179,11 @@ class Birth(Base):
         (uuid, field, old, new, row_history_id, row_write_id,
          row_write_index, op, row_created) = birth[0]
         self.assertEqual(uuid, key)
-        self.assertEqual(field, "birth")
-        self.assertIsNone(old)
-        self.assertIsNone(new)
+        # Phase 2 visit 1: the spun-out op's value slots carry the
+        # stamp (the payload rides in historical_vambrace_ops)
+        self.assertEqual(field, "--->[PHASE 2]")
+        self.assertEqual(old, "--->[PHASE 2]")
+        self.assertEqual(new, "--->[PHASE 2]")
         self.assertEqual(row_history_id, 1)
         # the 1:1 mirror: the same write_id as the main db's ref
         self.assertEqual(row_write_id, ref["write_id"])
@@ -890,7 +894,8 @@ class NeverMints(Base):
         # field, the dst the value)
         self.assertEqual(
             [r[:4] for r in after],
-            [(key, "birth", None, None),
+            [(key, "--->[PHASE 2]", "--->[PHASE 2]",
+              "--->[PHASE 2]"),
              (a, "name", None, "A"),
              (b, "name", None, "B"),
              (a, "see", None, b),
@@ -1255,9 +1260,11 @@ class HistoryResponse(Base):
         rows = payload["history"]
         self.assertEqual(len(rows), 1)
         row = rows[0]
-        self.assertEqual(row["field"], "birth")
-        self.assertIsNone(row["old"])
-        self.assertIsNone(row["new"])
+        # Phase 2 visit 1: the spun-out op's value slots carry the
+        # stamp (the payload rides in historical_vambrace_ops)
+        self.assertEqual(row["field"], "--->[PHASE 2]")
+        self.assertEqual(row["old"], "--->[PHASE 2]")
+        self.assertEqual(row["new"], "--->[PHASE 2]")
         self.assertEqual(row["op"], "vambrace / equip")
         self.assertRegex(row["created"], ISO_RE)
         # the genesis array carries the birth frame at history_id 1

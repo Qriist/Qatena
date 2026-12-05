@@ -430,6 +430,61 @@ _OP_CLASSES = {  # action verbs: class + " / " + the request's action
     "ruling": "ruling",
 }
 
+# Phase 2 spin-out stamps (ruled 2026-12-05): while an op's family table
+# is spun out but not yet user-confirmed, the op's history rows carry
+# the IN_DISCUSSION stamp in the field/old_val/new_val columns INSTEAD
+# of the payload (the payload lives in the op's family table -- visit 1:
+# the vambrace ops -> historical_vambrace_ops). The history columns are
+# NOT dropped as the spin-outs land; the stamp flips to COMPLETE when
+# the user confirms the family table (a later pass). Ops not yet
+# visited keep their real field/old/new (no stamp) -- the slots are
+# current there.
+PHASE2_STAMP_IN_DISCUSSION = "--->[PHASE 2]"
+PHASE2_STAMP_COMPLETE = "[PHASE 2][COMPLETE]"
+_PHASE2_STAMPS = {
+    # visit 1 (the vambrace ops):
+    _OP_TOKENS["equip"]: PHASE2_STAMP_IN_DISCUSSION,
+    _OP_TOKENS["acquire"]: PHASE2_STAMP_IN_DISCUSSION,
+    _OP_TOKENS["saga"]: PHASE2_STAMP_IN_DISCUSSION,
+    # when the user confirms historical_vambrace_ops: flip all three
+    # values to PHASE2_STAMP_COMPLETE (one event, whole family).
+}
+
+
+def _phase2_stamp(op):
+    """The spin-out stamp for an op's history-row value slots (the
+    field/old_val/new_val columns), or None when the op is not spun out
+    (the row keeps its real field/old/new)."""
+    return _PHASE2_STAMPS.get(op)
+
+
+def _vambrace_op_row(conn, hid, op, source_uuid=None, saga=None):
+    """historical_vambrace_ops (Phase 2 visit 1, ruled 2026-12-05): one
+    row per claiming vambrace-op history row, PK = that row's history_id
+    (FK onto the sidecar's history) -- 1:1 with the claiming rows, WIDE
+    new-value-only columns. Column usage is op-driven (the op tells
+    replay which column to read and how to use it): the equip birth row
+    carries source_uuid = the vambrace's own uuid; the acquire birth row
+    carries source_uuid = the SOURCE vambrace's uuid (the mythos carries
+    it); the saga rows (the equip ride-along + the saga action) carry
+    saga = the value (sagas mint their own history rows -- the equip
+    birth row carries no saga). New-value-only: the old value is
+    derivable under function replay. No history_refs mirror -- like the
+    order twins, the table sits outside the full-bijection subject set.
+
+    DUMMY BRANCH (revisit when the op lands): the regenesis birth row
+    (the deferred rewind) will claim (source_uuid = the request's
+    write_id, saga = NULL). The op does not exist yet -- unreachable.
+    """
+    if op == "vambrace / regenesis":
+        raise NotImplementedError(
+            "regenesis claims (source_uuid = the write_id, saga = NULL); "
+            "revisit when the rewind op lands")
+    conn.execute(
+        "INSERT INTO hist.historical_vambrace_ops "
+        "(history_id, source_uuid, saga) VALUES (?, ?, ?)",
+        (hid, source_uuid, saga))
+
 
 def _op_token(verb, action=None):
     """The recorded op for a verb (the closed vocabulary above). Flat verbs

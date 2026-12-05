@@ -35,7 +35,9 @@ import secrets
 import sqlite3
 
 from . import autoexport, db, schema, uuid7
-from .verbs import _bare, _intention_names, _op_token, next_history_id
+from .verbs import (_OP_TOKENS, _bare, _intention_names,
+                    _op_token, _phase2_stamp, _vambrace_op_row,
+                    next_history_id)
 
 ALLOWED_FORMATS = autoexport.ALLOWED_FORMATS
 
@@ -712,19 +714,27 @@ def import_mythos(vambrace_path, key, payload, source_path, saga=None):
             # has no imported events, so the first history_id mints at 1
             # (MAX+1 over the sidecar history, before the inserts). One
             # write_id for the request; the birth event under the NEW key
-            # (no values; the genesis row points at its history_id) + its
-            # 1:1 mirror in the main history_refs + the genesis row
-            # (detail = the mythos source path) ride this same spanning
-            # tx -- sidecar and mirror land together, so the two files
-            # never fall out of sync. No raw body exists anywhere -- the
-            # write IS the why.
+            # (Phase 2 visit 1: the value slots carry the spin-out stamp;
+            # the genesis row points at its history_id) + its 1:1 mirror
+            # in the main history_refs + the genesis row (detail = the
+            # mythos source path) + the historical_vambrace_ops family
+            # row ride this same spanning tx -- sidecar and mirror land
+            # together, so the two files never fall out of sync. No raw
+            # body exists anywhere -- the write IS the why.
             write_id = uuid7.new_uuid7()
             hid = next_history_id(conn)
+            op = _OP_TOKENS["acquire"]
+            # Phase 2 visit 1: the slot set is spun out to
+            # historical_vambrace_ops (source_uuid = the SOURCE
+            # vambrace's uuid -- the mythos payload carries the
+            # exported key) -- stamped.
+            stamp = _phase2_stamp(op)
             conn.execute(
                 "INSERT INTO hist.history (history_id, write_id, "
                 "write_index, op, uuid, field, old_val, new_val, created) "
-                "VALUES (?, ?, 1, ?, ?, 'birth', NULL, NULL, ?)",
-                (hid, write_id, _op_token("acquire"), key, db.now_ns()))
+                "VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?)",
+                (hid, write_id, op, key, stamp, stamp, stamp,
+                 db.now_ns()))
             conn.execute(
                 "INSERT INTO history_refs (history_id, write_id, "
                 "write_index, uuid) VALUES (?, ?, 1, ?)",
@@ -733,6 +743,9 @@ def import_mythos(vambrace_path, key, payload, source_path, saga=None):
                 "INSERT INTO hist.genesis (kind, detail, history_id, created) "
                 "VALUES ('acquire', ?, ?, ?)",
                 (source_path, hid, db.now_ns()))
+            # the family row: source_uuid = the SOURCE vambrace's uuid
+            # (the mythos payload carries the exported key).
+            _vambrace_op_row(conn, hid, op, source_uuid=payload["key"])
             conn.execute("COMMIT")
         except BaseException:
             try:

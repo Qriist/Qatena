@@ -312,6 +312,22 @@ SIDECAR_STATEMENTS = [
     ruling_id TEXT (36),
     pos      INTEGER NOT NULL
 )""",
+    # the vambrace-ops family table (Phase 2 visit 1, ruled 2026-12-05):
+    # one row per claiming history row of the vambrace ops (equip /
+    # acquire / the saga rows; regenesis when the deferred rewind
+    # lands), PK + FK onto history(history_id) -- 1:1 with the claiming
+    # rows. WIDE, new-value-only columns; the op tells replay which
+    # column to read: source_uuid = the vambrace's own uuid on equip,
+    # the SOURCE vambrace's uuid on acquire, the write_id on regenesis;
+    # saga = the value on the saga rows (the equip's birth row carries
+    # none -- sagas mint their own history rows). No history_refs
+    # mirror -- outside the full-bijection subject set (the order-twin
+    # precedent).
+    """CREATE TABLE IF NOT EXISTS historical_vambrace_ops (
+    history_id INTEGER PRIMARY KEY REFERENCES history(history_id),
+    source_uuid TEXT,
+    saga       TEXT
+)""",
 ]
 
 
