@@ -17,6 +17,7 @@ import threading
 import time
 import unittest
 
+from qatena.server import TOOLS
 from qatena.uuid7 import new_uuid7
 from helpers import REPO_ROOT, UUID7_RE
 
@@ -351,3 +352,40 @@ class ServerSmoke(unittest.TestCase):
         self.proc.stdin.close()
         self.proc.wait(timeout=self.DEADLINE)
         self.assertEqual(self.proc.returncode, 0)
+
+
+class HostRulingsSchema(unittest.TestCase):
+    """The host-side `rulings` array (ruled 2026-12-03, built 2026-12-04)
+    is DECLARED in the tool schemas of the three host verbs: the verbs.py
+    handlers accept the param, and the schema is the client-visible
+    contract (declared 2026-12-05)."""
+
+    HOSTS = ("chain_put", "blade_insert", "open_item")
+
+    def test_rulings_declared_on_the_three_hosts(self):
+        tools = {t["name"]: t for t in TOOLS}
+        for host in self.HOSTS:
+            with self.subTest(host=host):
+                schema = tools[host]["inputSchema"]
+                props = schema["properties"]
+                self.assertIn("rulings", props)
+                self.assertNotIn("rulings", schema.get("required", []))
+                rulings = props["rulings"]
+                self.assertEqual(rulings["type"], "array")
+                items = rulings["items"]
+                self.assertEqual(items["type"], "object")
+                self.assertEqual(items["required"], ["name"])
+                entry = items["properties"]
+                self.assertEqual(entry["name"]["type"], "string")
+                self.assertEqual(entry["name"]["minLength"], 1)
+                self.assertEqual(entry["state"]["enum"],
+                                 ["active", "retracted", "corrected", "final"])
+                self.assertEqual(entry["body"]["type"], "string")
+
+    def test_no_other_tool_declares_rulings(self):
+        offenders = [
+            t["name"] for t in TOOLS
+            if t["name"] not in self.HOSTS
+            and "rulings" in t["inputSchema"].get("properties", {})
+        ]
+        self.assertEqual(offenders, [])

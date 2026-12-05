@@ -416,7 +416,7 @@ following the primary row (§3.17, §3.22) — the host→ruling edge + the host
 ```json
 {
   "name": "chain_put",
-  "description": "Create or update a chain (note). Address by id or name; if neither matches, a fresh UUIDv7 is minted and the name is required. Presence-mask: only supplied fields change. Intentions, if present, merge membership add-only: each supplied entry is upserted by name (absent intentions are created - orientation defaults to 'B' and no_autolink to 0, or the values given; an existing intention's orientation / no_autolink updates only if supplied); memberships not in the list are preserved. Omit to leave membership unchanged. Returns the chain composite and the minted write id.",
+  "description": "Create or update a chain (note). Address by id or name; if neither matches, a fresh UUIDv7 is minted and the name is required. Presence-mask: only supplied fields change. Intentions, if present, merge membership add-only: each supplied entry is upserted by name (absent intentions are created - orientation defaults to 'B' and no_autolink to 0, or the values given; an existing intention's orientation / no_autolink updates only if supplied); memberships not in the list are preserved. Omit to leave membership unchanged. Rulings, if present, ride the write: each entry is upserted by name and gains the chain as a live parent (a fresh ruling mints its `ruling / put` ride-along row). Returns the chain composite, the upserted rulings (when supplied), and the minted write id.",
   "inputSchema": {
     "type": "object",
     "properties": {
@@ -435,6 +435,19 @@ following the primary row (§3.17, §3.22) — the host→ruling edge + the host
           "required": ["name"]
         },
         "description": "If present, merges membership add-only: each supplied entry is upserted by name (absent intentions are created - orientation defaults to 'B' and no_autolink to 0, or the values given; an existing intention's orientation / no_autolink updates only if supplied); memberships not in the list are preserved. Omit to leave membership unchanged."
+      },
+      "rulings": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "name": { "type": "string", "minLength": 1, "description": "Ruling name (creation key; upsert key for existing rulings)." },
+            "state": { "type": "string", "enum": ["active", "retracted", "corrected", "final"], "description": "Ruling state; default active on a fresh mint; validated against the ruling_states register." },
+            "body": { "type": "string", "description": "Ruling body." }
+          },
+          "required": ["name"]
+        },
+        "description": "Rulings created/updated by NAME, riding this write: each named entry makes the host a live parent of that ruling (a disk-only `ruled-at` edge + ruling_order slot when absent); a fresh entry additionally mints one `ruling / put` ride-along row following the host's primary row (array order); an existing entry's state/body change claims its one O1 row; absent = no ruling change. The response carries the upserted rulings (uuid + name)."
       }
     },
     "minProperties": 1,
@@ -545,14 +558,27 @@ An optional `rulings` array rides the insert as on `chain_put` (§3.1, §3.22).
 ```json
 {
   "name": "blade_insert",
-  "description": "Insert a blade into a chain at a 0-based index (default: end). Runs auto-linking: exact name matches mint name-ref reblades; near-matches are returned as candidates (never linked). Returns the new blade UUID, its index, minted reblades, candidates, and the minted write id.",
+  "description": "Insert a blade into a chain at a 0-based index (default: end). Runs auto-linking: exact name matches mint name-ref reblades; near-matches are returned as candidates (never linked). Rulings, if present, ride the write: each entry is upserted by name and gains the new blade as a live parent (a fresh ruling mints its `ruling / put` ride-along row). Returns the new blade UUID, its index, minted reblades, candidates, the upserted rulings (when supplied), and the minted write id.",
   "inputSchema": {
     "type": "object",
     "properties": {
       "vambrace": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$", "description": "Routing key: the UUIDv7 returned by vambrace (action=equip). Required — calls without a known key fail closed; there is no default vambrace." },
       "chain": { "type": "string", "description": "Target chain id or name." },
       "text": { "type": "string", "minLength": 1 },
-      "index": { "type": "integer", "minimum": 0, "description": "0-based position; omitted = append. Must be <= current blade count." }
+      "index": { "type": "integer", "minimum": 0, "description": "0-based position; omitted = append. Must be <= current blade count." },
+      "rulings": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "name": { "type": "string", "minLength": 1, "description": "Ruling name (creation key; upsert key for existing rulings)." },
+            "state": { "type": "string", "enum": ["active", "retracted", "corrected", "final"], "description": "Ruling state; default active on a fresh mint; validated against the ruling_states register." },
+            "body": { "type": "string", "description": "Ruling body." }
+          },
+          "required": ["name"]
+        },
+        "description": "Rulings created/updated by NAME, riding this write: each named entry makes the host a live parent of that ruling (a disk-only `ruled-at` edge + ruling_order slot when absent); a fresh entry additionally mints one `ruling / put` ride-along row following the host's primary row (array order); an existing entry's state/body change claims its one O1 row; absent = no ruling change. The response carries the upserted rulings (uuid + name)."
+      }
     },
     "required": ["vambrace", "chain", "text"]
   }
@@ -1489,7 +1515,7 @@ and a `delete` claims its one forensic row — and the post-commit autoexport ch
 ```json
 {
   "name": "open_item",
-  "description": "Open-item tracking row (the human-driven space; the agent is a caretaker). action=put: create-or-update, presence-masked (only supplied fields change; explicit null clears a stored field, absent leaves it unchanged). Address by id (takes precedence) or name; a name-addressed put whose name already resolves to an item is idempotent (no clobber, no error; supplied fields apply as an update) and the response always carries the created marker (true on a fresh mint, false on a found one) on that path only. Hard guard: a missing/empty name plus an id that does not resolve to an open item is rejected not_found - creation always goes through a non-empty name, a nameless put can never mint. The body and all seven freeform fields are optional - a pure tracking row has no body. action=delete: by id or name; the row is deleted and its incoming reblades are preserved and reported in the response. State is validated against the open_item_states register (default open on mint); state is not clearable. Returns the item's non-null fields with the minted write id (put) or the deleted item with its incoming reblades (delete).",
+  "description": "Open-item tracking row (the human-driven space; the agent is a caretaker). action=put: create-or-update, presence-masked (only supplied fields change; explicit null clears a stored field, absent leaves it unchanged). Address by id (takes precedence) or name; a name-addressed put whose name already resolves to an item is idempotent (no clobber, no error; supplied fields apply as an update) and the response always carries the created marker (true on a fresh mint, false on a found one) on that path only. Hard guard: a missing/empty name plus an id that does not resolve to an open item is rejected not_found - creation always goes through a non-empty name, a nameless put can never mint. The body and all seven freeform fields are optional - a pure tracking row has no body. action=delete: by id or name; the row is deleted and its incoming reblades are preserved and reported in the response. State is validated against the open_item_states register (default open on mint); state is not clearable. action=put: the `rulings` param rides rulings (upserted by name) onto the item as a live parent. Returns the item's non-null fields (plus the upserted rulings when supplied) with the minted write id (put) or the deleted item with its incoming reblades (delete).",
   "inputSchema": {
     "type": "object",
     "properties": {
@@ -1505,7 +1531,20 @@ and a `delete` claims its one forensic row — and the post-commit autoexport ch
       "next": { "type": ["string", "null"], "description": "Key-position tracking: next. Omit to leave unchanged; explicit null clears." },
       "last": { "type": ["string", "null"], "description": "Key-position tracking: last. Omit to leave unchanged; explicit null clears." },
       "due": { "type": ["string", "null"], "description": "Due date label. Omit to leave unchanged; explicit null clears." },
-      "priority": { "type": ["string", "null"], "description": "Priority label. Omit to leave unchanged; explicit null clears." }
+      "priority": { "type": ["string", "null"], "description": "Priority label. Omit to leave unchanged; explicit null clears." },
+      "rulings": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "name": { "type": "string", "minLength": 1, "description": "Ruling name (creation key; upsert key for existing rulings)." },
+            "state": { "type": "string", "enum": ["active", "retracted", "corrected", "final"], "description": "Ruling state; default active on a fresh mint; validated against the ruling_states register." },
+            "body": { "type": "string", "description": "Ruling body." }
+          },
+          "required": ["name"]
+        },
+        "description": "Rulings created/updated by NAME, riding this write: each named entry makes the host a live parent of that ruling (a disk-only `ruled-at` edge + ruling_order slot when absent); a fresh entry additionally mints one `ruling / put` ride-along row following the host's primary row (array order); an existing entry's state/body change claims its one O1 row; absent = no ruling change. The response carries the upserted rulings (uuid + name)."
+      }
     },
     "required": ["vambrace", "action"]
   }
