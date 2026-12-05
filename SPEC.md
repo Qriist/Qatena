@@ -69,7 +69,8 @@ a 1:1 mirror of the sidecar's event keys, landed in the SAME spanning transactio
 **What is an event.** A request's `history` rows are the PRIMARY (the requested
 verb's own row) plus the RIDE-ALONGS — the request's parameters that
 independently describe a discrete, unrelated action (`saga` on `equip`,
-`intentions` on `chain_put` / `chain_split`), each in its own family `op` under its
+`intentions` on `chain_put` / `chain_split`, the host-side `rulings` array on
+`chain_put` / `blade_insert` / `open_item` `put`), each in its own family `op` under its
 own entity's `uuid`. EVERYTHING INHERENT to the verb mints no row: it is
 re-derived when the recorded verb is re-fired on replay (§3.17 mint map). A
 request that modifies no in-scope row mints no row — a true no-op is not an event;
@@ -97,8 +98,11 @@ to drive the timeline at all — the system's own footprint.
   **Never linked silently.**
 - **Reconciliation** (`blade_edit`): the blade's outgoing `name-ref` reblades are recomputed
   from scratch; stale ones are deleted, new ones minted. Both lists appear in the response.
-- Registered alias set = the name columns of all five entity tables (chain names, intention names,
-  open item names, ruling names, ruling numbers).
+- Registered alias set = the name columns of the chain, intention, and open item
+  tables (chain names, intention names with `no_autolink=0`, open item names).
+  Rulings are NEVER autolink targets (ruled 2026-12-03): ruling parentage is the
+  explicit `ruled-at` edge family (the `ruling` verb, §3.22), never word-boundary
+  matching.
 
 ### 1.7 Reblade endpoints
 
@@ -202,13 +206,24 @@ CREATE TABLE blade_order (
   PRIMARY KEY (chain_id, pos),
   UNIQUE (chain_id, blade_id)
 );
+-- The fourth ordering axis (ruled 2026-12-03): a ruling's per-parent slot list --
+-- essentially identical to blade_order (0-based gapless per parent). The parent
+-- is polymorphic (chain / blade / open item), so no FK: the three delete verbs
+-- sweep the slots of a dying parent explicitly.
+CREATE TABLE ruling_order (
+  parent_id TEXT(36) NOT NULL,     -- the ruling's parent entity (polymorphic)
+  ruling_id TEXT(36) NOT NULL,
+  pos       INTEGER NOT NULL,
+  PRIMARY KEY (parent_id, pos),
+  UNIQUE (parent_id, ruling_id)
+);
 
 CREATE TABLE reblade_kinds (                        -- seeded register, extensible
   kind TEXT NOT NULL PRIMARY KEY
 );
 INSERT INTO reblade_kinds (kind) VALUES
   ('name-ref'), ('supersedes'), ('part-of'), ('source'), ('see'),
-  ('conflict'), ('depends-on');
+  ('conflict'), ('depends-on'), ('ruled-at');
 
 CREATE TABLE reblades (
   src_uuid TEXT(36) NOT NULL,   -- endpoint, validated server-side (polymorphic)
@@ -240,7 +255,7 @@ is the source of truth; the armory ledger is a display cache (§3.18).
 
 ```sql
 -- No `logs` table: the timeline lives in the sidecar `<key>.history.db`
--- (`history` + `genesis` + `historical_blade_order`, §3.17). The main db
+-- (`history` + `genesis` + the two order snapshot logs, §3.17). The main db
 -- carries the live projection plus the 1:1 event mirror below: the SAME
 -- history_id set as the sidecar's history table, never out of sync (one
 -- spanning transaction over both files). No UNIQUE constraint: the server
@@ -282,7 +297,6 @@ INSERT INTO ruling_states (name) VALUES ('active'), ('retracted'), ('corrected')
 
 CREATE TABLE rulings (
   id      TEXT(36) NOT NULL PRIMARY KEY,
-  number  TEXT    NOT NULL UNIQUE COLLATE NOCASE,  -- human alias, e.g. "R-014"
   name    TEXT    NOT NULL UNIQUE COLLATE NOCASE,
   state   TEXT    NOT NULL REFERENCES ruling_states(name),
   body    TEXT,
@@ -344,14 +358,18 @@ CREATE INDEX IF NOT EXISTS idx_deflected_writes_state ON deflected_writes (state
 Added to `schema.STATEMENTS`, so `schema.bootstrap` (idempotent, runs on every routed
 open) applies it to whatever db files are present — no separate migration code. Behavior: §3.20.
 
-## 3. Verb surface (21 MCP tools)
+## 3. Verb surface (22 MCP tools)
 
 **Shared field definitions** (used throughout the schemas below):
 
 - **uuid** — `string`, canonical hyphenated UUIDv7;
   pattern `^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`
 - **iso** — `string`, ISO-8601 UTC with milliseconds (`2026-11-27T06:31:00.123Z`)
-- **kind enum** — `["name-ref", "supersedes", "part-of", "source", "see", "conflict", "depends-on"]`
+- **kind enum** — `["name-ref", "supersedes", "part-of", "source", "see", "conflict",
+  "depends-on", "ruled-at"]`. The `ruled-at` kind (ruling parentage, direction
+  parent → ruling) is read-surface only: `reblade_add` / `reblade_remove` with it
+  are rejected `protected_kind` and deflected (§3.22); it is dropped from
+  `reblade_add`'s schema enum and kept in the read enums (§3.15 / §3.16).
 - **entity spaces** — `chain | intention | blade | open_item | ruling | log`
 - **vambrace** — `string`, the routing key: the UUIDv7 returned by `vambrace`
   (`action: "equip"`, §3.18); pattern
@@ -381,7 +399,7 @@ an idempotent upsert, not an error.
 { "error": { "code": "duplicate_name", "message": "chain name 'The Forge' is taken (id 0192…)" } }
 ```
 
-**Error codes:** `not_found` · `duplicate_name` · `not_empty` · `unresolvable_endpoint` · `invalid_index` ·
+**Error codes:** `not_found` · `duplicate_name` · `not_empty` · `protected_kind` · `unresolvable_endpoint` · `invalid_index` ·
 `validation_failed` · `missing_vambrace` · `malformed_vambrace` · `unknown_vambrace` ·
 `unsupported_action` · `not_implemented` · `db_error` (always fail-closed: rolled back, nothing written).
 
@@ -390,7 +408,10 @@ an idempotent upsert, not an error.
 ### 3.1 `chain_put`
 
 Upsert a chain by UUID or name; fresh UUIDv7 if absent. Presence-mask: only supplied fields
-change. Renames and refiling are just this.
+change. Renames and refiling are just this. An optional `rulings` array rides the put:
+entries upserted by name, each fresh entry minting its `ruling / put` ride-along row
+following the primary row (§3.17, §3.22) — the host→ruling edge + the host's
+`ruling_order` slot are disk-only.
 
 ```json
 {
@@ -409,7 +430,7 @@ change. Renames and refiling are just this.
           "properties": {
             "name": { "type": "string", "minLength": 1 },
             "orientation": { "type": "string", "enum": ["W", "B"] },
-            "no_autolink": { "type": "integer", "enum": [0, 1], "description": "Presence-masked; default 0 on mint. 1 = the intention is excluded from the autolink alias registry entirely (exact-mint AND candidate suggestions silenced)." }
+            "no_autolink": {"type": "integer", "enum": [0, 1], "description": "Presence-masked; default 0 on mint. 1 = excluded from the autolink alias registry entirely."}
           },
           "required": ["name"]
         },
@@ -423,6 +444,10 @@ change. Renames and refiling are just this.
 ```
 
 ### 3.2 `chain_delete`
+
+The response's `killed_rulings` (uuid + name) reports the child rulings left with zero
+live parents by the death — one of exactly the three cascade sites (the three delete
+verbs; the death is inherent and unclaimed, §3.17 / §3.22).
 
 ```json
 {
@@ -443,33 +468,51 @@ change. Renames and refiling are just this.
 
 ### 3.3 `chain_split`
 
+The `move_rulings` / `stay_rulings` params dispose of the rulings carrying the source
+chain as a live parent: the default is to CLONE (the ruling keeps the source and gains
+the new chain — one `ruling / put` row each), `move_rulings` transfers (one
+`ruling / move` row each), and `stay_rulings` leaves them under the source (zero rows).
+A split never cascade-kills a ruling. Response: the two chain composites + the
+`cloned` / `moved` lists (the mint map, §3.17).
+
 ```json
 {
   "name": "chain_split",
-  "description": "Carve a set of blades out of a source chain into a new chain. Blade UUIDs and their reblades travel intact. Blades are removed from the source and appended to the new chain in the order listed. The new chain's intentions are set from the optional intentions param (upsert semantics, as in chain_put). Returns both chain composites and the minted write id.",
+  "description": "Carve a set of blades out of a source chain into a new chain. Blade UUIDs and their reblades travel intact. Blades are removed from the source and appended to the new chain in the order listed. The new chain starts tied to every intention the source chain is tied to, plus the optional intentions param's additions (entity upsert semantics, as in chain_put). Rulings carrying the source chain as a live parent are by default CLONED (the ruling keeps the source and gains the new chain; one row each); move_rulings transfers them (source -> new; one row each); stay_rulings leaves them under the source (zero rows); a split never cascade-kills a ruling. Returns both chain composites, the cloned/moved lists, and the minted write id.",
   "inputSchema": {
     "type": "object",
     "properties": {
-      "vambrace": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$", "description": "Routing key: the UUIDv7 returned by vambrace (action=equip). Required — calls without a known key fail closed; there is no default vambrace." },
-      "source": { "type": "string", "description": "Source chain id or name." },
+      "vambrace": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$", "description": "Routing key: the UUIDv7 returned by vambrace (action=equip). Required — calls without a known key fail closed; there is no default vambrace."},
+      "source": {"type": "string", "description": "Source chain id or name."},
       "blades": {
         "type": "array",
-        "items": { "type": "string" },
+        "items": {"type": "string"},
         "minItems": 1,
         "description": "Blade UUIDs to move, in the order they should appear in the new chain."
       },
-      "name": { "type": "string", "minLength": 1, "description": "Name for the new chain." },
+      "name": {"type": "string", "minLength": 1, "description": "Name for the new chain."},
       "intentions": {
         "type": "array",
         "items": {
           "type": "object",
           "properties": {
-            "name": { "type": "string" },
-            "orientation": { "type": "string", "enum": ["W", "B"] }
+            "name": {"type": "string"},
+            "orientation": {"type": "string", "enum": ["W", "B"]},
+            "no_autolink": {"type": "integer", "enum": [0, 1], "description": "Presence-masked; default 0 on mint. 1 = excluded from the autolink alias registry entirely."}
           },
           "required": ["name"]
         },
         "description": "Optional initial intention membership for the new chain."
+      },
+      "move_rulings": {
+        "type": "array",
+        "items": {"type": "string"},
+        "description": "Ruling UUIDs to transfer from the source to the new chain (one row each). Must be disjoint from stay_rulings; each must carry the source chain as a live parent."
+      },
+      "stay_rulings": {
+        "type": "array",
+        "items": {"type": "string"},
+        "description": "Ruling UUIDs that stay under the source chain only (zero rows). Must be disjoint from move_rulings; each must carry the source chain as a live parent."
       }
     },
     "required": ["vambrace", "source", "blades", "name"]
@@ -496,6 +539,8 @@ change. Renames and refiling are just this.
 ```
 
 ### 3.5 `blade_insert`
+
+An optional `rulings` array rides the insert as on `chain_put` (§3.1, §3.22).
 
 ```json
 {
@@ -553,6 +598,9 @@ change. Renames and refiling are just this.
 
 ### 3.8 `blade_delete`
 
+The response's `killed_rulings` (uuid + name) reports the child rulings left parentless
+by the death — one of the three cascade sites (§3.17 / §3.22).
+
 ```json
 {
   "name": "blade_delete",
@@ -598,10 +646,16 @@ change. Renames and refiling are just this.
 
 ### 3.10 `reblade_add`
 
+The reblade closure: kind `ruled-at` is PROTECTED on this surface — `reblade_add` /
+`reblade_remove` with it are rejected `protected_kind` and deflected (a `batch` op of
+the kind fails the batch — rollback + deflection). Ruling parentage lives in the
+`ruling` verb family and the structural verbs, never the public reblade surface; the
+kind stays in the read enums (§3.15 / §3.16, §3.22).
+
 ```json
 {
   "name": "reblade_add",
-  "description": "Create an explicit typed link between two UUIDs. kind is the semantic relationship, never the endpoint type (that is implicit in the UUID). Endpoints must resolve in the tracked entity space (history rows and registers are not endpoints). Idempotent on (src, dst, kind): an existing reblade is returned, not duplicated. Returns the reblade and the minted write id.",
+  "description": "Create an explicit typed link between two UUIDs. kind is the semantic relationship, never the endpoint type (that is implicit in the UUID). Endpoints must resolve in the tracked entity space (the timeline and registers are not endpoints). Idempotent on (src, dst, kind): an existing reblade is returned, not duplicated. kind 'ruled-at' is PROTECTED: ruling parentage lives in the ruling verb family and the structural verbs, so reblade_add / reblade_remove with that kind are rejected (protected_kind) and deflected. Returns the reblade and the minted write id.",
   "inputSchema": {
     "type": "object",
     "properties": {
@@ -645,7 +699,10 @@ change. Renames and refiling are just this.
     "type": "object",
     "properties": {
       "vambrace": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$", "description": "Routing key: the UUIDv7 returned by vambrace (action=equip). Required — calls without a known key fail closed; there is no default vambrace." },
-      "id": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" }
+      "id": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" },
+      "count": {"type": "boolean", "description": "Optional. When present, the response is {count, total} instead of the record: count = the response's size (a chain composite → its blade count, a bare record → 1, an unresolved UUID → 0; for get, total = count). Read-surface keys — the section after this one."},
+      "emit_path": {"type": "string", "minLength": 1, "description": "Optional. Emit the result set to this file instead of returning it (parent directory must exist; atomic temp + os.replace); read-only against the armory — no timeline row, no signature, no register, no vambrace mutation. Not with count. Read-surface keys — the section after this one."},
+      "emit_format": {"type": "string", "enum": ["json", "ndjson"], "description": "With emit_path: json | ndjson only (md/csv stay with furnish stack renders); the emitted file is the bare payload — no envelope, no exported_at. Read-surface keys — the section after this one."}
     },
     "required": ["vambrace", "id"]
   }
@@ -657,7 +714,7 @@ change. Renames and refiling are just this.
 ```json
 {
   "name": "search",
-  "description": "Multi-probe union search across entity spaces: chain names, blade text, intention names, open item names/text, ruling numbers/names/bodies, the write timeline (event op / field / values). Probes are OR'd (substring, case-insensitive). Results are unioned, each with its entity space, UUID, name, and a context window around the match. Returns up to limit hits.",
+  "description": "Multi-probe union search across entity spaces: chain names, blade text, intention names, open item names/text, ruling names/bodies, the write timeline (op, field, values). Probes are OR'd (substring, case-insensitive). Results are unioned, each with its entity space, UUID, name, and a context window around the match. Returns up to limit hits.",
   "inputSchema": {
     "type": "object",
     "properties": {
@@ -674,7 +731,10 @@ change. Renames and refiling are just this.
         "description": "Restrict to these entity spaces; omitted = all."
       },
       "context": { "type": "integer", "minimum": 0, "description": "Characters of context on each side of a match. Default 120." },
-      "limit": { "type": "integer", "minimum": 1, "description": "Maximum hits. Default 50." }
+      "limit": { "type": "integer", "minimum": 1, "description": "Maximum hits. Default 50." },
+      "count": {"type": "boolean", "description": "Optional. When present, the response is {count, total} instead of the hits: count = hits in the window (after limit), total = all hits. Read-surface keys — the section after this one."},
+      "emit_path": {"type": "string", "minLength": 1, "description": "Optional. Emit the result set to this file instead of returning it (parent directory must exist; atomic temp + os.replace); read-only against the armory — no timeline row, no signature, no register, no vambrace mutation. Not with count. Read-surface keys — the section after this one."},
+      "emit_format": {"type": "string", "enum": ["json", "ndjson"], "description": "With emit_path: json | ndjson only (md/csv stay with furnish stack renders); the emitted file is the bare payload — no envelope, no exported_at. Read-surface keys — the section after this one."}
     },
     "required": ["vambrace", "probes"]
   }
@@ -706,7 +766,10 @@ change. Renames and refiling are just this.
       },
       "include_blades": { "type": "boolean", "description": "For space=chain: include ordered blades in each record. Default false." },
       "limit": { "type": "integer", "minimum": 1, "description": "Default 50." },
-      "offset": { "type": "integer", "minimum": 0, "description": "Default 0." }
+      "offset": { "type": "integer", "minimum": 0, "description": "Default 0." },
+      "count": {"type": "boolean", "description": "Optional. When present, the response is {count, total} instead of the items: count = rows in the window (after limit / offset), total = all rows matching the filters. Read-surface keys — the section after this one."},
+      "emit_path": {"type": "string", "minLength": 1, "description": "Optional. Emit the result set to this file instead of returning it (parent directory must exist; atomic temp + os.replace); read-only against the armory — no timeline row, no signature, no register, no vambrace mutation. Not with count. Read-surface keys — the section after this one."},
+      "emit_format": {"type": "string", "enum": ["json", "ndjson"], "description": "With emit_path: json | ndjson only (md/csv stay with furnish stack renders); the emitted file is the bare payload — no envelope, no exported_at. Read-surface keys — the section after this one."}
     },
     "required": ["vambrace", "space"]
   }
@@ -725,7 +788,10 @@ change. Renames and refiling are just this.
       "vambrace": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$", "description": "Routing key: the UUIDv7 returned by vambrace (action=equip). Required — calls without a known key fail closed; there is no default vambrace." },
       "id": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" },
       "direction": { "type": "string", "enum": ["in", "out", "both"], "description": "Default both." },
-      "kind": { "type": "string", "enum": ["name-ref", "supersedes", "part-of", "source", "see", "conflict", "depends-on"] }
+      "kind": {"type": "string", "enum": ["name-ref", "supersedes", "part-of", "source", "see", "conflict", "depends-on", "ruled-at"]},
+      "count": {"type": "boolean", "description": "Optional. When present, the response is {count, total} instead of the edges: count = edges (no limit today, so count = total). Read-surface keys — the section after this one."},
+      "emit_path": {"type": "string", "minLength": 1, "description": "Optional. Emit the result set to this file instead of returning it (parent directory must exist; atomic temp + os.replace); read-only against the armory — no timeline row, no signature, no register, no vambrace mutation. Not with count. Read-surface keys — the section after this one."},
+      "emit_format": {"type": "string", "enum": ["json", "ndjson"], "description": "With emit_path: json | ndjson only (md/csv stay with furnish stack renders); the emitted file is the bare payload — no envelope, no exported_at. Read-surface keys — the section after this one."}
     },
     "required": ["vambrace", "id"]
   }
@@ -746,11 +812,14 @@ change. Renames and refiling are just this.
       "direction": { "type": "string", "enum": ["out", "in", "both"], "description": "Default out." },
       "kinds": {
         "type": "array",
-        "items": { "type": "string", "enum": ["name-ref", "supersedes", "part-of", "source", "see", "conflict", "depends-on"] },
+        "items": {"type": "string", "enum": ["name-ref", "supersedes", "part-of", "source", "see", "conflict", "depends-on", "ruled-at"]},
         "description": "Restrict traversal to these kinds; omitted = any kind."
       },
       "max_hops": { "type": "integer", "minimum": 1, "description": "Default 2, maximum 5." },
-      "expand_chains": { "type": "boolean", "description": "Include blades for chain nodes. Default false." }
+      "expand_chains": { "type": "boolean", "description": "Include blades for chain nodes. Default false." },
+      "count": {"type": "boolean", "description": "Optional. When present, the response is {count, total} instead of the nodes: count = visited nodes (no window today, so count = total). Read-surface keys — the section after this one."},
+      "emit_path": {"type": "string", "minLength": 1, "description": "Optional. Emit the result set to this file instead of returning it (parent directory must exist; atomic temp + os.replace); read-only against the armory — no timeline row, no signature, no register, no vambrace mutation. Not with count. Read-surface keys — the section after this one."},
+      "emit_format": {"type": "string", "enum": ["json", "ndjson"], "description": "With emit_path: json | ndjson only (md/csv stay with furnish stack renders); the emitted file is the bare payload — no envelope, no exported_at. Read-surface keys — the section after this one."}
     },
     "required": ["vambrace", "from"]
   }
@@ -823,6 +892,22 @@ CREATE TABLE IF NOT EXISTS historical_blade_order (
   blade_id   TEXT(36),
   pos        INTEGER NOT NULL
 );
+-- the ruling-order twin of the blade-order log (the fourth ordering axis, ruled
+-- 2026-12-03): the same parity invariants verbatim -- strictly append-only, the
+-- complete post-verb slot list of every parent whose ruling list a successful verb
+-- changes, every row tagged with the verb's ANCHOR history_id (the verb's first OWN
+-- minted row: put = the primary, move = the move row, detach = the first detach row,
+-- split/merge = the driver; the ride-alongs anchor nothing) + the request's
+-- write_id. No PK / index / constraint ceremony; the rows mint NO history rows and
+-- NO history_refs mirror (the anchor is a pointer, not a claim); the table sits
+-- outside the full-bijection subject set.
+CREATE TABLE IF NOT EXISTS historical_ruling_order (
+  history_id INTEGER NOT NULL,
+  write_id   TEXT(36),
+  parent_id  TEXT(36),
+  ruling_id  TEXT(36),
+  pos        INTEGER NOT NULL
+);
 ```
 
 All-scalar, no JSON. No `reason` column: the write IS the why — `op` on the row,
@@ -836,7 +921,8 @@ the request; its `history_id` is the dense global emission sequence. **One
 user-requestable verb = one `history_id`:** a request's rows are the PRIMARY
 (the requested verb's own row) plus the RIDE-ALONGS — the request's parameters
 that independently describe a discrete, unrelated action (`saga` on `equip`,
-`intentions` on `chain_put` / `chain_split`), each ride-along in its own family
+`intentions` on `chain_put` / `chain_split`, the host-side `rulings` array on
+`chain_put` / `blade_insert` / `open_item` `put`), each ride-along in its own family
 `op` under its own entity's `uuid`. EVERYTHING INHERENT to the verb mints NO row
 — replay re-fires the recorded verb and re-derives the consequence (the full
 bijection closes: the unclaimed set IS the re-derived set). A request that
@@ -852,12 +938,16 @@ modifies no in-scope row mints nothing — a true no-op is not an event.
   A plain `chain_put` = 1 row.
 - **`chain_split`** — the DRIVER row `(source uuid, 'chain_split', NULL→the new
   chain's uuid, op chain / split)`, minted after the ride-alongs and ANCHORED (it
-  anchors the `historical_blade_order` snapshot below) — plus the RIDE-ALONG mints
-  for the fresh SUPPLIED intentions only (inherited strata already exist from
-  write time). UNCLAIMED: the new header's birth, the map rows (inherited source
-  members + supplied additions — J3 map semantics stand, the rows don't), the
-  travels (the moved blades' `chain_id`), and the travelers' new name-refs. A
-  plain split = 1 row.
+  anchors the `historical_blade_order` AND the `historical_ruling_order` snapshots
+  below) — plus the RIDE-ALONG mints for the fresh SUPPLIED intentions only
+  (inherited strata already exist from write time) and the ruling disposition rows:
+  the CLONED rulings (default; one `ruling / put` row each, deterministic order) and
+  the `move_rulings` (one `ruling / move` row each, param order; `stay_rulings` mint
+  nothing). A split never cascade-kills a ruling. UNCLAIMED: the new header's
+  birth, the map rows (inherited source members + supplied additions — J3 map
+  semantics stand, the rows don't), the travels (the moved blades' `chain_id`), and
+  the travelers' new name-refs. A plain split (no fresh intentions, no rulings) =
+  1 row.
 - **`chain_merge`** — EXACTLY ONE row: the DRIVER `(the fold/dissolving chain,
   'chain_merge', NULL→the survivor's uuid, op chain / merge)`, minted first and
   anchored; it claims the dissolved header. UNCLAIMED: the travels, the map
@@ -918,11 +1008,26 @@ modifies no in-scope row mints nothing — a true no-op is not an event.
   `autoexport_registers` row is the record. A same-path format/fidelity
   replace, a sig-gated re-export, and `furnish` (one-shot) likewise mint
   nothing.
-- **`rulings`** — the table exists (UUID id) and `history` supports it; its
-  write verb lands later (§5) — nothing mints today.
+- **`ruling`** (the 22nd tool, §3.22) — **`put`**: a fresh mint = ONE primary row
+  (`name` NULL→name, `op` `ruling / put`); a row-changing update (a content column
+  OR a gained parent) = ONE O1 row (`name` old == new); a no-op = ZERO rows.
+  **`move`**: ONE row (`ruled-at` old→new, `op` `ruling / move`); a move onto the
+  current parent is a true no-op. **`detach`**: ONE row per detached parent, param
+  order (`ruled-at` P→NULL, `op` `ruling / detach`); when the orphan rescue fires
+  it leads the detach rows — the pen's birth row (`chain / put`, only on the
+  first-ever orphanage) then the rescue row (`ruled-at` NULL→pen, `op` `ruling /
+  put` — the clone row's shape; minted only on an actual parent-gain). **`delete`**:
+  ONE forensic row (`name` v→NULL, `op` `ruling / delete`) under `force1` with
+  exactly one live parent — the sole death gate; the default refusal mints nothing.
+  The host-side `rulings` array on `chain_put` / `blade_insert` / `open_item` put
+  rides as `ruling / put` ride-alongs FOLLOWING the host's primary row (array
+  order). UNCLAIMED: the `ruled-at` parent edges (disk-only), the cascade-killed
+  ruling deaths (the three delete verbs), and the `chain_merge`'s ruling relink.
 - **Nothing mints** — the machine columns (`created` / `updated`, ids), the
-  live `blade_order` table (its post-verb truth is the `historical_blade_order`
-  copy, not event rows), the intention-map rows, every verb-inherent cascade
+  live `blade_order` / `ruling_order` tables (their post-verb truth is the
+  `historical_blade_order` / `historical_ruling_order` copies, not event rows), the
+  intention-map rows, the `ruled-at` parent edges (replay re-fires the ruling verb),
+  every verb-inherent cascade
   (delete / dissolve consequences — re-derived on replay from verb + subject +
   state), failed / deflected writes (the deflected cache mints no timeline row
   and occupies no `write_id` — its own space is the record, §3.20), and no-op
@@ -947,6 +1052,24 @@ emission order, and earlier groups within W are the intermediate post-op
 states of a batch's earlier ops. Direct lookup: `SELECT … FROM
 historical_blade_order WHERE chain_id = C AND write_id = W ORDER BY pos`.
 
+**`historical_ruling_order` — the ruling order's post-verb truth.** The fourth
+ordering axis's twin of the blade-order log, parity invariants verbatim: any
+successful verb whose POST-STATE changes a parent's ruling list writes the touched
+parent's complete post-verb slot list into the sidecar — every row tagged with that
+verb's ANCHOR `history_id` (put = the primary row; move = the move row; detach =
+the first detach row, which also carries the orphan rescue's pen snapshot;
+split/merge = the driver — the ride-alongs anchor nothing) + the request's
+`write_id` — in the same spanning transaction. Strictly append-only across writes;
+a parent that ends a verb empty contributes zero rows (its last list stays readable
+at its last anchor; the emptying reads off the main `history`'s row). The rows mint
+no `history` rows and no `history_refs` mirror (the anchor is a pointer, not a
+claim); the table sits outside the full-bijection subject set. The consumer rule is
+the blade-order one (the maximum-anchor group per (request, parent) is the actual
+post-write slot list; every group gapless). Direct lookup: `SELECT … FROM
+historical_ruling_order WHERE parent_id = P AND write_id = W ORDER BY pos`. The live
+`ruling_order` has no FK (the parent is polymorphic — chain / blade / open item):
+the three delete verbs sweep a dying parent's slots explicitly (§3.22).
+
 **Retention.** `history` rows never cascade with the entity: they survive
 `chain_delete`, `blade_delete`, and `chain_merge` dissolution. `history_refs`
 rows never cascade either — the 1:1 mirror is the permanent event index of the
@@ -966,7 +1089,7 @@ stands on this.
       "id": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" },
       "limit": { "type": "integer", "minimum": 1, "description": "Default 20." },
       "count": { "type": "boolean", "description": "Optional. When present, the response is {count, total} instead of {genesis, history, trace}: count = history rows in the window (the genesis frames are never counted), total = unwindowed. Read-surface keys — the section after this one." },
-      "emit_path": { "type": "string", "minLength": 1, "description": "Optional. Emit the result set to this file instead of returning it (parent directory must exist; atomic temp + os.replace); read-only against the armory — no history row, no signature, no register, no vambrace mutation. Not with count. Read-surface keys — the section after this one." },
+      "emit_path": { "type": "string", "minLength": 1, "description": "Optional. Emit the result set to this file instead of returning it (parent directory must exist; atomic temp + os.replace); read-only against the armory — no timeline row, no signature, no register, no vambrace mutation. Not with count. Read-surface keys — the section after this one." },
       "emit_format": { "type": "string", "enum": ["json", "ndjson"], "description": "With emit_path: json | ndjson only (md/csv stay with furnish stack renders); the emitted file is the bare payload — no envelope, no exported_at. Read-surface keys — the section after this one." }
     },
     "required": ["vambrace", "id"]
@@ -1001,7 +1124,7 @@ by the request's `write_id` (a UUIDv7; entries carry `write_id` · `ops` ·
 nothing recorded, nothing to show); `search` probes the timeline (event `op`,
 `field`, values) alongside the entity spaces. There is NO `get` for requests —
 `write_id` stays a join key, not an address. No new verbs: the tool surface
-stays 21.
+stays 22.
 
 ### Read-surface keys (`count` / `emit_path` / `emit_format`)
 
@@ -1009,7 +1132,7 @@ All SIX read verbs (`get`, `search`, `list`, `reblades_of`, `follow`, `history` 
 the Reads group; `inventory` is a key-less `vambrace` action and OUT of scope)
 gain two optional keys. Agent context protection: a result can be counted before
 it is fetched, or spilled to a file instead of the agent's context. No new verbs —
-the tool surface stays 21.
+the tool surface stays 22.
 
 - **`count`** (optional). When present, the response carries `count` + `total`
   **instead of the record set**. `count` is window-honest — "would have shown
@@ -1026,7 +1149,7 @@ the tool surface stays 21.
   payload**: no envelope, no `exported_at`, no wrapper — provenance lives in the
   tool response. Omitted `limit` on the emit branch = the full result set; an
   explicit `limit` caps it. The write is atomic (temp file + `os.replace`) and
-  read-only against the armory: no history row, no signature, no register, no
+  read-only against the armory: no timeline row, no signature, no register, no
   vambrace mutation. Response: `{emitted, emit_path, emit_format, count, bytes,
   truncated}` — `count` = records emitted, `bytes` = the emitted file size,
   `truncated` = whether the set was cut by an explicit limit.
@@ -1350,12 +1473,12 @@ agent interpretation. The table below explains this verb’s divergent behaviors
 | surface shape | one `action`-driven verb (`put` \| `delete`), not a set of verbs — the surface stays under the ~25 enabled-tools threshold where goose degrades; no separate rename or state actions (`state` is a field); reads stay on the generic `get` / `list` / `search` |
 | batch exclusion | `open_item` ops are deliberately **not** `batch` ops — freeform items are too easy to co-mangle by a bad prompt into one all-or-nothing transaction; the human-driven surface stays one call per item |
 
-`put` — create-or-update, presence-masked; the table above is the contract.
+`put` — create-or-update, presence-masked; the table above is the contract. An optional `rulings` array rides the put: entries upserted by name, each fresh entry minting its `ruling / put` ride-along row following the primary row (§3.17, §3.22).
 
 `delete` — by `id` or `name` (an `id` + `name` mismatch is `validation_failed`; neither or
 unresolvable is `not_found`). The row is deleted; its **outgoing** reblades are
 cascade-deleted (no dangling endpoints) and its **incoming** reblades are preserved and
-reported, as `chain_delete` reports them. Response: `{id, name, incoming: [...]}` + `write_id`.
+reported, as `chain_delete` reports them. Response: `{id, name, incoming: [...], killed_rulings}` + `write_id` — `killed_rulings` reports the child rulings left parentless by the death (one of the three cascade sites, §3.17 / §3.22).
 
 Both actions join the routed write path (one `write_id` per request, §1.5): a `put` that
 modifies the row claims exactly one `history` row (the identity field `name` — mint
@@ -1370,7 +1493,7 @@ and a `delete` claims its one forensic row — and the post-commit autoexport ch
   "inputSchema": {
     "type": "object",
     "properties": {
-      "vambrace": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$", "description": "Routing key: the UUIDv7 returned by vambrace (action=equip). Required - calls without a known key fail closed; there is no default vambrace." },
+      "vambrace": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$", "description": "Routing key: the UUIDv7 returned by vambrace (action=equip). Required — calls without a known key fail closed; there is no default vambrace." },
       "action": { "type": "string", "enum": ["put", "delete"], "description": "put = create-or-update presence-masked with explicit-null-clears; idempotent name-addressed put (always-present created marker on that path only); hard guard: missing/empty name + unresolvable id -> not_found. delete = by id or name, incoming reblades preserved and reported." },
       "id": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", "description": "Open item uuid. Takes precedence over name." },
       "name": { "type": "string", "minLength": 1, "description": "Open item name. Creation key on a mint; a rename when supplied on an id-addressed put." },
@@ -1395,9 +1518,10 @@ these values beyond the advertised insert-level protections.
 
 ### 3.20 `deflected_write`
 
-The failed content-write cache. Any tool-level failure of any content-write verb — all
-11 in the write dispatch: `chain_put` … `reblade_remove`, `batch`, `open_item`
-(both actions) — parks the failed call in the vambrace's `deflected_writes` table (§2),
+The failed content-write cache. Any tool-level failure of any content-write verb — the
+14 in the write dispatch: `chain_put` … `reblade_remove`, `batch`, `open_item`
+(both actions), `intention`, `ruling` (`deflected_write` itself is never deflected) —
+parks the failed call in the vambrace's `deflected_writes` table (§2),
 so a failed write's intent survives to the next session. Never cached: the `vambrace`
 verb (armory management, not content), the read verbs (re-issuable by definition), and
 pre-routing failures (the call never reached a database — inherent to fail-closed routing,
@@ -1532,14 +1656,140 @@ chain-side effect.
   "inputSchema": {
     "type": "object",
     "properties": {
-      "vambrace": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$", "description": "Routing key: the UUIDv7 returned by vambrace (action=equip). Required - calls without a known key fail closed; there is no default vambrace." },
-      "action": { "type": "string", "enum": ["put", "rename", "detach", "delete"], "description": "put = open_item-style presence-masked upsert by name (the only action that mints; the created marker is always on the name-addressed response). rename = change the name; new_name required (membership and no_autolink travel). detach = delete one membership row; requires chain; idempotent. delete = delete the intention; not_empty while member chains exist." },
+      "vambrace": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$", "description": "Routing key: the UUIDv7 returned by vambrace (action=equip). Required — calls without a known key fail closed; there is no default vambrace."},
+      "action": {"type": "string", "enum": ["put", "rename", "detach", "delete"]},
       "id": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", "description": "Intention uuid. Takes precedence over name." },
-      "name": { "type": "string", "minLength": 1, "description": "Intention name. Creation key on a mint (put); addressing key for the other actions." },
-      "new_name": { "type": "string", "minLength": 1, "description": "rename only: the new name. Case-insensitive collision with another intention is duplicate_name (self excluded - a rename onto the current name is a no-op write)." },
-      "chain": { "type": "string", "minLength": 1, "description": "detach only: the chain (id or name) whose membership row is deleted. Unknown intention or unresolvable chain is not_found." },
-      "orientation": { "type": "string", "enum": ["W", "B"], "description": "put only (presence-masked; default B on mint)." },
-      "no_autolink": { "type": "integer", "enum": [0, 1], "description": "put only (presence-masked; default 0 on mint). 1 = the intention is excluded from the autolink alias registry entirely (exact-mint AND candidate suggestions silenced); 0 = registered as before." }
+      "name": {"type": "string", "minLength": 1, "description": "Intention name (creation key on a put mint; addresses the intention otherwise)."},
+      "new_name": {"type": "string", "minLength": 1, "description": "rename only: the new name."},
+      "chain": {"type": "string", "minLength": 1, "description": "detach only: the member chain, by id or name."},
+      "orientation": {"type": "string", "enum": ["W", "B"], "description": "put only: presence-masked; default B on mint."},
+      "no_autolink": {"type": "integer", "enum": [0, 1], "description": "put only: presence-masked; default 0 on mint. 1 = excluded from the autolink alias registry entirely."}
+    },
+    "required": ["vambrace", "action"]
+  }
+}
+```
+
+### 3.22 `ruling`
+
+The write surface for the ruling space (§2 DDL). A ruling sits under one or more
+**parents** (chains / blades / open items — addressed by UUID; blades have no name,
+so resolution is single; a ruling is never a valid parent) via `ruled-at` reblades,
+direction **parent → ruling**, ordered per parent in `ruling_order` — the **fourth
+ordering axis** of the store, with the `blade_order` machinery verbatim. Rulings are
+never autolink targets (§1.6). **No state-machine logic of any kind**: `state` is a
+plain value validated against the `ruling_states` register (default `active` on
+mint); `force1` is the sole death gate.
+
+**The reblade closure.** Ruling parentage lives in the `ruling` verb family and the
+structural verbs, never the public reblade surface: `reblade_add` / `reblade_remove`
+with kind `ruled-at` are rejected `protected_kind` and deflected (the guard sits at
+the public dispatch, so a `batch` op of the kind fails the batch — rollback +
+deflection; the ruling handlers' internal edge path is unaffected). The kind is
+dropped from `reblade_add`'s schema enum and kept in the read enums (§3.15 /
+§3.16). Every `ruled-at` edge operation thus has a closed account: the four actions
+below + the split's clone / move rows + the merge's relink.
+
+**Actions** (`action: "put" | "move" | "detach" | "delete"`; any other action fails
+`unsupported_action`):
+
+- **`put`** — `{name, state?, body?, parents[]}`: presence-masked upsert by name
+  (`id` takes precedence and must agree with a supplied name; a nameless put can
+  never mint). `parents` = UUID array, deduped silently — **REQUIRED on a fresh
+  mint** (a free-floating ruling cannot exist), **optional on an update** (a found
+  ruling already has at least one parent: supplied = upserts fresh edges, absent =
+  no parentage change). A fresh mint = ONE primary row; a row-changing update (a
+  content column OR a gained parent) = ONE O1 row (`name` old == new); a no-op =
+  ZERO rows. Parent edges are disk-only `ruled-at` reblades (unclaimed — replay
+  re-fires the put); a gained parent appends a `ruling_order` slot. `updated` bumps
+  only on an actual content change (parentage is not content). Response: the record
+  (non-null fields), its post-verb live `parents`, the `created` marker on the
+  name-addressed path, and the minted `write_id`.
+- **`move`** — `{id/name, to_parent}`: the 1:1 parentage transfer — requires
+  **EXACTLY one** live parent (multi → `validation_failed`; the batch
+  remove-then-add footgun on the public surface is gone with the closure), ONE row
+  (`ruled-at` old→new, `op` `ruling / move`); a move onto the current parent is a
+  TRUE no-op (zero events, no order churn). The cascade is NEVER invoked — a
+  transfer is not a death. The `rulings` row is unmodified (no `updated` bump).
+  Response: the record, its post-verb live `parents`, and the minted `write_id`.
+- **`detach`** — `{id/name, parents[]}`: pops the ruling off the listed parents
+  **without destroying the ruling itself**; ONE row per detached parent, param
+  order (`ruled-at` P→NULL, `op` `ruling / detach`); a listed parent that is not
+  live is a no-op pop (no row, no error). The **orphan rescue**: a detach that
+  would leave the ruling with ZERO live parents lands it — in the one spanning tx,
+  in this emission order — in the server-constant chain **`Orphaned Qatena
+  Rulings`** (the holding pen): (1) the pen's birth row, minted ONLY on the
+  first-ever orphanage (`chain / put`; afterwards a true no-op; a user chain
+  bearing the name is adopted via the normal upsert); (2) the rescue row
+  (`ruled-at` NULL→pen, `op` `ruling / put` — the clone row's exact shape: a
+  parent-gain) + the disk edge + the pen's `ruling_order` slot, minted ONLY on an
+  actual parent-gain (an already-live pen stands and is not re-minted); (3) the
+  bulk detach rows. The ruling is never parentless at any point (the would-orphan
+  condition is state-derivable at the boundary: replay re-derives the rescue
+  identically). When the rescue fires the pen is the **last word**: a detach
+  listing the pen AND the last other parent EXCLUDES the pen from the effective
+  detach set (its re-addition stands — no P→NULL row for a parent that ends the
+  verb live). **Refusal**: a detach listing the pen as the ruling's SOLE live
+  parent is refused `not_empty` and deflected — with exactly one parent, `ruling`
+  `delete` `force1` is the verb that finishes the job (the drain). Response: the
+  record, its post-verb live `parents`, an `orphaned` marker naming the pen when
+  the rescue fired, and the minted `write_id`.
+- **`delete`** — `{id/name, force1?}`: the **default REJECTS** `not_empty`,
+  returning ALL live parent UUIDs (refusals are deflected; the list is the
+  information). `force1` succeeds iff **exactly one** live parent — the ruling +
+  its last edge die (the edge removal is verb-inherent, disk-only), exactly ONE
+  forensic row (`name` v→NULL, `op` `ruling / delete`); `force1` is the **sole
+  death gate** (`detach` structurally cannot reach the zero-parent state — the
+  rescue inserts first). The sole slot drops; the parent ending empty contributes
+  zero snapshot rows. Incoming reblades of other kinds are preserved and reported.
+
+**Ordering.** Live `ruling_order` (main db): a slot is appended per parent
+(`put` / gained parent / rescue / split clone), dropped per detached parent,
+dropped + appended on `move`, dropped on `force1`; `chain_split` appends to the
+new chain (clone) / swaps (`move_rulings`) / touches nothing (`stay_rulings`);
+`chain_merge` relinks the fold's slots onto the survivor appended in relative
+order (a `(survivor, ruling)` pair already in the survivor's sequence keeps its
+position); the three delete verbs sweep a dying parent's whole sequence (no FK —
+the parent is polymorphic). Sidecar `historical_ruling_order`: the
+`historical_blade_order` twin (complete post-verb slot lists, anchored,
+append-only, outside the bijection subject set — §3.17). A parent that ends a
+verb empty contributes no ordering rows.
+
+**Cascades.** A ruling left with zero live `ruled-at` parents dies — inherent,
+unclaimed, re-derived on replay. **Trigger set: EXACTLY the three delete verbs**
+(`chain_delete` incl. its cascade blades, `blade_delete`, `open_item` `delete`);
+each response reports the killed child rulings (`killed_rulings`, uuid + name). A
+split is not a death; a transfer is not a death; the orphan rescue structurally
+prevents `detach` from producing the zero-parent state.
+
+**Host-side `rulings` array.** `chain_put` / `blade_insert` / `open_item` `put`
+take an optional `rulings` array: entries upserted by name, each fresh entry =
+one `ruling / put` ride-along row FOLLOWING the host's primary row (array order)
++ a disk-only host→ruling edge + a host `ruling_order` slot; an existing entry's
+`state` / `body` change claims its one O1 row. (The symmetry: rulings are created
+by name, host side; the `ruling` put's `parents` are parent ENTITIES, by UUID.)
+
+```json
+{
+  "name": "ruling",
+  "description": "The write surface for the ruling space. A ruling sits under one or more parents (chains / blades / open items) via `ruled-at` edges, ordered per parent (the fourth ordering axis). Actions: put (upsert by name; parents = UUID array -- REQUIRED on a fresh mint, optional on an update (a found ruling already has a parent), deduped, each a chain / blade / open item; fresh = one primary row, a row-changing update (a content column OR a gained parent) = one O1 row, a no-op = zero rows; parent edges are disk-only and mint nothing), move (the 1:1 parentage transfer: requires EXACTLY one live parent, one row, old -> new; a move onto the current parent is a true no-op; the batch remove-then-add footgun is gone with the reblade closure), detach (pops the listed parents WITHOUT destroying the ruling; one row per detached parent, param order; a detach that would leave ZERO live parents is ORPHAN-RESCUED in the same transaction into the server-constant chain 'Orphaned Qatena Rulings' (the pen is born only on the first-ever orphanage; the response carries the orphaned marker); popping the pen as the SOLE live parent is REFUSED not_empty - with exactly one parent, ruling delete force1 is the verb that finishes the job), delete (default REJECTS not_empty returning ALL live parent UUIDs; force1 succeeds iff EXACTLY one live parent, minting exactly one forensic row - the sole death gate). Rulings are never autolink targets, and kind 'ruled-at' is protected on the public reblade surface (reblade_add / reblade_remove with it are rejected protected_kind and deflected). A parent that ends a verb empty contributes no ordering rows. Returns the ruling record, its post-verb live parents, and the minted write id.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "vambrace": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$", "description": "Routing key: the UUIDv7 returned by vambrace (action=equip). Required — calls without a known key fail closed; there is no default vambrace."},
+      "action": {"type": "string", "enum": ["put", "move", "detach", "delete"]},
+      "id": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", "description": "Ruling uuid. Takes precedence over name."},
+      "name": {"type": "string", "minLength": 1, "description": "Ruling name (the creation key on a put; addresses the ruling otherwise)."},
+      "state": {"type": "string", "enum": ["active", "retracted", "corrected", "final"], "description": "put only: presence-masked; default active on mint; validated against the ruling_states register (a plain value - no transition logic)."},
+      "body": {"type": "string", "description": "put only: the ruling's body."},
+      "parents": {
+        "type": "array",
+        "items": {"type": "string"},
+        "minItems": 1,
+        "description": "put: the ruling's parents (chain / blade / open-item UUIDs, deduped; REQUIRED on a fresh mint, optional on an update). detach: the parents to pop (rows mint in param order)."
+      },
+      "to_parent": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", "description": "move only: the target parent uuid (a chain / blade / open item). A 1:1 transfer - the ruling must carry exactly one live parent."},
+      "force1": {"type": "boolean", "description": "delete only: permit the death iff the ruling carries EXACTLY one live parent; the default refusal returns the live parent list."}
     },
     "required": ["vambrace", "action"]
   }
@@ -1553,4 +1803,4 @@ chain-side effect.
 3. **FTS5 for `search`** — only if LIKE-probe latency ever matters at this scale; if built, as a vambrace toggle (index tables in each `<key>.db`, maintained by the write verbs).
 4. **`terms` entity disposition** — RESOLVED: the space is dropped (DDL, autolink union, space enums, mythos eight → seven spaces — the later proper-logs build dropped `logs` from mythos: seven → six); a concept is a messy multi-fact closure the agent needs whole, or it invents from statistically likely priors, and that shape is a chain's (facet per blade, relations as reblades, `follow` traverses the closure, name-ref autolink targets the chain by name). Replacement, three layers: **chains** crystallise one idea; **intentions** are context views — seeded permanent strata (chosen per-vambrace at equip) plus ad-hoc working sets minted on first filing, the many-to-many membership with chains *being* the strata mechanism; **reblades** connect. A name with no body of its own is an **entryless chain** (`chain_put` with a name only) — registered name and reblade endpoint; the shallow registry view is `list(space="chain", filter={"intention": <stratum>})`. Matching: names are globally unique (one string = one referent), the alias union is flat and wide, exact matches mint name-refs automatically inside `blade_insert` / `blade_edit`, candidates are returned never linked, every non-name-ref kind is an explicit `reblade_add`; a cross-stratum homonym (one string, different referents) is the recorded boundary — stratum-scoped matching is the future option, not built.
 5. **Verb terminology: `furnish` → `supply`, `autoexport` → `resupply`** — DECIDED 2026-11-28, not started: the one-shot export action `furnish` and the autoexport registration surface (table + register/deregister actions) are renamed to `supply` / `resupply` across the project (tool schemas, server, docs, tests, gitignored harness).
-6. **Rulings: own space vs intention-space** — UNDER CONSIDERATION (2026-11-28), not started: leaning to keep `rulings` in its own entity space (discretely stateful, per-item parentage) over folding rulings into a "rulings" intention with states as blades under a seeded ruling-state chain; explore before committing either way.
+6. **Rulings: own space vs intention-space** — RESOLVED (2026-12-04, built 2026-12-04): OWN SPACE via the `ruling` tool (the 22nd tool, §3.22) — the write surface for the `rulings` entity space (per-ruling parentage under chains / blades / open items via the `ruled-at` kind, per-parent `ruling_order`, the orphan rescue, the reblade closure, the three-site cascade). The intention-fold alternative (a "rulings" intention with states as blades under a seeded ruling-state chain) is out.
