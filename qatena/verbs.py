@@ -357,7 +357,7 @@ def _mint_events(conn, write_id, tx):
             field, old, new = stamp, stamp, stamp
         conn.execute(
             "INSERT INTO hist.history (history_id, write_id, write_index, "
-            "op, uuid, field, old_val, new_val, created) "
+            "op, uuid, field, old_val, new_val, timestamp) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (hid, write_id, i, op, uuid, field, old, new, tx.now))
         conn.execute(
@@ -2123,7 +2123,7 @@ def _h_list(conn, args):
             # the mirror is 1:1, so the sidecar alone is total; first =
             # the request's first history_id, its emission coordinate
             cands = (
-                "SELECT r.write_id AS write_id, MAX(r.created) AS created, "
+                "SELECT r.write_id AS write_id, MAX(r.timestamp) AS created, "
                 "MIN(r.history_id) AS first "
                 "FROM hist.history r GROUP BY r.write_id"
             )
@@ -2162,7 +2162,8 @@ def _h_list(conn, args):
                         "created": ns_to_iso(e["created"]),
                     }
                     for e in conn.execute(
-                        "SELECT uuid, field, op, old_val, new_val, created "
+                        "SELECT uuid, field, op, old_val, new_val, "
+                        "timestamp AS created "
                         "FROM hist.history WHERE write_id = ? "
                         "ORDER BY history_id", (wid,))
                 ]
@@ -2391,9 +2392,9 @@ def _h_history(conn, args):
         sql = (
             "SELECT r.field AS field, r.old_val AS old, r.new_val AS new, "
             "r.op AS op, r.write_id AS write_id, r.write_index AS write_index, "
-            "r.history_id AS history_id, r.created AS created "
+            "r.history_id AS history_id, r.timestamp AS created "
             "FROM hist.history r "
-            "WHERE r.uuid = ? ORDER BY r.created DESC, r.history_id DESC")
+            "WHERE r.uuid = ? ORDER BY r.timestamp DESC, r.history_id DESC")
         ps = [uid]
         if limit is not None:
             sql += " LIMIT ?"
@@ -2404,7 +2405,7 @@ def _h_history(conn, args):
         """(ops, created) of one request's event rows; a request with no
         sidecar rows (the bare conn stores nothing) carries ([], None)."""
         row = conn.execute(
-            "SELECT MAX(created) AS created FROM hist.history "
+            "SELECT MAX(timestamp) AS created FROM hist.history "
             "WHERE write_id = ?", (write_id,)).fetchone()
         if row is None:
             return [], None
@@ -2428,7 +2429,8 @@ def _h_history(conn, args):
                 "created": ns_to_iso(r["created"]),
             }
             for r in conn.execute(
-                "SELECT uuid, field, op, old_val, new_val, created "
+                "SELECT uuid, field, op, old_val, new_val, "
+                "timestamp AS created "
                 "FROM hist.history WHERE write_id = ? ORDER BY history_id",
                 (write_id,))
         ]

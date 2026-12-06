@@ -186,6 +186,24 @@ def _migrate_chain_intentions_autolink(conn):
         )
 
 
+def migrate_history_timestamp(conn, schema="hist"):
+    """Idempotent migration for sidecars whose `history` table still carries
+    the `created` column (renamed to `timestamp`, user ruling 2026-12-06 --
+    `created` is not unique to the history table; genesis and every entity
+    table keep their own `created` columns). Runs at every routed open via
+    `_attach_history` -- bootstrap_sidecar fires only on a MISSING sidecar,
+    so an existing one would never see it otherwise. RENAME COLUMN rewrites
+    index definitions that reference the column (idx_history_uuid follows
+    along automatically); SQLite >= 3.35 required."""
+    prefix = schema + "." if schema else ""
+    cols = {r["name"] for r in conn.execute(
+        "PRAGMA " + prefix + "table_info(history)")}
+    if "created" in cols:
+        conn.execute(
+            "ALTER TABLE " + prefix + "history "
+            "RENAME COLUMN created TO timestamp")
+
+
 def _migrate_chain_intentions_orientation(conn):
     """Idempotent migration for vambraces that still carry the excised
     `orientation` column (removed 2026-12-05): the W/B tier was a
@@ -288,10 +306,12 @@ SIDECAR_STATEMENTS = [
   field       TEXT NOT NULL,        -- the content field name ('intention' for membership, kind for reblades)
   old_val     TEXT,                 -- NULL = absent before
   new_val     TEXT,                 -- NULL = absent after
-  created     INTEGER NOT NULL      -- Unix ns
+  timestamp   INTEGER NOT NULL      -- Unix ns (renamed from `created`,
+                                     -- user ruling 2026-12-06: `created`
+                                     -- is not unique to this table)
 )""",
     "CREATE INDEX IF NOT EXISTS idx_history_write ON history (write_id)",
-    "CREATE INDEX IF NOT EXISTS idx_history_uuid  ON history (uuid, field, created)",
+    "CREATE INDEX IF NOT EXISTS idx_history_uuid  ON history (uuid, field, timestamp)",
     # the blade-order snapshot log (user-penned DDL, 2026-12-01 ruling):
     # a strictly append-only copy of the post-verb slot lists of every
     # chain whose order a successful verb changes, tagged with the

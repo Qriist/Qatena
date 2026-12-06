@@ -894,10 +894,12 @@ CREATE TABLE IF NOT EXISTS history (
   field       TEXT NOT NULL,        -- the content field name ('intention' for membership, kind for reblades)
   old_val     TEXT,                 -- NULL = absent before
   new_val     TEXT,                 -- NULL = absent after
-  created     INTEGER NOT NULL      -- Unix ns
+  timestamp   INTEGER NOT NULL      -- Unix ns (renamed from `created`,
+                                     -- user ruling 2026-12-06: `created`
+                                     -- is not unique to this table)
 );
 CREATE INDEX IF NOT EXISTS idx_history_write ON history (write_id);
-CREATE INDEX IF NOT EXISTS idx_history_uuid  ON history (uuid, field, created);
+CREATE INDEX IF NOT EXISTS idx_history_uuid  ON history (uuid, field, timestamp);
 
 -- the blade-order snapshot log: a strictly append-only copy of the post-verb slot
 -- lists of every chain whose order a successful verb changes, tagged with the

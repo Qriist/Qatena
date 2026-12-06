@@ -94,12 +94,12 @@ class QatenaTestCase(unittest.TestCase):
     def sidecar_history_rows(self, uuid=None):
         """The sidecar's event rows as full tuples
         (history_id, write_id, write_index, op, uuid, field, old_val,
-        new_val, created) in history_id (emission) order -- empty when
+        new_val, timestamp) in history_id (emission) order -- empty when
         attach_sidecar was never called."""
         if getattr(self, "_sidecar", None) is None:
             return []
         sql = ("SELECT history_id, write_id, write_index, op, uuid, field, "
-               "old_val, new_val, created FROM hist.history")
+               "old_val, new_val, timestamp FROM hist.history")
         if uuid is not None:
             sql += " WHERE uuid = ?"
         rows = self.conn.execute(

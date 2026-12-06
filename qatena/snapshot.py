@@ -581,6 +581,10 @@ def import_mythos(vambrace_path, key, payload, source_path, saga=None):
         conn.execute("ATTACH DATABASE ? AS hist", (sidecar,))
         conn.execute("PRAGMA hist.journal_mode = WAL")
         conn.execute("PRAGMA hist.synchronous = NORMAL")
+        # rename `created` -> `timestamp` if this sidecar predates the
+        # 2026-12-06 rename (no-op on a fresh bootstrap); mirrors the
+        # _attach_history wiring so every ATTACH path is consistent
+        schema.migrate_history_timestamp(conn, "hist")
         conn.execute("BEGIN IMMEDIATE")
         try:
             # a. the value registers are extended from the imported rows
@@ -728,7 +732,7 @@ def import_mythos(vambrace_path, key, payload, source_path, saga=None):
             stamp = _phase2_stamp(op)
             conn.execute(
                 "INSERT INTO hist.history (history_id, write_id, "
-                "write_index, op, uuid, field, old_val, new_val, created) "
+                "write_index, op, uuid, field, old_val, new_val, timestamp) "
                 "VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?)",
                 (hid, write_id, op, key, stamp, stamp, stamp,
                  db.now_ns()))

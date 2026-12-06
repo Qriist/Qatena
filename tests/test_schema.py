@@ -301,7 +301,7 @@ class SidecarDdl(unittest.TestCase):
         self.assertEqual(
             list(cols),
             ["history_id", "write_id", "write_index", "op", "uuid",
-             "field", "old_val", "new_val", "created"])
+             "field", "old_val", "new_val", "timestamp"])
         self.assertEqual(cols["write_id"], "TEXT(36)")
         self.assertEqual(cols["write_index"], "INTEGER")
         self.assertEqual(cols["op"], "TEXT")
@@ -314,7 +314,7 @@ class SidecarDdl(unittest.TestCase):
         self.assertEqual(notnull["op"], 1)
         self.assertEqual(notnull["uuid"], 1)
         self.assertEqual(notnull["field"], 1)
-        self.assertEqual(notnull["created"], 1)
+        self.assertEqual(notnull["timestamp"], 1)
 
     def test_history_indexes_kept(self):
         names = {r["name"] for r in self.conn.execute(
@@ -325,6 +325,56 @@ class SidecarDdl(unittest.TestCase):
         # names are gone from the sidecar too
         self.assertNotIn("revisions", {r["name"] for r in self.conn.execute(
             "SELECT name FROM sqlite_master WHERE type = 'table'")})
+
+    # Pre-rename history DDL (the 2026-12-06 rename's before-shape),
+    # verbatim: the event table carried `created`; the index referenced it.
+    LEGACY_HISTORY_DDL = """CREATE TABLE history (
+  history_id  INTEGER PRIMARY KEY,
+  write_id    TEXT(36) NOT NULL,
+  write_index INTEGER NOT NULL,
+  op          TEXT NOT NULL,
+  uuid        TEXT(36) NOT NULL,
+  field       TEXT NOT NULL,
+  old_val     TEXT,
+  new_val     TEXT,
+  created     INTEGER NOT NULL
+)"""
+    LEGACY_HISTORY_INDEX = (
+        "CREATE INDEX idx_history_uuid ON history (uuid, field, created)")
+
+    def test_legacy_sidecar_renames_created_to_timestamp(self):
+        # A sidecar whose history table predates the 2026-12-06 rename:
+        # migrate_history_timestamp renames the column in place, carrying
+        # the stored values AND the index reference along; a second run
+        # no-ops. genesis keeps its own `created` (not touched here).
+        con = db.connect(os.path.join(self._tmp, "legacy.history.db"))
+        con.execute(self.LEGACY_HISTORY_DDL)
+        con.execute(self.LEGACY_HISTORY_INDEX)
+        con.execute(
+            "INSERT INTO history (history_id, write_id, write_index, op, "
+            "uuid, field, old_val, new_val, created) "
+            "VALUES (1, 'w', 1, 'chain / put', 'u', 'name', NULL, 'A', 123)")
+        cols = {r["name"] for r in con.execute("PRAGMA table_info(history)")}
+        self.assertIn("created", cols)
+        self.assertNotIn("timestamp", cols)
+        schema.migrate_history_timestamp(con, "")
+        cols = {r["name"] for r in con.execute("PRAGMA table_info(history)")}
+        self.assertNotIn("created", cols)
+        self.assertIn("timestamp", cols)
+        # the stored value traveled with the rename
+        self.assertEqual(
+            con.execute(
+                "SELECT timestamp FROM history WHERE history_id = 1"
+            ).fetchone()[0], 123)
+        # RENAME COLUMN rewrote the index reference
+        idx_sql = con.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'index' "
+            "AND name = 'idx_history_uuid'").fetchone()["sql"]
+        self.assertIn("timestamp", idx_sql)
+        self.assertNotIn("created", idx_sql)
+        # second run: idempotent, no error
+        schema.migrate_history_timestamp(con, "")
+        con.close()
 
     def test_genesis_columns(self):
         cols = {r["name"]: r["type"] for r in self.conn.execute(

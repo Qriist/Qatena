@@ -81,12 +81,12 @@ class Base(unittest.TestCase):
     def rev_rows(self, path):
         """All event rows of a sidecar's `history` table, as
         (uuid, field, old_val, new_val, history_id, write_id,
-        write_index, op, created) in history_id (emission) order."""
+        write_index, op, timestamp) in history_id (emission) order."""
         conn = db.connect(path)
         try:
             return [tuple(r) for r in conn.execute(
                 "SELECT uuid, field, old_val, new_val, history_id, "
-                "write_id, write_index, op, created "
+                "write_id, write_index, op, timestamp "
                 "FROM history ORDER BY history_id")]
         finally:
             conn.close()
@@ -254,7 +254,7 @@ class Span(Base):
             "uuid) VALUES (2, ?, 1, ?)", (wid, uuid))
         conn.execute(
             "INSERT INTO hist.history (history_id, write_id, write_index, "
-            "op, uuid, field, old_val, new_val, created) "
+            "op, uuid, field, old_val, new_val, timestamp) "
             "VALUES (2, ?, 1, ?, ?, 'text', NULL, 'x', ?)",
             (wid, "span_test", uuid, db.now_ns()))
         return conn
@@ -1227,7 +1227,7 @@ class HistoryResponse(Base):
         try:
             conn.execute(
                 "INSERT INTO history (history_id, write_id, write_index, "
-                "op, uuid, field, old_val, new_val, created) "
+                "op, uuid, field, old_val, new_val, timestamp) "
                 "VALUES (999999, ?, 1, 'chain / put', ?, 'name', 'B', "
                 "'ORPHAN', ?)",
                 (new_uuid7(), cid, db.now_ns()))

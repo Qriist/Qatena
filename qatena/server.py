@@ -1396,7 +1396,7 @@ def _call_equip(armory_dir, arguments):
                 conn.execute(
                     "INSERT INTO hist.history (history_id, write_id, "
                     "write_index, op, uuid, field, old_val, new_val, "
-                    "created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    "timestamp) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (hid, write_id, i, op, uuid, field, old, new, now))
                 conn.execute(
                     "INSERT INTO history_refs (history_id, write_id, "
@@ -1593,7 +1593,7 @@ def _saga_tx(conn, key, saga):
             stamp = _phase2_stamp(op)
             conn.execute(
                 "INSERT INTO hist.history (history_id, write_id, "
-                "write_index, op, uuid, field, old_val, new_val, created) "
+                "write_index, op, uuid, field, old_val, new_val, timestamp) "
                 "VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?)",
                 (hid, write_id, op, key, stamp, stamp, stamp,
                  db.now_ns()))
@@ -1728,6 +1728,10 @@ def _attach_history(conn, main_path):
     conn.execute("ATTACH DATABASE ? AS hist", (sidecar,))
     conn.execute("PRAGMA hist.journal_mode = WAL")
     conn.execute("PRAGMA hist.synchronous = NORMAL")
+    # rename `created` -> `timestamp` on pre-existing sidecars at every
+    # open (bootstrap_sidecar only fires on a MISSING sidecar, so a legacy
+    # one would never see it otherwise); no-op on fresh sidecars
+    schema.migrate_history_timestamp(conn, "hist")
 
 
 def _move_vambrace_pair(src_main, dst_main):
