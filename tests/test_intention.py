@@ -823,9 +823,14 @@ class EntityRows(QatenaTestCase):
                           ("intention / attach", dsid, "[PHASE 2][COMPLETE]",
                            "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]")])
         # the chain claims only the primary header row (the attach
-        # ride-alongs are above, under the intentions' own uuids)
+        # ride-alongs are above, under the intentions' own uuids) --
+        # stamped by the visit-4 chain spin-out (the name rides
+        # historical_chain_headers)
         self.assertEqual(self.sidecar_rev_rows(cid),
-                         [("chain / put", cid, "name", None, "Alpha")])
+                         [("chain / put", cid, "--->[PHASE 2]",
+                           "--->[PHASE 2]", "--->[PHASE 2]")])
+        self.assertEqual([r[1] for r in self.chain_header_family_rows()],
+                         ["Alpha"])
         # an existing upsert that changes only no_autolink: the CHAIN
         # mints nothing -- and vault is ALREADY mapped, so the attach
         # mint is the NO-OP check (an already-mapped membership mints
@@ -852,13 +857,14 @@ class EntityRows(QatenaTestCase):
         vsid = self._sid("vault")
         res = self.verb("intention", action="detach", id=vsid, chain=cid)
         self.assertTrue(res["detached"])
-        # the header birth (the chain_put primary) is the ONLY row under
-        # the chain's uuid (the map-add claims its attach ride-along under
-        # the INTENTION, below) -- the detach claims its membership-event
-        # row under the INTENTION's uuid (the subject, ruling 2026-12-06;
-        # the chain's name -> NULL)
+        # the header birth (the chain_put primary, stamped -- visit 4) is
+        # the ONLY row under the chain's uuid (the map-add claims its
+        # attach ride-along under the INTENTION, below) -- the detach
+        # claims its membership-event row under the INTENTION's uuid (the
+        # subject, ruling 2026-12-06)
         self.assertEqual(self.sidecar_rev_rows(cid),
-                         [("chain / put", cid, "name", None, "Alpha")])
+                         [("chain / put", cid, "--->[PHASE 2]",
+                           "--->[PHASE 2]", "--->[PHASE 2]")])
         # under the intention: the entity's name row (the FAMILY op
         # `intention / put`, from chain_put's ride-along) + the attach
         # ride-along (the map insert, user ruling 2026-12-06) + the

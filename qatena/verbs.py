@@ -380,7 +380,11 @@ def _mint_events(conn, write_id, tx):
         # detach` AND `intention / attach` ->
         # historical_chain_intention_map (the non-subject chain
         # endpoint); `intention / move` -> historical_intention_moves
-        # (the mover + the destination endpoints).
+        # (the mover + the destination endpoints); the chain family
+        # (visit 4) `chain / put` -> historical_chain_headers (the
+        # post-put name -- the fresh birth, the rename post-image, the
+        # pen birth); `chain / delete` mints ZERO family rows (the
+        # visit-2 precedent #5 -- structurally: no payload is set).
         family = tx.families.get(i - 1)
         if family is not None:
             if op in (_op_token("intention", "put"),
@@ -411,6 +415,11 @@ def _mint_events(conn, write_id, tx):
                     "freeform_next, freeform_last, freeform_due, "
                     "freeform_priority) "
                     "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (hid, write_id, *family))
+            elif op == _op_token("chain_put"):
+                conn.execute(
+                    "INSERT INTO hist.historical_chain_headers "
+                    "(history_id, write_id, name) VALUES (?, ?, ?)",
                     (hid, write_id, *family))
             else:
                 # NO silent default (user ruling 2026-12-06): a family
@@ -548,6 +557,18 @@ _PHASE2_STAMPS = {
     "intention / attach": PHASE2_STAMP_COMPLETE,
     "intention / move": PHASE2_STAMP_COMPLETE,
     "intention / delete": PHASE2_STAMP_COMPLETE,
+    # the chain family (visit 4) -- put + delete (user 2026-12-06; the
+    # three judgment calls approved): the put's payload rides
+    # historical_chain_headers (the WIDE SNAPSHOT: the post-put name --
+    # the fresh birth, the rename's post-image (the old name stays
+    # derivable -- the visit-1 new-value-only ruling), and the
+    # orphan-rescue pen birth (minted under ruling detach but op
+    # `chain / put` per the family-op ruling; uniform treatment -- the
+    # token IS the family)); delete mints ZERO family rows (the
+    # visit-2 precedent #5 -- replay re-fires the delete by uuid; the
+    # forensic name no longer rides the row).
+    _OP_TOKENS["chain_put"]: PHASE2_STAMP_IN_DISCUSSION,
+    _OP_TOKENS["chain_delete"]: PHASE2_STAMP_IN_DISCUSSION,
 }
 
 
@@ -882,7 +903,9 @@ def _h_chain_put(conn, args, tx):
             "INSERT INTO chain_headers (id, name, created, updated) VALUES (?, ?, ?, ?)",
             (cid, name, tx.now, tx.now),
         )
+        idx = len(tx.revisions)
         _rev(tx, cid, "name", None, name)  # the primary: a first appearance is a change
+        tx.families[idx] = (name,)  # the chain-header family (visit 4): the post-put name
         final_name = name
     else:
         cid = row["id"]
@@ -897,7 +920,9 @@ def _h_chain_put(conn, args, tx):
                 "UPDATE chain_headers SET name = ?, updated = ? WHERE id = ?",
                 (name, tx.now, cid),
             )
+            idx = len(tx.revisions)
             _rev(tx, cid, "name", row["name"], name)  # the primary (the rename)
+            tx.families[idx] = (name,)  # the rename's post-image (the old name stays derivable)
         final_name = name if renamed else row["name"]
     if members is not None:
         # the map phase: each NEWLY inserted membership mints an
@@ -3565,8 +3590,10 @@ def _h_ruling_detach(conn, args, tx):
                 "INSERT INTO chain_headers (id, name, created, updated) "
                 "VALUES (?, ?, ?, ?)",
                 (orphaned_id, ORPHANED_CHAIN, tx.now, tx.now))
+            idx = len(tx.revisions)
             _rev(tx, orphaned_id, "name", None, ORPHANED_CHAIN,
                  op=_op_token("chain_put"))
+            tx.families[idx] = (ORPHANED_CHAIN,)  # uniform: the token IS the family
             rescue_row = True  # a fresh pen is by definition a parent-gain
         else:
             orphaned_id = o_row["id"]  # a true no-op: zero rows

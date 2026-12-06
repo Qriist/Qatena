@@ -268,14 +268,16 @@ class ChainDelete(QatenaTestCase):
         self.assertEqual(res["incoming"][0]["src"], tid)
         # the deleted entity is recorded by its own forensic event --
         # the SUBJECT ROW ONLY (ruling 2026-12-01 18:11, "cascades ride
-        # on the verb"): the header's name -> NULL (family
-        # `chain_delete`). The cascade blade's text row and the cascade
+        # on the verb"), carrying the visit-4 stamp: op + uuid only (the
+        # name no longer rides the row; ZERO family rows -- the visit-2
+        # precedent). The cascade blade's text row and the cascade
         # OUTGOING reblade (cid's `see` to tid) are modified-but-
         # unclaimed. Incoming (tid -> cid) is preserved.
         self.assertEqual(
             [(r[4], r[5], r[6], r[7], r[3]) for r in
              self.sidecar_history_rows() if r[1] == res["write_id"]],
-            [(cid, "name", "Doomed", None, "chain / delete")])
+            [(cid, "--->[PHASE 2]", "--->[PHASE 2]", "--->[PHASE 2]",
+              "chain / delete")])
         self.assertEqual(
             [(r[2], r[3]) for r in self.history_ref_rows(res["write_id"])],
             [(1, cid)])
@@ -457,7 +459,10 @@ class SystemLogs(QatenaTestCase):
             per_write.setdefault(r[1], []).append((r[4], r[5], r[6], r[7]))
             first[r[1]] = min(first.get(r[1], r[0]), r[0])
         w1, w2, w3, w4 = sorted(per_write, key=first.get)
-        self.assertEqual(per_write[w1], [(cid, "name", None, "Alpha")])
+        # the chain_put row is stamped (visit 4): op + uuid only
+        self.assertEqual(per_write[w1],
+                         [(cid, "--->[PHASE 2]", "--->[PHASE 2]",
+                           "--->[PHASE 2]")])
         self.assertEqual(per_write[w2], [(cid, "see", None, tid)])
         self.assertEqual(per_write[w3], [(bid, "text", None, "first line")])
         self.assertEqual(per_write[w4], [(bid, "text", "first line", "second line")])
@@ -508,6 +513,9 @@ class SystemLogs(QatenaTestCase):
         self.assertRegex(item["write_id"], UUID7_RE)
         self.assertEqual(item["ops"], ["chain / put"])
         self.assertRegex(item["created"], ISO_RE)
+        # the chain_put row is stamped (visit 4): the name no longer
+        # rides the row (it rides historical_chain_headers)
         self.assertEqual(item["events"], [
-            {"uuid": cid, "field": "name", "op": "chain / put",
-             "old": None, "new": "The Forge", "created": item["created"]}])
+            {"uuid": cid, "field": "--->[PHASE 2]", "op": "chain / put",
+             "old": "--->[PHASE 2]", "new": "--->[PHASE 2]",
+             "created": item["created"]}])

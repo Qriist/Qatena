@@ -527,3 +527,27 @@ class SidecarDdl(unittest.TestCase):
             "SELECT sql FROM sqlite_master WHERE type = 'table' "
             "AND name = 'historical_chain_intention_map'").fetchone()["sql"]
         self.assertIn("REFERENCES history(history_id)", sql)
+
+    def test_historical_chain_headers_columns(self):
+        # the chain-header family table (Phase 2 visit 4, ruled
+        # 2026-12-06): the WIDE SNAPSHOT -- the post-put name is the
+        # row's ENTIRE content surface; the subject uuid rides the
+        # anchor row ("derived on the JOIN walk"), so no chain_id
+        cols = {r["name"]: r["type"] for r in self.conn.execute(
+            "PRAGMA table_info(historical_chain_headers)")}
+        self.assertEqual(list(cols), ["history_id", "write_id", "name"])
+        notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
+            "PRAGMA table_info(historical_chain_headers)")}
+        self.assertEqual(notnull["write_id"], 1)
+        self.assertEqual(notnull["name"], 1)
+
+    def test_historical_chain_headers_pk_and_fk(self):
+        # history_id is the PK (1:1 with the claiming history row) and
+        # the DDL carries the FK onto the sidecar's history
+        pk = [r["name"] for r in self.conn.execute(
+            "PRAGMA table_info(historical_chain_headers)") if r["pk"]]
+        self.assertEqual(pk, ["history_id"])
+        sql = self.conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' "
+            "AND name = 'historical_chain_headers'").fetchone()["sql"]
+        self.assertIn("REFERENCES history(history_id)", sql)

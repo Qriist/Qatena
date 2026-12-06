@@ -49,7 +49,7 @@ the autoexport child process' single small per-export transaction (§3.18).
 
 The timeline is system-minted and lives in TWO files of the vambrace: the sidecar
 `<key>.history.db` (the `history` event rows + the `genesis` birth frames + the
-`historical_blade_order` / `historical_ruling_order` snapshot logs + the `historical_vambrace_ops` family table (Phase 2 visit 1), §3.17) and the main db's `history_refs` —
+`historical_blade_order` / `historical_ruling_order` snapshot logs + the Phase 2 family tables (`historical_vambrace_ops` — visit 1; `historical_open_items` — visit 2; `historical_chain_intentions` / `historical_chain_intention_map` / `historical_intention_moves` — visit 3 + its extension; `historical_chain_headers` — visit 4), §3.17) and the main db's `history_refs` —
 a 1:1 mirror of the sidecar's event keys, landed in the SAME spanning transaction.
 
 **Three ids.**
@@ -1034,6 +1034,31 @@ CREATE TABLE IF NOT EXISTS historical_intention_moves (
   chain_id        TEXT(36) NOT NULL,
   to_intention_id TEXT(36) NOT NULL
 );
+-- the chain-header family table (Phase 2 visit 4, ruled 2026-12-06; the
+-- chain family's put + delete increment): the COMPLETE POST-PUT name
+-- image of the chain_headers row a `chain / put` claims - the wide
+-- SNAPSHOT shape (the historical_open_items / historical_chain_intentions
+-- species: the recorded datum is the state AFTER the verb, not the
+-- delta). Covers ALL THREE `chain / put` row sites -- the fresh birth,
+-- the rename's post-image (the old name stays derivable: walk the prior
+-- snapshots -- the visit-1 new-value-only ruling), and the orphan-rescue
+-- PEN BIRTH (minted under ruling detach but op `chain / put` per the
+-- family-op ruling; uniform treatment -- the token IS the family).
+-- `name` is NOT NULL -- a chain always has a name (birth requires it,
+-- rename always sets it, no clear path); id / created / updated excluded
+-- (the anchor row carries the uuid and created). `chain / delete` mints
+-- ZERO rows here (the visit-2 precedent #5: the forensic row carries the
+-- stamp -- op + uuid only; the name no longer rides the row; replay
+-- re-fires the delete by uuid). history_id = the claiming row's PK, 1:1
+-- (REFERENCES per the ruling-#5 anchor mechanic); write_id = the
+-- request's UUIDv7 as a regular column (the double anchor). No history
+-- rows and no history_refs mirror -- the anchor is a pointer, not a
+-- claim; the table sits outside the full-bijection subject set.
+CREATE TABLE IF NOT EXISTS historical_chain_headers (
+  history_id INTEGER PRIMARY KEY REFERENCES history(history_id),
+  write_id   TEXT(36) NOT NULL,
+  name       TEXT NOT NULL
+);
 ```
 
 All-scalar, no JSON. No `reason` column: the write IS the why — `op` on the row,
@@ -1084,7 +1109,22 @@ the SOURCE intention; a fresh `to_intention` NAME spawns an
 `intention / put` ride-along emitted BEFORE the move rows);
 `intention / delete` mints NO family row (the visit-2 precedent) and
 its row carries the stamp); the family is confirmed, so all six
-tokens' rows carry `[PHASE 2][COMPLETE]`.
+tokens' rows carry `[PHASE 2][COMPLETE]`. Visit 4 (ruled 2026-12-06;
+BUILT 2026-12-06, the chain family's put + delete increment; NOT yet
+user-confirmed): `chain / put` AND `chain / delete` →
+`historical_chain_headers` (the wide SNAPSHOT of the post-put name —
+ALL THREE `chain / put` sites ride the SAME table: the fresh birth, the
+rename's post-image — the old name stays derivable: walk the prior
+snapshots, the visit-1 new-value-only ruling — and the orphan-rescue
+pen birth, minted under ruling detach but op `chain / put` per the
+family-op ruling; uniform treatment — the token IS the family);
+`chain / delete` mints NO family row (the visit-2 precedent) and its
+row carries the stamp — op + uuid only, the forensic name no longer
+riding the row (the name derivable from the last snapshot); the
+`chain_split` / `chain_merge` drivers remain UNSTAMPED — their
+increments haven't happened). Until confirmation the two chain tokens'
+rows carry `--->[PHASE 2]`; the flip lands on the user's confirmation
+(the visits 1–3 pattern).
 
 **The three ids and the one-verb law.** A request mints a UUIDv7 `write_id`
 (§1.5) and — for every row-modifying event it causes — one `history` row plus
@@ -1110,7 +1150,19 @@ modifies no in-scope row mints nothing — a true no-op is not an event.
   mints an `intention / attach` ride-along UNDER THE INTENTION's uuid (the hook,
   ruled + BUILT 2026-12-06; an already-mapped membership mints nothing — the
   no-op check). Emission order: the ride-along puts → the header → the attach
-  rows. A plain `chain_put` (no intentions) = 1 row.
+  rows. A plain `chain_put` (no intentions) = 1 row. A no-op put mints
+  nothing. Phase 2 visit 4 (ruled + built 2026-12-06, the put + delete
+  increment): the header row is SPUN OUT — the value slots carry the
+  spin-out stamp (`--->[PHASE 2]` — visit 4 unconfirmed) and the
+  complete POST-PUT name rides 1:1 in `historical_chain_headers` (the
+  wide SNAPSHOT: ALL THREE `chain / put` sites — the fresh birth, the
+  rename's post-image (the old name stays derivable — walk the prior
+  snapshots, the visit-1 new-value-only ruling), and the orphan-rescue
+  pen birth (minted under ruling detach but op `chain / put` per the
+  family-op ruling; uniform treatment — the token IS the family)). The
+  ride-alongs keep their own tokens / families; the `chain_split` /
+  `chain_merge` drivers remain UNSTAMPED (their increments haven't
+  happened).
 - **`chain_split`** — the DRIVER row `(source uuid, 'chain_split', NULL→the new
   chain's uuid, op chain / split)`, minted after the ride-alongs and ANCHORED (it
   anchors the `historical_blade_order` AND the `historical_ruling_order` snapshots
@@ -1133,6 +1185,16 @@ modifies no in-scope row mints nothing — a true no-op is not an event.
   retarget pairs (old link dies, new link born — both disk-only), and the fold's
   outgoing reblades. An empty-fold merge is still exactly 1 row —
   timeline-visible.
+- **`chain_delete`** — one forensic row; Phase 2 visit 4 (ruled + built
+  2026-12-06): the row is STAMPED (ruled 2026-12-05, the visit-2 #5
+  precedent: a family's delete token joins the stamping lifecycle) —
+  the value slots carry `--->[PHASE 2]` (visit 4 unconfirmed), op +
+  uuid only; the forensic name no longer rides the row; ZERO family
+  rows (replay walks the main `history` as the source of truth — the
+  delete re-fired by uuid, the name derivable from the last
+  `historical_chain_headers` snapshot); the cascade (blades, membership
+  rows, outgoing reblades) mints nothing — incoming reblades are
+  preserved + reported.
 - **`blade_insert`** — the blade row (`text` NULL→text). The autolink
   `name-ref` mints mint nothing — replay re-fires the blade write and re-derives
   them.

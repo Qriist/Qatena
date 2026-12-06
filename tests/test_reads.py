@@ -90,12 +90,13 @@ class Search(QatenaTestCase):
     def test_log_probe_hits_the_sidecar_timeline(self):
         # with the sidecar, the timeline probes the event rows
         # (op/field/old/new): a hit's id is the request's write_id
-        # (a UUIDv7 string), its name the event's op
+        # (a UUIDv7 string), its name the event's op. The chain_put row
+        # is stamped (visit 4) -- its values no longer carry the name --
+        # so the OP TOKEN is the probe that lands the timeline hit
         self.attach_sidecar()
         self.verb("chain_put", name="Zephyr")
-        res = self.verb("search", probes=["zephyr"])
+        res = self.verb("search", probes=["chain / put"])
         by_space = {h["space"]: h for h in res["hits"]}
-        self.assertIn("chain", by_space)
         self.assertIn("log", by_space)
         log = by_space["log"]
         self.assertRegex(log["id"], UUID7_RE)
@@ -243,9 +244,11 @@ class ListLogs(QatenaTestCase):
         self.assertRegex(item["write_id"], UUID7_RE)
         self.assertEqual(item["ops"], ["chain / put"])
         self.assertRegex(item["created"], ISO_RE)
+        # the chain_put row is stamped (visit 4): op + uuid only
         self.assertEqual(item["events"], [
-            {"uuid": cid, "field": "name", "op": "chain / put",
-             "old": None, "new": "Zephyr", "created": item["created"]}])
+            {"uuid": cid, "field": "--->[PHASE 2]", "op": "chain / put",
+             "old": "--->[PHASE 2]", "new": "--->[PHASE 2]",
+             "created": item["created"]}])
         # since/until are ISO ranges over the request's created
         res = self.verb("list", space="log",
                         filter={"uuid": cid,
@@ -410,33 +413,38 @@ class History(QatenaTestCase):
         res = self.verb("history", id=cid)
         self.assertEqual(sorted(res), ["genesis", "history", "trace"])
         self.assertEqual(res["genesis"], [])  # no birth frame on a test sidecar
-        # the page is newest first, self-describing rows
+        # the page is newest first, self-describing rows -- the rows are
+        # stamped (visit 4) and read identically, so the ordering pin
+        # moves to the emission history_id (newest first) + the op
         self.assertEqual(
-            [(r["field"], r["old"], r["new"], r["op"]) for r in res["history"]],
-            [("name", "Alpha", "Beta", "chain / put"),
-             ("name", None, "Alpha", "chain / put")])
+            [(r["history_id"], r["op"]) for r in res["history"]],
+            [(2, "chain / put"), (1, "chain / put")])
         self.assertGreater(res["history"][0]["history_id"],
                            res["history"][1]["history_id"])
         self.assertEqual(len(res["trace"]), 2)
         e0, e1 = res["trace"]  # newest request first
         self.assertEqual(e0["ops"], ["chain / put"])
         self.assertRegex(e0["created"], ISO_RE)
+        # the trace rows carry the stamp too (visit 4): op + uuid only
         self.assertEqual((e0["rows"][0]["old"], e0["rows"][0]["new"]),
-                         ("Alpha", "Beta"))
+                         ("--->[PHASE 2]", "--->[PHASE 2]"))
         self.assertEqual((e1["rows"][0]["old"], e1["rows"][0]["new"]),
-                         (None, "Alpha"))
+                         ("--->[PHASE 2]", "--->[PHASE 2]"))
 
     def test_limit_governs_the_page_and_unknown_uuid_empty(self):
         cid = self.verb("chain_put", name="Alpha")["id"]
         self.verb("chain_put", id=cid, name="Beta")
         self.verb("chain_put", id=cid, name="Gamma")
         res = self.verb("history", id=cid, limit=2)
-        # the page is limit-governed, newest first
-        self.assertEqual([r["new"] for r in res["history"]], ["Gamma", "Beta"])
-        # the default page (20) carries all three
+        # the page is limit-governed, newest first -- the rows are
+        # stamped (visit 4) and read identically, so pin the emission
+        # history_id instead (newest first)
+        self.assertEqual([r["history_id"] for r in res["history"]], [3, 2])
+        # the default page (20) carries all three -- stamped rows read
+        # identically, so pin the emission history_ids (newest first)
         self.assertEqual(
-            [r["new"] for r in self.verb("history", id=cid)["history"]],
-            ["Gamma", "Beta", "Alpha"])
+            [r["history_id"] for r in self.verb("history", id=cid)["history"]],
+            [3, 2, 1])
         empty = self.verb("history", id=new_uuid7())
         self.assertEqual(empty, {"genesis": [], "history": [], "trace": []})
 

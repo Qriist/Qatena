@@ -126,16 +126,26 @@ class Delete(QatenaTestCase):
         # the deleted entities are recorded by their own forensic events
         # under the delete request's one write_id -- but the SUBJECT ROW
         # ONLY (ruling 2026-12-01 18:11, "cascades ride on the verb"):
-        # the header's name -> NULL (family `chain_delete`). The cascade
-        # CONSEQUENCE rows are modified-but-unclaimed: the two blades'
-        # rows, and each cascade OUTGOING reblade (the header's part-of
-        # and the blade's source) are re-derived on replay from verb +
-        # subject + state. Incoming (tid -> cid) is preserved: no row.
+        # BOTH the birth and the delete rows carry the visit-4 stamp --
+        # the birth's name rides historical_chain_headers, the delete
+        # mints ZERO family rows (op + uuid only; the visit-2 precedent).
+        # The cascade CONSEQUENCE rows are modified-but-unclaimed: the
+        # two blades' rows, and each cascade OUTGOING reblade (the
+        # header's part-of and the blade's source) are re-derived on
+        # replay from verb + subject + state. Incoming (tid -> cid) is
+        # preserved: no row.
         self.assertEqual(
             self.sidecar_rev_rows(uuid=cid),
-            [("chain / put", cid, "name", None, "Alpha"),
+            [("chain / put", cid, "--->[PHASE 2]", "--->[PHASE 2]",
+              "--->[PHASE 2]"),
              ("reblade / add", cid, "part-of", None, b),
-             ("chain / delete", cid, "name", "Alpha", None)])
+             ("chain / delete", cid, "--->[PHASE 2]", "--->[PHASE 2]",
+              "--->[PHASE 2]")])
+        # the births' names ride the family table; the delete adds none
+        # (a delete family row would surface as an extra, NULL-less row)
+        self.assertEqual(
+            sorted(r[1] for r in self.chain_header_family_rows()),
+            ["Alpha", "Beta"])
         self.assertEqual(
             self.sidecar_rev_rows(uuid=a),
             [("blade / insert", a, "text", None, "first line"),

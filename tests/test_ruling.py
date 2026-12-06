@@ -366,10 +366,15 @@ class RulingDetach(QatenaTestCase):
         pen = self.chain_ids(ORPHANED_CHAIN)
         self.assertEqual(len(pen), 1)
         pen = pen[0]
+        # the pen birth carries the visit-4 stamp (op chain / put, per
+        # the family-op ruling); its name rides historical_chain_headers
         self.assertEqual(rows, [
-            ("chain / put", pen, "name", None, ORPHANED_CHAIN),
+            ("chain / put", pen, "--->[PHASE 2]", "--->[PHASE 2]",
+             "--->[PHASE 2]"),
             ("ruling / put", rid, "ruled-at", None, pen),
             ("ruling / detach", rid, "ruled-at", c1, None)])
+        self.assertIn(ORPHANED_CHAIN,
+                      [r[1] for r in self.chain_header_family_rows()])
         self.assertEqual(res["parents"], [pen])
         self.assertEqual(res["orphaned"], ORPHANED_CHAIN)
         # the pen's slot; the emptied parent contributes zero rows; the
@@ -932,10 +937,12 @@ class HostSideRulings(QatenaTestCase):
         a, b = res["rulings"]
         self.assertEqual([r["name"] for r in res["rulings"]],
                          ["Rule A", "Rule B"])
-        # host primary FIRST, then the ride-alongs in array order
+        # host primary FIRST (stamped, visit 4 -- the name rides
+        # historical_chain_headers), then the ride-alongs in array order
         rows = _rows_for_wid(self, res["write_id"])
         self.assertEqual(rows, [
-            ("chain / put", cid, "name", None, "Host"),
+            ("chain / put", cid, "--->[PHASE 2]", "--->[PHASE 2]",
+             "--->[PHASE 2]"),
             ("ruling / put", a["id"], "name", None, "Rule A"),
             ("ruling / put", b["id"], "name", None, "Rule B")])
         # the ride-along's state change is recorded on the ruling row

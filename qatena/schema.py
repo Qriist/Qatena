@@ -444,6 +444,27 @@ SIDECAR_STATEMENTS = [
     chain_id        TEXT(36) NOT NULL,
     to_intention_id TEXT(36) NOT NULL
 )""",
+    # the chain-header family table (Phase 2 chain-family visit, ruled
+    # 2026-12-06): the post-put name image -- the WIDE SNAPSHOT shape
+    # (the historical_open_items / historical_chain_intentions species:
+    # the recorded datum is the state AFTER the verb, not the delta).
+    # Covers ALL THREE `chain / put` row sites -- the fresh birth, the
+    # rename's post-image (the old name stays derivable: walk the prior
+    # snapshots -- the visit-1 new-value-only ruling), and the
+    # orphan-rescue pen birth (minted under ruling detach but op
+    # `chain / put` per the family-op ruling; uniform treatment -- the
+    # token IS the family). `chain / delete` mints ZERO family rows
+    # (the visit-2 precedent #5: the forensic row carries the stamp --
+    # op + uuid only; the name no longer rides the row; replay re-fires
+    # the delete by uuid). `name` is NOT NULL -- a chain always has a
+    # name (birth requires it, rename always sets it, no clear path).
+    # No history_refs mirror (the order-twin + visit-1/2/3 precedent);
+    # the table sits outside the full-bijection subject set.
+    """CREATE TABLE IF NOT EXISTS historical_chain_headers (
+    history_id INTEGER PRIMARY KEY REFERENCES history(history_id),
+    write_id   TEXT(36) NOT NULL,
+    name       TEXT NOT NULL
+)""",
 ]
 
 

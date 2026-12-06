@@ -353,6 +353,45 @@ class QatenaTestCase(unittest.TestCase):
         sql += " ORDER BY rowid"
         return [r[0] for r in self.conn.execute(sql, args).fetchall()]
 
+    def chain_header_family_rows(self, history_id=None):
+        """The sidecar's historical_chain_headers rows as
+        (history_id, name) in rowid (insertion) order -- the Phase 2
+        visit 4 family rows (ruled 2026-12-06, wide snapshot): the
+        COMPLETE POST-PUT name image of the claimed chain_headers row
+        (the subject uuid rides the anchor row -- "derived on the JOIN
+        walk", so the table carries no chain_id), 1:1 with the claiming
+        main row via the history_id PK. The double anchor's second half
+        (the request's write_id) is a regular column, read via
+        chain_header_family_write_ids. Row-level lookups filter on the
+        anchor (ruled 2026-12-05). Empty when attach_sidecar was never
+        called."""
+        if getattr(self, "_sidecar", None) is None:
+            return []
+        sql = ("SELECT history_id, name "
+               "FROM hist.historical_chain_headers WHERE 1=1")
+        args = []
+        if history_id is not None:
+            sql += " AND history_id=?"
+            args.append(history_id)
+        sql += " ORDER BY rowid"
+        return [tuple(r) for r in
+                self.conn.execute(sql, args).fetchall()]
+
+    def chain_header_family_write_ids(self, history_id=None):
+        """The family rows' write_id column (the double anchor's second
+        half, ruled 2026-12-05) in rowid (insertion) order -- each must
+        equal the request that minted its anchor main row."""
+        if getattr(self, "_sidecar", None) is None:
+            return []
+        sql = ("SELECT write_id FROM hist.historical_chain_headers "
+               "WHERE 1=1")
+        args = []
+        if history_id is not None:
+            sql += " AND history_id=?"
+            args.append(history_id)
+        sql += " ORDER BY rowid"
+        return [r[0] for r in self.conn.execute(sql, args).fetchall()]
+
     def reblades(self, **where):
         sql, args = "SELECT src_uuid, dst_uuid, kind, note, created FROM reblades WHERE 1=1", []
         for col in ("src_uuid", "dst_uuid", "kind"):

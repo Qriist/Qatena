@@ -419,7 +419,7 @@ class StressBijection(unittest.TestCase):
                     and r["new_val"] == om["into_id"]:
                 return r["history_id"]
             if ov == "chain_put" and r["op"] == "chain / put" \
-                    and r["field"] == "name":
+                    and r["field"] == "--->[PHASE 2]":  # Phase 2 visit 4: the put's value slots carry the spin-out stamp (in shape work)
                 return r["history_id"]
             if ov == "open_item" and oa.get("action") == "put" \
                     and r["op"] == "open_item / put" \
