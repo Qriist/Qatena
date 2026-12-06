@@ -881,13 +881,13 @@ class SplitRulings(QatenaTestCase):
         ).fetchone()["id"]
         rows = _rows_for_wid(self, res["write_id"])
         self.assertEqual(rows[0],
-                         ("intention / put", iid, "--->[PHASE 2]",
-                          "--->[PHASE 2]",
-                          "--->[PHASE 2]"))  # ride-along leads
+                         ("intention / put", iid, "[PHASE 2][COMPLETE]",
+                          "[PHASE 2][COMPLETE]",
+                          "[PHASE 2][COMPLETE]"))  # ride-along leads
         self.assertEqual(rows[1],
-                         ("intention / attach", iid, "--->[PHASE 2]",
-                          "--->[PHASE 2]",
-                          "--->[PHASE 2]"))  # the map insert's attach
+                         ("intention / attach", iid, "[PHASE 2][COMPLETE]",
+                          "[PHASE 2][COMPLETE]",
+                          "[PHASE 2][COMPLETE]"))  # the map insert's attach
         self.assertEqual(rows[2],
                          ("chain / split", sid, "chain_split", None, nid))
         # clones (the source's slot-list order) then moves (param order)

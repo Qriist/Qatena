@@ -68,15 +68,21 @@ live tool — the interface null-collapse; PENDING investigation item).
 | 45 | PENDING | `deregister_autoexport` | `(root, autoexport, path→∅)` — `op` = `deregister_autoexport` |
 | 46 | PENDING | `deregister_autoexport` | **aggregate** — the caller pre-checks register existence → `not_found` |
 | 47 | PENDING | `intention` attach | `(sid, intention, ∅→chain name)` — under the *intention* (the detach mirror, ruling 2026-12-06; the visit-3 stamp); the chain endpoint (`chain_id`) rides `historical_chain_intention_map`; the idempotent no-op (already a member) mints nothing; the chain_put / chain_split ride-along mints this SAME shape (the hook, 2026-12-06) |
-| 48 | PENDING | `intention` move | `(sid, intention, --->[PHASE 2]×3)` — per moved chain, ONE row UNDER THE SOURCE intention (the subject — the membership being popped; the value slots carry the visit-3 stamp `--->[PHASE 2]` in all three columns, the move token joining the visit-3 IN_DISCUSSION family); the two NON-subject endpoints (`chain_id` = the mover + `to_intention_id` = the destination) ride `historical_intention_moves`; a batch of N chains = N rows under ONE `write_id`, `write_index` spanning them (the one-verb ruling's exception — discrete per-chain actions), atomic pass-or-fail; `to` == `from` is a TRUE no-op (`moved: 0`, zero events); a chain NOT under the source deflects `not_found` (one bad chain fails the whole batched call); a chain ALREADY under the destination is a non-blocking dedupe (the move row still mints, no marker) |
+| 48 | PENDING | `intention` move | `(sid, intention, [PHASE 2][COMPLETE]×3)` — per moved chain, ONE row UNDER THE SOURCE intention (the subject — the membership being popped; the value slots carry the visit-3 stamp `[PHASE 2][COMPLETE]` in all three columns — the family CONFIRMED by the user 2026-12-06); the two NON-subject endpoints (`chain_id` = the mover + `to_intention_id` = the destination) ride `historical_intention_moves`; a batch of N chains = N rows under ONE `write_id`, `write_index` spanning them (the one-verb ruling's exception — discrete per-chain actions), atomic pass-or-fail; `to` == `from` is a TRUE no-op (`moved: 0`, zero events); a chain NOT under the source deflects `not_found` (one bad chain fails the whole batched call); a chain ALREADY under the destination is a non-blocking dedupe (the move row still mints, no marker) |
 | 49 | PENDING | `intention` move | **family rows** (not `history` rows) — one `historical_intention_moves` row per move row, keyed on the claiming `history_id` (PK + FK), carrying the two non-subject endpoints: `chain_id` + `to_intention_id`; the subject (source intention) is derived from the anchor — never repeated; NO `history_refs` mirror (outside the full-bijection subject set) |
 | 50 | PENDING | `intention` move | `(did, name, ∅→name)` — a fresh-destination mint: when the `to_intention` NAME does not resolve, the destination is MINTED via an `intention / put` ride-along emitted BEFORE the move rows (payload rides `historical_chain_intentions`); an unresolvable `to_intention` ID (uuid format) stays `not_found` |
 
 ## Zero-event writes (write_id minted + returned, no rows)
 
-*Current behavior:* `blade_move` · duplicate `reblade_add` · no-op `open_item`/`chain_put`/`intention` put
-(refining-only changes) · `saga` set-identical · same-path `register_autoexport` ·
-`deflected_write` clear. Ruling 1, implemented: `saga` ∅-clear is out of the
+*Current behavior:* positionally-identical same-chain `blade_move` (the J1
+true no-op — cross-chain travel claims the `chain` row and a same-chain
+different-position move claims its O1, 2026-12-01) · duplicate `reblade_add` ·
+no-op `open_item`/`chain_put`/`intention` put (a refining-only intention put
+claims its O1 row — the full-bijection ruling, 2026-12-01; only the true
+no-op lands here) · `intention` move to == from (the J1 shape, response
+`moved: 0`) · `saga` set-identical · `register_autoexport` /
+`deregister_autoexport` (EMPTY writes — out of history tracking entirely by
+ruling 2026-12-04; any call, not merely same-path) · `deflected_write` clear. Ruling 1, implemented: `saga` ∅-clear is out of the
 mechanism (rejected, not a write). The general question — should *any* row-less write
 return a write_id at all? — is OPEN, not ruled.
 

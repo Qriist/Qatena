@@ -1067,7 +1067,8 @@ put's and delete's rows both carry `[PHASE 2][COMPLETE]`); the
 host-side `rulings` ride-alongs carry no family payload - rulings get
 their own shape-establishing visit). Visit 3 (ruled 2026-12-06; BUILT
 2026-12-06, put + delete + rename + detach + attach; move joined as the
-visit-3 extension): `intention / put` AND
+visit-3 extension; CONFIRMED by the user 2026-12-06 — the stamp flip
+landed in the confirmation pass): `intention / put` AND
 `intention / rename` → `historical_chain_intentions` (the wide SNAPSHOT
 of the entity's ENTIRE content surface - name + no_autolink; the
 subject uuid is derived from the anchor -- "derived on the JOIN walk"
@@ -1082,7 +1083,8 @@ NON-subject endpoints -- the mover + the destination; the subject is
 the SOURCE intention; a fresh `to_intention` NAME spawns an
 `intention / put` ride-along emitted BEFORE the move rows);
 `intention / delete` mints NO family row (the visit-2 precedent) and
-its row carries the stamp).
+its row carries the stamp); the family is confirmed, so all six
+tokens' rows carry `[PHASE 2][COMPLETE]`.
 
 **The three ids and the one-verb law.** A request mints a UUIDv7 `write_id`
 (§1.5) and — for every row-modifying event it causes — one `history` row plus
@@ -1838,7 +1840,9 @@ membership-event row per moved chain UNDER THE SOURCE intention, and `delete` cl
 zero-event write: no `history` row, no refs, no bump. The visit-3 spin-out
 (put + delete + rename + detach + attach, ruled 2026-12-06; move joined as
 the visit-3 extension): the
-put/rename/detach/attach/move/delete rows carry the stamp in their value slots — the
+put/rename/detach/attach/move/delete rows carry the stamp in their value slots
+(now `[PHASE 2][COMPLETE]` — the family CONFIRMED by the user
+2026-12-06) — the
 put's AND the rename's payload ride 1:1 in `historical_chain_intentions`
 (the wide snapshot: name + no_autolink -- the entity's entire content
 surface; the subject is derived from the anchor, so the table carries no
@@ -1903,7 +1907,8 @@ family row (replay re-fires delete by uuid off the anchor).
   `historical_chain_intentions`); an unresolvable `to_intention` ID (uuid format) stays
   `not_found`. Each moved chain mints ONE `intention / move` history row UNDER THE SOURCE
   intention (the subject — the membership being popped; field/old_val/new_val ALL stamped
-  `--->[PHASE 2]` — the visit-3 family, IN_DISCUSSION), the two NON-subject endpoints
+  `[PHASE 2][COMPLETE]` — the visit-3 family, CONFIRMED by the user
+  2026-12-06), the two NON-subject endpoints
   riding `historical_intention_moves` (`chain_id` = the mover, `to_intention_id` = the
   destination; NO `history_refs` mirror — outside the full-bijection subject set). A batch
   of N chains = N move rows under ONE `write_id`, `write_index` spanning them (the one-verb

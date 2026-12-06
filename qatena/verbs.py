@@ -528,7 +528,9 @@ _PHASE2_STAMPS = {
     "open_item / put": PHASE2_STAMP_COMPLETE,
     "open_item / delete": PHASE2_STAMP_COMPLETE,
     # visit 3 (the intention family) -- put + delete + rename + detach
-    # + attach + move (user 2026-12-06): the put's AND the rename's
+    # + attach + move -- CONFIRMED by the user 2026-12-06 ("good to
+    # flip the intention family to COMPLETE"; the stamp flip landed
+    # the same day): the put's AND the rename's
     # payload live in historical_chain_intentions (the wide snapshot:
     # name + no_autolink -- the row's entire content surface; ride-along
     # mints land there too, the family op; the rename's post-image -- the
@@ -540,12 +542,12 @@ _PHASE2_STAMPS = {
     # historical_intention_moves; delete mints ZERO family rows (the
     # visit-2 precedent -- replay re-fires delete by uuid off the
     # anchor).
-    "intention / put": PHASE2_STAMP_IN_DISCUSSION,
-    "intention / rename": PHASE2_STAMP_IN_DISCUSSION,
-    "intention / detach": PHASE2_STAMP_IN_DISCUSSION,
-    "intention / attach": PHASE2_STAMP_IN_DISCUSSION,
-    "intention / move": PHASE2_STAMP_IN_DISCUSSION,
-    "intention / delete": PHASE2_STAMP_IN_DISCUSSION,
+    "intention / put": PHASE2_STAMP_COMPLETE,
+    "intention / rename": PHASE2_STAMP_COMPLETE,
+    "intention / detach": PHASE2_STAMP_COMPLETE,
+    "intention / attach": PHASE2_STAMP_COMPLETE,
+    "intention / move": PHASE2_STAMP_COMPLETE,
+    "intention / delete": PHASE2_STAMP_COMPLETE,
 }
 
 

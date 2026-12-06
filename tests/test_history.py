@@ -605,10 +605,10 @@ class ChainMinting(Base):
             [(cid, "name", None, "A")])
         self.assertEqual(
             [r[:4] for r in self.rows_for(key, sid)],
-            [(sid, "--->[PHASE 2]", "--->[PHASE 2]", "--->[PHASE 2]"),
-             (sid, "--->[PHASE 2]", "--->[PHASE 2]", "--->[PHASE 2]"),
-             (sid, "--->[PHASE 2]", "--->[PHASE 2]",
-              "--->[PHASE 2]")])   # the attach ride-along + the detach; beta unchanged
+            [(sid, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]"),
+             (sid, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]"),
+             (sid, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]",
+              "[PHASE 2][COMPLETE]")])   # the attach ride-along + the detach; beta unchanged
 
     def test_no_autolink_change_mints_the_entity_o1_row(self):
         # a no_autolink-only change adds no membership (add-only): the
@@ -634,9 +634,9 @@ class ChainMinting(Base):
         self.assertEqual(self.rows_for(key, cid), before)
         self.assertEqual(
             [r[:4] for r in self.rows_for(key, sid)],
-            [(sid, "--->[PHASE 2]", "--->[PHASE 2]", "--->[PHASE 2]"),
-             (sid, "--->[PHASE 2]", "--->[PHASE 2]", "--->[PHASE 2]"),
-             (sid, "--->[PHASE 2]", "--->[PHASE 2]", "--->[PHASE 2]")])
+            [(sid, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]"),
+             (sid, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]"),
+             (sid, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]")])
         conn = db.connect(self.live_path(key))
         try:
             self.assertEqual(conn.execute(
@@ -668,10 +668,10 @@ class ChainMinting(Base):
         # (ruled 2026-12-02: one verb = one history_id; everything
         # inherent to the split mints no row).
         self.assertEqual([r[:4] for r in self.rows_for(key, sid)],
-                         [(sid, "--->[PHASE 2]", "--->[PHASE 2]",
-                           "--->[PHASE 2]"),
-                          (sid, "--->[PHASE 2]", "--->[PHASE 2]",
-                           "--->[PHASE 2]")])
+                         [(sid, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]",
+                           "[PHASE 2][COMPLETE]"),
+                          (sid, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]",
+                           "[PHASE 2][COMPLETE]")])
         self.assertEqual([r[:4] for r in self.rows_for(key, nid)], [])
         self.assertEqual([r[:4] for r in self.rows_for(key, cid)],
                          [(cid, "name", None, "A"),
@@ -717,10 +717,10 @@ class ChainMinting(Base):
         self.assertEqual([r[:4] for r in self.rows_for(key, nid)], [])
         # the ride-alongs live under the intention's own uuid
         self.assertEqual([r[:4] for r in self.rows_for(key, sid)],
-                         [(sid, "--->[PHASE 2]", "--->[PHASE 2]",
-                           "--->[PHASE 2]"),
-                          (sid, "--->[PHASE 2]", "--->[PHASE 2]",
-                           "--->[PHASE 2]")])
+                         [(sid, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]",
+                           "[PHASE 2][COMPLETE]"),
+                          (sid, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]",
+                           "[PHASE 2][COMPLETE]")])
         # the source keeps its membership untouched: its own rows are the
         # header birth plus the split's driver row (the map inserts claim
         # their attach ride-alongs under the intentions' own uuids)
@@ -863,7 +863,7 @@ class IntentionMoveMinting(Base):
         self.assertEqual(
             [r[:4] for r in self.rows_for(key, sid)
              if r[7] == "intention / move"],
-            [(sid, "--->[PHASE 2]", "--->[PHASE 2]", "--->[PHASE 2]")])
+            [(sid, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]")])
         # the family row: the mover + the destination, double-anchored
         # on the claiming row's history_id + the request's write_id
         move_row = [r for r in self.rows_for(key, sid)
