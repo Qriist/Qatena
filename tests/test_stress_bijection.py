@@ -1516,7 +1516,7 @@ class StressBijection(unittest.TestCase):
                             {"action": "delete", "id": rr["ruling_id"],
                              "force1": True},
                             {"r_touched": [rr["parent_id"]]})
-            else:  # merge_small
+            elif action == "merge_small":
                 f = self._chain_with(1)
                 v = self._other_chain(f)
                 # post-R-step: the fold's live rulings relink onto the
@@ -1529,6 +1529,15 @@ class StressBijection(unittest.TestCase):
                             {"into_id": v, "fold_id": f,
                              "touched": [v, f],
                              "r_touched": [v] if fold_rulings else []})
+            else:
+                # no silent default (user ruling 2026-12-06): an
+                # uncovered action must fail LOUDLY -- a future entry
+                # added to the rng list without its elif branch would
+                # otherwise silently run merge_small (the mis-route the
+                # production flush dispatch's raise guards against)
+                raise AssertionError(
+                    f"uncovered tail action {action!r} - the rng list "
+                    "and the elif chain must stay in lockstep")
 
 
 if __name__ == "__main__":

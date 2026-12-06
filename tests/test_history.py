@@ -1496,5 +1496,39 @@ class ReadSurface(Base):
         self.assertEqual(self.log_rows(key), before)
 
 
+class FamilyDispatch(Base):
+    """The flush dispatch's safety net (user ruling 2026-12-06): a
+    family payload recorded for an op the dispatch does not route
+    RAISES loudly -- no silent default flinging opaque data at the
+    wrong table. The precedent: the rename token fell through to
+    the open_items branch (a 12-vs-2 bindings error, caught only
+    because the stress battery happened to mint a rename row)."""
+
+    def test_unrouted_family_payload_raises(self):
+        key = self.make()
+        conn = db.connect(self.live_path(key))
+        try:
+            conn.execute(
+                "ATTACH DATABASE ? AS hist", (self.sidecar_path(key),))
+            tx = verbs._Tx(db.now_ns(), "chain / put")
+            tx.revisions.append(
+                ("chain / put", "00000000-0000-7000-8000-000000000001",
+                 "name", None, "X"))
+            tx.families[0] = ("fake", "payload")
+            verbs._begin(conn)
+            try:
+                with self.assertRaises(RuntimeError):
+                    verbs._mint_events(
+                        conn,
+                        "00000000-0000-7000-8000-000000000002", tx)
+            finally:
+                verbs._rollback(conn)
+        finally:
+            conn.close()
+        # the raise left nothing behind: no history row for the uuid
+        self.assertEqual(
+            self.rows_for(key, "00000000-0000-7000-8000-000000000001"), [])
+
+
 if __name__ == "__main__":
     unittest.main()

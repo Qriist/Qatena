@@ -386,7 +386,7 @@ def _mint_events(conn, write_id, tx):
                     "(history_id, write_id, name, no_autolink) "
                     "VALUES (?, ?, ?, ?)",
                     (hid, write_id, *family))
-            else:
+            elif op == _op_token("open_item", "put"):
                 conn.execute(
                     "INSERT INTO hist.historical_open_items "
                     "(history_id, write_id, name, state, text, "
@@ -395,6 +395,17 @@ def _mint_events(conn, write_id, tx):
                     "freeform_priority) "
                     "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (hid, write_id, *family))
+            else:
+                # NO silent default (user ruling 2026-12-06): a family
+                # payload recorded for an op the dispatch does not route
+                # is a code bug -- raising beats flinging the payload at
+                # the wrong table (the rename token falling through to
+                # the open_items branch is the precedent: a 12-vs-2
+                # bindings error, caught by the stress battery only
+                # because it happened to mint a rename row)
+                raise RuntimeError(
+                    f"family payload recorded for unrouted op {op!r} - "
+                    "the flush dispatch needs a branch for it")
     # historical_blade_order snapshots (2026-12-01 ruling): per verb
     # instance (block), the complete post-verb slot lists of its touched
     # chains, every row tagged with the block's ANCHOR history_id (+ the
