@@ -67,6 +67,7 @@ live tool — the interface null-collapse; PENDING investigation item).
 | 44 | PENDING | `register_autoexport` | **aggregate** — a same-path replace (format/fidelity change) is a zero-event write |
 | 45 | PENDING | `deregister_autoexport` | `(root, autoexport, path→∅)` — `op` = `deregister_autoexport` |
 | 46 | PENDING | `deregister_autoexport` | **aggregate** — the caller pre-checks register existence → `not_found` |
+| 47 | PENDING | `intention` attach | `(sid, intention, ∅→chain name)` — under the *intention* (the detach mirror, ruling 2026-12-06; the visit-3 stamp); the chain endpoint (`chain_id`) rides `historical_chain_intention_map`; the idempotent no-op (already a member) mints nothing |
 
 ## Zero-event writes (write_id minted + returned, no rows)
 
