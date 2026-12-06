@@ -18,8 +18,6 @@ STATEMENTS = [
     """CREATE TABLE IF NOT EXISTS chain_intentions (
   id          TEXT(36) NOT NULL PRIMARY KEY,       -- UUIDv7
   name        TEXT    NOT NULL UNIQUE COLLATE NOCASE,
-  orientation TEXT    NOT NULL CHECK (orientation IN ('W', 'B')),
-    -- W = mirrored (fast re-orientation), B = pulled on demand
   no_autolink INTEGER NOT NULL DEFAULT 0,          -- 1 = excluded from the alias registry
   created     INTEGER NOT NULL,
   updated     INTEGER NOT NULL
@@ -188,6 +186,17 @@ def _migrate_chain_intentions_autolink(conn):
         )
 
 
+def _migrate_chain_intentions_orientation(conn):
+    """Idempotent migration for vambraces that still carry the excised
+    `orientation` column (removed 2026-12-05): the W/B tier was a
+    reference-system import with no live consumer — the autoexport register
+    + reblades supersede it. DROP COLUMN in place; nothing else in the schema
+    or the code touches the column, so no value travel is needed."""
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(chain_intentions)")}
+    if "orientation" in cols:
+        conn.execute("ALTER TABLE chain_intentions DROP COLUMN orientation")
+
+
 def _migrate_terminology(conn):
     """Idempotent terminology-tightening migration for pre-existing vambraces
     (the 2026-11-27 rename: intention/reblade/armory vocabulary).
@@ -238,7 +247,9 @@ def bootstrap(conn):
     migrated in place (terminology rename first, then autoexport_registers
     gains reblade_fidelity if it predates that column too, then open_items
     gains the seven freeform tracking columns if it predates any of them,
-    then chain_intentions gains no_autolink if it predates the flag).
+    then chain_intentions gains no_autolink if it predates the flag, then
+    loses the excised orientation column if it predates the 2026-12-05
+    excision).
     """
     _migrate_terminology(conn)
     for stmt in STATEMENTS:
@@ -246,6 +257,7 @@ def bootstrap(conn):
     _migrate_autoexport_registers(conn)
     _migrate_open_items_freeform(conn)
     _migrate_chain_intentions_autolink(conn)
+    _migrate_chain_intentions_orientation(conn)
 
 
 # The per-vambrace history sidecar <key>.history.db (SPEC 3.17): a

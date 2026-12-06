@@ -80,9 +80,9 @@ class Base(unittest.TestCase):
             "INSERT INTO chain_headers (id, name, created, updated) "
             "VALUES (?,?,?,?)", (f["chain"], "Alpha", now, now))
         conn.execute(
-            "INSERT INTO chain_intentions (id, name, orientation, "
-            "created, updated) VALUES (?,?,?,?,?)",
-            (f["intention"], "Sec", "B", now, now))
+            "INSERT INTO chain_intentions (id, name, "
+            "created, updated) VALUES (?,?,?,?)",
+            (f["intention"], "Sec", now, now))
         conn.execute(
             "INSERT INTO chain_intention_map (chain_id, intention_id) "
             "VALUES (?,?)", (f["chain"], f["intention"]))
@@ -241,7 +241,7 @@ class ComputeMythos(Base):
             {(f["chain"], f["blade1"], "part-of"),
              (f["blade2"], f["chain"], "source")})
         it = p["spaces"]["intentions"][0]
-        self.assertEqual((it["name"], it["orientation"]), ("Sec", "B"))
+        self.assertEqual((it["name"], it["no_autolink"]), ("Sec", 0))
         oi = p["spaces"]["open_items"][0]
         self.assertEqual((oi["name"], oi["state"]), ("A Task", "open"))
         self.assertEqual(oi["freeform_current"], 1)

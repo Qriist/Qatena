@@ -15,7 +15,7 @@ def insert(case, chain, text, index=None):
 class Get(QatenaTestCase):
     def test_chain_composite_shape(self):
         cid = self.verb("chain_put", name="The Forge",
-                        intentions=[{"name": "Work", "orientation": "W"}])["id"]
+                        intentions=[{"name": "Work"}])["id"]
         b1 = insert(self, cid, "alpha line")["blade"]["id"]
         b2 = insert(self, cid, "beta line")["blade"]["id"]
         g = self.verb("get", id=cid)
@@ -51,7 +51,7 @@ class Get(QatenaTestCase):
         sid = self.insert_section("Work")
         g = self.verb("get", id=sid)
         self.assertEqual(g["name"], "Work")
-        self.assertEqual(g["orientation"], "B")
+        self.assertEqual(g["no_autolink"], 0)
         rid = self.insert_ruling("First Ruling")
         g = self.verb("get", id=rid)
         self.assertEqual(g["name"], "First Ruling")
@@ -166,7 +166,7 @@ class List(QatenaTestCase):
 
     def test_section_filter_and_name_prefix(self):
         self.verb("chain_put", name="Alpha",
-                  intentions=[{"name": "S1", "orientation": "W"}])
+                  intentions=[{"name": "S1"}])
         self.verb("chain_put", name="Alphabetic")
         res = self.verb("list", space="chain", filter={"intention": "S1"})
         self.assertEqual([i["name"] for i in res["items"]], ["Alpha"])
@@ -180,14 +180,15 @@ class List(QatenaTestCase):
         res = self.verb("list", space="chain", filter={"name_prefix": "a_b"})
         self.assertEqual([i["name"] for i in res["items"]], ["a_b"])
 
-    def test_section_space_orientation_filter(self):
-        self.verb("chain_put", name="A", intentions=[{"name": "S1", "orientation": "W"}])
-        self.verb("chain_put", name="B", intentions=[{"name": "S2"}])
-        res = self.verb("list", space="intention", filter={"orientation": "W"})
-        self.assertEqual([i["name"] for i in res["items"]], ["S1"])
+    def test_section_space_name_prefix_filter(self):
+        self.verb("chain_put", name="A",
+                  intentions=[{"name": "Steel", "no_autolink": 1}])
+        self.verb("chain_put", name="B", intentions=[{"name": "S1"}])
+        res = self.verb("list", space="intention", filter={"name_prefix": "st"})
+        self.assertEqual([i["name"] for i in res["items"]], ["Steel"])
         res = self.verb("list", space="intention")
-        self.assertEqual({i["name"] for i in res["items"]}, {"S1", "S2"})
-        self.assertEqual({i["orientation"] for i in res["items"]}, {"W", "B"})
+        self.assertEqual({i["name"] for i in res["items"]}, {"Steel", "S1"})
+        self.assertEqual({i["no_autolink"] for i in res["items"]}, {0, 1})
 
     def test_open_item_and_ruling_state_filters(self):
         self.insert_open_item("Task One", "open")

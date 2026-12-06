@@ -551,8 +551,10 @@ class BladeMinting(Base):
 
 class ChainMinting(Base):
     """SPEC 3.17 chain-header rows: `name` only when supplied and
-    changed; intention membership one row per name changed (an
-    orientation-only change mints nothing); split mints the new header's
+    changed; intention membership one row per name changed (a
+    refining-variable-only change adds no membership row, but the
+    modified entity row still claims its O1 event); split mints the new
+    header's
     name + the driver + the travels; merge mints the driver (the fold's
     header claims the verb, ruling 2026-12-01 22:21) + the travels + the
     map rows; delete mints the header name and EVERY blade's text
@@ -562,7 +564,7 @@ class ChainMinting(Base):
         key = self.make()
         res = self.w(key, "chain_put", name="A",
                      intentions=[{"name": "alpha"},
-                                 {"name": "beta", "orientation": "W"}])
+                                 {"name": "beta", "no_autolink": 1}])
         # ruled 2026-12-02: the map rows are disk-only consequences; the
         # ride-along entity mints live under the INTENTIONS' uuids, so the
         # chain's own rows are just the primary header row
@@ -592,8 +594,8 @@ class ChainMinting(Base):
             [(cid, "name", None, "A"),
              (cid, "intention", "alpha", None)])   # detach; beta unchanged
 
-    def test_orientation_change_mints_the_entity_o1_row(self):
-        # an orientation-only change adds no membership (add-only): the
+    def test_no_autolink_change_mints_the_entity_o1_row(self):
+        # a no_autolink-only change adds no membership (add-only): the
         # CHAIN mints nothing, but the modified entity row (refining-
         # variable-only) claims exactly ONE event, O1 shape (identity
         # field, old == new) with the family op `intention / put`
@@ -609,7 +611,7 @@ class ChainMinting(Base):
             conn.close()
         before = self.rows_for(key, cid)
         self.w(key, "chain_put", id=cid,
-               intentions=[{"name": "alpha", "orientation": "W"}])
+               intentions=[{"name": "alpha", "no_autolink": 1}])
         self.assertEqual(self.rows_for(key, cid), before)
         self.assertEqual(
             [r[:4] for r in self.rows_for(key, sid)],
@@ -618,8 +620,8 @@ class ChainMinting(Base):
         conn = db.connect(self.live_path(key))
         try:
             self.assertEqual(conn.execute(
-                "SELECT orientation FROM chain_intentions WHERE id = ?",
-                (sid,)).fetchone()["orientation"], "W")
+                "SELECT no_autolink FROM chain_intentions WHERE id = ?",
+                (sid,)).fetchone()["no_autolink"], 1)
         finally:
             conn.close()
 

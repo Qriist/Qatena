@@ -85,11 +85,11 @@ class SingleVerbDeflection(DeflectedTestCase):
         self.assertEqual(self.stored_writes(), before)
         return row
 
-    def test_chain_put_bad_orientation(self):
+    def test_chain_put_bad_no_autolink(self):
         row = self._deflect("chain_put", {
-            "name": "X", "intentions": [{"name": "I", "orientation": "Z"}]})
+            "name": "X", "intentions": [{"name": "I", "no_autolink": 2}]})
         self.assertEqual(json.loads(row["args"]),
-                         {"intentions": [{"name": "I", "orientation": "Z"}], "name": "X"})
+                         {"intentions": [{"name": "I", "no_autolink": 2}], "name": "X"})
 
     def test_blade_insert_index_beyond_count(self):
         self._mk_chain("C1")
@@ -237,8 +237,8 @@ class AutoClear(DeflectedTestCase):
 
     def test_reissue_with_different_key_order_still_clears(self):
         # canonicalization: object key order is irrelevant, list order is not
-        a = {"name": "X", "intentions": [{"name": "I", "orientation": "W"}]}
-        b = {"intentions": [{"name": "I", "orientation": "W"}], "name": "X"}
+        a = {"name": "X", "intentions": [{"name": "I"}]}
+        b = {"intentions": [{"name": "I"}], "name": "X"}
         self.assertEqual(canon_args(a), canon_args(b))
         chain = self._mk_chain("C1")
         tid = new_uuid7()

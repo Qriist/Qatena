@@ -180,8 +180,7 @@ def _render_md(payload):
     out += ["", "## intentions"]
     for s in spaces["intentions"]:
         out.append(f"- {s['name']} <!-- uuid: {s['id']} -->")
-        out.extend(_field_lines(s, ("orientation", "no_autolink",
-                                    "created", "updated")))
+        out.extend(_field_lines(s, ("no_autolink", "created", "updated")))
     out += ["", "## open_items"]
     for o in spaces["open_items"]:
         out.append(f"- {o['name']} <!-- uuid: {o['id']} -->")
@@ -329,8 +328,7 @@ def _md_record(section, cur):
         return rec
     if section == "intentions":
         rec = {"id": f["uuid"], "name": cur["name"],
-               "orientation": f["orientation"], "created": f["created"],
-               "updated": f["updated"]}
+               "created": f["created"], "updated": f["updated"]}
         # optional: pre-flag md files lack the comment
         if "no_autolink" in f:
             rec["no_autolink"] = int(f["no_autolink"])
@@ -604,8 +602,7 @@ def import_mythos(vambrace_path, key, payload, source_path, saga=None):
                     (rec["state"],))
             # b. intentions (the map below resolves names against this)
             for rec in spaces["intentions"]:
-                _need(rec, "intentions", "id", "name", "orientation",
-                      "created", "updated")
+                _need(rec, "intentions", "id", "name", "created", "updated")
                 # no_autolink is optional: pre-flag snapshots lack it and
                 # import as 0 (registered); the flag must not be silently
                 # dropped on a round trip
@@ -616,9 +613,9 @@ def import_mythos(vambrace_path, key, payload, source_path, saga=None):
                         f"in intentions record {rec.get('name')!r}")
                 conn.execute(
                     "INSERT INTO chain_intentions "
-                    "(id, name, orientation, no_autolink, created, updated) "
-                    "VALUES (?, ?, ?, ?, ?, ?)",
-                    (rec["id"], rec["name"], rec["orientation"], no_autolink,
+                    "(id, name, no_autolink, created, updated) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    (rec["id"], rec["name"], no_autolink,
                      db.iso_to_ns(rec["created"]), db.iso_to_ns(rec["updated"])))
             # c. chains
             for rec in spaces["chains"]:

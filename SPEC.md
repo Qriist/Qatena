@@ -176,8 +176,6 @@ CREATE TABLE chain_headers (
 CREATE TABLE chain_intentions (
   id          TEXT(36) NOT NULL PRIMARY KEY,       -- UUIDv7
   name        TEXT    NOT NULL UNIQUE COLLATE NOCASE,
-  orientation TEXT    NOT NULL CHECK (orientation IN ('W', 'B')),
-    -- W = mirrored (fast re-orientation), B = pulled on demand
   created     INTEGER NOT NULL,
   updated     INTEGER NOT NULL
 );
@@ -416,7 +414,7 @@ following the primary row (§3.17, §3.22) — the host→ruling edge + the host
 ```json
 {
   "name": "chain_put",
-  "description": "Create or update a chain (note). Address by id or name; if neither matches, a fresh UUIDv7 is minted and the name is required. Presence-mask: only supplied fields change. Intentions, if present, merge membership add-only: each supplied entry is upserted by name (absent intentions are created - orientation defaults to 'B' and no_autolink to 0, or the values given; an existing intention's orientation / no_autolink updates only if supplied); memberships not in the list are preserved. Omit to leave membership unchanged. Rulings, if present, ride the write: each entry is upserted by name and gains the chain as a live parent (a fresh ruling mints its `ruling / put` ride-along row). Returns the chain composite, the upserted rulings (when supplied), and the minted write id.",
+  "description": "Create or update a chain (note). Address by id or name; if neither matches, a fresh UUIDv7 is minted and the name is required. Presence-mask: only supplied fields change. Intentions, if present, merge membership add-only: each supplied entry is upserted by name (absent intentions are created - no_autolink defaults to 0, or the value given; an existing intention's no_autolink updates only if supplied); memberships not in the list are preserved. Omit to leave membership unchanged. Rulings, if present, ride the write: each entry is upserted by name and gains the chain as a live parent (a fresh ruling mints its `ruling / put` ride-along row). Returns the chain composite, the upserted rulings (when supplied), and the minted write id.",
   "inputSchema": {
     "type": "object",
     "properties": {
@@ -429,12 +427,11 @@ following the primary row (§3.17, §3.22) — the host→ruling edge + the host
           "type": "object",
           "properties": {
             "name": { "type": "string", "minLength": 1 },
-            "orientation": { "type": "string", "enum": ["W", "B"] },
             "no_autolink": {"type": "integer", "enum": [0, 1], "description": "Presence-masked; default 0 on mint. 1 = excluded from the autolink alias registry entirely."}
           },
           "required": ["name"]
         },
-        "description": "If present, merges membership add-only: each supplied entry is upserted by name (absent intentions are created - orientation defaults to 'B' and no_autolink to 0, or the values given; an existing intention's orientation / no_autolink updates only if supplied); memberships not in the list are preserved. Omit to leave membership unchanged."
+        "description": "If present, merges membership add-only: each supplied entry is upserted by name (absent intentions are created - no_autolink defaults to 0, or the value given; an existing intention's no_autolink updates only if supplied); memberships not in the list are preserved. Omit to leave membership unchanged."
       },
       "rulings": {
         "type": "array",
@@ -510,7 +507,6 @@ A split never cascade-kills a ruling. Response: the two chain composites + the
           "type": "object",
           "properties": {
             "name": {"type": "string"},
-            "orientation": {"type": "string", "enum": ["W", "B"]},
             "no_autolink": {"type": "integer", "enum": [0, 1], "description": "Presence-masked; default 0 on mint. 1 = excluded from the autolink alias registry entirely."}
           },
           "required": ["name"]
@@ -772,7 +768,7 @@ kind stays in the read enums (§3.15 / §3.16, §3.22).
 ```json
 {
   "name": "list",
-  "description": "List an entity space with filters. Returns bare records (chains as headers plus intention names; blade bodies only if include_blades). Filters are space-specific keys, ignored (with a warning in the response) where inapplicable: chains: intention (name), name_prefix; intentions: orientation; open items / rulings: state; the write timeline (`log`): one entry per request, keyed by the request's write_id (UUIDv7; entries carry write_id, ops, created, events); filters uuid (the request touched that entity), since, until (iso); deflected writes: state, since, until (iso); any space: name_prefix where the space has a name/alias field.",
+  "description": "List an entity space with filters. Returns bare records (chains as headers plus intention names; blade bodies only if include_blades). Filters are space-specific keys, ignored (with a warning in the response) where inapplicable: chains: intention (name), name_prefix; open items / rulings: state; the write timeline (`log`): one entry per request, keyed by the request's write_id (UUIDv7; entries carry write_id, ops, created, events); filters uuid (the request touched that entity), since, until (iso); deflected writes: state, since, until (iso); any space: name_prefix where the space has a name/alias field.",
   "inputSchema": {
     "type": "object",
     "properties": {
@@ -782,7 +778,6 @@ kind stays in the read enums (§3.15 / §3.16, §3.22).
         "type": "object",
         "properties": {
           "intention": { "type": "string" },
-          "orientation": { "type": "string", "enum": ["W", "B"] },
           "state": { "type": "string" },
           "uuid": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" },
           "since": { "type": "string", "description": "iso, inclusive" },
@@ -1362,7 +1357,7 @@ name, sorted intention names, [(blade uuid, text)] in pos order)` + the sorted r
 against the stored `last_sig`. On change, the child process
 (`python -m qatena.autoexport <vambrace> <root> <path> <format>`) is spawned detached; it
 re-reads committed truth, renders the format, and atomically rewrites the file. Timestamps,
-`history` rows, and intention orientation are excluded, so no-op upserts do not re-export — but a chain
+`history` rows are excluded, so no-op upserts do not re-export — but a chain
 refiled into / out of a registered intention does (membership is content), and the chain's own
 register re-exports too (its intention list is in its signature). A blade root's stack is
 `(uuid, text)` only, so moving a registered blade between chains does not re-export it (a
@@ -1748,8 +1743,7 @@ refs, no bump.
   id that does not resolve is `not_found`: a nameless put can never mint. A
   name-addressed put whose name already resolves is idempotent (no clobber, no error)
   and its response ALWAYS carries the `created` marker (true on a fresh mint, false on a
-  found one). Fields, both presence-masked: `orientation` (W|B, default B on mint) and
-  `no_autolink` (0|1, default 0 on mint). A minted or renamed no_autolink=0 intention
+  found one). Fields, presence-masked: `no_autolink` (0|1, default 0 on mint). A minted or renamed no_autolink=0 intention
   enters the autolink alias registry automatically (the registry reads live rows); a
   no_autolink=1 intention is excluded entirely (exact-mint and candidate both silenced —
   1.6). Returns the intention record + the minted write id.
@@ -1781,7 +1775,7 @@ chain-side effect.
 ```json
 {
   "name": "intention",
-  "description": "The write surface for the intention space. Actions: put (presence-masked upsert by name; id takes precedence and must agree with a supplied name; a nameless put with an unresolvable id is not_found and can never mint; the name-addressed response carries the created marker; orientation W|B default B and no_autolink 0|1 default 0 on mint; put mints the entity row on the intention's own uuid - field name NULL->name on a fresh mint (a first appearance is a change), ONE row for an existing entity whose refining variables change (the identity field, old == new - the open_item O1 shape; the refining values mint no dedicated field rows), a no-op put mints nothing), rename (id/name + required new_name; case-insensitive collision with another intention is duplicate_name, self excluded; mints the field-name old->new row; a rename onto the own name is a no-op write without a row; membership rows and the no_autolink flag travel), detach (required chain by id or name; deletes the membership row if present; idempotent - the response carries detached true|false and a no-op still occupies its write id; an actual removal mints ONLY the owning chain's field-`intention` membership row (name->NULL) - the intention entity itself mints nothing on detach; unknown intention or unresolvable chain is not_found), delete (rejects not_empty while member chains exist; nothing is deleted). Only put mints. Returns the intention record and the minted write id.",
+  "description": "The write surface for the intention space. Actions: put (presence-masked upsert by name; id takes precedence and must agree with a supplied name; a nameless put with an unresolvable id is not_found and can never mint; the name-addressed response carries the created marker; no_autolink 0|1 default 0 on mint; put mints the entity row on the intention's own uuid - field name NULL->name on a fresh mint (a first appearance is a change), ONE row for an existing entity whose refining variables change (the identity field, old == new - the open_item O1 shape; the refining values mint no dedicated field rows), a no-op put mints nothing), rename (id/name + required new_name; case-insensitive collision with another intention is duplicate_name, self excluded; mints the field-name old->new row; a rename onto the own name is a no-op write without a row; membership rows and the no_autolink flag travel), detach (required chain by id or name; deletes the membership row if present; idempotent - the response carries detached true|false and a no-op still occupies its write id; an actual removal mints ONLY the owning chain's field-`intention` membership row (name->NULL) - the intention entity itself mints nothing on detach; unknown intention or unresolvable chain is not_found), delete (rejects not_empty while member chains exist; nothing is deleted). Only put mints. Returns the intention record and the minted write id.",
   "inputSchema": {
     "type": "object",
     "properties": {
@@ -1791,7 +1785,7 @@ chain-side effect.
       "name": {"type": "string", "minLength": 1, "description": "Intention name (creation key on a put mint; addresses the intention otherwise)."},
       "new_name": {"type": "string", "minLength": 1, "description": "rename only: the new name."},
       "chain": {"type": "string", "minLength": 1, "description": "detach only: the member chain, by id or name."},
-      "orientation": {"type": "string", "enum": ["W", "B"], "description": "put only: presence-masked; default B on mint."},
+
       "no_autolink": {"type": "integer", "enum": [0, 1], "description": "put only: presence-masked; default 0 on mint. 1 = excluded from the autolink alias registry entirely."}
     },
     "required": ["vambrace", "action"]

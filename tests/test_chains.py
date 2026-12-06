@@ -73,38 +73,6 @@ class Intentions(QatenaTestCase):
         self.assertEqual(res["intentions"], ["A", "B", "C"])
         self.assertEqual(self.section_names(cid), ["A", "B", "C"])
 
-    def test_absent_section_created_default_B(self):
-        cid = self.verb("chain_put", name="Alpha",
-                        intentions=[{"name": "Smithy"}])["id"]
-        self.assertEqual(self.section_orientation("Smithy"), "B")
-        self.assertEqual(self.section_names(cid), ["Smithy"])
-
-    def test_supplied_orientation_honored_at_creation(self):
-        cid = self.verb("chain_put", name="Alpha",
-                        intentions=[{"name": "Anvil", "orientation": "W"}])["id"]
-        self.assertEqual(self.section_orientation("Anvil"), "W")
-
-    def test_existing_orientation_updates_only_if_supplied(self):
-        cid = self.verb("chain_put", name="Alpha",
-                        intentions=[{"name": "Smithy"}])["id"]
-        self.verb("chain_put", id=cid,
-                  intentions=[{"name": "Smithy", "orientation": "W"}])
-        self.assertEqual(self.section_orientation("Smithy"), "W")
-        self.verb("chain_put", id=cid, intentions=[{"name": "Smithy"}])
-        self.assertEqual(self.section_orientation("Smithy"), "W")
-
-    def test_shared_section_orientation_untouched(self):
-        cid1 = self.verb("chain_put", name="A",
-                         intentions=[{"name": "Shared"}])["id"]
-        cid2 = self.verb("chain_put", name="B",
-                         intentions=[{"name": "Shared", "orientation": "W"}])["id"]
-        self.assertEqual(self.section_orientation("Shared"), "W")
-        self.assertEqual(self.section_names(cid1), ["Shared"])
-
-    def test_bad_orientation_validation_failed(self):
-        self.expect_error("validation_failed", "chain_put", name="Alpha",
-                          intentions=[{"name": "X", "orientation": "S"}])
-
     def test_fresh_intention_no_autolink_defaults_zero(self):
         self.verb("chain_put", name="Alpha", intentions=[{"name": "Smithy"}])
         self.assertEqual(self.section_no_autolink("Smithy"), 0)
@@ -115,8 +83,7 @@ class Intentions(QatenaTestCase):
         self.assertEqual(self.section_no_autolink("Smithy"), 1)
 
     def test_existing_no_autolink_updates_only_if_supplied(self):
-        # presence-masked exactly like orientation: omitted leaves the flag
-        # unchanged, present sets it
+        # presence-masked: omitted leaves the flag unchanged, present sets it
         cid = self.verb("chain_put", name="Alpha",
                         intentions=[{"name": "Smithy", "no_autolink": 1}])["id"]
         self.verb("chain_put", id=cid, intentions=[{"name": "Smithy"}])

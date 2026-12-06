@@ -658,14 +658,13 @@ def _intention_entries(conn, tx, intentions):
     chain_put entity rows).
 
     Upsert each supplied entry by name: absent intentions are created
-    (orientation default "B", no_autolink default 0); an existing
-    intention's orientation / no_autolink update only if supplied
-    (presence-masked). Events (full-bijection, 2026-12-01): a created
-    intention mints its name (NULL->name, a first appearance is a
+    (no_autolink default 0); an existing intention's no_autolink updates
+    only if supplied (presence-masked). Events (full-bijection, 2026-12-01):
+    a created intention mints its name (NULL->name, a first appearance is a
     change) under the intention's own uuid with the FAMILY op `intention`
     (the row-modification family, not the request that carried it); an
-    existing entity whose refining variables (orientation / no_autolink)
-    actually change has its row modified -> it claims ONE event in the
+    existing entity whose refining variable (no_autolink) actually changes
+    has its row modified -> it claims ONE event in the
     O1 shape (the identity field, old == new) -- the refining values
     themselves mint no dedicated field rows (phase-2 material).
 
@@ -680,36 +679,27 @@ def _intention_entries(conn, tx, intentions):
             raise VerbError("validation_failed", "each intention entry must be an object with 'name'")
         name = entry.get("name")
         _need_str(name, "intention name")
-        orientation = entry.get("orientation")
-        if orientation is not None and orientation not in ("W", "B"):
-            raise VerbError("validation_failed", f"intention orientation must be 'W' or 'B', got {orientation!r}")
         no_autolink = entry.get("no_autolink")
         if no_autolink is not None and no_autolink not in (0, 1):
             raise VerbError("validation_failed", f"intention no_autolink must be 0 or 1, got {no_autolink!r}")
         row = conn.execute(
-            "SELECT id, orientation, no_autolink FROM chain_intentions WHERE name = ?", (name,)
+            "SELECT id, no_autolink FROM chain_intentions WHERE name = ?", (name,)
         ).fetchone()
         if row is None:
             sid = new_uuid7()
             conn.execute(
-                "INSERT INTO chain_intentions (id, name, orientation, no_autolink, created, updated) "
-                "VALUES (?, ?, ?, ?, ?, ?)",
-                (sid, name, orientation or "B", no_autolink or 0, tx.now, tx.now),
+                "INSERT INTO chain_intentions (id, name, no_autolink, created, updated) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (sid, name, no_autolink or 0, tx.now, tx.now),
             )
             # The name always mints (a first appearance is a change),
-            # family op `intention / put`; orientation / no_autolink ride
-            # the INSERT as replay data (no dedicated field rows).
+            # family op `intention / put`; no_autolink rides the INSERT as
+            # replay data (no dedicated field row).
             _rev(tx, sid, "name", None, name, op=_op_token("intention", "put"))
             changed = True
         else:
             sid = row["id"]
             entity_changed = False
-            if orientation is not None and row["orientation"] != orientation:
-                conn.execute(
-                    "UPDATE chain_intentions SET orientation = ?, updated = ? WHERE id = ?",
-                    (orientation, tx.now, sid),
-                )
-                entity_changed = True
             if no_autolink is not None and row["no_autolink"] != no_autolink:
                 conn.execute(
                     "UPDATE chain_intentions SET no_autolink = ?, updated = ? WHERE id = ?",
@@ -2052,7 +2042,7 @@ def _h_search(conn, args):
 _LIST_SPACES = ("chain", "intention", "open_item", "ruling", "log", "deflected_write")
 _LIST_APPLICABLE = {
     "chain": {"intention", "name_prefix"},
-    "intention": {"orientation", "name_prefix"},
+    "intention": {"name_prefix"},
     "open_item": {"state", "name_prefix"},
     "ruling": {"state", "name_prefix"},
     "log": {"uuid", "since", "until"},
@@ -2101,9 +2091,6 @@ def _h_list(conn, args):
         select = f"SELECT * FROM {table} WHERE "
         from_where = f"FROM {table} WHERE "
         order = "ORDER BY created, id"
-        if space == "intention" and "orientation" in filt:
-            where_parts.append("orientation = ?")
-            params.append(filt["orientation"])
         if "state" in filt and space != "intention":
             where_parts.append("state = ?")
             params.append(filt["state"])
@@ -2655,9 +2642,9 @@ def _h_intention_put(conn, args, tx):
     """put: open_item-style presence-masked upsert by name. A nameless put
     can never mint: missing/empty name plus an unresolvable id is
     not_found. The created marker rides the name-addressed response only
-    (true fresh mint / false found), as for open_item. orientation and
-    no_autolink change only if supplied; defaults on mint are B / 0. A no-op
-    put mints nothing (no events) and does not bump updated.
+    (true fresh mint / false found), as for open_item. no_autolink changes
+    only if supplied; the mint default is 0. A no-op put mints nothing
+    (no events) and does not bump updated.
     """
     name = args.get("name")
     if name is not None:
@@ -2670,11 +2657,6 @@ def _h_intention_put(conn, args, tx):
         raise VerbError("validation_failed", "id must be a uuid string")
     if name is None and i is None:
         raise VerbError("validation_failed", "intention put requires id or name")
-    orientation = args.get("orientation")
-    if orientation is not None and orientation not in ("W", "B"):
-        raise VerbError(
-            "validation_failed",
-            f"orientation must be 'W' or 'B', got {orientation!r}")
     no_autolink = args.get("no_autolink")
     if no_autolink is not None and no_autolink not in (0, 1):
         raise VerbError("validation_failed", f"no_autolink must be 0 or 1, got {no_autolink!r}")
@@ -2696,21 +2678,19 @@ def _h_intention_put(conn, args, tx):
     if row is None:
         sid = new_uuid7()
         conn.execute(
-            "INSERT INTO chain_intentions (id, name, orientation, no_autolink, "
-            "created, updated) VALUES (?, ?, ?, ?, ?, ?)",
-            (sid, name, orientation or "B", no_autolink or 0, tx.now, tx.now),
+            "INSERT INTO chain_intentions (id, name, no_autolink, "
+            "created, updated) VALUES (?, ?, ?, ?, ?)",
+            (sid, name, no_autolink or 0, tx.now, tx.now),
         )
         # The name always mints on a fresh mint (a first appearance is a
-        # change); orientation / no_autolink are refining variables: no
-        # events (replay applies the stored values, incl. the B/0 defaults).
+        # change); no_autolink is a refining variable: no event (replay
+        # applies the stored value, incl. the 0 default).
         _rev(tx, sid, "name", None, name)
         created = True
     else:
         sid = row["id"]
         created = False
         changed = []
-        if orientation is not None and row["orientation"] != orientation:
-            changed.append(("orientation", orientation))
         if no_autolink is not None and row["no_autolink"] != no_autolink:
             changed.append(("no_autolink", no_autolink))
         if changed:

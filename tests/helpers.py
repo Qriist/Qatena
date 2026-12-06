@@ -258,11 +258,6 @@ class QatenaTestCase(unittest.TestCase):
             "SELECT s.name FROM chain_intention_map m JOIN chain_intentions s ON s.id=m.intention_id "
             "WHERE m.chain_id=? ORDER BY s.name COLLATE NOCASE", (chain_id,))]
 
-    def section_orientation(self, name):
-        r = self.conn.execute(
-            "SELECT orientation FROM chain_intentions WHERE name=?", (name,)).fetchone()
-        return r["orientation"] if r else None
-
     def section_no_autolink(self, name):
         r = self.conn.execute(
             "SELECT no_autolink FROM chain_intentions WHERE name=?", (name,)).fetchone()
@@ -300,11 +295,11 @@ class QatenaTestCase(unittest.TestCase):
             "SELECT ruling_id FROM ruling_order WHERE parent_id = ? "
             "ORDER BY pos", (parent_id,))]
 
-    def insert_section(self, name, orientation="B", no_autolink=0):
+    def insert_section(self, name, no_autolink=0):
         sid, now = new_uuid7(), self._now()
         self.conn.execute(
             "INSERT INTO chain_intentions "
-            "(id,name,orientation,no_autolink,created,updated) "
-            "VALUES (?,?,?,?,?,?)",
-            (sid, name, orientation, no_autolink, now, now))
+            "(id,name,no_autolink,created,updated) "
+            "VALUES (?,?,?,?,?)",
+            (sid, name, no_autolink, now, now))
         return sid

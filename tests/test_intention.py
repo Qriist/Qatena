@@ -1,13 +1,15 @@
 """intention tool (SPEC 3.21): the write surface for the intention space.
-Actions: put | rename | detach | delete. Only put mints; the other three
-address existing intentions. Every call returns exactly one minted
+Actions: put | rename | detach | delete; the latter three address
+existing intentions. Every call returns exactly one minted
 write_id (SPEC 3.17 three-id model); a no-op put/rename/detach is a
 zero-event write (id minted-but-unrecorded) and bumps nothing. The
 tool never touches any chain's content (blades, name); membership is
 its only chain-side effect. Events: put mints the name on a fresh mint
-(update mints the name only if it changed; orientation / no_autolink
-NEVER mint); rename mints the name old->new; detach mints the owning
-chain's membership row (name -> NULL); delete mints nothing."""
+(a first appearance is a change); an update that modifies the row
+(incl. refining-variable-only, no_autolink) mints exactly ONE O1 event
+(identity field, old == new); rename mints the name old->new; detach
+mints the owning chain's membership row (name -> NULL); delete mints
+one forensic row (name -> NULL, the J6 precedent)."""
 import unittest
 
 from qatena.uuid7 import new_uuid7
@@ -27,33 +29,30 @@ class Put(QatenaTestCase):
         res = self.verb("intention", action="put", name="Vault")
         self.assertTrue(res["created"])
         self.assertEqual(res["name"], "Vault")
-        self.assertEqual(res["orientation"], "B")
         self.assertEqual(res["no_autolink"], 0)
         self.assertIn("write_id", res)
         self.assertRegex(res["updated"], ISO_RE)
         self.assertEqual(self.log_count(), before + 1)
         # a fresh mint mints the name row (a first appearance is a
-        # change); the B/0 defaults are refining variables: no events
+        # change); the 0 default is a refining variable: no event
         self.assertEqual(
             self.sidecar_rev_rows(res["id"]),
             [("intention / put", res["id"], "name", None, "Vault")])
 
-    def test_supplied_orientation_and_no_autolink_honored_at_mint(self):
+    def test_supplied_no_autolink_honored_at_mint(self):
         res = self.verb("intention", action="put", name="Vault",
-                        orientation="W", no_autolink=1)
+                        no_autolink=1)
         self.assertTrue(res["created"])
-        self.assertEqual(res["orientation"], "W")
         self.assertEqual(res["no_autolink"], 1)
 
     def test_found_created_false_idempotent_no_clobber(self):
         self.attach_sidecar()
-        sid = self.insert_section("Vault", orientation="W")
+        sid = self.insert_section("Vault", no_autolink=1)
         before = self.log_count()
         res = self.verb("intention", action="put", name="Vault")
         self.assertFalse(res["created"])  # the marker is ALWAYS on name-addressed
         self.assertEqual(res["id"], sid)
-        self.assertEqual(res["orientation"], "W")  # not supplied: untouched
-        self.assertEqual(res["no_autolink"], 0)
+        self.assertEqual(res["no_autolink"], 1)  # not supplied: untouched
         # a no-op put still carries its minted write_id, but stores no
         # event rows: the stored-write count stays flat
         self.assertIn("write_id", res)
@@ -62,11 +61,10 @@ class Put(QatenaTestCase):
 
     def test_found_updates_only_supplied_fields(self):
         self.attach_sidecar()
-        sid = self.insert_section("Vault", orientation="W")
+        sid = self.insert_section("Vault")
         res = self.verb("intention", action="put", name="Vault", no_autolink=1)
         self.assertFalse(res["created"])
         self.assertEqual(res["no_autolink"], 1)
-        self.assertEqual(res["orientation"], "W")  # presence-masked out
         # an update that touches only no_autolink (name unchanged) is
         # still a MODIFIED ROW: it claims exactly ONE event, O1 shape --
         # the identity field, old == new (full-bijection ruling; the
@@ -80,9 +78,9 @@ class Put(QatenaTestCase):
 
     def test_same_value_update_is_noop(self):
         self.attach_sidecar()
-        self.insert_section("Vault", orientation="W")
+        self.insert_section("Vault")
         res = self.verb("intention", action="put", name="Vault",
-                        orientation="W", no_autolink=0)
+                        no_autolink=0)
         self.assertEqual(self.history_ref_rows(res["write_id"]), [])
 
     def test_id_takes_precedence_and_must_agree_with_name(self):
@@ -110,11 +108,6 @@ class Put(QatenaTestCase):
 
     def test_no_id_no_name_validation_failed(self):
         self.expect_error("validation_failed", "intention", action="put")
-
-    def test_bad_orientation_validation_failed(self):
-        self.expect_error("validation_failed", "intention",
-                          action="put", name="Vault", orientation="S")
-        self.assertEqual(self.section_orientation("Vault"), None)
 
     def test_bad_no_autolink_validation_failed(self):
         self.expect_error("validation_failed", "intention",
@@ -156,8 +149,8 @@ class Rename(QatenaTestCase):
         res = self.verb("intention", action="rename", name="Vault",
                         new_name="Depot")
         self.assertEqual(res["name"], "Depot")
-        self.assertEqual(self.section_orientation("Vault"), None)  # old name gone
-        self.assertEqual(self.section_orientation("Depot"), "B")
+        self.assertIsNone(self.section_no_autolink("Vault"))  # old name gone
+        self.assertEqual(self.section_no_autolink("Depot"), 0)
 
     def test_duplicate_name_rejected(self):
         self.insert_section("Vault")
@@ -165,7 +158,7 @@ class Rename(QatenaTestCase):
         err = self.expect_error("duplicate_name", "intention",
                                 action="rename", name="Vault", new_name="Depot")
         self.assertIn("Depot", err.message)  # the collision is named
-        self.assertEqual(self.section_orientation("Vault"), "B")  # unchanged
+        self.assertEqual(self.section_no_autolink("Vault"), 0)  # unchanged
 
     def test_case_insensitive_collision_rejected(self):
         self.insert_section("Vault")
@@ -281,13 +274,13 @@ class Delete(QatenaTestCase):
             self.sidecar_rev_rows(sid),
             [("intention / delete", sid, "name", "Vault", None)])
         self.assertEqual(self.log_count(), before + 1)
-        self.assertEqual(self.section_orientation("Vault"), None)
+        self.assertIsNone(self.section_no_autolink("Vault"))
 
     def test_by_id(self):
         sid = self.insert_section("Vault")
         res = self.verb("intention", action="delete", id=sid)
         self.assertEqual(res["id"], sid)
-        self.assertEqual(self.section_orientation("Vault"), None)
+        self.assertIsNone(self.section_no_autolink("Vault"))
 
     def test_not_empty_rejected_chains_intact(self):
         cid1 = self.verb("chain_put", name="Alpha",
@@ -299,7 +292,7 @@ class Delete(QatenaTestCase):
         self.assertIn("'Alpha'", err.message)
         self.assertIn("'Beta'", err.message)
         # nothing was deleted: the intention and every member chain survive
-        self.assertEqual(self.section_orientation("Vault"), "B")
+        self.assertEqual(self.section_no_autolink("Vault"), 0)
         self.assertEqual(self.section_names(cid1), ["Vault"])
         self.assertEqual(len(self.chain_ids()), 2)
 
@@ -379,30 +372,27 @@ class EntityRows(QatenaTestCase):
         sid = self._sid("Vault")
         self.assertEqual(self.sidecar_rev_rows(sid),
                          [("intention / put", sid, "name", None, "Vault")])
-        # supplied orientation / no_autolink stand as state but mint
-        # NOTHING: the fresh mint is still the single name row
+        # supplied no_autolink stands as state but mints NOTHING: the
+        # fresh mint is still the single name row
         res = self.verb("intention", action="put", name="Depot",
-                        orientation="W", no_autolink=1)
-        self.assertEqual(res["orientation"], "W")
+                        no_autolink=1)
         self.assertEqual(res["no_autolink"], 1)
         self.assertEqual(self.sidecar_rev_rows(res["id"]),
                          [("intention / put", res["id"], "name", None, "Depot")])
 
     def test_update_mints_the_o1_row_when_the_name_is_unchanged(self):
-        self.verb("intention", action="put", name="Vault", orientation="W")
+        self.verb("intention", action="put", name="Vault")
         sid = self._sid("Vault")
         before = self.sidecar_rev_rows(sid)
         # a no-op put (no column differs) mints nothing
         self.verb("intention", action="put", id=sid, name="Vault",
-                  orientation="W")
+                  no_autolink=0)
         self.assertEqual(self.sidecar_rev_rows(sid), before)
-        # changed refining variables (orientation / no_autolink) stand as
-        # state AND the modified row claims exactly ONE event, O1 shape
-        # (identity field, old == new) -- the refining values themselves
-        # mint no dedicated field rows (phase-2 material)
-        self.verb("intention", action="put", id=sid, orientation="B",
-                  no_autolink=1)
-        self.assertEqual(self.section_orientation("Vault"), "B")
+        # the changed refining variable (no_autolink) stands as state AND
+        # the modified row claims exactly ONE event, O1 shape (identity
+        # field, old == new) -- the refining value itself mints no
+        # dedicated field row (phase-2 material)
+        self.verb("intention", action="put", id=sid, no_autolink=1)
         self.assertEqual(self.section_no_autolink("Vault"), 1)
         self.assertEqual(self.sidecar_rev_rows(sid),
                          before + [("intention / put", sid, "name",
@@ -427,12 +417,11 @@ class EntityRows(QatenaTestCase):
         # (the primary; the map rows are disk-only, ruled 2026-12-02)
         res = self.verb("chain_put", name="Alpha", intentions=[
             {"name": "vault"},
-            {"name": "depot", "orientation": "W", "no_autolink": 1}])
+            {"name": "depot", "no_autolink": 1}])
         cid, vsid, dsid = res["id"], self._sid("vault"), self._sid("depot")
         self.assertEqual(self.sidecar_rev_rows(vsid),
                          [("intention / put", vsid, "name", None, "vault")])
-        # the supplied refining variables stand as state, mint nothing
-        self.assertEqual(self.section_orientation("depot"), "W")
+        # the supplied refining variable stands as state, mints nothing
         self.assertEqual(self.section_no_autolink("depot"), 1)
         self.assertEqual(self.sidecar_rev_rows(dsid),
                          [("intention / put", dsid, "name", None, "depot")])
@@ -441,13 +430,13 @@ class EntityRows(QatenaTestCase):
         # the intentions' own uuids)
         self.assertEqual(self.sidecar_rev_rows(cid),
                          [("chain / put", cid, "name", None, "Alpha")])
-        # an existing upsert that changes only orientation: the CHAIN
+        # an existing upsert that changes only no_autolink: the CHAIN
         # mints nothing (no map change) but the modified entity row
         # claims its ONE O1 event (identity field, old == new)
         before = self.sidecar_rev_rows()
         self.verb("chain_put", id=cid,
-                  intentions=[{"name": "vault", "orientation": "W"}])
-        self.assertEqual(self.section_orientation("vault"), "W")
+                  intentions=[{"name": "vault", "no_autolink": 1}])
+        self.assertEqual(self.section_no_autolink("vault"), 1)
         self.assertEqual(self.sidecar_rev_rows(),
                          before + [("intention / put", vsid, "name",
                                     "vault", "vault")])

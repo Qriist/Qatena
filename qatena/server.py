@@ -34,7 +34,7 @@ from .verbs import (
 TOOLS = [
     {
         "name": "chain_put",
-        "description": "Create or update a chain (note). Address by id or name; if neither matches, a fresh UUIDv7 is minted and the name is required. Presence-mask: only supplied fields change. Intentions, if present, merge membership add-only: each supplied entry is upserted by name (absent intentions are created - orientation defaults to 'B' and no_autolink to 0, or the values given; an existing intention's orientation / no_autolink updates only if supplied); memberships not in the list are preserved. Omit to leave membership unchanged. Rulings, if present, ride the write: each entry is upserted by name and gains the chain as a live parent (a fresh ruling mints its `ruling / put` ride-along row). Returns the chain composite, the upserted rulings (when supplied), and the minted write id.",
+        "description": "Create or update a chain (note). Address by id or name; if neither matches, a fresh UUIDv7 is minted and the name is required. Presence-mask: only supplied fields change. Intentions, if present, merge membership add-only: each supplied entry is upserted by name (absent intentions are created - no_autolink defaults to 0, or the value given; an existing intention's no_autolink updates only if supplied); memberships not in the list are preserved. Omit to leave membership unchanged. Rulings, if present, ride the write: each entry is upserted by name and gains the chain as a live parent (a fresh ruling mints its `ruling / put` ride-along row). Returns the chain composite, the upserted rulings (when supplied), and the minted write id.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -62,13 +62,6 @@ TOOLS = [
                                 "type": "string",
                                 "minLength": 1
                             },
-                            "orientation": {
-                                "type": "string",
-                                "enum": [
-                                    "W",
-                                    "B"
-                                ]
-                            },
                             "no_autolink": {
                                 "type": "integer",
                                 "enum": [
@@ -82,7 +75,7 @@ TOOLS = [
                             "name"
                         ]
                     },
-                    "description": "If present, merges membership add-only: each supplied entry is upserted by name (absent intentions are created - orientation defaults to 'B' and no_autolink to 0, or the values given; an existing intention's orientation / no_autolink updates only if supplied); memberships not in the list are preserved. Omit to leave membership unchanged."
+                    "description": "If present, merges membership add-only: each supplied entry is upserted by name (absent intentions are created - no_autolink defaults to 0, or the value given; an existing intention's no_autolink updates only if supplied); memberships not in the list are preserved. Omit to leave membership unchanged."
                 },
                 "rulings": {
                     "type": "array",
@@ -183,13 +176,6 @@ TOOLS = [
                         "properties": {
                             "name": {
                                 "type": "string"
-                            },
-                            "orientation": {
-                                "type": "string",
-                                "enum": [
-                                    "W",
-                                    "B"
-                                ]
                             },
                             "no_autolink": {
                                 "type": "integer",
@@ -672,7 +658,7 @@ TOOLS = [
     },
     {
         "name": "intention",
-        "description": "The write surface for the intention space. Actions: put (presence-masked upsert by name; id takes precedence and must agree with a supplied name; a nameless put with an unresolvable id is not_found and can never mint; the name-addressed response carries the created marker; orientation W|B default B and no_autolink 0|1 default 0 on mint; put mints the entity row on the intention's own uuid - field name NULL->name on a fresh mint (a first appearance is a change), ONE row for an existing entity whose refining variables change (the identity field, old == new - the open_item O1 shape; the refining values mint no dedicated field rows), a no-op put mints nothing), rename (id/name + required new_name; case-insensitive collision with another intention is duplicate_name, self excluded; mints the field-name old->new row; a rename onto the own name is a no-op write without a row; membership rows and the no_autolink flag travel), detach (required chain by id or name; deletes the membership row if present; idempotent - the response carries detached true|false and a no-op still occupies its write id; an actual removal mints ONLY the owning chain's field-`intention` membership row (name->NULL) - the intention entity itself mints nothing on detach; unknown intention or unresolvable chain is not_found), delete (rejects not_empty while member chains exist; nothing is deleted). Only put mints. Returns the intention record and the minted write id.",
+        "description": "The write surface for the intention space. Actions: put (presence-masked upsert by name; id takes precedence and must agree with a supplied name; a nameless put with an unresolvable id is not_found and can never mint; the name-addressed response carries the created marker; no_autolink 0|1 default 0 on mint; put mints the entity row on the intention's own uuid - field name NULL->name on a fresh mint (a first appearance is a change), ONE row for an existing entity whose refining variables change (the identity field, old == new - the open_item O1 shape; the refining values mint no dedicated field rows), a no-op put mints nothing), rename (id/name + required new_name; case-insensitive collision with another intention is duplicate_name, self excluded; mints the field-name old->new row; a rename onto the own name is a no-op write without a row; membership rows and the no_autolink flag travel), detach (required chain by id or name; deletes the membership row if present; idempotent - the response carries detached true|false and a no-op still occupies its write id; an actual removal mints ONLY the owning chain's field-`intention` membership row (name->NULL) - the intention entity itself mints nothing on detach; unknown intention or unresolvable chain is not_found), delete (rejects not_empty while member chains exist; nothing is deleted). Only put mints. Returns the intention record and the minted write id.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -709,14 +695,6 @@ TOOLS = [
                     "type": "string",
                     "minLength": 1,
                     "description": "detach only: the member chain, by id or name."
-                },
-                "orientation": {
-                    "type": "string",
-                    "enum": [
-                        "W",
-                        "B"
-                    ],
-                    "description": "put only: presence-masked; default B on mint."
                 },
                 "no_autolink": {
                     "type": "integer",
@@ -905,7 +883,7 @@ TOOLS = [
     },
     {
         "name": "list",
-        "description": "List an entity space with filters. Returns bare records (chains as headers plus intention names; blade bodies only if include_blades). Filters are space-specific keys, ignored (with a warning in the response) where inapplicable: chains: intention (name), name_prefix; intentions: orientation; open items / rulings: state; the write timeline (`log`): one entry per request, keyed by the request's write_id (UUIDv7; entries carry write_id, ops, created, events); filters uuid (the request touched that entity), since, until (iso); deflected writes: state, since, until (iso); any space: name_prefix where the space has a name/alias field.",
+        "description": "List an entity space with filters. Returns bare records (chains as headers plus intention names; blade bodies only if include_blades). Filters are space-specific keys, ignored (with a warning in the response) where inapplicable: chains: intention (name), name_prefix; open items / rulings: state; the write timeline (`log`): one entry per request, keyed by the request's write_id (UUIDv7; entries carry write_id, ops, created, events); filters uuid (the request touched that entity), since, until (iso); deflected writes: state, since, until (iso); any space: name_prefix where the space has a name/alias field.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -930,13 +908,6 @@ TOOLS = [
                     "properties": {
                         "intention": {
                             "type": "string"
-                        },
-                        "orientation": {
-                            "type": "string",
-                            "enum": [
-                                "W",
-                                "B"
-                            ]
                         },
                         "state": {
                             "type": "string"

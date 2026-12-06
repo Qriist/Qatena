@@ -215,8 +215,7 @@ def stack_signature(payload):
     (root uuid, root space, root name, MODE) + per chain (uuid, name, sorted
     intention names, [(blade uuid, text)] in pos order) + the sorted reblade
     rows. The mode is deliberately signed so that changing the mode on a
-    re-register re-exports. Excluded: timestamps, the timeline, intention
-    orientation/note.
+    re-register re-exports. Excluded: timestamps, the timeline.
     """
     root = payload["root"]
     parts = [root["uuid"], root["space"], root["name"], payload["reblade_fidelity"]]

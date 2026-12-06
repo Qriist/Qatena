@@ -223,12 +223,15 @@ class ChainIntentionsNoAutolink(QatenaTestCase):
     def test_fresh_vambrace_has_column_default_zero(self):
         cols = self._columns(self.conn)
         self.assertEqual(cols.get("no_autolink"), "INTEGER")
+        self.assertNotIn("orientation", cols)
         self.insert_section("X")
         self.assertEqual(self.section_no_autolink("X"), 0)
 
     def test_legacy_db_migrates_in_place(self):
         # A db whose chain_intentions predates the flag: bootstrap adds the
         # column in place, existing rows default to 0, and a second run no-ops.
+        # The legacy table also carries the excised orientation column
+        # (pre-2026-12-05 shape): bootstrap drops it in place too.
         con = db.connect(os.path.join(self._tmp, "legacy.db"))
         con.execute(self.LEGACY_CHAIN_INTENTIONS)
         now = time.time_ns()
@@ -238,9 +241,11 @@ class ChainIntentionsNoAutolink(QatenaTestCase):
             "VALUES ('00000000-0000-7000-8000-000000000001', 'Old', 'B', ?, ?)",
             (now, now))
         self.assertNotIn("no_autolink", self._columns(con))
+        self.assertIn("orientation", self._columns(con))
         schema.bootstrap(con)
         cols = self._columns(con)
         self.assertEqual(cols.get("no_autolink"), "INTEGER")
+        self.assertNotIn("orientation", cols)
         self.assertEqual(con.execute(
             "SELECT no_autolink FROM chain_intentions").fetchone()[0], 0)
         schema.bootstrap(con)  # second run: idempotent, no error

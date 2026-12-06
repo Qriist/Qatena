@@ -198,8 +198,8 @@ class StressBijection(unittest.TestCase):
             name = f"{WORDS[i % 40]} {i:03d}"
             conn.execute(
                 "INSERT INTO chain_intentions "
-                "(id, name, orientation, no_autolink, created, updated) "
-                "VALUES (?, ?, 'B', ?, ?, ?)",
+                "(id, name, no_autolink, created, updated) "
+                "VALUES (?, ?, ?, ?, ?)",
                 (iid, name, 1 if i % 13 == 7 else 0, now, now))
             self.int_ids.append(iid)
             self.int_names.append(name)
@@ -916,7 +916,7 @@ class StressBijection(unittest.TestCase):
                     "chain_put",
                     {"name": "Stress Beta",
                      "intentions": [
-                         {"name": "Stress Stratum One", "orientation": "W"},
+                         {"name": "Stress Stratum One"},
                          {"name": "Stress Stratum Two", "no_autolink": 1}]},
                     {"touched": []})
         alpha = self._q(
@@ -934,19 +934,18 @@ class StressBijection(unittest.TestCase):
 
         # -- intentions ---------------------------------------------------
         self._write("S6 intention put (new entity)", "intention",
-                    {"action": "put", "name": "Stress Int New",
-                     "orientation": "W"}, {})
-        self._write("S7 intention put (refining-only: orientation flip, O1)",
-                    "intention",
-                    {"action": "put", "name": "Stress Int New",
-                     "orientation": "B"}, {})
-        self._write("S8 intention put (refining-only: no_autolink 0->1, O1)",
+                    {"action": "put", "name": "Stress Int New"}, {})
+        self._write("S7 intention put (refining-only: no_autolink 0->1, O1)",
                     "intention",
                     {"action": "put", "name": "Stress Int New",
                      "no_autolink": 1}, {})
+        self._write("S8 intention put (refining-only: no_autolink 1->0, O1)",
+                    "intention",
+                    {"action": "put", "name": "Stress Int New",
+                     "no_autolink": 0}, {})
         self._write("S9 intention put no-op (zero-event)", "intention",
                     {"action": "put", "name": "Stress Int New",
-                     "orientation": "B"}, {})
+                     "no_autolink": 0}, {})
         self._write("S10 intention rename", "intention",
                     {"action": "rename", "name": "Stress Int New",
                      "new_name": "Stress Int Renamed"}, {})

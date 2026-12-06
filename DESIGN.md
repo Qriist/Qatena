@@ -156,8 +156,7 @@ file writing in the side process.
 footprint would need every write handler to record every structurally-relevant UUID —
 membership changes, blade re-parenting, membership unions in merges — fragile by
 construction. A bounded read of the stack is *provably* correct for "did the stack change,
-in any way" and costs nothing measurable at this scale. Timestamps, `history` rows, and intention
-orientation are excluded, so no-op upserts don't re-export — but a chain refiled into / out
+in any way" and costs nothing measurable at this scale. Timestamps, `history` rows are excluded, so no-op upserts don't re-export — but a chain refiled into / out
 of a registered intention does (membership is content), and the chain's own register
 re-exports too (its intention list is in its signature). A blade root's stack is
 `(uuid, text)` only, so moving a registered blade between chains does not re-export it (a
@@ -193,7 +192,7 @@ never reused.
 | Table | Columns (rough) | Notes |
 |---|---|---|
 | `chain_headers` | id (UUIDv7), name, created, updated | Headers may be **stubs** (zero blades) |
-| `chain_intentions` | id (UUIDv7), name, orientation flag | W tier = mirrored for fast re-orientation; B tier = pulled on demand |
+| `chain_intentions` | id (UUIDv7), name, no_autolink flag | 1 = excluded from the autolink alias registry entirely |
 | `chain_intention_map` | chain_id, intention_id | M2M — independent and **overlapping** groups |
 | `chain_blades` | id (UUIDv7), chain_id, text | |
 | `blade_order` | chain_id, blade_id, pos | One total order per chain (gapless 0..n−1) |
@@ -282,7 +281,7 @@ The armory verb `vambrace` (multi-vambrace routing, above) hosts **10 actions**:
 - `reblade_remove`
 
 **Intentions**
-- `intention` — the write surface for the intention space: `action: "put" | "rename" | "detach" | "delete"` (any other action fails `unsupported_action`; only `put` mints). `put` = presence-masked upsert by name (id precedence; hard nameless guard — a nameless put with an unresolvable id is `not_found` and can never mint; a name-addressed put is idempotent and carries the `created` marker on that path; `orientation` W|B default B / `no_autolink` 0|1 default 0 on mint; a no-op mints its `write_id`, no `history` row). `rename` = by id/name + required `new_name`; case-insensitive collision with another intention is `duplicate_name` (self excluded); the membership rows and the `no_autolink` flag travel (keyed by intention id). `detach` = required `chain` (id or name); deletes the membership row if present; idempotent (`detached: true|false`; a no-op still mints its `write_id` — no `history` row, no refs); unknown intention or unresolvable chain is `not_found`. `delete` = while member chains exist, rejects `not_empty` (count + a few names) and deletes nothing. A `no_autolink=1` intention is excluded from the autolink alias registry entirely (exact-mint and candidate both silenced); a minted or renamed no_autolink=0 intention enters/aliases automatically (SPEC §3.21)
+- `intention` — the write surface for the intention space: `action: "put" | "rename" | "detach" | "delete"` (any other action fails `unsupported_action`; only `put` mints). `put` = presence-masked upsert by name (id precedence; hard nameless guard — a nameless put with an unresolvable id is `not_found` and can never mint; a name-addressed put is idempotent and carries the `created` marker on that path; `no_autolink` 0|1 default 0 on mint; a no-op mints its `write_id`, no `history` row). `rename` = by id/name + required `new_name`; case-insensitive collision with another intention is `duplicate_name` (self excluded); the membership rows and the `no_autolink` flag travel (keyed by intention id). `detach` = required `chain` (id or name); deletes the membership row if present; idempotent (`detached: true|false`; a no-op still mints its `write_id` — no `history` row, no refs); unknown intention or unresolvable chain is `not_found`. `delete` = while member chains exist, rejects `not_empty` (count + a few names) and deletes nothing. A `no_autolink=1` intention is excluded from the autolink alias registry entirely (exact-mint and candidate both silenced); a minted or renamed no_autolink=0 intention enters/aliases automatically (SPEC §3.21)
 
 **Open items**
 - `open_item` — the single `action`-driven verb for the open_item space. `action: "put"`:

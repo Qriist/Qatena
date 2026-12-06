@@ -69,9 +69,9 @@ class Split(QatenaTestCase):
         sid = self.verb("chain_put", name="Source")["id"]
         b = insert(self, sid, "first line")["blade"]["id"]
         res = self.verb("chain_split", source=sid, blades=[b], name="Offcut",
-                        intentions=[{"name": "Core", "orientation": "W"}])
+                        intentions=[{"name": "Core", "no_autolink": 1}])
         self.assertEqual(res["new"]["intentions"], ["Core"])
-        self.assertEqual(self.section_orientation("Core"), "W")
+        self.assertEqual(self.section_no_autolink("Core"), 1)
         self.assertEqual(res["source"]["intentions"], [])
 
     def test_split_inherits_source_intentions_plus_additions(self):
