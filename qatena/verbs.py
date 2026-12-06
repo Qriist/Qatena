@@ -264,6 +264,15 @@ class _Tx:
         self.deleted = set()
         self.blocks = []
         self._current = None
+        # Phase 2 family payloads (ruled 2026-12-05): the claiming
+        # revision's INDEX -> its family row's column VALUES (visit 2:
+        # open_item / put -> historical_open_items, the wide snapshot:
+        # the complete post-put image of the row's ten content columns),
+        # landed by _mint_events in the same spanning tx, anchored on
+        # the revision's minted history_id (+ the request's write_id,
+        # the double anchor). A revision with no payload mints no
+        # family row.
+        self.families = {}
 
     def start_block(self):
         """Open a new verb-instance block at the current revision count."""
@@ -338,6 +347,14 @@ def _mint_events(conn, write_id, tx):
     first = next_history_id(conn)
     for i, (op, uuid, field, old, new) in enumerate(tx.revisions, 1):
         hid = first + i - 1
+        # Phase 2 spin-out stamps (visit 2 on): the stamped ops' value
+        # slots carry the stamp INSTEAD of the payload (the payload
+        # lives in the op's family table). Visit 1's ops (equip /
+        # acquire / saga) stamp inline on their own server / snapshot
+        # paths; every routed verb stamps here.
+        stamp = _phase2_stamp(op)
+        if stamp is not None:
+            field, old, new = stamp, stamp, stamp
         conn.execute(
             "INSERT INTO hist.history (history_id, write_id, write_index, "
             "op, uuid, field, old_val, new_val, created) "
@@ -347,6 +364,24 @@ def _mint_events(conn, write_id, tx):
             "INSERT INTO history_refs (history_id, write_id, write_index, "
             "uuid) VALUES (?, ?, ?, ?)",
             (hid, write_id, i, uuid))
+        # family row (visit 2: open_item / put -> historical_open_items):
+        # the complete POST-PUT image of the claimed row's ten content
+        # columns (the wide snapshot, ruled 2026-12-05), anchored on this
+        # revision's minted history_id + the request's write_id (the
+        # double anchor), landed in the same spanning tx. 1:1 with the
+        # claiming row via the history_id PK. No history_refs mirror --
+        # the anchor is a pointer, not a claim; the table sits outside
+        # the full-bijection subject set.
+        family = tx.families.get(i - 1)
+        if family is not None:
+            conn.execute(
+                "INSERT INTO hist.historical_open_items "
+                "(history_id, write_id, name, state, text, "
+                "freeform_current, freeform_pending, freeform_total, "
+                "freeform_next, freeform_last, freeform_due, "
+                "freeform_priority) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (hid, write_id, *family))
     # historical_blade_order snapshots (2026-12-01 ruling): per verb
     # instance (block), the complete post-verb slot lists of its touched
     # chains, every row tagged with the block's ANCHOR history_id (+ the
@@ -446,6 +481,9 @@ _PHASE2_STAMPS = {
     _OP_TOKENS["equip"]: PHASE2_STAMP_COMPLETE,
     _OP_TOKENS["acquire"]: PHASE2_STAMP_COMPLETE,
     _OP_TOKENS["saga"]: PHASE2_STAMP_COMPLETE,
+    # visit 2 (the open_item put) -- IN DISCUSSION until the user
+    # confirms historical_open_items (the payload lives there):
+    "open_item / put": PHASE2_STAMP_IN_DISCUSSION,
 }
 
 
@@ -1462,6 +1500,25 @@ def _oi_column(field):
     return field if field == "text" else f"freeform_{field}"
 
 
+def _oi_family_row(row):
+    """The historical_open_items payload for a put that claims this
+    item's row (ruled 2026-12-05, wide snapshot): the COMPLETE POST-PUT
+    image of the row's ten content columns (name / state / text /
+    freeform_*) as they stand AFTER the put, whether or not this put
+    touched them -- the recorded datum is the state after the verb, not
+    the delta (the historical_blade_order species). A clear records
+    NULL. id / created / updated are not recorded (the anchor row
+    carries the uuid and created; updated is a machine-timestamp
+    sidekick, never an independent claim). Replay re-fires the put with
+    all ten columns supplied (NULL where the snapshot is NULL); the
+    live verb's presence-masked diffing absorbs the unchanged columns
+    and reproduces exactly the changed ones, clears included."""
+    return (row["name"], row["state"], row["text"],
+            row["freeform_current"], row["freeform_pending"],
+            row["freeform_total"], row["freeform_next"], row["freeform_last"],
+            row["freeform_due"], row["freeform_priority"])
+
+
 def _oi_check_state(conn, state):
     """state validates against the open_item_states register (not a
     hardcoded set); state is NOT NULL, so an explicit null is rejected."""
@@ -1564,6 +1621,7 @@ def _h_open_item_put(conn, args, tx):
 
     state, sets = _oi_validate_fields(conn, args)
 
+    fresh = None
     if row is None:
         # Mint: always through a non-empty name.
         oid = new_uuid7()
@@ -1581,9 +1639,15 @@ def _h_open_item_put(conn, args, tx):
         # Row-grain event (per-row ruling 2026-11-30): a mint is ONE
         # modified row -> exactly ONE history_id, whatever the optional
         # fields carry -- the row's identity field (name, NULL -> name).
-        # Per-field detail (the state default, supplied columns) is
-        # phase-2 side-table material.
+        # Phase 2 visit 2 family row (ruled 2026-12-05, wide snapshot):
+        # the complete post-put image of the ten content columns,
+        # anchored on the primary row (a mint's post-state is the
+        # supplied columns over the NOT NULL defaults).
+        idx = len(tx.revisions)
         _rev(tx, oid, "name", None, name)
+        fresh = conn.execute(
+            "SELECT * FROM open_items WHERE id = ?", (oid,)).fetchone()
+        tx.families[idx] = _oi_family_row(fresh)
         final_name, created = name, True
     else:
         oid = row["id"]
@@ -1613,10 +1677,17 @@ def _h_open_item_put(conn, args, tx):
             # history_id, stamped with the identity field (name old ->
             # new; unchanged on a non-rename update -- old == new, so
             # appended directly rather than through the deduping _rev).
-            # Per-field deltas are phase-2 side-table material.
+            # Phase 2 visit 2 family row (ruled 2026-12-05, wide
+            # snapshot): the complete post-put image of the ten content
+            # columns (untouched columns carry their pre-put values; a
+            # clear records NULL), anchored on the primary row.
+            idx = len(tx.revisions)
             tx.revisions.append(
                 (tx.op, oid, "name", row["name"],
                  name if renamed else row["name"]))
+            fresh = conn.execute(
+                "SELECT * FROM open_items WHERE id = ?", (oid,)).fetchone()
+            tx.families[idx] = _oi_family_row(fresh)
         # A no-op put changes nothing: no row event, updated untouched.
         final_name = name if renamed else row["name"]
 
@@ -1626,7 +1697,11 @@ def _h_open_item_put(conn, args, tx):
     host_rulings = None
     if args.get("rulings") is not None:
         host_rulings = _host_rulings(conn, tx, oid, args["rulings"])
-    fresh = conn.execute("SELECT * FROM open_items WHERE id = ?", (oid,)).fetchone()
+    if fresh is None:
+        # A no-op put mints no row event and no family row, but its
+        # response still renders the live row.
+        fresh = conn.execute(
+            "SELECT * FROM open_items WHERE id = ?", (oid,)).fetchone()
     out = _oi_render(fresh)
     if i is None:
         # Name-addressed call (the mint path: fresh mint or found-existing):

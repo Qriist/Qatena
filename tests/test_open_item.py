@@ -199,6 +199,19 @@ class PutNoOp(QatenaTestCase):
         # event rows: the stored-write count stays flat at the mint's one
         self.assertEqual(self.log_count(), 1)
         self.assertEqual(self.history_ref_rows(res["write_id"]), [])
+        # Phase 2 visit 2 (wide snapshot): a no-op put mints no family
+        # row either (no main row to anchor it) -- only the mint's
+        # single row, the complete post-put image (name + the effective
+        # state; everything else NULL)
+        self.assertEqual(
+            self.open_item_family_rows(),
+            [(1, "Alpha", "open", None, None, None,
+              None, None, None, None, None)])
+        # the double anchor: the family row's write_id = the request
+        # that minted its anchor main row
+        self.assertEqual(
+            self.open_item_family_write_ids(),
+            [self.sidecar_history_rows(oid)[0][1]])
 
     def test_field_change_bumps_updated_and_mints_the_row_event(self):
         self.attach_sidecar()
@@ -210,13 +223,22 @@ class PutNoOp(QatenaTestCase):
         after = self.conn.execute(
             "SELECT updated FROM open_items WHERE id=?", (oid,)).fetchone()["updated"]
         self.assertGreater(after, before)
-        # a field change mints ONE event for the modified row -- stamped
-        # with the identity field (name unchanged on a non-rename update:
-        # old == new on the row event; the per-field delta is phase-2
-        # side-table material)
+        # a field change mints ONE event for the modified row -- Phase 2
+        # visit 2: the put's value slots carry the spin-out stamp (the
+        # wide-snapshot payload lives in historical_open_items)
         self.assertEqual(
             self.sidecar_rev_rows(oid)[-1],
-            ("open_item / put", oid, "name", "Alpha", "Alpha"))
+            ("open_item / put", oid, "--->[PHASE 2]",
+             "--->[PHASE 2]", "--->[PHASE 2]"))
+        # wide snapshot: one row per claiming put, the complete post-put
+        # image (the update's row carries the name + the new state --
+        # everything else stayed NULL)
+        self.assertEqual(
+            self.open_item_family_rows(),
+            [(1, "Alpha", "open", None, None, None,
+              None, None, None, None, None),
+             (2, "Alpha", "shelved", None, None, None,
+              None, None, None, None, None)])
 
 
 class Delete(QatenaTestCase):
@@ -260,12 +282,16 @@ class Delete(QatenaTestCase):
 
 class Timeline(QatenaTestCase):
     """open_item events (SPEC 3.17, per-row grain): a modified open_items
-    row mints exactly ONE history_id, whatever the optional fields carry
-    -- the row's identity field (name). A mint: (name, NULL -> name); a
-    rename: (name, old -> new); a non-rename update: (name, name -> name)
-    (the row changed, the name didn't); a no-op put: nothing; a delete:
-    one forensic (name, name -> NULL). Per-field deltas are phase-2
-    side-table material; the full 2^10 optional-field permutation is
+    row mints exactly ONE history_id, whatever the optional fields carry.
+    Phase 2 visit 2 (ruled 2026-12-05, wide snapshot): the put's main
+    row carries the spin-out stamp in its value slots -- the payload
+    lives in the sidecar's historical_open_items, one row per claiming
+    put: the complete post-put image of the row's ten content columns,
+    1:1 with the main row via the history_id PK, double-anchored on the
+    request's write_id (a regular column); cleared columns are NULL as
+    stored. A delete keeps its real forensic values (unstamped) and
+    mints no family row; a no-op put mints nothing at all. The full
+    2^10 optional-field permutation (incl. the family-row counts) is
     covered by RowGrainPermutation."""
 
     def setUp(self):
@@ -276,45 +302,115 @@ class Timeline(QatenaTestCase):
         before = self.log_count()
         res = self.verb("open_item", action="put", name="Alpha")
         self.assertEqual(self.log_count(), before + 1)
-        # a name-only mint mints exactly the one row event (the identity
-        # field, NULL -> name); the state default and per-field detail
-        # mint nothing in phase 1
+        # a name-only mint mints exactly the one row event -- Phase 2
+        # visit 2: the value slots carry the spin-out stamp (the payload
+        # lives in historical_open_items)
         self.assertEqual(
             self.sidecar_rev_rows(res["id"]),
-            [("open_item / put", res["id"], "name", None, "Alpha")])
+            [("open_item / put", res["id"],
+              "--->[PHASE 2]", "--->[PHASE 2]", "--->[PHASE 2]")])
         self.assertEqual(
             self.history_ref_rows(res["write_id"]),
             [(1, res["write_id"], 1, res["id"])])
+        # the family row: the complete post-put image (name + the
+        # effective state default; the rest NULL), anchored on the main
+        # row's history_id, double-anchored on the request's write_id
+        self.assertEqual(
+            self.open_item_family_rows(1),
+            [(1, "Alpha", "open", None, None, None,
+              None, None, None, None, None)])
+        self.assertEqual(
+            self.open_item_family_write_ids(1),
+            [res["write_id"]])
         # a mint with freeform fields is still exactly one event
         res2 = self.verb("open_item", action="put", name="Track",
                          text="body", state="shelved", current=3)
         self.assertEqual(self.log_count(), before + 2)
         self.assertEqual(
             self.sidecar_rev_rows(res2["id"]),
-            [("open_item / put", res2["id"], "name", None, "Track")])
+            [("open_item / put", res2["id"],
+              "--->[PHASE 2]", "--->[PHASE 2]", "--->[PHASE 2]")])
+        # family row: the complete post-put image (name, the supplied
+        # state, text, freeform_current; the rest NULL)
+        self.assertEqual(
+            self.open_item_family_rows(2),
+            [(2, "Track", "shelved", "body", 3, None, None,
+              None, None, None, None)])
+        self.assertEqual(
+            self.open_item_family_write_ids(2),
+            [res2["write_id"]])
 
     def test_update_mints_exactly_one_row_event(self):
         oid = self.verb("open_item", action="put", name="Alpha")["id"]
         before = self.log_count()
         # a non-rename update (several fields changing at once) is still
-        # ONE event for the row -- stamped with the identity field
+        # ONE event for the row -- the value slots carry the spin-out
+        # stamp; the per-column delta is the family rows
         res = self.verb("open_item", action="put", id=oid, state="shelved",
                         text="body", current=3)
         self.assertEqual(self.log_count(), before + 1)
         self.assertEqual(
             self.sidecar_rev_rows(oid)[-1],
-            ("open_item / put", oid, "name", "Alpha", "Alpha"))
+            ("open_item / put", oid, "--->[PHASE 2]",
+             "--->[PHASE 2]", "--->[PHASE 2]"))
         self.assertEqual(
             self.history_ref_rows(res["write_id"]),
             [(2, res["write_id"], 1, oid)])
+        # the family row: the complete post-put image (the changed
+        # columns plus the name, which stayed put), anchored on the
+        # main row's history_id
+        self.assertEqual(
+            self.open_item_family_rows(2),
+            [(2, "Alpha", "shelved", "body", 3, None, None,
+              None, None, None, None)])
+        self.assertEqual(
+            self.open_item_family_write_ids(2),
+            [res["write_id"]])
         # a rename (with a second field changing) is the same one row
-        # event carrying the name delta
+        # event carrying the name delta -- family rows name + total
         res2 = self.verb("open_item", action="put", id=oid, name="Beta",
                          total=7)
         self.assertEqual(self.log_count(), before + 2)
         self.assertEqual(
             self.sidecar_rev_rows(oid)[-1],
-            ("open_item / put", oid, "name", "Alpha", "Beta"))
+            ("open_item / put", oid, "--->[PHASE 2]",
+             "--->[PHASE 2]", "--->[PHASE 2]"))
+        # family row: the complete post-put image (the rename + the new
+        # total over the prior state)
+        self.assertEqual(
+            self.open_item_family_rows(3),
+            [(3, "Beta", "shelved", "body", 3, None, 7,
+              None, None, None, None)])
+        self.assertEqual(
+            self.open_item_family_write_ids(3),
+            [res2["write_id"]])
+
+    def test_clearing_fields_mints_family_row_with_nulls(self):
+        # explicit-null clears are row modifications: the family row is
+        # the complete post-put image with the cleared columns NULL
+        oid = self.verb("open_item", action="put", name="Alpha",
+                        text="body", current=3)["id"]
+        self.verb("open_item", action="put", id=oid,
+                  text=None, current=None)
+        self.assertEqual(
+            self.open_item_family_rows(2),
+            [(2, "Alpha", "open", None, None, None, None,
+              None, None, None, None)])
+
+    def test_mint_explicit_null_records_null_in_snapshot(self):
+        # a supplied explicit null on a mint establishes no value (the
+        # column is not live): the snapshot records the column as NULL,
+        # exactly as if it had been absent
+        oid = self.verb("open_item", action="put", name="Alpha",
+                        text=None)["id"]
+        self.assertEqual(
+            self.open_item_family_rows(1),
+            [(1, "Alpha", "open", None, None, None, None,
+              None, None, None, None)])
+        self.assertIsNone(
+            self.conn.execute(
+                "SELECT text FROM open_items WHERE id=?", (oid,),
+            ).fetchone()["text"])
 
     def test_delete_mints_one_forensic_event(self):
         oid = self.verb("open_item", action="put", name="Alpha",
@@ -323,13 +419,15 @@ class Timeline(QatenaTestCase):
         res = self.verb("open_item", action="delete", id=oid)
         self.assertEqual(self.log_count(), before + 1)
         # the deleted row is ONE forensic event -- the identity field
-        # (name -> NULL); the per-field NULL-ings mint nothing in phase 1
+        # (name -> NULL), UNSTAMPED with real values (the delete is not
+        # spun out) and no family rows
         self.assertEqual(
             self.sidecar_rev_rows(oid)[-1],
             ("open_item / delete", oid, "name", "Alpha", None))
         self.assertEqual(
             self.history_ref_rows(res["write_id"]),
             [(2, res["write_id"], 1, oid)])
+        self.assertEqual(self.open_item_family_rows(2), [])
 
 
 class RowGrainPermutation(QatenaTestCase):
@@ -348,9 +446,27 @@ class RowGrainPermutation(QatenaTestCase):
     FIELDS = ("name", "state", "text", "current", "pending", "total",
               "next", "last", "due", "priority")
 
+    FAMILY_COLS = ("name", "state", "text", "freeform_current",
+                   "freeform_pending", "freeform_total", "freeform_next",
+                   "freeform_last", "freeform_due", "freeform_priority")
+
     def setUp(self):
         super().setUp()
         self.attach_sidecar()
+
+    def _live_row(self, oid):
+        """The item's family columns as a live row (FAMILY_COLS order)."""
+        return self.conn.execute(
+            "SELECT " + ", ".join(self.FAMILY_COLS) +
+            " FROM open_items WHERE id=?", (oid,)).fetchone()
+
+    def _family_row_for(self, hid, live):
+        """The family row a put claims for one item (wide snapshot):
+        the complete post-put image of the ten content columns in
+        FAMILY_COLS order, anchored on hid -- the same image for a mint
+        (the established columns over NULL) and for an update (the
+        changed columns over the pre-put values)."""
+        return (hid,) + tuple(live)
 
     def _values(self, i):
         """Per-combination values: every present field is a guaranteed
@@ -384,7 +500,8 @@ class RowGrainPermutation(QatenaTestCase):
                             **{f: self._values(i)[f]})["id"]
             self.assertEqual(
                 [tuple(r[3:8]) for r in self.sidecar_history_rows(oid)],
-                [("open_item / put", oid, "name", None, name)])
+                [("open_item / put", oid, "--->[PHASE 2]",
+                  "--->[PHASE 2]", "--->[PHASE 2]")])
         self.assertEqual(len(self.sidecar_history_rows()),
                          len(self.FIELDS) - 1)
 
@@ -400,7 +517,8 @@ class RowGrainPermutation(QatenaTestCase):
             self.assertEqual(
                 (rows[-1][3], rows[-1][4], rows[-1][5], rows[-1][6],
                  rows[-1][7]),
-                ("open_item / put", oid, "name", "walk", "walk"))
+                ("open_item / put", oid, "--->[PHASE 2]",
+                 "--->[PHASE 2]", "--->[PHASE 2]"))
         self.assertEqual(len(self.sidecar_history_rows()),
                          len(self.FIELDS) - 1)
 
@@ -419,15 +537,28 @@ class RowGrainPermutation(QatenaTestCase):
                 res = self.verb("open_item", action="put", **args)
                 self.assertIs(res["created"], True)
                 # exactly one row event, whatever the optional fields
-                # carry: the identity field, NULL -> name
+                # carry: the value slots carry the Phase 2 spin-out
+                # stamp (the payload lives in historical_open_items)
                 rows = self.sidecar_history_rows(res["id"])
                 self.assertEqual(
                     [tuple(r[3:8]) for r in rows],
-                    [("open_item / put", res["id"], "name", None, args["name"])])
+                    [("open_item / put", res["id"],
+                      "--->[PHASE 2]", "--->[PHASE 2]",
+                      "--->[PHASE 2]")])
                 # the 1:1 mirror: one ref for the request's write_id
                 self.assertEqual(
                     self.history_ref_rows(res["write_id"]),
                     [(rows[0][0], res["write_id"], 1, res["id"])])
+                # Phase 2 visit 2 (wide snapshot): the family row is the
+                # complete post-put image, 1:1 with the main row,
+                # double-anchored on the request's write_id
+                self.assertEqual(
+                    self.open_item_family_rows(rows[0][0]),
+                    [self._family_row_for(rows[0][0],
+                                          self._live_row(res["id"]))])
+                self.assertEqual(
+                    self.open_item_family_write_ids(rows[0][0]),
+                    [res["write_id"]])
                 successful += 1
         # the invariant: history rows == successful writing requests
         # (512 name-carrying permutations; the 512 nameless ones are
@@ -445,26 +576,40 @@ class RowGrainPermutation(QatenaTestCase):
             vals = self._values(i)
             args = {f: vals[f] for f in self.FIELDS if present[f]}
             before = len(self.sidecar_history_rows())
+            fam_before = len(self.open_item_family_rows())
             res = self.verb("open_item", action="put", id=oid, **args)
             if not any(present.values()):
                 # the empty combination: a true no-op -- success, zero
-                # events (the write_id is minted-but-unrecorded)
+                # events (the write_id is minted-but-unrecorded) and
+                # zero family rows
                 self.assertEqual(len(self.sidecar_history_rows()), before)
                 self.assertEqual(self.history_ref_rows(res["write_id"]), [])
+                self.assertEqual(len(self.open_item_family_rows()),
+                                 fam_before)
             else:
                 rows = self.sidecar_history_rows(oid)
-                # exactly one row event per modified row -- the identity
-                # field (a rename carries the name delta; a non-rename
-                # update has old == new)
+                # exactly one row event per modified row -- the value
+                # slots carry the Phase 2 spin-out stamp
                 self.assertEqual(len(rows), before + 1)
                 self.assertEqual(
                     (rows[-1][3], rows[-1][4], rows[-1][5], rows[-1][6],
                      rows[-1][7]),
-                    ("open_item / put", oid, "name", cur_name,
-                     vals["name"] if present["name"] else cur_name))
+                    ("open_item / put", oid, "--->[PHASE 2]",
+                     "--->[PHASE 2]", "--->[PHASE 2]"))
                 self.assertEqual(
                     self.history_ref_rows(res["write_id"]),
                     [(rows[-1][0], res["write_id"], 1, oid)])
+                # Phase 2 visit 2 (wide snapshot): the family row is the
+                # complete post-put image (unchanged columns carry their
+                # pre-put values), 1:1 with the claiming main row,
+                # double-anchored on the request's write_id
+                self.assertEqual(
+                    self.open_item_family_rows(rows[-1][0]),
+                    [self._family_row_for(rows[-1][0],
+                                          self._live_row(oid))])
+                self.assertEqual(
+                    self.open_item_family_write_ids(rows[-1][0]),
+                    [res["write_id"]])
                 if present["name"]:
                     cur_name = vals["name"]
                 successful += 1
@@ -480,26 +625,37 @@ class RowGrainPermutation(QatenaTestCase):
         # event for the mint, one forensic event for the delete
         res = self.verb("open_item", action="put", **self._values(0))
         self.assertEqual(len(self.sidecar_history_rows(res["id"])), 1)
+        # Phase 2 visit 2 (wide snapshot): the mint's family row = the
+        # complete post-put image (ONE row, whatever the fields carry);
+        # the delete mints none
+        fam = self.open_item_family_rows()
+        self.assertEqual(len(fam), 1)
         resd = self.verb("open_item", action="delete", id=res["id"])
         rows = self.sidecar_history_rows(res["id"])
         self.assertEqual(
             [tuple(r[3:8]) for r in rows],
-            [("open_item / put", res["id"], "name", None, "perm-0000"),
+            [("open_item / put", res["id"], "--->[PHASE 2]",
+              "--->[PHASE 2]", "--->[PHASE 2]"),
              ("open_item / delete", res["id"], "name", "perm-0000", None)])
         self.assertEqual(
             self.history_ref_rows(resd["write_id"]),
             [(rows[-1][0], resd["write_id"], 1, res["id"])])
+        self.assertEqual(self.open_item_family_rows(), fam)
         # delete by name: the same one-event grain
         oid2 = self.verb("open_item", action="put", name="Vestige")["id"]
+        fam2 = self.open_item_family_rows()
+        self.assertEqual(len(fam2), 2)  # + the name-only mint's row
         resd2 = self.verb("open_item", action="delete", name="Vestige")
         rows2 = self.sidecar_history_rows(oid2)
         self.assertEqual(
             [tuple(r[3:8]) for r in rows2],
-            [("open_item / put", oid2, "name", None, "Vestige"),
+            [("open_item / put", oid2, "--->[PHASE 2]",
+              "--->[PHASE 2]", "--->[PHASE 2]"),
              ("open_item / delete", oid2, "name", "Vestige", None)])
         self.assertEqual(
             self.history_ref_rows(resd2["write_id"]),
             [(rows2[-1][0], resd2["write_id"], 1, oid2)])
+        self.assertEqual(self.open_item_family_rows(), fam2)
         # absent targets: rejected, no rows
         before = len(self.sidecar_history_rows())
         self.expect_error("not_found", "open_item", action="delete",

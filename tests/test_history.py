@@ -793,13 +793,15 @@ class ChainMinting(Base):
 
 class OpenItemMinting(Base):
     """SPEC 3.17 open_item rows (per-row grain): a modified open_items
-    row mints exactly ONE event, whatever the optional fields carry --
-    the row's identity field (name). A mint: (name, NULL -> name); a
-    rename: (name, old -> new); a non-rename update (any fields
-    changing, incl. explicit-null clears): (name, name -> name); a
-    no-op put: nothing; a delete: one forensic (name, name -> NULL).
-    Per-field deltas are phase-2 side-table material; the full 2^10
-    optional-field permutation is covered in
+    row mints exactly ONE event, whatever the optional fields carry.
+    Phase 2 visit 2 (ruled 2026-12-05): the put's value slots carry
+    the spin-out stamp -- the payload lives in the sidecar's
+    historical_open_items, one row per claiming put (the complete
+    post-put image of the row's ten content columns, 1:1 with the
+    main row's history_id); a no-op put: nothing; a
+    delete: one forensic (name, name -> NULL) with real values
+    (unstamped, no family rows). The full 2^10 optional-field
+    permutation (incl. the family-row counts) is covered in
     tests/test_open_item.py::RowGrainPermutation."""
 
     def test_creation_mints_exactly_one_row_event(self):
@@ -811,30 +813,41 @@ class OpenItemMinting(Base):
             "priority": "low"})
         oid = res["id"]
         # row grain: a mint is ONE modified row -> exactly ONE event,
-        # whatever the optional fields carry
+        # whatever the optional fields carry -- Phase 2 visit 2: the
+        # value slots carry the spin-out stamp (the wide-snapshot
+        # payload lives in historical_open_items)
         self.assertEqual(
             [r[:4] for r in self.rows_for(key, oid)],
-            [(oid, "name", None, "buy milk")])
+            [(oid, "--->[PHASE 2]",
+              "--->[PHASE 2]",
+              "--->[PHASE 2]")])
 
     def test_creation_with_default_state_mints_only_the_name_row(self):
         key = self.make()
         oid = self.w(key, "open_item", action="put", name="A")["id"]
-        # the state default applies on the row but mints nothing
+        # the state default applies on the row; the put's value slots
+        # carry the Phase 2 spin-out stamp
         self.assertEqual(
             [r[:4] for r in self.rows_for(key, oid)],
-            [(oid, "name", None, "A")])
+            [(oid, "--->[PHASE 2]",
+              "--->[PHASE 2]",
+              "--->[PHASE 2]")])
 
     def test_rename_state_and_text_changes(self):
         key = self.make()
         oid = self.w(key, "open_item", action="put", name="A")["id"]
         self.w(key, "open_item", action="put", id=oid, name="B",
                state="shelved", text="t")
-        # the rename + field changes are ONE row event carrying the
-        # name delta
+        # the rename + field changes are ONE row event -- the value
+        # slots carry the Phase 2 spin-out stamp
         self.assertEqual(
             [r[:4] for r in self.rows_for(key, oid)],
-            [(oid, "name", None, "A"),
-             (oid, "name", "A", "B")])
+            [(oid, "--->[PHASE 2]",
+              "--->[PHASE 2]",
+              "--->[PHASE 2]"),
+             (oid, "--->[PHASE 2]",
+              "--->[PHASE 2]",
+              "--->[PHASE 2]")])
 
     def test_update_mints_one_row_event_whatever_the_columns(self):
         key = self.make()
@@ -842,12 +855,17 @@ class OpenItemMinting(Base):
                      current=1, total=2)["id"]
         self.w_args(key, "open_item",
                     {"action": "put", "id": oid, "current": 2, "next": "x"})
-        # a non-rename update is ONE row event stamped with the
-        # identity field (old == new); per-column deltas mint nothing
+        # a non-rename update is ONE row event -- the value slots
+        # carry the Phase 2 spin-out stamp (the wide-snapshot
+        # payload lives in historical_open_items)
         self.assertEqual(
             [r[:4] for r in self.rows_for(key, oid)],
-            [(oid, "name", None, "A"),
-             (oid, "name", "A", "A")])
+            [(oid, "--->[PHASE 2]",
+              "--->[PHASE 2]",
+              "--->[PHASE 2]"),
+             (oid, "--->[PHASE 2]",
+              "--->[PHASE 2]",
+              "--->[PHASE 2]")])
 
     def test_clearing_fields_mints_the_row_event(self):
         key = self.make()
@@ -855,12 +873,18 @@ class OpenItemMinting(Base):
                      text="t", current=1)["id"]
         self.w(key, "open_item", action="put", id=oid,
                text=None, current=None)
-        # clearing is a row modification: ONE row event (the per-field
-        # NULL-ings mint nothing)
+        # clearing is a row modification: ONE row event -- the value
+        # slots carry the Phase 2 spin-out stamp (the wide-snapshot
+        # payload, NULLs as stored, lives in
+        # historical_open_items)
         self.assertEqual(
             [r[:4] for r in self.rows_for(key, oid)],
-            [(oid, "name", None, "A"),
-             (oid, "name", "A", "A")])
+            [(oid, "--->[PHASE 2]",
+              "--->[PHASE 2]",
+              "--->[PHASE 2]"),
+             (oid, "--->[PHASE 2]",
+              "--->[PHASE 2]",
+              "--->[PHASE 2]")])
 
     def test_delete_mints_one_forensic_event(self):
         key = self.make()
@@ -868,10 +892,13 @@ class OpenItemMinting(Base):
                      state="shelved", text="t", current=5)["id"]
         self.w(key, "open_item", action="delete", id=oid)
         # the deleted row is ONE forensic event -- the identity field
-        # (name -> NULL); the per-field NULL-ings mint nothing
+        # (name -> NULL) with REAL values (the delete is not spun out,
+        # no family rows); the mint's put row carries the stamp
         self.assertEqual(
             [r[:4] for r in self.rows_for(key, oid)],
-            [(oid, "name", None, "A"),
+            [(oid, "--->[PHASE 2]",
+              "--->[PHASE 2]",
+              "--->[PHASE 2]"),
              (oid, "name", "A", None)])
 
 

@@ -328,6 +328,35 @@ SIDECAR_STATEMENTS = [
     source_uuid TEXT,
     saga       TEXT
 )""",
+    # the open-items family table (Phase 2 visit 2, ruled 2026-12-05):
+    # the COMPLETE POST-PUT image of the open_items row an open_item put
+    # claims -- the wide SNAPSHOT shape (the historical_blade_order
+    # species: the recorded datum is the state after the verb, not the
+    # delta). Ten content columns mirror the live table's content columns
+    # exactly; id / created / updated excluded (the anchor row carries the
+    # uuid and created; updated is a machine-timestamp sidekick, never an
+    # independent claim). history_id = the claiming row's PK, 1:1;
+    # write_id = the request's UUIDv7 as a regular column (the double
+    # anchor, ruled 2026-12-05 -- the pair catches a whole payload).
+    # open_item / delete mints ZERO rows (replay walks the main history;
+    # the delete's forensic row is the record). Rows mint NO history rows
+    # and NO history_refs mirror (the anchor is a pointer, not a claim);
+    # the table sits outside the full-bijection subject set (the visit-1
+    # precedent).
+    """CREATE TABLE IF NOT EXISTS historical_open_items (
+    history_id        INTEGER PRIMARY KEY,
+    write_id          TEXT(36),
+    name              TEXT,
+    state             TEXT,
+    text              TEXT,
+    freeform_current  INTEGER   DEFAULT NULL,
+    freeform_pending  INTEGER   DEFAULT NULL,
+    freeform_total    INTEGER   DEFAULT NULL,
+    freeform_next     TEXT      DEFAULT NULL,
+    freeform_last     TEXT      DEFAULT NULL,
+    freeform_due      TEXT      DEFAULT NULL,
+    freeform_priority TEXT      DEFAULT NULL
+)""",
 ]
 
 
