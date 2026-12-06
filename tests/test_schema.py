@@ -477,3 +477,29 @@ class SidecarDdl(unittest.TestCase):
             "SELECT sql FROM sqlite_master WHERE type = 'table' "
             "AND name = 'historical_vambrace_ops'").fetchone()["sql"]
         self.assertIn("REFERENCES history(history_id)", sql)
+
+    def test_historical_chain_intentions_columns(self):
+        # the intention-entity family table (Phase 2 visit 3, ruled
+        # 2026-12-06): the wide snapshot -- name + no_autolink are the
+        # row's ENTIRE content surface; the subject uuid rides the
+        # anchor row ("derived on the JOIN walk"), so no intention_id
+        cols = {r["name"]: r["type"] for r in self.conn.execute(
+            "PRAGMA table_info(historical_chain_intentions)")}
+        self.assertEqual(
+            list(cols), ["history_id", "write_id", "name", "no_autolink"])
+        notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
+            "PRAGMA table_info(historical_chain_intentions)")}
+        self.assertEqual(notnull["write_id"], 1)
+        self.assertEqual(notnull["name"], 1)
+        self.assertEqual(notnull["no_autolink"], 1)
+
+    def test_historical_chain_intentions_pk_and_fk(self):
+        # history_id is the PK (1:1 with the claiming history row) and
+        # the DDL carries the FK onto the sidecar's history
+        pk = [r["name"] for r in self.conn.execute(
+            "PRAGMA table_info(historical_chain_intentions)") if r["pk"]]
+        self.assertEqual(pk, ["history_id"])
+        sql = self.conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' "
+            "AND name = 'historical_chain_intentions'").fetchone()["sql"]
+        self.assertIn("REFERENCES history(history_id)", sql)

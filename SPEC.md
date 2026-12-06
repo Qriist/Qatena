@@ -976,6 +976,29 @@ CREATE TABLE IF NOT EXISTS historical_open_items (
   freeform_due      TEXT      DEFAULT NULL,
   freeform_priority TEXT      DEFAULT NULL
 );
+-- the intention-entity family table (Phase 2 visit 3, ruled 2026-12-06;
+-- put + delete first): the COMPLETE POST-PUT image of the
+-- chain_intentions row an `intention / put` claims - the wide SNAPSHOT
+-- shape (visit 2's precedent): name + no_autolink are the row's ENTIRE
+-- content surface; id / created / updated excluded (the anchor row
+-- carries the uuid and created), and the subject uuid is excluded too
+-- ("derived on the JOIN walk" - the family tables never repeat the
+-- subject; the user-penned DDL minus intention_id). Covers the fresh
+-- mint, the O1 refining row, and the chain_put / chain_split ride-along
+-- mints alike (the family op). `intention / delete` mints ZERO rows
+-- here (the visit-2 precedent - replay re-fires delete by uuid off the
+-- anchor; the forensic name no longer rides the row); rename / detach
+-- join at their own visits. history_id = the claiming row's PK, 1:1
+-- (REFERENCES per the ruling-#5 anchor mechanic); write_id = the
+-- request's UUIDv7 as a regular column (the double anchor). No history
+-- rows and no history_refs mirror -- the anchor is a pointer, not a
+-- claim; the table sits outside the full-bijection subject set.
+CREATE TABLE IF NOT EXISTS historical_chain_intentions (
+  history_id INTEGER PRIMARY KEY REFERENCES history(history_id),
+  write_id   TEXT(36) NOT NULL,
+  name       TEXT NOT NULL,
+  no_autolink INTEGER NOT NULL DEFAULT 0
+);
 ```
 
 All-scalar, no JSON. No `reason` column: the write IS the why — `op` on the row,
@@ -1007,7 +1030,15 @@ delete token joins the stamping lifecycle - `--->[PHASE 2]` during the
 shape work, `[PHASE 2][COMPLETE]` after confirmation - so the open_item
 put's and delete's rows both carry `[PHASE 2][COMPLETE]`); the
 host-side `rulings` ride-alongs carry no family payload - rulings get
-their own shape-establishing visit).
+their own shape-establishing visit). Visit 3 (ruled 2026-12-06; BUILT
+2026-12-06, put + delete first): `intention / put` →
+`historical_chain_intentions` (the wide SNAPSHOT of the entity's ENTIRE
+content surface - name + no_autolink; the subject uuid is derived from
+the anchor -- "derived on the JOIN walk" -- so the table carries no
+intention_id; the chain_put / chain_split ride-along mints land there
+too, the family op); `intention / delete` mints NO family row (the
+visit-2 precedent) and its row carries the stamp; rename / detach keep
+real values until their visits).
 
 **The three ids and the one-verb law.** A request mints a UUIDv7 `write_id`
 (§1.5) and — for every row-modifying event it causes — one `history` row plus
@@ -1736,9 +1767,15 @@ address existing intentions. Every call mints a `write_id` (row or not, §1.5); 
 per-action `history` rows follow the one-verb mint map (§3.17): `put` claims the
 entity row (a no-op upsert claims none), `rename` claims the `name` row, `detach`
 claims the membership-event row UNDER THE INTENTION (the subject, ruling
-2026-12-06), and `delete`
-claims the forensic row. A no-op action is a zero-event write: no `history` row, no
-refs, no bump.
+2026-12-06), and `delete` claims the forensic row. A no-op action is a
+zero-event write: no `history` row, no refs, no bump. The visit-3 spin-out
+(put + delete, ruled 2026-12-06): the put/delete rows carry the stamp in
+their value slots — the put's payload rides 1:1 in `historical_chain_intentions`
+(the wide snapshot: name + no_autolink -- the entity's entire content surface;
+the subject is derived from the anchor, so the table carries no intention_id;
+the chain_put / chain_split ride-along mints land there too), and the delete
+mints NO family row (replay re-fires delete by uuid off the anchor); rename /
+detach keep real values until their visits.
 
 - `put` — open_item-style presence-masked upsert by name. `id` takes precedence and must
   agree with a supplied `name` (an id-addressed put is not a rename — rename is the

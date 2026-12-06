@@ -880,8 +880,9 @@ class SplitRulings(QatenaTestCase):
         ).fetchone()["id"]
         rows = _rows_for_wid(self, res["write_id"])
         self.assertEqual(rows[0],
-                         ("intention / put", iid, "name", None,
-                          "Fresh Stratum"))  # ride-along leads
+                         ("intention / put", iid, "--->[PHASE 2]",
+                          "--->[PHASE 2]",
+                          "--->[PHASE 2]"))  # ride-along leads
         self.assertEqual(rows[1],
                          ("chain / split", sid, "chain_split", None, nid))
         # clones (the source's slot-list order) then moves (param order)

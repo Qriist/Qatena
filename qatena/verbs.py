@@ -267,11 +267,12 @@ class _Tx:
         # Phase 2 family payloads (ruled 2026-12-05): the claiming
         # revision's INDEX -> its family row's column VALUES (visit 2:
         # open_item / put -> historical_open_items, the wide snapshot:
-        # the complete post-put image of the row's ten content columns),
-        # landed by _mint_events in the same spanning tx, anchored on
-        # the revision's minted history_id (+ the request's write_id,
-        # the double anchor). A revision with no payload mints no
-        # family row.
+        # the complete post-put image of the row's ten content columns;
+        # visit 3: intention / put -> historical_chain_intentions, the
+        # wide snapshot of name + no_autolink), landed by _mint_events
+        # in the same spanning tx, anchored on the revision's minted
+        # history_id (+ the request's write_id, the double anchor). A
+        # revision with no payload mints no family row.
         self.families = {}
 
     def start_block(self):
@@ -364,24 +365,33 @@ def _mint_events(conn, write_id, tx):
             "INSERT INTO history_refs (history_id, write_id, write_index, "
             "uuid) VALUES (?, ?, ?, ?)",
             (hid, write_id, i, uuid))
-        # family row (visit 2: open_item / put -> historical_open_items):
-        # the complete POST-PUT image of the claimed row's ten content
-        # columns (the wide snapshot, ruled 2026-12-05), anchored on this
+        # family row (the spun-out op's wide snapshot), anchored on this
         # revision's minted history_id + the request's write_id (the
         # double anchor), landed in the same spanning tx. 1:1 with the
         # claiming row via the history_id PK. No history_refs mirror --
         # the anchor is a pointer, not a claim; the table sits outside
-        # the full-bijection subject set.
+        # the full-bijection subject set. The op picks the table:
+        # visit 2 `open_item / put` -> historical_open_items (the ten
+        # content columns); visit 3 `intention / put` ->
+        # historical_chain_intentions (name + no_autolink -- the row's
+        # entire content surface; ride-along mints land here too).
         family = tx.families.get(i - 1)
         if family is not None:
-            conn.execute(
-                "INSERT INTO hist.historical_open_items "
-                "(history_id, write_id, name, state, text, "
-                "freeform_current, freeform_pending, freeform_total, "
-                "freeform_next, freeform_last, freeform_due, "
-                "freeform_priority) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (hid, write_id, *family))
+            if op == _op_token("intention", "put"):
+                conn.execute(
+                    "INSERT INTO hist.historical_chain_intentions "
+                    "(history_id, write_id, name, no_autolink) "
+                    "VALUES (?, ?, ?, ?)",
+                    (hid, write_id, *family))
+            else:
+                conn.execute(
+                    "INSERT INTO hist.historical_open_items "
+                    "(history_id, write_id, name, state, text, "
+                    "freeform_current, freeform_pending, freeform_total, "
+                    "freeform_next, freeform_last, freeform_due, "
+                    "freeform_priority) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (hid, write_id, *family))
     # historical_blade_order snapshots (2026-12-01 ruling): per verb
     # instance (block), the complete post-verb slot lists of its touched
     # chains, every row tagged with the block's ANCHOR history_id (+ the
@@ -486,6 +496,15 @@ _PHASE2_STAMPS = {
     # joins the family's stamping lifecycle, ruled 2026-12-05):
     "open_item / put": PHASE2_STAMP_COMPLETE,
     "open_item / delete": PHASE2_STAMP_COMPLETE,
+    # visit 3 (the intention family) -- put + delete first (user
+    # 2026-12-06): the put's payload lives in historical_chain_intentions
+    # (the wide snapshot: name + no_autolink -- the row's entire content
+    # surface; ride-along mints land there too, the family op); delete
+    # mints ZERO family rows (the visit-2 precedent -- replay re-fires
+    # delete by uuid off the anchor). rename / detach join at their own
+    # visits (their rows keep real field/old/new until then).
+    "intention / put": PHASE2_STAMP_IN_DISCUSSION,
+    "intention / delete": PHASE2_STAMP_IN_DISCUSSION,
 }
 
 
@@ -693,9 +712,12 @@ def _intention_entries(conn, tx, intentions):
                 (sid, name, no_autolink or 0, tx.now, tx.now),
             )
             # The name always mints (a first appearance is a change),
-            # family op `intention / put`; no_autolink rides the INSERT as
-            # replay data (no dedicated field row).
+            # family op `intention / put`; the visit-3 spin-out records
+            # the POST-MINT snapshot (name + no_autolink) in
+            # historical_chain_intentions, anchored at flush.
+            idx = len(tx.revisions)
             _rev(tx, sid, "name", None, name, op=_op_token("intention", "put"))
+            tx.families[idx] = (name, no_autolink or 0)
             changed = True
         else:
             sid = row["id"]
@@ -710,8 +732,12 @@ def _intention_entries(conn, tx, intentions):
                 # The row was modified (refining-variable-only) -> it
                 # claims exactly ONE event, O1 shape: the identity field,
                 # old == new (appended directly -- _rev dedups those).
+                # The visit-3 spin-out records the POST-image (the
+                # unchanged name + the new no_autolink).
+                idx = len(tx.revisions)
                 tx.revisions.append(
                     (_op_token("intention", "put"), sid, "name", name, name))
+                tx.families[idx] = (name, no_autolink)
                 changed = True
         if row is None:
             eff_flag = no_autolink or 0
@@ -2685,9 +2711,13 @@ def _h_intention_put(conn, args, tx):
             (sid, name, no_autolink or 0, tx.now, tx.now),
         )
         # The name always mints on a fresh mint (a first appearance is a
-        # change); no_autolink is a refining variable: no event (replay
-        # applies the stored value, incl. the 0 default).
+        # change); the visit-3 spin-out records the POST-MINT snapshot
+        # (name + no_autolink -- the row's entire content surface) in
+        # historical_chain_intentions, anchored on this revision's
+        # minted history_id at flush.
+        idx = len(tx.revisions)
         _rev(tx, sid, "name", None, name)
+        tx.families[idx] = (name, no_autolink or 0)
         created = True
     else:
         sid = row["id"]
@@ -2701,16 +2731,20 @@ def _h_intention_put(conn, args, tx):
             # the identity field, old == new (the full-bijection ruling
             # of 2026-12-01 resolved the open_item/intention
             # disagreement in favor of the open_item shape; J1
-            # superseded). The refining values themselves mint no
-            # dedicated field rows (phase-2 material).
+            # superseded). The visit-3 spin-out records the POST-image
+            # (the unchanged name + the new no_autolink) -- replay
+            # re-fires put(name, no_autolink) and the live verb's
+            # presence-masked diffing reproduces exactly the change.
             cols = ", ".join(c + " = ?" for c, _ in changed)
             conn.execute(
                 f"UPDATE chain_intentions SET {cols}, updated = ? WHERE id = ?",
                 [v for _, v in changed] + [tx.now, sid],
             )
+            idx = len(tx.revisions)
             tx.revisions.append(
                 (_op_token("intention", "put"), sid, "name",
                  row["name"], row["name"]))
+            tx.families[idx] = (row["name"], no_autolink)
     fresh = conn.execute(
         "SELECT * FROM chain_intentions WHERE id = ?", (sid,)).fetchone()
     out = _bare(fresh)

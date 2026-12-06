@@ -10,7 +10,12 @@ its only chain-side effect. Events: put mints the name on a fresh mint
 (identity field, old == new); rename mints the name old->new; detach
 mints the membership-event row UNDER THE INTENTION (the subject,
 ruling 2026-12-06; the chain's name -> NULL); delete mints
-one forensic row (name -> NULL, the J6 precedent)."""
+one forensic row (the J6 precedent). The visit-3 spin-out (put +
+delete, ruled 2026-12-06): those rows carry the stamp in their value
+slots -- the payload lives in historical_chain_intentions (the wide
+snapshot: name + no_autolink); delete mints NO family row (replay
+re-fires it by uuid off the anchor); rename / detach keep real values
+until their visits."""
 import unittest
 
 from qatena.uuid7 import new_uuid7
@@ -35,10 +40,19 @@ class Put(QatenaTestCase):
         self.assertRegex(res["updated"], ISO_RE)
         self.assertEqual(self.log_count(), before + 1)
         # a fresh mint mints the name row (a first appearance is a
-        # change); the 0 default is a refining variable: no event
+        # change); the visit-3 spin-out STAMPS the value slots -- the
+        # payload (name + no_autolink: the row's entire content
+        # surface) lives in historical_chain_intentions
         self.assertEqual(
             self.sidecar_rev_rows(res["id"]),
-            [("intention / put", res["id"], "name", None, "Vault")])
+            [("intention / put", res["id"], "--->[PHASE 2]",
+              "--->[PHASE 2]", "--->[PHASE 2]")])
+        # the family row: the post-mint image, anchored on the main
+        # row's history_id, double-anchored on the request's write_id
+        self.assertEqual(self.intention_family_rows(1),
+                         [(1, "Vault", 0)])
+        self.assertEqual(self.intention_family_write_ids(1),
+                         [res["write_id"]])
 
     def test_supplied_no_autolink_honored_at_mint(self):
         res = self.verb("intention", action="put", name="Vault",
@@ -68,14 +82,18 @@ class Put(QatenaTestCase):
         self.assertEqual(res["no_autolink"], 1)
         # an update that touches only no_autolink (name unchanged) is
         # still a MODIFIED ROW: it claims exactly ONE event, O1 shape --
-        # the identity field, old == new (full-bijection ruling; the
-        # refining value itself mints no dedicated field row)
+        # the identity field, old == new (full-bijection ruling); the
+        # visit-3 spin-out stamps the row, the post-image (the new
+        # no_autolink) riding the family table
         self.assertEqual(
             self.history_ref_rows(res["write_id"]),
             [(1, res["write_id"], 1, sid)])
         self.assertEqual(
             self.sidecar_rev_rows(sid)[-1],
-            ("intention / put", sid, "name", "Vault", "Vault"))
+            ("intention / put", sid, "--->[PHASE 2]",
+             "--->[PHASE 2]", "--->[PHASE 2]"))
+        self.assertEqual(self.intention_family_rows(1),
+                         [(1, "Vault", 1)])
 
     def test_same_value_update_is_noop(self):
         self.attach_sidecar()
@@ -265,15 +283,20 @@ class Delete(QatenaTestCase):
         self.assertEqual(res["name"], "Vault")
         self.assertIn("write_id", res)
         # the entity is gone, and the deleted row claims ONE forensic
-        # event -- the identity field (name -> NULL), the J6 precedent
-        # (the 2026-12-01 full-bijection ruling closes the step-27
-        # violator in this shape): the write_id is recorded
+        # event -- the J6 precedent (the 2026-12-01 full-bijection
+        # ruling closes the step-27 violator in this shape): the
+        # write_id is recorded. The visit-3 spin-out STAMPS the row and
+        # mints NO family row (the visit-2 delete precedent -- replay
+        # re-fires delete by uuid off the anchor; the forensic name
+        # value no longer rides the row)
         self.assertEqual(
             self.history_ref_rows(res["write_id"]),
             [(1, res["write_id"], 1, sid)])
         self.assertEqual(
             self.sidecar_rev_rows(sid),
-            [("intention / delete", sid, "name", "Vault", None)])
+            [("intention / delete", sid, "--->[PHASE 2]",
+              "--->[PHASE 2]", "--->[PHASE 2]")])
+        self.assertEqual(self.intention_family_rows(), [])
         self.assertEqual(self.log_count(), before + 1)
         self.assertIsNone(self.section_no_autolink("Vault"))
 
@@ -356,7 +379,9 @@ class EntityRows(QatenaTestCase):
     family op `chain / put`); detach mints the membership-event row
     UNDER THE INTENTION (the subject, ruling 2026-12-06; the chain's
     name -> NULL); delete mints one forensic
-    row (name -> NULL, the J6 precedent)."""
+    row (the J6 precedent). The visit-3 spin-out (put + delete, ruled
+    2026-12-06): those rows carry the stamp -- the payload lives in
+    historical_chain_intentions; delete mints NO family row."""
 
     def setUp(self):
         super().setUp()
@@ -368,19 +393,26 @@ class EntityRows(QatenaTestCase):
             (name,)).fetchone()["id"]
 
     def test_fresh_mint_mints_only_the_name(self):
-        # a default creation mints the name row (B/0 are the defaults:
-        # refining variables, no events)
+        # a default creation mints the single name row; the visit-3
+        # spin-out stamps its value slots (the payload -- name +
+        # no_autolink -- lives in historical_chain_intentions)
         self.verb("intention", action="put", name="Vault")
         sid = self._sid("Vault")
         self.assertEqual(self.sidecar_rev_rows(sid),
-                         [("intention / put", sid, "name", None, "Vault")])
-        # supplied no_autolink stands as state but mints NOTHING: the
-        # fresh mint is still the single name row
+                         [("intention / put", sid, "--->[PHASE 2]",
+                           "--->[PHASE 2]", "--->[PHASE 2]")])
+        # supplied no_autolink stands as state; the fresh mint is still
+        # the single row event -- the flag rides the family snapshot
         res = self.verb("intention", action="put", name="Depot",
                         no_autolink=1)
         self.assertEqual(res["no_autolink"], 1)
         self.assertEqual(self.sidecar_rev_rows(res["id"]),
-                         [("intention / put", res["id"], "name", None, "Depot")])
+                         [("intention / put", res["id"], "--->[PHASE 2]",
+                           "--->[PHASE 2]", "--->[PHASE 2]")])
+        # the family snapshots: the post-mint images (the 0 default /
+        # the supplied 1), in mint order
+        self.assertEqual(self.intention_family_rows(),
+                         [(1, "Vault", 0), (2, "Depot", 1)])
 
     def test_update_mints_the_o1_row_when_the_name_is_unchanged(self):
         self.verb("intention", action="put", name="Vault")
@@ -392,21 +424,27 @@ class EntityRows(QatenaTestCase):
         self.assertEqual(self.sidecar_rev_rows(sid), before)
         # the changed refining variable (no_autolink) stands as state AND
         # the modified row claims exactly ONE event, O1 shape (identity
-        # field, old == new) -- the refining value itself mints no
-        # dedicated field row (phase-2 material)
+        # field, old == new); the visit-3 spin-out stamps both rows --
+        # the post-images (name + the new no_autolink) ride the family
+        # table
         self.verb("intention", action="put", id=sid, no_autolink=1)
         self.assertEqual(self.section_no_autolink("Vault"), 1)
         self.assertEqual(self.sidecar_rev_rows(sid),
-                         before + [("intention / put", sid, "name",
-                                    "Vault", "Vault")])
+                         before + [("intention / put", sid,
+                                    "--->[PHASE 2]", "--->[PHASE 2]",
+                                    "--->[PHASE 2]")])
+        self.assertEqual(self.intention_family_rows(),
+                         [(1, "Vault", 0), (2, "Vault", 1)])
 
     def test_rename_mints_the_name_row(self):
         self.verb("intention", action="put", name="Vault")
         sid = self._sid("Vault")
         self.verb("intention", action="rename", id=sid, new_name="Coffer")
         self.assertEqual(self.sidecar_rev_rows(sid),
-                         [("intention / put", sid, "name", None, "Vault"),
-                          ("intention / rename", sid, "name", "Vault", "Coffer")])
+                         [("intention / put", sid, "--->[PHASE 2]",
+                           "--->[PHASE 2]", "--->[PHASE 2]"),
+                          ("intention / rename", sid, "name",
+                           "Vault", "Coffer")])
         # onto the own name (Coffer, post-rename): a no-op write, no row
         before = self.sidecar_rev_rows(sid)
         self.verb("intention", action="rename", id=sid, new_name="Coffer")
@@ -422,11 +460,15 @@ class EntityRows(QatenaTestCase):
             {"name": "depot", "no_autolink": 1}])
         cid, vsid, dsid = res["id"], self._sid("vault"), self._sid("depot")
         self.assertEqual(self.sidecar_rev_rows(vsid),
-                         [("intention / put", vsid, "name", None, "vault")])
-        # the supplied refining variable stands as state, mints nothing
+                         [("intention / put", vsid, "--->[PHASE 2]",
+                           "--->[PHASE 2]", "--->[PHASE 2]")])
+        # the supplied refining variable stands as state; the mint's
+        # single row event carries the stamp (the flag rides the family
+        # snapshot)
         self.assertEqual(self.section_no_autolink("depot"), 1)
         self.assertEqual(self.sidecar_rev_rows(dsid),
-                         [("intention / put", dsid, "name", None, "depot")])
+                         [("intention / put", dsid, "--->[PHASE 2]",
+                           "--->[PHASE 2]", "--->[PHASE 2]")])
         # the chain claims only the primary header row (the map rows are
         # disk-only, ruled 2026-12-02; the ride-alongs are above, under
         # the intentions' own uuids)
@@ -440,8 +482,15 @@ class EntityRows(QatenaTestCase):
                   intentions=[{"name": "vault", "no_autolink": 1}])
         self.assertEqual(self.section_no_autolink("vault"), 1)
         self.assertEqual(self.sidecar_rev_rows(),
-                         before + [("intention / put", vsid, "name",
-                                    "vault", "vault")])
+                         before + [("intention / put", vsid,
+                                    "--->[PHASE 2]", "--->[PHASE 2]",
+                                    "--->[PHASE 2]")])
+        # the family snapshots: the two mints (the ride-alongs lead --
+        # history_id 1, 2; the first write's header row is 3) + the O1
+        # post-image (4)
+        self.assertEqual(self.intention_family_rows(),
+                         [(1, "vault", 0), (2, "depot", 1),
+                          (4, "vault", 1)])
 
     def test_detach_mints_the_membership_row_under_the_intention(self):
         self.verb("chain_put", name="Alpha", intentions=[{"name": "vault"}])
@@ -456,9 +505,12 @@ class EntityRows(QatenaTestCase):
         self.assertEqual(self.sidecar_rev_rows(cid),
                          [("chain / put", cid, "name", None, "Alpha")])
         # under the intention: the entity's name row (the FAMILY op
-        # `intention / put`, from chain_put's ride-along) + the detach
+        # `intention / put`, from chain_put's ride-along -- stamped by
+        # the visit-3 spin-out) + the detach (real values until its
+        # visit)
         self.assertEqual(self.sidecar_rev_rows(vsid),
-                         [("intention / put", vsid, "name", None, "vault"),
+                         [("intention / put", vsid, "--->[PHASE 2]",
+                           "--->[PHASE 2]", "--->[PHASE 2]"),
                           ("intention / detach", vsid, "intention",
                            "Alpha", None)])
 

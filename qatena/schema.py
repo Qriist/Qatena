@@ -391,6 +391,28 @@ SIDECAR_STATEMENTS = [
     freeform_due      TEXT      DEFAULT NULL,
     freeform_priority TEXT      DEFAULT NULL
 )""",
+    # the intention-entity family table (Phase 2 visit 3, ruled
+    # 2026-12-06; put + delete first): the COMPLETE POST-PUT image of
+    # the chain_intentions row an `intention / put` claims -- the wide
+    # SNAPSHOT shape (visit 2's precedent): name + no_autolink are the
+    # row's ENTIRE content surface (id/created/updated excluded -- the
+    # anchor row carries the uuid; the subject is "derived on the JOIN
+    # walk", so intention_id is excluded too -- the user-penned DDL
+    # minus the subject column). Covers the fresh mint AND the O1
+    # refining-only row (the post-image) AND the chain_put /
+    # chain_split ride-along mints (the family op). `intention /
+    # delete` mints ZERO family rows (the visit-2 precedent -- replay
+    # re-fires delete by uuid off the anchor); rename / detach join at
+    # their own visits. REFERENCES per the ruling-#5 anchor mechanic
+    # (user discretion 2026-12-06). Rows mint NO history rows and NO
+    # history_refs mirror (the anchor is a pointer, not a claim); the
+    # table sits outside the full-bijection subject set.
+    """CREATE TABLE IF NOT EXISTS historical_chain_intentions (
+    history_id INTEGER PRIMARY KEY REFERENCES history(history_id),
+    write_id   TEXT(36) NOT NULL,
+    name       TEXT NOT NULL,
+    no_autolink INTEGER NOT NULL DEFAULT 0
+)""",
 ]
 
 

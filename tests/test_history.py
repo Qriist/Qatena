@@ -602,14 +602,16 @@ class ChainMinting(Base):
             [(cid, "name", None, "A")])
         self.assertEqual(
             [r[:4] for r in self.rows_for(key, sid)],
-            [(sid, "name", None, "alpha"),
+            [(sid, "--->[PHASE 2]", "--->[PHASE 2]", "--->[PHASE 2]"),
              (sid, "intention", "A", None)])   # detach; beta unchanged
 
     def test_no_autolink_change_mints_the_entity_o1_row(self):
         # a no_autolink-only change adds no membership (add-only): the
         # CHAIN mints nothing, but the modified entity row (refining-
         # variable-only) claims exactly ONE event, O1 shape (identity
-        # field, old == new) with the family op `intention / put`
+        # field, old == new) with the family op `intention / put` -- both
+        # rows carry the visit-3 stamp (the payloads ride
+        # historical_chain_intentions)
         key = self.make()
         cid = self.w(key, "chain_put", name="A",
                      intentions=[{"name": "alpha"}])["id"]
@@ -626,8 +628,8 @@ class ChainMinting(Base):
         self.assertEqual(self.rows_for(key, cid), before)
         self.assertEqual(
             [r[:4] for r in self.rows_for(key, sid)],
-            [(sid, "name", None, "alpha"),
-             (sid, "name", "alpha", "alpha")])
+            [(sid, "--->[PHASE 2]", "--->[PHASE 2]", "--->[PHASE 2]"),
+             (sid, "--->[PHASE 2]", "--->[PHASE 2]", "--->[PHASE 2]")])
         conn = db.connect(self.live_path(key))
         try:
             self.assertEqual(conn.execute(
@@ -658,7 +660,8 @@ class ChainMinting(Base):
         # are disk-only consequences (ruled 2026-12-02: one verb = one
         # history_id; everything inherent to the split mints no row).
         self.assertEqual([r[:4] for r in self.rows_for(key, sid)],
-                         [(sid, "name", None, "alpha")])
+                         [(sid, "--->[PHASE 2]", "--->[PHASE 2]",
+                           "--->[PHASE 2]")])
         self.assertEqual([r[:4] for r in self.rows_for(key, nid)], [])
         self.assertEqual([r[:4] for r in self.rows_for(key, cid)],
                          [(cid, "name", None, "A"),
@@ -704,7 +707,8 @@ class ChainMinting(Base):
         self.assertEqual([r[:4] for r in self.rows_for(key, nid)], [])
         # the ride-along lives under the intention's own uuid
         self.assertEqual([r[:4] for r in self.rows_for(key, sid)],
-                         [(sid, "name", None, "alpha")])
+                         [(sid, "--->[PHASE 2]", "--->[PHASE 2]",
+                           "--->[PHASE 2]")])
         # the source keeps its membership untouched: its own rows are the
         # header birth plus the split's driver row (the fruit map row
         # from the chain_put is disk-only, like all map rows)
