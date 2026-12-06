@@ -1000,17 +1000,19 @@ CREATE TABLE IF NOT EXISTS historical_chain_intentions (
   no_autolink INTEGER NOT NULL DEFAULT 0
 );
 -- the membership-event family table (Phase 2 visit 3, ruled 2026-12-06;
--- the detach visit): the chain endpoint of every `intention / detach`
--- history row - the subject is the INTENTION (the anchor row's uuid,
--- ruling 2026-12-06; "derived on the JOIN walk"), so the table carries
--- the NON-subject endpoint only: chain_id (the user-penned DDL minus
--- intention_id). One row per detach event -- the map-ADD rows are
--- disk-only (the one-verb ruling; detach is the only claimed membership
--- row). history_id = the claiming row's PK, 1:1 (REFERENCES per the
--- ruling-#5 anchor mechanic); write_id = the request's UUIDv7 as a
--- regular column (the double anchor). No history rows and no
--- history_refs mirror -- the anchor is a pointer, not a claim; the
--- table sits outside the full-bijection subject set.
+-- the detach visit + the attach op): the chain endpoint of every
+-- `intention / detach` AND `intention / attach` history row - the
+-- subject is the INTENTION (the anchor row's uuid, ruling 2026-12-06;
+-- "derived on the JOIN walk"), so the table carries the NON-subject
+-- endpoint only: chain_id (the user-penned DDL minus intention_id). One
+-- row per membership event -- the chain_put/split map-ADD rows are
+-- disk-only FOR NOW (the one-verb ruling; the attach op's ride-along
+-- mint hooks in as a later step -- user ruling 2026-12-06: any recorded
+-- op needs a visible tool surface). history_id = the claiming row's PK,
+-- 1:1 (REFERENCES per the ruling-#5 anchor mechanic); write_id = the
+-- request's UUIDv7 as a regular column (the double anchor). No history
+-- rows and no history_refs mirror -- the anchor is a pointer, not a
+-- claim; the table sits outside the full-bijection subject set.
 CREATE TABLE IF NOT EXISTS historical_chain_intention_map (
   history_id INTEGER PRIMARY KEY REFERENCES history(history_id),
   write_id   TEXT(36) NOT NULL,
@@ -1048,17 +1050,18 @@ shape work, `[PHASE 2][COMPLETE]` after confirmation - so the open_item
 put's and delete's rows both carry `[PHASE 2][COMPLETE]`); the
 host-side `rulings` ride-alongs carry no family payload - rulings get
 their own shape-establishing visit). Visit 3 (ruled 2026-12-06; BUILT
-2026-12-06, put + delete + rename + detach): `intention / put` AND
+2026-12-06, put + delete + rename + detach + attach): `intention / put` AND
 `intention / rename` → `historical_chain_intentions` (the wide SNAPSHOT
 of the entity's ENTIRE content surface - name + no_autolink; the
 subject uuid is derived from the anchor -- "derived on the JOIN walk"
 -- so the table carries no intention_id; the chain_put / chain_split
 ride-along mints land there too, the family op; the rename's
 post-image -- the new name + the traveling flag -- rides the SAME
-table); `intention / detach` → `historical_chain_intention_map` (the
-chain endpoint -- the NON-subject endpoint; the subject is the
-intention, ruling 2026-12-06); `intention / delete` mints NO family
-row (the visit-2 precedent) and its row carries the stamp).
+table); `intention / detach` AND `intention / attach` →
+`historical_chain_intention_map` (the chain endpoint -- the
+NON-subject endpoint; the subject is the intention, ruling 2026-12-06);
+`intention / delete` mints NO family row (the visit-2 precedent) and
+its row carries the stamp).
 
 **The three ids and the one-verb law.** A request mints a UUIDv7 `write_id`
 (§1.5) and — for every row-modifying event it causes — one `history` row plus
@@ -1782,21 +1785,21 @@ re-validated against the current state).
 ### 3.21 `intention`
 
 `intention` is the write surface for the intention space (SPEC 3.21). Actions: `put` /
-`rename` / `detach` / `delete`; only `put` can mint the entity — the other three
+`rename` / `detach` / `attach` / `delete`; only `put` can mint the entity — the other four
 address existing intentions. Every call mints a `write_id` (row or not, §1.5); the
 per-action `history` rows follow the one-verb mint map (§3.17): `put` claims the
 entity row (a no-op upsert claims none), `rename` claims the `name` row, `detach`
 claims the membership-event row UNDER THE INTENTION (the subject, ruling
-2026-12-06), and `delete` claims the forensic row. A no-op action is a
+2026-12-06), `attach` claims its MIRROR membership-event row, and `delete` claims the forensic row. A no-op action is a
 zero-event write: no `history` row, no refs, no bump. The visit-3 spin-out
-(put + delete + rename + detach, ruled 2026-12-06): the
-put/rename/detach/delete rows carry the stamp in their value slots — the
+(put + delete + rename + detach + attach, ruled 2026-12-06): the
+put/rename/detach/attach/delete rows carry the stamp in their value slots — the
 put's AND the rename's payload ride 1:1 in `historical_chain_intentions`
 (the wide snapshot: name + no_autolink -- the entity's entire content
 surface; the subject is derived from the anchor, so the table carries no
 intention_id; the chain_put / chain_split ride-along mints land there
 too; the rename's post-image -- the new name + the traveling flag --
-rides the SAME table), the detach's chain endpoint rides
+rides the SAME table), the detach's AND the attach's chain endpoints ride
 `historical_chain_intention_map` (the non-subject endpoint -- the
 subject is the intention, ruling 2026-12-06), and the delete mints NO
 family row (replay re-fires delete by uuid off the anchor).
@@ -1827,6 +1830,18 @@ family row (replay re-fires delete by uuid off the anchor).
   user ruling 2026-12-06; field `intention`, the chain's name→NULL,
   `op` `intention / detach`, per §3.17) — the intention's entity row is untouched. Unknown
   intention or unresolvable chain is `not_found`. Returns the intention record + write id.
+
+- `attach` — required `chain` (id or name string) + the intention addressed by `id` /
+  `name`. Adds the membership row if absent. Idempotent: the response carries
+  `attached: true|false`; a no-op is a zero-event write (the `write_id` is minted but
+  unrecorded — no `history` row, no refs). An actual addition moves the owning chain's
+  `updated` and mints ONE membership-event row on the INTENTION (the subject —
+  user ruling 2026-12-06, symmetric with detach; field `intention`, NULL→the
+  chain's name, `op` `intention / attach`, per §3.17) — the intention's entity row is
+  untouched. Unknown intention or unresolvable chain is `not_found`. Returns the
+  intention record + write id. (User ruling 2026-12-06: any recorded op needs a
+  visible tool surface — attach is the standalone surface; the chain_put
+  ride-along's attach mint hooks in as a LATER step.)
 
 - `delete` — address by `id` or `name`. While member chains exist, reject `not_empty`
   (the message carries the member count + a few names) and delete nothing — emptiness

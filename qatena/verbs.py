@@ -386,7 +386,8 @@ def _mint_events(conn, write_id, tx):
                     "(history_id, write_id, name, no_autolink) "
                     "VALUES (?, ?, ?, ?)",
                     (hid, write_id, *family))
-            elif op == _op_token("intention", "detach"):
+            elif op in (_op_token("intention", "detach"),
+                        _op_token("intention", "attach")):
                 conn.execute(
                     "INSERT INTO hist.historical_chain_intention_map "
                     "(history_id, write_id, chain_id) "
@@ -517,18 +518,19 @@ _PHASE2_STAMPS = {
     "open_item / put": PHASE2_STAMP_COMPLETE,
     "open_item / delete": PHASE2_STAMP_COMPLETE,
     # visit 3 (the intention family) -- put + delete + rename + detach
-    # (user 2026-12-06): the put's AND the rename's payload live in
-    # historical_chain_intentions (the wide snapshot: name +
+    # + attach (user 2026-12-06): the put's AND the rename's payload live
+    # in historical_chain_intentions (the wide snapshot: name +
     # no_autolink -- the row's entire content surface; ride-along mints
     # land there too, the family op; the rename's post-image -- the new
     # name + the traveling flag -- rides the SAME table); the detach's
-    # chain endpoint rides historical_chain_intention_map (the
-    # non-subject endpoint -- the subject is the intention, ruling
+    # AND the attach's chain endpoints ride historical_chain_intention_map
+    # (the non-subject endpoint -- the subject is the intention, ruling
     # 2026-12-06); delete mints ZERO family rows (the visit-2
     # precedent -- replay re-fires delete by uuid off the anchor).
     "intention / put": PHASE2_STAMP_IN_DISCUSSION,
     "intention / rename": PHASE2_STAMP_IN_DISCUSSION,
     "intention / detach": PHASE2_STAMP_IN_DISCUSSION,
+    "intention / attach": PHASE2_STAMP_IN_DISCUSSION,
     "intention / delete": PHASE2_STAMP_IN_DISCUSSION,
 }
 
@@ -2641,23 +2643,25 @@ def _h_deflected_write(conn, args, tx):
 
 def _h_intention(conn, args, tx):
     """The intention tool (SPEC 3.21): the write surface for the intention
-    space. Actions: put | rename | detach | delete. Only put mints; the other
-    three address existing intentions. Every call occupies one write id;
-    a no-op put / detach mints no rows of its own and bumps nothing, as a
+    space. Actions: put | rename | detach | attach | delete. Only put mints; the other
+    actions address existing intentions. Every call occupies one write id;
+    a no-op put / detach / attach mints no rows of its own and bumps nothing, as a
     found open_item put does.
     """
     action = args.get("action")
-    if action not in ("put", "rename", "detach", "delete"):
+    if action not in ("put", "rename", "detach", "attach", "delete"):
         raise VerbError(
             "unsupported_action",
             f"unsupported intention action {action!r} - supported: put, rename, "
-            "detach, delete")
+            "detach, attach, delete")
     if action == "put":
         return _h_intention_put(conn, args, tx)
     if action == "rename":
         return _h_intention_rename(conn, args, tx)
     if action == "detach":
         return _h_intention_detach(conn, args, tx)
+    if action == "attach":
+        return _h_intention_attach(conn, args, tx)
     return _h_intention_delete(conn, args, tx)
 
 
@@ -2854,6 +2858,48 @@ def _h_intention_detach(conn, args, tx):
         detached = False
     out = _bare(row)
     out["detached"] = detached
+    return out
+
+
+def _h_intention_attach(conn, args, tx):
+    """attach: add one chain membership, if absent. Idempotent: the
+    response carries attached true|false and a no-op still occupies its
+    write id (mints no rows). An actual addition moves the owning
+    chain's updated and mints the membership-event row UNDER THE
+    INTENTION (the subject, ruling 2026-12-06 -- symmetric with
+    detach; field `intention`, NULL -> the chain's name; SPEC 3.17) --
+    the intention's entity row is untouched. The visit-3 spin-out
+    stamps the row; the non-subject endpoint (chain_id -- the typed
+    replay datum) rides historical_chain_intention_map. (User ruling
+    2026-12-06: any recorded op needs a visible tool surface -- the
+    chain_put ride-along's attach mint hooks in as a LATER step.)
+    """
+    row = _find_intention(conn, args)
+    sid = row["id"]
+    chain = args.get("chain")
+    if chain is None:
+        raise VerbError("validation_failed", "attach requires a chain")
+    crow = _resolve_chain_ref(conn, chain)
+    cid = crow["id"]
+    exists = conn.execute(
+        "SELECT 1 FROM chain_intention_map WHERE chain_id = ? AND intention_id = ?",
+        (cid, sid)).fetchone()
+    if exists is None:
+        conn.execute(
+            "INSERT INTO chain_intention_map (chain_id, intention_id) "
+            "VALUES (?, ?)", (cid, sid))
+        conn.execute(
+            "UPDATE chain_headers SET updated = ? WHERE id = ?", (tx.now, cid))
+        # the membership event's SUBJECT is the intention (ruling
+        # 2026-12-06); the chain endpoint rides the family table
+        idx = len(tx.revisions)
+        _rev(tx, sid, "intention", None, crow["name"])
+        tx.families[idx] = (cid,)
+        attached = True
+    else:
+        attached = False
+    out = _bare(row)
+    out["attached"] = attached
     return out
 
 

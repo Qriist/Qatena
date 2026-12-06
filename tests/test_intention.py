@@ -1,7 +1,7 @@
 """intention tool (SPEC 3.21): the write surface for the intention space.
-Actions: put | rename | detach | delete; the latter three address
+Actions: put | rename | detach | attach | delete; the latter four address
 existing intentions. Every call returns exactly one minted
-write_id (SPEC 3.17 three-id model); a no-op put/rename/detach is a
+write_id (SPEC 3.17 three-id model); a no-op put/rename/detach/attach is a
 zero-event write (id minted-but-unrecorded) and bumps nothing. The
 tool never touches any chain's content (blades, name); membership is
 its only chain-side effect. Events: put mints the name on a fresh mint
@@ -9,13 +9,17 @@ its only chain-side effect. Events: put mints the name on a fresh mint
 (incl. refining-variable-only, no_autolink) mints exactly ONE O1 event
 (identity field, old == new); rename mints the name old->new; detach
 mints the membership-event row UNDER THE INTENTION (the subject,
-ruling 2026-12-06; the chain's name -> NULL); delete mints
-one forensic row (the J6 precedent). The visit-3 spin-out (put +
-delete, ruled 2026-12-06): those rows carry the stamp in their value
-slots -- the payload lives in historical_chain_intentions (the wide
-snapshot: name + no_autolink); delete mints NO family row (replay
-re-fires it by uuid off the anchor); rename / detach keep real values
-until their visits."""
+ruling 2026-12-06; the chain's name -> NULL); attach mints the mirror
+membership-event row (NULL -> the chain's name -- the same ruling,
+symmetric); delete mints one forensic row (the J6 precedent). The
+visit-3 spin-out (put + rename + detach + attach + delete, ruled
+2026-12-06): all of those rows carry the stamp in their value slots --
+the put/rename payloads live in historical_chain_intentions (the wide
+snapshot: name + no_autolink), the detach/attach chain endpoint rides
+historical_chain_intention_map (chain_id); delete mints NO family row
+(replay re-fires it by uuid off the anchor). attach is a user-callable
+action (user ruling 2026-12-06: any recorded op needs a visible tool
+surface); the chain_put ride-along's attach mint is a later step."""
 import unittest
 
 from qatena.uuid7 import new_uuid7
@@ -284,6 +288,73 @@ class Detach(QatenaTestCase):
                           action="detach", name="Vault", chain="Nobody")
 
 
+class Attach(QatenaTestCase):
+    def test_nonmember_attaches_and_moves_chain_updated(self):
+        self.attach_sidecar()
+        self.insert_section("Vault")
+        cid = self.verb("chain_put", name="Alpha")["id"]
+        sid = sid_of(self, "Vault")
+        before = self.log_count()
+        res = self.verb("intention", action="attach", name="Vault",
+                        chain="Alpha")
+        self.assertTrue(res["attached"])
+        self.assertEqual(res["id"], sid)
+        self.assertEqual(self.section_names(cid), ["Vault"])  # membership added
+        self.assertEqual(self.log_count(), before + 1)
+        # an actual attach mints the membership-event row UNDER THE
+        # INTENTION (the subject, ruling 2026-12-06 -- symmetric with
+        # detach); the visit-3 spin-out stamps the row -- the chain
+        # endpoint (chain_id) rides the map table; the intention's
+        # entity row is untouched
+        self.assertEqual(
+            self.sidecar_rev_rows(sid)[-1],
+            ("intention / attach", sid, "--->[PHASE 2]",
+             "--->[PHASE 2]", "--->[PHASE 2]"))
+        self.assertEqual(self.intention_map_rows(2), [(2, cid)])
+        self.assertEqual(self.intention_map_write_ids(2),
+                         [res["write_id"]])
+        # the tool never touches chain content
+        self.assertEqual(self.verb("chain_put", name="Alpha")["id"], cid)
+
+    def test_by_ids(self):
+        self.insert_section("Vault")
+        cid = self.verb("chain_put", name="Alpha")["id"]
+        res = self.verb("intention", action="attach", id=sid_of(self, "Vault"),
+                        chain=cid)
+        self.assertTrue(res["attached"])
+        self.assertEqual(self.section_names(cid), ["Vault"])
+
+    def test_member_is_idempotent_noop(self):
+        self.attach_sidecar()
+        self.insert_section("Vault")
+        cid = self.verb("chain_put", name="Alpha",
+                        intentions=[{"name": "Vault"}])["id"]
+        before = self.log_count()
+        res = self.verb("intention", action="attach", name="Vault",
+                        chain="Alpha")
+        self.assertFalse(res["attached"])
+        # a no-op still carries its minted write_id; it mints no event
+        # rows, stores no stored write, and bumps nothing
+        self.assertEqual(self.log_count(), before)
+        self.assertEqual(self.history_ref_rows(res["write_id"]), [])
+        self.assertEqual(self.section_names(cid), ["Vault"])
+
+    def test_missing_chain_validation_failed(self):
+        self.insert_section("Vault")
+        self.expect_error("validation_failed", "intention",
+                          action="attach", name="Vault")
+
+    def test_unknown_intention_not_found(self):
+        self.verb("chain_put", name="Alpha")
+        self.expect_error("not_found", "intention",
+                          action="attach", name="Nobody", chain="Alpha")
+
+    def test_unresolvable_chain_not_found(self):
+        self.insert_section("Vault")
+        self.expect_error("not_found", "intention",
+                          action="attach", name="Vault", chain="Nobody")
+
+
 class Delete(QatenaTestCase):
     def test_empty_deleted(self):
         self.attach_sidecar()
@@ -389,10 +460,13 @@ class EntityRows(QatenaTestCase):
     same write (the chain's membership rows ride the chain's uuid,
     family op `chain / put`); detach mints the membership-event row
     UNDER THE INTENTION (the subject, ruling 2026-12-06; the chain's
-    name -> NULL); delete mints one forensic
-    row (the J6 precedent). The visit-3 spin-out (put + delete, ruled
-    2026-12-06): those rows carry the stamp -- the payload lives in
-    historical_chain_intentions; delete mints NO family row."""
+    name -> NULL); attach mints the mirror row (NULL -> the chain's
+    name); delete mints one forensic
+    row (the J6 precedent). The visit-3 spin-out (put + rename +
+    detach + attach + delete, ruled 2026-12-06): those rows carry the
+    stamp -- the put/rename payloads live in
+    historical_chain_intentions, the detach/attach chain endpoint rides
+    historical_chain_intention_map; delete mints NO family row."""
 
     def setUp(self):
         super().setUp()
