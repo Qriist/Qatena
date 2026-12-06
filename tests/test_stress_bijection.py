@@ -46,7 +46,14 @@ Per write the test asserts:
         - blade_delete / open_item delete: the subject's OUTGOING
           reblades;
         - blade_insert / blade_edit: the autolink name-refs (minted +
-          stale removals).
+          stale removals);
+        - intention move: the map changes (the source membership deaths
+          + the destination membership inserts) -- verb-inherent,
+          UNCLAIMED (ruled 2026-12-06); the move rows themselves are
+          ruled extras (the source entity row is unmodified -- the same
+          category as the ruling move/detach rows below); a fresh
+          destination's entity mint IS claimed 1:1 by its put
+          ride-along.
       Rulings (ruled 2026-12-03): EVERY ruled-at edge add/remove is
       unclaimed, whatever verb carried it (the reblade closure makes the
       ruling verb family their only minter -- replay re-fires the ruling
@@ -572,6 +579,24 @@ class StressBijection(unittest.TestCase):
                     for k in [k for k in removed["reblades"] if k[0] == oid]:
                         removed["reblades"].remove(k)
                         mod_count -= 1
+                elif ov == "intention" and oa.get("action") == "move":
+                    # the move's map changes are verb-inherent
+                    # consequences (ruled 2026-12-06): the source
+                    # membership deaths + the destination membership
+                    # inserts are UNCLAIMED (the move rows' subject is
+                    # the source intention, whose entity row is
+                    # unmodified -- the move rows are the ruled extras
+                    # below); a fresh destination's entity mint IS
+                    # claimed 1:1 by its put ride-along (counted in
+                    # mod_count, not excluded). Single-op scope: the
+                    # whole request IS the move, so every map
+                    # add/remove belongs to it.
+                    for k in list(removed["chain_intention_map"]):
+                        removed["chain_intention_map"].remove(k)
+                        mod_count -= 1
+                    for k in list(added["chain_intention_map"]):
+                        added["chain_intention_map"].remove(k)
+                        mod_count -= 1
                 elif ov in ("blade_insert", "blade_edit"):
                     # the autolink name-refs: mints + stale removals,
                     # src = the blade this op wrote (disk-only, ruled
@@ -626,6 +651,11 @@ class StressBijection(unittest.TestCase):
                     not in {k[0] for k in added["rulings"]}
                     and r["uuid"] not in {k[0] for k
                                          in changed["rulings"]}))
+            # an intention move row claims NO row modification of its own
+            # (the source entity row is unmodified; the map changes are
+            # the unclaimed exclusions above) -- the same ruled-extra
+            # category as the ruling move/detach rows
+            extra += sum(1 for r in rows if r["op"] == "intention / move")
 
             self.assertEqual(
                 len(rows), mod_count + extra,
@@ -953,6 +983,28 @@ class StressBijection(unittest.TestCase):
         self._write("S11 intention detach (map row death)", "intention",
                     {"action": "detach", "name": m["name"],
                      "chain": m["chain_id"]}, {})
+        # move: relocate two chains' membership from one intention to a
+        # FRESH destination -- the put ride-along mints first (claimed
+        # 1:1 by its own row); the map changes are verb-inherent
+        # consequences (unclaimed) and the move rows are ruled extras
+        src_i = self._q(
+            "SELECT i.id, i.name FROM chain_intentions i "
+            "JOIN chain_intention_map m ON m.intention_id = i.id "
+            "GROUP BY i.id HAVING COUNT(*) >= 2 "
+            "ORDER BY i.name LIMIT 1")
+        self.assertIsNotNone(
+            src_i, "the battery leaves a 2+-member intention")
+        movers = [r["chain_id"] for r in self._qa(
+            "SELECT chain_id FROM chain_intention_map "
+            "WHERE intention_id = ? ORDER BY chain_id LIMIT 2",
+            (src_i["id"],))]
+        self.assertEqual(len(movers), 2)
+        self._write("S11a intention move (2 chains, fresh destination)",
+                    "intention",
+                    {"action": "move", "name": src_i["name"],
+                     "chain": movers,
+                     "to_intention": "Stress Int Moved"},
+                    {"touched": movers})
 
         # -- blades -------------------------------------------------------
         c1 = self._chain_with(1)

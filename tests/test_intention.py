@@ -1,8 +1,8 @@
 """intention tool (SPEC 3.21): the write surface for the intention space.
-Actions: put | rename | detach | attach | delete; the latter four address
-existing intentions. Every call returns exactly one minted
-write_id (SPEC 3.17 three-id model); a no-op put/rename/detach/attach is a
-zero-event write (id minted-but-unrecorded) and bumps nothing. The
+Actions: put | rename | detach | attach | move | delete; the latter five
+address existing intentions. Every call returns exactly one minted
+write_id (SPEC 3.17 three-id model); a no-op put/rename/detach/attach/move
+is a zero-event write (id minted-but-unrecorded) and bumps nothing. The
 tool never touches any chain's content (blades, name); membership is
 its only chain-side effect. Events: put mints the name on a fresh mint
 (a first appearance is a change); an update that modifies the row
@@ -11,12 +11,15 @@ its only chain-side effect. Events: put mints the name on a fresh mint
 mints the membership-event row UNDER THE INTENTION (the subject,
 ruling 2026-12-06; the chain's name -> NULL); attach mints the mirror
 membership-event row (NULL -> the chain's name -- the same ruling,
-symmetric); delete mints one forensic row (the J6 precedent). The
-visit-3 spin-out (put + rename + detach + attach + delete, ruled
-2026-12-06): all of those rows carry the stamp in their value slots --
-the put/rename payloads live in historical_chain_intentions (the wide
-snapshot: name + no_autolink), the detach/attach chain endpoint rides
-historical_chain_intention_map (chain_id); delete mints NO family row
+symmetric); move mints ONE row per moved chain (subject = the SOURCE
+intention, ruled 2026-12-06); delete mints one forensic row (the J6
+precedent). The visit-3 spin-out (put + rename + detach + attach + move
++ delete, ruled 2026-12-06): all of those rows carry the stamp in their
+value slots -- the put/rename payloads live in
+historical_chain_intentions (the wide snapshot: name + no_autolink),
+the detach/attach chain endpoint rides historical_chain_intention_map
+(chain_id), the move's two non-subject endpoints (the mover + the
+destination) ride historical_intention_moves; delete mints NO family row
 (replay re-fires it by uuid off the anchor). attach is a user-callable
 action (user ruling 2026-12-06: any recorded op needs a visible tool
 surface); the chain_put ride-along's attach mint is a later step."""
@@ -355,6 +358,259 @@ class Attach(QatenaTestCase):
                           action="attach", name="Vault", chain="Nobody")
 
 
+class Move(QatenaTestCase):
+    """intention / move (ruled 2026-12-06): the membership-side mirror of
+    blade_move -- relocates chain membership(s) from the addressed SOURCE
+    intention to a destination. Each moved chain mints ONE stamped
+    `intention / move` row (subject = the source); the two non-subject
+    endpoints (the mover chain_id + the destination to_intention_id) ride
+    historical_intention_moves. A to_intention NAME that does not resolve
+    is MINTED -- an `intention / put` ride-along emitted BEFORE the move
+    rows; an unresolvable ID stays not_found. Edges: to == from is a true
+    no-op (moved: 0, nothing bumped); a chain NOT under the source
+    deflects not_found ATOMICALLY (one bad chain fails the whole batched
+    call, no partial success); a chain ALREADY under the destination is a
+    non-blocking dedupe (the detach leg runs, the attach leg no-ops, the
+    row still mints)."""
+
+    def test_single_move_existing_destination(self):
+        self.attach_sidecar()
+        cid = self.verb("chain_put", name="Alpha",
+                        intentions=[{"name": "Vault"}])["id"]
+        sid = sid_of(self, "Vault")
+        mid = self.verb("intention", action="put", name="Mint")["id"]
+        # hids so far: 1 put Vault, 2 header Alpha, 3 attach, 4 put Mint
+        pre = self.max_history_id()
+        self.assertEqual(pre, 4)
+        before = self.log_count()
+        res = self.verb("intention", action="move", name="Vault",
+                        chain="Alpha", to_intention="Mint")
+        self.assertEqual(res["moved"], 1)
+        self.assertEqual(res["id"], sid)
+        self.assertEqual(self.section_names(cid), ["Mint"])
+        self.assertEqual(self.log_count(), before + 1)
+        # the stamped move row lands UNDER THE SOURCE (the subject); the
+        # visit-3 spin-out carries the stamp -- the two non-subject
+        # endpoints ride historical_intention_moves
+        self.assertEqual(
+            self.sidecar_rev_rows(sid)[-1],
+            ("intention / move", sid, "--->[PHASE 2]",
+             "--->[PHASE 2]", "--->[PHASE 2]"))
+        hid = pre + 1
+        self.assertEqual(self.intention_moves_rows(hid),
+                         [(hid, res["write_id"], cid, mid)])
+        self.assertEqual(self.intention_moves_write_ids(hid),
+                         [res["write_id"]])
+        # one row, write_index 1, under the request's write_id
+        refs = self.history_ref_rows(res["write_id"])
+        self.assertEqual([r[2] for r in refs], [1])
+        self.assertEqual([r[3] for r in refs], [sid])
+        # the tool never touches chain content
+        self.assertEqual(self.verb("chain_put", name="Alpha")["id"], cid)
+
+    def test_batch_move_spans_write_index(self):
+        self.attach_sidecar()
+        a = self.verb("chain_put", name="Alpha",
+                      intentions=[{"name": "Vault"}])["id"]
+        b = self.verb("chain_put", name="Beta",
+                      intentions=[{"name": "Vault"}])["id"]
+        c = self.verb("chain_put", name="Gamma",
+                      intentions=[{"name": "Vault"}])["id"]
+        self.insert_section("Mint")
+        sid = sid_of(self, "Vault")
+        mid = sid_of(self, "Mint")
+        pre = self.max_history_id()
+        res = self.verb("intention", action="move", name="Vault",
+                        chain=["Alpha", "Beta", "Gamma"],
+                        to_intention="Mint")
+        self.assertEqual(res["moved"], 3)
+        for cid in (a, b, c):
+            self.assertEqual(self.section_names(cid), ["Mint"])
+        # the source ends memberless
+        self.assertEqual(self.conn.execute(
+            "SELECT COUNT(*) FROM chain_intention_map "
+            "WHERE intention_id = ?", (sid,)).fetchone()[0], 0)
+        # N move rows under ONE write_id, write_index spanning 1..N
+        refs = self.history_ref_rows(res["write_id"])
+        self.assertEqual([r[2] for r in refs], [1, 2, 3])
+        self.assertEqual([r[3] for r in refs], [sid, sid, sid])
+        rows = self.intention_moves_rows()
+        self.assertEqual([r[0] for r in rows], [pre + 1, pre + 2, pre + 3])
+        self.assertEqual({r[2] for r in rows}, {a, b, c})
+        self.assertTrue(all(r[3] == mid for r in rows))
+        self.assertEqual(set(self.intention_moves_write_ids()),
+                         {res["write_id"]})
+
+    def test_fresh_destination_mints_put_ride_along_first(self):
+        self.attach_sidecar()
+        cid = self.verb("chain_put", name="Alpha",
+                        intentions=[{"name": "Vault"}])["id"]
+        sid = sid_of(self, "Vault")
+        pre = self.max_history_id()
+        res = self.verb("intention", action="move", name="Vault",
+                        chain="Alpha", to_intention="Fresh")
+        self.assertEqual(res["moved"], 1)
+        self.assertEqual(self.section_names(cid), ["Fresh"])
+        fid = sid_of(self, "Fresh")  # the mint landed
+        # emission order: the put ride-along (LOWER history_id) precedes
+        # the move row -- a reference is never emitted before its
+        # referent exists
+        put_hid, move_hid = pre + 1, pre + 2
+        rows = self.sidecar_history_rows()
+        self.assertEqual(rows[put_hid - 1][3], "intention / put")
+        self.assertEqual(rows[put_hid - 1][4], fid)
+        self.assertEqual(rows[move_hid - 1][3], "intention / move")
+        self.assertEqual(rows[move_hid - 1][4], sid)
+        self.assertEqual([r[2] for r in
+                          self.history_ref_rows(res["write_id"])], [1, 2])
+        # the family split: the put's payload rides
+        # historical_chain_intentions (the wide snapshot), the move's
+        # endpoints ride historical_intention_moves
+        self.assertEqual(self.intention_family_rows(put_hid),
+                         [(put_hid, "Fresh", 0)])
+        self.assertEqual(self.intention_moves_rows(move_hid),
+                         [(move_hid, res["write_id"], cid, fid)])
+
+    def test_to_eq_from_is_a_true_noop(self):
+        self.attach_sidecar()
+        cid = self.verb("chain_put", name="Alpha",
+                        intentions=[{"name": "Vault"}])["id"]
+        before = self.log_count()
+        pre = self.max_history_id()
+        bumped = self.conn.execute(
+            "SELECT updated FROM chain_headers WHERE id = ?",
+            (cid,)).fetchone()["updated"]
+        res = self.verb("intention", action="move", name="Vault",
+                        chain="Alpha", to_intention="Vault")
+        self.assertEqual(res["moved"], 0)
+        # zero events, nothing bumped, membership intact
+        self.assertEqual(self.log_count(), before)
+        self.assertEqual(self.max_history_id(), pre)
+        self.assertEqual(self.history_ref_rows(res["write_id"]), [])
+        self.assertEqual(self.section_names(cid), ["Vault"])
+        self.assertEqual(self.conn.execute(
+            "SELECT updated FROM chain_headers WHERE id = ?",
+            (cid,)).fetchone()["updated"], bumped)
+        # the id form addresses the same edge
+        res = self.verb("intention", action="move",
+                        id=sid_of(self, "Vault"), chain=cid,
+                        to_intention=sid_of(self, "Vault"))
+        self.assertEqual(res["moved"], 0)
+        self.assertEqual(self.max_history_id(), pre)
+
+    def test_chain_not_under_source_deflects_atomically(self):
+        self.attach_sidecar()
+        a = self.verb("chain_put", name="Alpha",
+                      intentions=[{"name": "Vault"}])["id"]
+        b = self.verb("chain_put", name="Beta")["id"]  # NOT under Vault
+        self.insert_section("Mint")
+        pre = self.max_history_id()
+        before = self.log_count()
+        # the batch is ATOMIC: Alpha would move, Beta trips #2 -- the
+        # whole call rolls back (rollback + deflection), no partial
+        # success ever lands
+        self.expect_error("not_found", "intention", action="move",
+                          name="Vault", chain=["Alpha", "Beta"],
+                          to_intention="Mint")
+        self.assertEqual(self.max_history_id(), pre)
+        self.assertEqual(self.log_count(), before)
+        self.assertEqual(self.section_names(a), ["Vault"])
+        self.assertEqual(self.section_names(b), [])
+
+    def test_duplicate_chain_trips_on_the_second_hit(self):
+        self.attach_sidecar()
+        cid = self.verb("chain_put", name="Alpha",
+                        intentions=[{"name": "Vault"}])["id"]
+        pre = self.max_history_id()
+        # the duplicate trips #2 on the second hit: the chain is no
+        # longer under the source once the first hit moved it -- and the
+        # atomic rollback takes the first hit's move (and the fresh
+        # destination's mint) down with it
+        self.expect_error("not_found", "intention", action="move",
+                          name="Vault", chain=["Alpha", "Alpha"],
+                          to_intention="Mint")
+        self.assertEqual(self.max_history_id(), pre)
+        self.assertEqual(self.section_names(cid), ["Vault"])
+        self.assertEqual(self.conn.execute(
+            "SELECT COUNT(*) FROM chain_intentions "
+            "WHERE name = 'Mint'").fetchone()[0], 0)
+
+    def test_already_under_destination_dedupe(self):
+        self.attach_sidecar()
+        cid = self.verb("chain_put", name="Alpha",
+                        intentions=[{"name": "Vault"},
+                                    {"name": "Mint"}])["id"]
+        sid = sid_of(self, "Vault")
+        mid = sid_of(self, "Mint")
+        pre = self.max_history_id()
+        res = self.verb("intention", action="move", name="Vault",
+                        chain="Alpha", to_intention="Mint")
+        self.assertEqual(res["moved"], 1)
+        # the detach leg ran, the attach leg no-oped (INSERT OR IGNORE):
+        # the chain ends under the destination only, and the move row
+        # STILL mints (no marker)
+        self.assertEqual(self.section_names(cid), ["Mint"])
+        hid = pre + 1
+        self.assertEqual(
+            self.sidecar_rev_rows(sid)[-1],
+            ("intention / move", sid, "--->[PHASE 2]",
+             "--->[PHASE 2]", "--->[PHASE 2]"))
+        self.assertEqual(self.intention_moves_rows(hid),
+                         [(hid, res["write_id"], cid, mid)])
+
+    def test_unresolvable_to_intention_id_not_found(self):
+        # ids reference, they do not mint: a uuid-format to_intention
+        # that does not resolve stays not_found
+        self.insert_section("Vault")
+        cid = self.verb("chain_put", name="Alpha",
+                        intentions=[{"name": "Vault"}])["id"]
+        self.expect_error("not_found", "intention", action="move",
+                          name="Vault", chain="Alpha",
+                          to_intention=new_uuid7())
+
+    def test_addressed_by_ids(self):
+        self.attach_sidecar()
+        cid = self.verb("chain_put", name="Alpha",
+                        intentions=[{"name": "Vault"}])["id"]
+        sid = sid_of(self, "Vault")
+        mid = self.verb("intention", action="put", name="Mint")["id"]
+        res = self.verb("intention", action="move", id=sid, chain=cid,
+                        to_intention=mid)
+        self.assertEqual(res["moved"], 1)
+        self.assertEqual(self.section_names(cid), ["Mint"])
+
+    def test_missing_chain_validation_failed(self):
+        self.insert_section("Vault")
+        self.expect_error("validation_failed", "intention",
+                          action="move", name="Vault",
+                          to_intention="Mint")
+        self.expect_error("validation_failed", "intention",
+                          action="move", name="Vault", chain=[],
+                          to_intention="Mint")
+
+    def test_missing_to_intention_validation_failed(self):
+        self.insert_section("Vault")
+        cid = self.verb("chain_put", name="Alpha",
+                        intentions=[{"name": "Vault"}])["id"]
+        self.expect_error("validation_failed", "intention",
+                          action="move", name="Vault", chain=cid)
+        self.expect_error("validation_failed", "intention",
+                          action="move", name="Vault", chain=cid,
+                          to_intention="")
+
+    def test_unknown_source_not_found(self):
+        self.verb("chain_put", name="Alpha")
+        self.expect_error("not_found", "intention", action="move",
+                          name="Nobody", chain="Alpha",
+                          to_intention="Mint")
+
+    def test_unresolvable_chain_not_found(self):
+        self.insert_section("Vault")
+        self.expect_error("not_found", "intention", action="move",
+                          name="Vault", chain="Nobody",
+                          to_intention="Mint")
+
+
 class Delete(QatenaTestCase):
     def test_empty_deleted(self):
         self.attach_sidecar()
@@ -431,6 +687,8 @@ class LogSurface(QatenaTestCase):
             (dict(action="rename", name="Depot",
                   new_name="Coffer"), False),                  # name row
             (dict(action="detach", name="Vault", chain="Alpha"), True),  # no-op
+            (dict(action="move", name="Vault", chain="Alpha",
+                  to_intention="Vault"), True),                # no-op (to == from)
             (dict(action="delete", name="Vault"), False),      # forensic name row
         )
         for args, noop in calls:

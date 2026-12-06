@@ -820,6 +820,139 @@ class ChainMinting(Base):
             conn.close()
 
 
+class IntentionMoveMinting(Base):
+    """intention / move rows (ruled 2026-12-06): ONE stamped
+    `intention / move` row per moved chain, SUBJECT = the SOURCE
+    intention (the two non-subject endpoints -- the mover chain_id + the
+    destination to_intention_id -- ride historical_intention_moves; the
+    family rows mint no history_refs mirror of their own, the anchor
+    row's subject mirror is the 1:1 invariant). A fresh to_intention
+    NAME mints as an `intention / put` ride-along emitted BEFORE the
+    move rows (a reference is never emitted before its referent), its
+    family payload riding historical_chain_intentions. A true no-op
+    (to == from) mints nothing."""
+
+    def moves(self, key):
+        """The sidecar's historical_intention_moves rows as
+        (history_id, write_id, chain_id, to_intention_id) in rowid order."""
+        conn = db.connect(self.sidecar_path(key))
+        try:
+            return [tuple(r) for r in conn.execute(
+                "SELECT history_id, write_id, chain_id, to_intention_id "
+                "FROM historical_intention_moves ORDER BY rowid")]
+        finally:
+            conn.close()
+
+    def test_single_move_row_family_and_double_anchor(self):
+        key = self.make()
+        cid = self.w(key, "chain_put", name="A",
+                     intentions=[{"name": "alpha"}])["id"]
+        mid = self.w(key, "intention", action="put", name="mint")["id"]
+        conn = db.connect(self.live_path(key))
+        try:
+            sid = conn.execute(
+                "SELECT id FROM chain_intentions WHERE name = 'alpha'"
+            ).fetchone()["id"]
+        finally:
+            conn.close()
+        res = self.w(key, "intention", action="move", name="alpha",
+                     chain=cid, to_intention="mint")
+        self.assertEqual(res["moved"], 1)
+        # the move row: subject = the SOURCE intention, stamped (the
+        # visit-3 family carries the stamp in the value slots)
+        self.assertEqual(
+            [r[:4] for r in self.rows_for(key, sid)
+             if r[7] == "intention / move"],
+            [(sid, "--->[PHASE 2]", "--->[PHASE 2]", "--->[PHASE 2]")])
+        # the family row: the mover + the destination, double-anchored
+        # on the claiming row's history_id + the request's write_id
+        move_row = [r for r in self.rows_for(key, sid)
+                    if r[7] == "intention / move"][0]
+        self.assertEqual(
+            self.moves(key),
+            [(move_row[4], res["write_id"], cid, mid)])
+
+    def test_fresh_destination_put_ride_along_precedes_move(self):
+        key = self.make()
+        cid = self.w(key, "chain_put", name="A",
+                     intentions=[{"name": "alpha"}])["id"]
+        res = self.w(key, "intention", action="move", name="alpha",
+                     chain=cid, to_intention="fresh")
+        self.assertEqual(res["moved"], 1)
+        conn = db.connect(self.live_path(key))
+        try:
+            ids = dict(conn.execute(
+                "SELECT name, id FROM chain_intentions").fetchall())
+        finally:
+            conn.close()
+        sid, fid = ids["alpha"], ids["fresh"]
+        rows = self.rev_rows(self.sidecar_path(key))
+        put = [r for r in rows if r[0] == fid]
+        move = [r for r in rows if r[0] == sid
+                and r[7] == "intention / move"]
+        self.assertEqual(len(put), 1)
+        self.assertEqual(len(move), 1)
+        # emission order: the put ride-along (LOWER history_id) precedes
+        # the move row; the write spans both (write_index 1, 2)
+        self.assertEqual(put[0][7], "intention / put")
+        self.assertLess(put[0][4], move[0][4])
+        refs = [r for r in rows if r[5] == res["write_id"]]
+        self.assertEqual([r[6] for r in refs], [1, 2])
+        # the family split: the put's payload rides
+        # historical_chain_intentions, the move's endpoints ride
+        # historical_intention_moves
+        conn = db.connect(self.sidecar_path(key))
+        try:
+            fam = [tuple(r) for r in conn.execute(
+                "SELECT history_id, name, no_autolink FROM "
+                "historical_chain_intentions WHERE history_id = ?",
+                (put[0][4],))]
+        finally:
+            conn.close()
+        self.assertEqual(fam, [(put[0][4], "fresh", 0)])
+        self.assertEqual(
+            self.moves(key),
+            [(move[0][4], res["write_id"], cid, fid)])
+
+    def test_batch_move_spans_write_index_under_one_write_id(self):
+        key = self.make()
+        a = self.w(key, "chain_put", name="A",
+                   intentions=[{"name": "alpha"}])["id"]
+        b = self.w(key, "chain_put", name="B",
+                   intentions=[{"name": "alpha"}])["id"]
+        mid = self.w(key, "intention", action="put", name="mint")["id"]
+        res = self.w(key, "intention", action="move", name="alpha",
+                     chain=[a, b], to_intention="mint")
+        self.assertEqual(res["moved"], 2)
+        conn = db.connect(self.live_path(key))
+        try:
+            sid = conn.execute(
+                "SELECT id FROM chain_intentions WHERE name = 'alpha'"
+            ).fetchone()["id"]
+        finally:
+            conn.close()
+        rows = self.moves(key)
+        self.assertEqual({r[2] for r in rows}, {a, b})
+        self.assertTrue(all(r[3] == mid for r in rows))
+        self.assertEqual({r[1] for r in rows}, {res["write_id"]})
+        refs = [r for r in self.rev_rows(self.sidecar_path(key))
+                if r[5] == res["write_id"]]
+        self.assertEqual(sorted(r[6] for r in refs), [1, 2])
+        self.assertEqual({r[0] for r in refs}, {sid})
+
+    def test_to_eq_from_mints_nothing(self):
+        key = self.make()
+        cid = self.w(key, "chain_put", name="A",
+                     intentions=[{"name": "alpha"}])["id"]
+        before = self.rev_rows(self.sidecar_path(key))
+        res = self.w(key, "intention", action="move", name="alpha",
+                     chain=cid, to_intention="alpha")
+        self.assertEqual(res["moved"], 0)
+        # a true no-op: zero events, no family rows
+        self.assertEqual(self.rev_rows(self.sidecar_path(key)), before)
+        self.assertEqual(self.moves(key), [])
+
+
 class OpenItemMinting(Base):
     """SPEC 3.17 open_item rows (per-row grain): a modified open_items
     row mints exactly ONE event, whatever the optional fields carry.

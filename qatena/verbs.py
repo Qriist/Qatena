@@ -376,7 +376,11 @@ def _mint_events(conn, write_id, tx):
         # `intention / rename` -> historical_chain_intentions (name +
         # no_autolink -- the row's entire content surface; ride-along
         # mints land here too; the rename's post-image -- the new name
-        # + the traveling flag -- rides the SAME table).
+        # + the traveling flag -- rides the SAME table); `intention /
+        # detach` AND `intention / attach` ->
+        # historical_chain_intention_map (the non-subject chain
+        # endpoint); `intention / move` -> historical_intention_moves
+        # (the mover + the destination endpoints).
         family = tx.families.get(i - 1)
         if family is not None:
             if op in (_op_token("intention", "put"),
@@ -392,6 +396,12 @@ def _mint_events(conn, write_id, tx):
                     "INSERT INTO hist.historical_chain_intention_map "
                     "(history_id, write_id, chain_id) "
                     "VALUES (?, ?, ?)",
+                    (hid, write_id, *family))
+            elif op == _op_token("intention", "move"):
+                conn.execute(
+                    "INSERT INTO hist.historical_intention_moves "
+                    "(history_id, write_id, chain_id, to_intention_id) "
+                    "VALUES (?, ?, ?, ?)",
                     (hid, write_id, *family))
             elif op == _op_token("open_item", "put"):
                 conn.execute(
@@ -518,19 +528,23 @@ _PHASE2_STAMPS = {
     "open_item / put": PHASE2_STAMP_COMPLETE,
     "open_item / delete": PHASE2_STAMP_COMPLETE,
     # visit 3 (the intention family) -- put + delete + rename + detach
-    # + attach (user 2026-12-06): the put's AND the rename's payload live
-    # in historical_chain_intentions (the wide snapshot: name +
-    # no_autolink -- the row's entire content surface; ride-along mints
-    # land there too, the family op; the rename's post-image -- the new
-    # name + the traveling flag -- rides the SAME table); the detach's
-    # AND the attach's chain endpoints ride historical_chain_intention_map
-    # (the non-subject endpoint -- the subject is the intention, ruling
-    # 2026-12-06); delete mints ZERO family rows (the visit-2
-    # precedent -- replay re-fires delete by uuid off the anchor).
+    # + attach + move (user 2026-12-06): the put's AND the rename's
+    # payload live in historical_chain_intentions (the wide snapshot:
+    # name + no_autolink -- the row's entire content surface; ride-along
+    # mints land there too, the family op; the rename's post-image -- the
+    # new name + the traveling flag -- rides the SAME table); the
+    # detach's AND the attach's chain endpoints ride
+    # historical_chain_intention_map (the non-subject endpoint -- the
+    # subject is the intention, ruling 2026-12-06); the move's two
+    # non-subject endpoints (the mover + the destination) ride
+    # historical_intention_moves; delete mints ZERO family rows (the
+    # visit-2 precedent -- replay re-fires delete by uuid off the
+    # anchor).
     "intention / put": PHASE2_STAMP_IN_DISCUSSION,
     "intention / rename": PHASE2_STAMP_IN_DISCUSSION,
     "intention / detach": PHASE2_STAMP_IN_DISCUSSION,
     "intention / attach": PHASE2_STAMP_IN_DISCUSSION,
+    "intention / move": PHASE2_STAMP_IN_DISCUSSION,
     "intention / delete": PHASE2_STAMP_IN_DISCUSSION,
 }
 
@@ -2667,17 +2681,19 @@ def _h_deflected_write(conn, args, tx):
 
 def _h_intention(conn, args, tx):
     """The intention tool (SPEC 3.21): the write surface for the intention
-    space. Actions: put | rename | detach | attach | delete. Only put mints; the other
-    actions address existing intentions. Every call occupies one write id;
-    a no-op put / detach / attach mints no rows of its own and bumps nothing, as a
-    found open_item put does.
+    space. Actions: put | rename | detach | attach | move | delete. Only put
+    mints the entity row; move relocates chain membership(s) from the source
+    to a destination and mints the destination itself (a put ride-along) when
+    its to_intention is a fresh name. Every call occupies one write id; a
+    no-op put / detach / attach / move mints no rows of its own and bumps
+    nothing, as a found open_item put does.
     """
     action = args.get("action")
-    if action not in ("put", "rename", "detach", "attach", "delete"):
+    if action not in ("put", "rename", "detach", "attach", "move", "delete"):
         raise VerbError(
             "unsupported_action",
             f"unsupported intention action {action!r} - supported: put, rename, "
-            "detach, attach, delete")
+            "detach, attach, move, delete")
     if action == "put":
         return _h_intention_put(conn, args, tx)
     if action == "rename":
@@ -2686,6 +2702,8 @@ def _h_intention(conn, args, tx):
         return _h_intention_detach(conn, args, tx)
     if action == "attach":
         return _h_intention_attach(conn, args, tx)
+    if action == "move":
+        return _h_intention_move(conn, args, tx)
     return _h_intention_delete(conn, args, tx)
 
 
@@ -2924,6 +2942,109 @@ def _h_intention_attach(conn, args, tx):
         attached = False
     out = _bare(row)
     out["attached"] = attached
+    return out
+
+
+def _h_intention_move(conn, args, tx):
+    """move: relocate chain membership(s) from the addressed SOURCE
+    intention to a destination intention -- the membership-side mirror of
+    blade_move (ruled 2026-12-06). The source is the addressed intention
+    (id/name -- the membership being popped); `chain` is the mover (a chain
+    id-or-name, or an ARRAY of them for a batch move); `to_intention` is the
+    destination (id-or-name -- a NAME that does not resolve is MINTED,
+    spawning an `intention / put` ride-along emitted BEFORE the move rows;
+    an unresolvable ID stays not_found -- ids reference, they do not mint).
+    Each moved chain detaches from the source and attaches to the
+    destination; ONE `intention / move` row mints per chain (subject = the
+    source intention, stamped; the two non-subject endpoints -- chain_id +
+    to_intention_id -- ride historical_intention_moves).
+
+    Edges (ruled 2026-12-06):
+      - to == from (source == destination): a TRUE NO-OP -- zero events,
+        nothing bumped (the J1 shape); the response carries moved: 0.
+      - a chain NOT under the source: DEFLECT (not_found) -- the call is
+        acting on bad data. ATOMIC: one spanning tx, so a single bad chain
+        fails the WHOLE call (rollback + deflection); no partial success
+        ever lands. (A duplicate chain in the batch trips this: the second
+        hit finds the chain no longer under the source.)
+      - a chain ALREADY under the destination: non-blocking dedupe -- the
+        detach leg runs, the attach leg no-ops; the move row still mints
+        (no marker).
+    """
+    src = _find_intention(conn, args)
+    sid = src["id"]
+    # the mover(s): a chain id-or-name, or an array of them
+    chain = args.get("chain")
+    if chain is None:
+        raise VerbError("validation_failed", "move requires a chain")
+    refs = chain if isinstance(chain, list) else [chain]
+    if not refs:
+        raise VerbError(
+            "validation_failed", "move requires at least one chain")
+    chains = [_resolve_chain_ref(conn, ref) for ref in refs]
+    # the destination: id-or-name; a fresh name mints (the put ride-along)
+    to = args.get("to_intention")
+    if not isinstance(to, str) or not to:
+        raise VerbError(
+            "validation_failed",
+            "move requires to_intention (an intention id or name)")
+    dest = None
+    if _UUID_RE.match(to):
+        dest = conn.execute(
+            "SELECT * FROM chain_intentions WHERE id = ?", (to,)).fetchone()
+        if dest is None:
+            raise VerbError("not_found", f"to_intention {to} not found")
+    else:
+        dest = conn.execute(
+            "SELECT * FROM chain_intentions WHERE name = ?",
+            (to,)).fetchone()
+    # #1 to == from: a true no-op (zero events)
+    if dest is not None and dest["id"] == sid:
+        out = _bare(src)
+        out["moved"] = 0
+        return out
+    # mint a fresh destination (the put ride-along, BEFORE the move rows)
+    if dest is None:
+        dest_id = new_uuid7()
+        conn.execute(
+            "INSERT INTO chain_intentions (id, name, no_autolink, "
+            "created, updated) VALUES (?, ?, ?, ?, ?)",
+            (dest_id, to, 0, tx.now, tx.now))
+        idx = len(tx.revisions)
+        _rev(tx, dest_id, "name", None, to,
+             op=_op_token("intention", "put"))
+        tx.families[idx] = (to, 0)
+    else:
+        dest_id = dest["id"]
+    # each chain: detach from the source, attach to the destination
+    for crow in chains:
+        cid = crow["id"]
+        under = conn.execute(
+            "SELECT 1 FROM chain_intention_map WHERE chain_id = ? "
+            "AND intention_id = ?", (cid, sid)).fetchone()
+        if under is None:
+            # #2 bad data: the chain is not under the source -> deflect
+            raise VerbError(
+                "not_found",
+                f"chain {crow['name']!r} is not mapped to intention "
+                f"{src['name']!r} - nothing to move")
+        conn.execute(
+            "DELETE FROM chain_intention_map WHERE chain_id = ? "
+            "AND intention_id = ?", (cid, sid))
+        conn.execute(
+            "INSERT OR IGNORE INTO chain_intention_map (chain_id, "
+            "intention_id) VALUES (?, ?)", (cid, dest_id))
+        conn.execute(
+            "UPDATE chain_headers SET updated = ? WHERE id = ?",
+            (tx.now, cid))
+        # the move row: subject = the source intention, stamped; the two
+        # non-subject endpoints (the mover + the destination) ride the
+        # family table (the typed replay datum)
+        idx = len(tx.revisions)
+        _rev(tx, sid, "intention", crow["name"], None)
+        tx.families[idx] = (cid, dest_id)
+    out = _bare(src)
+    out["moved"] = len(chains)
     return out
 
 

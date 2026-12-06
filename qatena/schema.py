@@ -429,6 +429,21 @@ SIDECAR_STATEMENTS = [
     write_id   TEXT(36) NOT NULL,
     chain_id   TEXT(36) NOT NULL
 )""",
+    # the intention-move family table (Phase 2 visit-3 extension, ruled
+    # 2026-12-06): the two NON-SUBJECT endpoints of every `intention /
+    # move` history row -- the subject is the SOURCE intention (the
+    # membership being popped; the anchor row's uuid, "derived on the
+    # JOIN walk"), so the table carries chain_id (the mover) +
+    # to_intention_id (the destination) and never the source. One row
+    # per moved chain (a batch move = N rows, one per chain). No history
+    # rows and no history_refs mirror (the anchor is a pointer, not a
+    # claim); the table sits outside the full-bijection subject set.
+    """CREATE TABLE IF NOT EXISTS historical_intention_moves (
+    history_id      INTEGER PRIMARY KEY REFERENCES history(history_id),
+    write_id        TEXT(36) NOT NULL,
+    chain_id        TEXT(36) NOT NULL,
+    to_intention_id TEXT(36) NOT NULL
+)""",
 ]
 
 
