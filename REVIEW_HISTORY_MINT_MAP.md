@@ -52,8 +52,8 @@ live tool — the interface null-collapse; PENDING investigation item).
 | 29 | PENDING | `intention` put | `(sid, name, ∅→name)` — a fresh mint |
 | 30 | PENDING | `intention` put | **O1 on a refining-only update** — no_autolink is the refining variable: the UPDATE stands and the modified row claims exactly ONE event, O1 shape (name old==new, op `intention / put`) — the 2026-12-01 full-bijection ruling (the "none on update, no events" text was the pre-ruling shape; the step was re-aimed to a no_autolink 1→0 flip by the 2026-12-05 orientation excision) |
 | 31 | PENDING | `intention` rename | `(sid, name, old→new)` |
-| 32 | PENDING | `intention` detach | `(cid, intention, name→∅)` — under the *chain* |
-| 33 | PENDING | `intention` delete | **none** — no forensic row (`tx.deleted` updated for the autoexport cascade) |
+| 32 | PENDING | `intention` detach | `(sid, intention, chain name→∅)` — under the *intention* (the subject-flip ruling 2026-12-06: "the intention is supposed to be the subject in the mapping" — the chain-subject shape was an overlooked artifact of the tool surface's later build; the chain endpoint rides `historical_chain_intention_map`, visit 3) |
+| 33 | PENDING | `intention` delete | `(sid, name, name→∅)` — exactly ONE forensic row per deleted row (the J6 precedent; the 2026-12-01 full-bijection ruling closed the step-27 violator in this shape); the `not_empty` gate rejects while member chains exist — emptiness established by prior detaches, never asserted; the visit-3 spin-out stamps the row and mints NO family row (the visit-2 precedent — replay re-fires delete by uuid off the anchor) |
 | 34 | PENDING | `deflected_write` clear | **none** — write_id minted-but-unrecorded; deflection sits off the axis |
 | 35 | OK | `equip` | `(key, birth, ∅, ∅)` — event 1, `op` = `equip` — observed live on `01a22b5c` |
 | 36 | OK | `equip` | `(key, saga, ∅→saga)` — if a saga was supplied; `op` = `saga` — observed live on `01a22b99` |
