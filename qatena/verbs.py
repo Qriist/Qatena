@@ -386,6 +386,12 @@ def _mint_events(conn, write_id, tx):
                     "(history_id, write_id, name, no_autolink) "
                     "VALUES (?, ?, ?, ?)",
                     (hid, write_id, *family))
+            elif op == _op_token("intention", "detach"):
+                conn.execute(
+                    "INSERT INTO hist.historical_chain_intention_map "
+                    "(history_id, write_id, chain_id) "
+                    "VALUES (?, ?, ?)",
+                    (hid, write_id, *family))
             elif op == _op_token("open_item", "put"):
                 conn.execute(
                     "INSERT INTO hist.historical_open_items "
@@ -510,17 +516,19 @@ _PHASE2_STAMPS = {
     # joins the family's stamping lifecycle, ruled 2026-12-05):
     "open_item / put": PHASE2_STAMP_COMPLETE,
     "open_item / delete": PHASE2_STAMP_COMPLETE,
-    # visit 3 (the intention family) -- put + delete + rename (user
-    # 2026-12-06): the put's AND the rename's payload live in
+    # visit 3 (the intention family) -- put + delete + rename + detach
+    # (user 2026-12-06): the put's AND the rename's payload live in
     # historical_chain_intentions (the wide snapshot: name +
     # no_autolink -- the row's entire content surface; ride-along mints
     # land there too, the family op; the rename's post-image -- the new
-    # name + the traveling flag -- rides the SAME table); delete mints
-    # ZERO family rows (the visit-2 precedent -- replay re-fires delete
-    # by uuid off the anchor). detach joins at its own visit (its row
-    # keeps real field/old/new until then).
+    # name + the traveling flag -- rides the SAME table); the detach's
+    # chain endpoint rides historical_chain_intention_map (the
+    # non-subject endpoint -- the subject is the intention, ruling
+    # 2026-12-06); delete mints ZERO family rows (the visit-2
+    # precedent -- replay re-fires delete by uuid off the anchor).
     "intention / put": PHASE2_STAMP_IN_DISCUSSION,
     "intention / rename": PHASE2_STAMP_IN_DISCUSSION,
+    "intention / detach": PHASE2_STAMP_IN_DISCUSSION,
     "intention / delete": PHASE2_STAMP_IN_DISCUSSION,
 }
 
@@ -2835,9 +2843,12 @@ def _h_intention_detach(conn, args, tx):
         conn.execute(
             "UPDATE chain_headers SET updated = ? WHERE id = ?", (tx.now, cid))
         # the membership event's SUBJECT is the intention (ruling
-        # 2026-12-06); the non-subject endpoint rides the value slot
-        # (the chain's name -> NULL)
+        # 2026-12-06); the visit-3 spin-out stamps the row and the
+        # non-subject endpoint rides the family table (chain_id --
+        # the typed replay datum; the chain's name stays derivable)
+        idx = len(tx.revisions)
         _rev(tx, sid, "intention", crow["name"], None)
+        tx.families[idx] = (cid,)
         detached = True
     else:
         detached = False

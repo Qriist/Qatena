@@ -276,6 +276,43 @@ class QatenaTestCase(unittest.TestCase):
         sql += " ORDER BY rowid"
         return [r[0] for r in self.conn.execute(sql, args).fetchall()]
 
+    def intention_map_rows(self, history_id=None):
+        """The sidecar's historical_chain_intention_map rows as
+        (history_id, chain_id) in rowid (insertion) order -- the Phase 2
+        visit 3 detach family rows (ruled 2026-12-06): the chain
+        endpoint of every `intention / detach` event (the subject is the
+        INTENTION -- the anchor row's uuid, ruling 2026-12-06 -- so the
+        table carries the NON-subject endpoint only), 1:1 with the
+        claiming main row via the history_id PK. Row-level lookups
+        filter on the anchor (ruled 2026-12-05). Empty when
+        attach_sidecar was never called."""
+        if getattr(self, "_sidecar", None) is None:
+            return []
+        sql = ("SELECT history_id, chain_id "
+               "FROM hist.historical_chain_intention_map WHERE 1=1")
+        args = []
+        if history_id is not None:
+            sql += " AND history_id=?"
+            args.append(history_id)
+        sql += " ORDER BY rowid"
+        return [tuple(r) for r in
+                self.conn.execute(sql, args).fetchall()]
+
+    def intention_map_write_ids(self, history_id=None):
+        """The map rows' write_id column (the double anchor's second
+        half, ruled 2026-12-05) in rowid (insertion) order -- each must
+        equal the request that minted its anchor main row."""
+        if getattr(self, "_sidecar", None) is None:
+            return []
+        sql = ("SELECT write_id FROM hist.historical_chain_intention_map "
+               "WHERE 1=1")
+        args = []
+        if history_id is not None:
+            sql += " AND history_id=?"
+            args.append(history_id)
+        sql += " ORDER BY rowid"
+        return [r[0] for r in self.conn.execute(sql, args).fetchall()]
+
     def reblades(self, **where):
         sql, args = "SELECT src_uuid, dst_uuid, kind, note, created FROM reblades WHERE 1=1", []
         for col in ("src_uuid", "dst_uuid", "kind"):

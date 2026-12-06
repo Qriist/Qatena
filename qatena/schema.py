@@ -413,6 +413,21 @@ SIDECAR_STATEMENTS = [
     name       TEXT NOT NULL,
     no_autolink INTEGER NOT NULL DEFAULT 0
 )""",
+    # the membership-event family table (Phase 2 visit 3, ruled
+    # 2026-12-06; the detach visit): the chain endpoint of every
+    # `intention / detach` history row -- the subject is the INTENTION
+    # (the anchor row's uuid, ruling 2026-12-06; "derived on the JOIN
+    # walk"), so the table carries the NON-SUBJECT endpoint only:
+    # chain_id (the user-penned DDL minus intention_id). One row per
+    # detach event -- the map-ADD rows are disk-only (the one-verb
+    # ruling; detach is the only claimed membership row). No history
+    # rows and no history_refs mirror (the anchor is a pointer, not a
+    # claim); the table sits outside the full-bijection subject set.
+    """CREATE TABLE IF NOT EXISTS historical_chain_intention_map (
+    history_id INTEGER PRIMARY KEY REFERENCES history(history_id),
+    write_id   TEXT(36) NOT NULL,
+    chain_id   TEXT(36) NOT NULL
+)""",
 ]
 
 

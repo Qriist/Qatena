@@ -503,3 +503,27 @@ class SidecarDdl(unittest.TestCase):
             "SELECT sql FROM sqlite_master WHERE type = 'table' "
             "AND name = 'historical_chain_intentions'").fetchone()["sql"]
         self.assertIn("REFERENCES history(history_id)", sql)
+
+    def test_historical_chain_intention_map_columns(self):
+        # the membership-event family table (Phase 2 visit 3, the detach
+        # visit): the chain endpoint of every `intention / detach` row
+        # (the subject is the INTENTION -- the anchor's uuid, ruling
+        # 2026-12-06 -- so the table carries the NON-subject endpoint
+        # only; the user-penned DDL minus intention_id)
+        cols = {r["name"]: r["type"] for r in self.conn.execute(
+            "PRAGMA table_info(historical_chain_intention_map)")}
+        self.assertEqual(
+            list(cols), ["history_id", "write_id", "chain_id"])
+        notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
+            "PRAGMA table_info(historical_chain_intention_map)")}
+        self.assertEqual(notnull["write_id"], 1)
+        self.assertEqual(notnull["chain_id"], 1)
+
+    def test_historical_chain_intention_map_pk_and_fk(self):
+        pk = [r["name"] for r in self.conn.execute(
+            "PRAGMA table_info(historical_chain_intention_map)") if r["pk"]]
+        self.assertEqual(pk, ["history_id"])
+        sql = self.conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' "
+            "AND name = 'historical_chain_intention_map'").fetchone()["sql"]
+        self.assertIn("REFERENCES history(history_id)", sql)

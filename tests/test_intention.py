@@ -233,11 +233,16 @@ class Detach(QatenaTestCase):
         self.assertEqual(self.section_names(cid), [])  # membership gone
         self.assertEqual(self.log_count(), before + 1)
         # an actual detach mints the membership-event row UNDER THE
-        # INTENTION (the subject, ruling 2026-12-06; the chain's name
-        # -> NULL); the intention's entity row is untouched
+        # INTENTION (the subject, ruling 2026-12-06); the visit-3
+        # spin-out stamps the row -- the chain endpoint (chain_id)
+        # rides the map table; the intention's entity row is untouched
         self.assertEqual(
             self.sidecar_rev_rows(sid)[-1],
-            ("intention / detach", sid, "intention", "Alpha", None))
+            ("intention / detach", sid, "--->[PHASE 2]",
+             "--->[PHASE 2]", "--->[PHASE 2]"))
+        self.assertEqual(self.intention_map_rows(3), [(3, cid)])
+        self.assertEqual(self.intention_map_write_ids(3),
+                         [res["write_id"]])
         # the tool never touches chain content
         self.assertEqual(self.verb("chain_put", name="Alpha")["id"], cid)
 
@@ -515,14 +520,16 @@ class EntityRows(QatenaTestCase):
         self.assertEqual(self.sidecar_rev_rows(cid),
                          [("chain / put", cid, "name", None, "Alpha")])
         # under the intention: the entity's name row (the FAMILY op
-        # `intention / put`, from chain_put's ride-along -- stamped by
-        # the visit-3 spin-out) + the detach (real values until its
-        # visit)
+        # `intention / put`, from chain_put's ride-along) + the detach
+        # -- both stamped by the visit-3 spin-out (the payloads ride
+        # the family tables; the detach's chain endpoint rides the
+        # map table)
         self.assertEqual(self.sidecar_rev_rows(vsid),
                          [("intention / put", vsid, "--->[PHASE 2]",
                            "--->[PHASE 2]", "--->[PHASE 2]"),
-                          ("intention / detach", vsid, "intention",
-                           "Alpha", None)])
+                          ("intention / detach", vsid, "--->[PHASE 2]",
+                           "--->[PHASE 2]", "--->[PHASE 2]")])
+        self.assertEqual(self.intention_map_rows(3), [(3, cid)])
 
 
 if __name__ == "__main__":
