@@ -8,7 +8,8 @@ its only chain-side effect. Events: put mints the name on a fresh mint
 (a first appearance is a change); an update that modifies the row
 (incl. refining-variable-only, no_autolink) mints exactly ONE O1 event
 (identity field, old == new); rename mints the name old->new; detach
-mints the owning chain's membership row (name -> NULL); delete mints
+mints the membership-event row UNDER THE INTENTION (the subject,
+ruling 2026-12-06; the chain's name -> NULL); delete mints
 one forensic row (name -> NULL, the J6 precedent)."""
 import unittest
 
@@ -207,12 +208,12 @@ class Detach(QatenaTestCase):
         self.assertEqual(res["id"], sid)
         self.assertEqual(self.section_names(cid), [])  # membership gone
         self.assertEqual(self.log_count(), before + 1)
-        # an actual detach mints the owning chain's membership row
-        # (name -> NULL under the CHAIN's uuid); the intention entity
-        # itself mints nothing on detach
+        # an actual detach mints the membership-event row UNDER THE
+        # INTENTION (the subject, ruling 2026-12-06; the chain's name
+        # -> NULL); the intention's entity row is untouched
         self.assertEqual(
-            self.sidecar_rev_rows(cid)[-1],
-            ("intention / detach", cid, "intention", "Vault", None))
+            self.sidecar_rev_rows(sid)[-1],
+            ("intention / detach", sid, "intention", "Alpha", None))
         # the tool never touches chain content
         self.assertEqual(self.verb("chain_put", name="Alpha")["id"], cid)
 
@@ -352,8 +353,9 @@ class EntityRows(QatenaTestCase):
     rows; rename mints the name old->new row; the chain_put
     merge-upsert mints the name row (family op `intention / put`) in the
     same write (the chain's membership rows ride the chain's uuid,
-    family op `chain / put`); detach mints ONLY the chain's membership
-    row (name -> NULL under the chain's uuid); delete mints one forensic
+    family op `chain / put`); detach mints the membership-event row
+    UNDER THE INTENTION (the subject, ruling 2026-12-06; the chain's
+    name -> NULL); delete mints one forensic
     row (name -> NULL, the J6 precedent)."""
 
     def setUp(self):
@@ -441,22 +443,24 @@ class EntityRows(QatenaTestCase):
                          before + [("intention / put", vsid, "name",
                                     "vault", "vault")])
 
-    def test_detach_mints_only_the_chain_membership_row(self):
+    def test_detach_mints_the_membership_row_under_the_intention(self):
         self.verb("chain_put", name="Alpha", intentions=[{"name": "vault"}])
         cid = self.chain_ids("Alpha")[0]
         vsid = self._sid("vault")
         res = self.verb("intention", action="detach", id=vsid, chain=cid)
         self.assertTrue(res["detached"])
-        # the map-add row is disk-only; only the header birth (the
-        # chain_put primary) and the detach (whose primary IS the
-        # membership row) claim rows under the chain's uuid
+        # the map-add row is disk-only; the header birth (the chain_put
+        # primary) is the ONLY row under the chain's uuid -- the detach
+        # claims its membership-event row under the INTENTION's uuid
+        # (the subject, ruling 2026-12-06; the chain's name -> NULL)
         self.assertEqual(self.sidecar_rev_rows(cid),
-                         [("chain / put", cid, "name", None, "Alpha"),
-                          ("intention / detach", cid, "intention", "vault", None)])
-        # the intention entity itself mints nothing on detach (the entity
-        # row's name row above carries the FAMILY op `intention / put`)
+                         [("chain / put", cid, "name", None, "Alpha")])
+        # under the intention: the entity's name row (the FAMILY op
+        # `intention / put`, from chain_put's ride-along) + the detach
         self.assertEqual(self.sidecar_rev_rows(vsid),
-                         [("intention / put", vsid, "name", None, "vault")])
+                         [("intention / put", vsid, "name", None, "vault"),
+                          ("intention / detach", vsid, "intention",
+                           "Alpha", None)])
 
 
 if __name__ == "__main__":

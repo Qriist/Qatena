@@ -2755,12 +2755,14 @@ def _h_intention_detach(conn, args, tx):
     """detach: delete one chain membership, if present. Idempotent: the
     response carries detached true|false and a no-op still occupies its
     write id (mints no rows). An actual removal moves the owning chain's
-    updated and mints the chain's membership revision row (field `intention`,
-    name -> NULL; SPEC 3.17) -- the intention entity itself mints nothing on
-    detach.
+    updated and mints the membership-event row UNDER THE INTENTION (the
+    subject; field `intention`, the chain's name -> NULL; SPEC 3.17) --
+    the intention's entity row is untouched. (Ruling 2026-12-06: the
+    intention is the subject in the mapping -- the chain-subject shape
+    was an overlooked artifact of the tool surface's later build.)
     """
     row = _find_intention(conn, args)
-    sname, sid = row["name"], row["id"]
+    sid = row["id"]
     chain = args.get("chain")
     if chain is None:
         raise VerbError("validation_failed", "detach requires a chain")
@@ -2775,7 +2777,10 @@ def _h_intention_detach(conn, args, tx):
             (cid, sid))
         conn.execute(
             "UPDATE chain_headers SET updated = ? WHERE id = ?", (tx.now, cid))
-        _rev(tx, cid, "intention", sname, None)
+        # the membership event's SUBJECT is the intention (ruling
+        # 2026-12-06); the non-subject endpoint rides the value slot
+        # (the chain's name -> NULL)
+        _rev(tx, sid, "intention", crow["name"], None)
         detached = True
     else:
         detached = False

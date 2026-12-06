@@ -1735,7 +1735,8 @@ re-validated against the current state).
 address existing intentions. Every call mints a `write_id` (row or not, §1.5); the
 per-action `history` rows follow the one-verb mint map (§3.17): `put` claims the
 entity row (a no-op upsert claims none), `rename` claims the `name` row, `detach`
-claims the owning chain's membership row (the entity mints nothing), and `delete`
+claims the membership-event row UNDER THE INTENTION (the subject, ruling
+2026-12-06), and `delete`
 claims the forensic row. A no-op action is a zero-event write: no `history` row, no
 refs, no bump.
 
@@ -1761,8 +1762,9 @@ refs, no bump.
   `name`. Deletes the membership row if present. Idempotent: the response carries
   `detached: true|false`; a no-op is a zero-event write (the `write_id` is minted but
   unrecorded — no `history` row, no refs). An actual removal moves the owning chain's
-  `updated` and mints ONE row on the owning chain (field `intention`, name→NULL,
-  `op` `intention / detach`, per §3.17) — the intention entity itself mints nothing. Unknown
+  `updated` and mints ONE membership-event row on the INTENTION (the subject —
+  user ruling 2026-12-06; field `intention`, the chain's name→NULL,
+  `op` `intention / detach`, per §3.17) — the intention's entity row is untouched. Unknown
   intention or unresolvable chain is `not_found`. Returns the intention record + write id.
 
 - `delete` — address by `id` or `name`. While member chains exist, reject `not_empty`
@@ -1777,7 +1779,7 @@ chain-side effect.
 ```json
 {
   "name": "intention",
-  "description": "The write surface for the intention space. Actions: put (presence-masked upsert by name; id takes precedence and must agree with a supplied name; a nameless put with an unresolvable id is not_found and can never mint; the name-addressed response carries the created marker; no_autolink 0|1 default 0 on mint; put mints the entity row on the intention's own uuid - field name NULL->name on a fresh mint (a first appearance is a change), ONE row for an existing entity whose refining variables change (the identity field, old == new - the open_item O1 shape; the refining values mint no dedicated field rows), a no-op put mints nothing), rename (id/name + required new_name; case-insensitive collision with another intention is duplicate_name, self excluded; mints the field-name old->new row; a rename onto the own name is a no-op write without a row; membership rows and the no_autolink flag travel), detach (required chain by id or name; deletes the membership row if present; idempotent - the response carries detached true|false and a no-op still occupies its write id; an actual removal mints ONLY the owning chain's field-`intention` membership row (name->NULL) - the intention entity itself mints nothing on detach; unknown intention or unresolvable chain is not_found), delete (rejects not_empty while member chains exist; nothing is deleted). Only put mints. Returns the intention record and the minted write id.",
+  "description": "The write surface for the intention space. Actions: put (presence-masked upsert by name; id takes precedence and must agree with a supplied name; a nameless put with an unresolvable id is not_found and can never mint; the name-addressed response carries the created marker; no_autolink 0|1 default 0 on mint; put mints the entity row on the intention's own uuid - field name NULL->name on a fresh mint (a first appearance is a change), ONE row for an existing entity whose refining variables change (the identity field, old == new - the open_item O1 shape; the refining values mint no dedicated field rows), a no-op put mints nothing), rename (id/name + required new_name; case-insensitive collision with another intention is duplicate_name, self excluded; mints the field-name old->new row; a rename onto the own name is a no-op write without a row; membership rows and the no_autolink flag travel), detach (required chain by id or name; deletes the membership row if present; idempotent - the response carries detached true|false and a no-op still occupies its write id; an actual removal moves the owning chain's updated and mints the membership-event row UNDER THE INTENTION - the subject, ruling 2026-12-06 - field `intention`, the chain's name->NULL; the intention's entity row is untouched; unknown intention or unresolvable chain is not_found), delete (rejects not_empty while member chains exist; nothing is deleted). Only put mints. Returns the intention record and the minted write id.",
   "inputSchema": {
     "type": "object",
     "properties": {

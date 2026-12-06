@@ -587,12 +587,23 @@ class ChainMinting(Base):
         self.w(key, "chain_put", id=cid, intentions=[{"name": "gamma"}])
         self.w(key, "intention", action="detach", name="alpha", chain=cid)
         # ruled 2026-12-02: the map add is a disk-only consequence; only
-        # the header birth and the detach (whose primary IS the
-        # membership row) claim rows
+        # the header birth claims a row under the CHAIN. The detach
+        # claims its membership-event row UNDER THE INTENTION (the
+        # subject, ruling 2026-12-06; the chain's name -> NULL)
+        conn = db.connect(self.live_path(key))
+        try:
+            sid = conn.execute(
+                "SELECT id FROM chain_intentions WHERE name = 'alpha'"
+            ).fetchone()["id"]
+        finally:
+            conn.close()
         self.assertEqual(
             [r[:4] for r in self.rows_for(key, cid)],
-            [(cid, "name", None, "A"),
-             (cid, "intention", "alpha", None)])   # detach; beta unchanged
+            [(cid, "name", None, "A")])
+        self.assertEqual(
+            [r[:4] for r in self.rows_for(key, sid)],
+            [(sid, "name", None, "alpha"),
+             (sid, "intention", "A", None)])   # detach; beta unchanged
 
     def test_no_autolink_change_mints_the_entity_o1_row(self):
         # a no_autolink-only change adds no membership (add-only): the
