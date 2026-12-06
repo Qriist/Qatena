@@ -738,8 +738,9 @@ class SplitRulings(QatenaTestCase):
     """_3 §4: the clone set = the rulings carrying the source as a live
     parent; default = clone (keeps S, gains S', one ruling / put row);
     move_rulings = a ruling / move row + slot swap; stay_rulings = zero
-    rows; emission: intention ride-alongs -> the driver -> clones ->
-    moves; the driver anchors BOTH order snapshots."""
+    rows; emission: intention ride-alongs -> the attach ride-alongs ->
+    the driver -> clones -> moves; the driver anchors BOTH order
+    snapshots."""
 
     def setUp(self):
         super().setUp()
@@ -884,13 +885,17 @@ class SplitRulings(QatenaTestCase):
                           "--->[PHASE 2]",
                           "--->[PHASE 2]"))  # ride-along leads
         self.assertEqual(rows[1],
+                         ("intention / attach", iid, "--->[PHASE 2]",
+                          "--->[PHASE 2]",
+                          "--->[PHASE 2]"))  # the map insert's attach
+        self.assertEqual(rows[2],
                          ("chain / split", sid, "chain_split", None, nid))
         # clones (the source's slot-list order) then moves (param order)
-        self.assertEqual(rows[2],
-                         ("ruling / put", r_clone, "ruled-at", None, nid))
         self.assertEqual(rows[3],
+                         ("ruling / put", r_clone, "ruled-at", None, nid))
+        self.assertEqual(rows[4],
                          ("ruling / move", r_move, "ruled-at", sid, nid))
-        self.assertEqual(len(rows), 4)
+        self.assertEqual(len(rows), 5)
         self.assertEqual(res["cloned"], [r_clone])
         self.assertEqual(res["moved"], [r_move])
 

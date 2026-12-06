@@ -27,11 +27,15 @@ Per write the test asserts:
       family op -- e.g. the intention entities supplied to a chain_put /
       chain_split). Everything INHERENT to the verb is modified-but-
       unclaimed, made explicit per verb here:
-        - chain_put: the map rows (chain_intention_map inserts);
-        - chain_split: the new header, the map rows (inherited +
-          supplied), the travels, the traveler autolink name-refs (the
-          driver row claims the UNMODIFIED source header -- the one
-          ruled extra);
+        - chain_put: NOTHING inherent remains unclaimed -- the map rows
+          (chain_intention_map inserts) are CLAIMED by the attach
+          ride-alongs (user ruling 2026-12-06: the intention is a
+          ride-along verb, its events not subsumed by the chain action);
+        - chain_split: the new header, the travels, the traveler
+          autolink name-refs (the map rows are claimed by the attach
+          ride-alongs -- ROUGH coverage settled at the chain visit: the
+          attach rows land before the driver row; the driver row claims
+          the UNMODIFIED source header -- the one ruled extra);
         - chain_merge: the travels, the map union (inserts under the
           survivor, deaths under the fold), the reblade retarget pair,
           the fold's OUTGOING reblades (the dissolved header IS claimed
@@ -440,11 +444,13 @@ class StressBijection(unittest.TestCase):
             # (ruled 2026-12-02, one user-requestable verb = one
             # history_id) -- re-derived when the recorded verb is
             # re-fired on replay (rewinds cut at write_id boundaries).
-            # Per verb (see the module docstring): chain_put map rows;
-            # chain_split's new header + map rows + travels + traveler
-            # autolinks; chain_merge's travels + map union + retarget
-            # pair + fold's outgoing reblades; the deletes' cascades;
-            # the blade writes' autolink name-refs.
+            # Per verb (see the module docstring): chain_split's new
+            # header + travels + traveler autolinks; chain_merge's
+            # travels + map union + retarget pair + fold's outgoing
+            # reblades; the deletes' cascades; the blade writes'
+            # autolink name-refs. The chain_put / chain_split MAP
+            # inserts are NO LONGER unclaimed: the attach ride-alongs
+            # claim them 1:1 (user ruling 2026-12-06).
             resolved, r_resolved = self._resolve_touched(ops, pre_t, post_t)
             rows = self._hist_rows(wid)
             # ruled-at edges are NEVER claimed (the reblade closure,
@@ -477,17 +483,9 @@ class StressBijection(unittest.TestCase):
             pre_names = {v[1]: k[0] for k, v in pre_t["chain_headers"].items()}
             pre_hdr_ids = set(pre_names.values())
             for (ov, oa, om), (_rov, rch) in zip(ops, resolved):
-                if ov == "chain_put":
-                    cid = (om.get("cid") or oa.get("id")
-                           or pre_names.get(oa.get("name")))
-                    if cid is None:  # a fresh chain: the sole new header
-                        self.assertEqual(len(added["chain_headers"]), 1)
-                        cid = added["chain_headers"][0][0]
-                    for k in [k for k in added["chain_intention_map"]
-                              if k[0] == cid]:
-                        added["chain_intention_map"].remove(k)
-                        mod_count -= 1
-                elif ov == "chain_split":
+                # chain_put: NO exclusions -- the map inserts are CLAIMED
+                # by the attach ride-alongs (user ruling 2026-12-06)
+                if ov == "chain_split":
                     new_c = [c for c in rch if c not in pre_hdr_ids]
                     self.assertEqual(len(new_c), 1, f"{label}: split chain")
                     ncid, srcs = new_c[0], set(rch) - set(new_c)
@@ -497,10 +495,9 @@ class StressBijection(unittest.TestCase):
                               if k[0] == ncid]:
                         added["chain_headers"].remove(k)
                         mod_count -= 1
-                    for k in [k for k in added["chain_intention_map"]
-                              if k[0] == ncid]:
-                        added["chain_intention_map"].remove(k)
-                        mod_count -= 1
+                    # the map inserts are NOT excluded: the attach
+                    # ride-alongs claim them 1:1 (rough coverage -- the
+                    # attach rows land before the driver row)
                     travelers = [k for k in changed["chain_blades"]
                                  if pre_t["chain_blades"][k][1] == src
                                  and post_t["chain_blades"][k][1] == ncid]

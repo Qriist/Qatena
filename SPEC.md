@@ -1005,10 +1005,10 @@ CREATE TABLE IF NOT EXISTS historical_chain_intentions (
 -- subject is the INTENTION (the anchor row's uuid, ruling 2026-12-06;
 -- "derived on the JOIN walk"), so the table carries the NON-subject
 -- endpoint only: chain_id (the user-penned DDL minus intention_id). One
--- row per membership event -- the chain_put/split map-ADD rows are
--- disk-only FOR NOW (the one-verb ruling; the attach op's ride-along
--- mint hooks in as a later step -- user ruling 2026-12-06: any recorded
--- op needs a visible tool surface). history_id = the claiming row's PK,
+-- row per membership event -- each NEWLY inserted chain_put/split
+-- map-ADD row mints its `intention / attach` ride-along UNDER THE
+-- INTENTION (the hook, ruled + BUILT 2026-12-06; an already-mapped
+-- membership mints nothing -- the no-op check). history_id = the claiming row's PK,
 -- 1:1 (REFERENCES per the ruling-#5 anchor mechanic); write_id = the
 -- request's UUIDv7 as a regular column (the double anchor). No history
 -- rows and no history_refs mirror -- the anchor is a pointer, not a
@@ -1083,8 +1083,11 @@ modifies no in-scope row mints nothing — a true no-op is not an event.
   chain, `name` old→new on a rename — plus the RIDE-ALONG intention-entity mints
   (fresh `intentions` entries: `name` NULL→name, `op` `intention / put`, under the
   intention's own uuid). The ride-alongs LEAD the primary (the entity phase
-  needs no chain id); the map rows (`chain_intention_map` inserts) mint nothing.
-  A plain `chain_put` = 1 row.
+  needs no chain id). Each newly inserted `chain_intention_map` membership ALSO
+  mints an `intention / attach` ride-along UNDER THE INTENTION's uuid (the hook,
+  ruled + BUILT 2026-12-06; an already-mapped membership mints nothing — the
+  no-op check). Emission order: the ride-along puts → the header → the attach
+  rows. A plain `chain_put` (no intentions) = 1 row.
 - **`chain_split`** — the DRIVER row `(source uuid, 'chain_split', NULL→the new
   chain's uuid, op chain / split)`, minted after the ride-alongs and ANCHORED (it
   anchors the `historical_blade_order` AND the `historical_ruling_order` snapshots
@@ -1092,11 +1095,14 @@ modifies no in-scope row mints nothing — a true no-op is not an event.
   (inherited strata already exist from write time) and the ruling disposition rows:
   the CLONED rulings (default; one `ruling / put` row each, deterministic order) and
   the `move_rulings` (one `ruling / move` row each, param order; `stay_rulings` mint
-  nothing). A split never cascade-kills a ruling. UNCLAIMED: the new header's
-  birth, the map rows (inherited source members + supplied additions — J3 map
-  semantics stand, the rows don't), the travels (the moved blades' `chain_id`), and
-  the travelers' new name-refs. A plain split (no fresh intentions, no rulings) =
-  1 row.
+  nothing). A split never cascade-kills a ruling. The map phase — BEFORE the
+  driver — mints an `intention / attach` ride-along per NEWLY inserted
+  membership (inherited source members + supplied additions — J3 map semantics
+  stand; an already-mapped membership mints nothing — the no-op check).
+  UNCLAIMED: the new header's birth, the travels (the moved blades' `chain_id`),
+  and the travelers' new name-refs. A plain split (no fresh intentions, no
+  rulings) = 1 row; a split of a chain WITH members mints attach rows for the
+  inherited memberships (rough coverage, settled at the chain visit).
 - **`chain_merge`** — EXACTLY ONE row: the DRIVER `(the fold/dissolving chain,
   'chain_merge', NULL→the survivor's uuid, op chain / merge)`, minted first and
   anchored; it claims the dissolved header. UNCLAIMED: the travels, the map
@@ -1191,7 +1197,9 @@ modifies no in-scope row mints nothing — a true no-op is not an event.
 - **Nothing mints** — the machine columns (`created` / `updated`, ids), the
   live `blade_order` / `ruling_order` tables (their post-verb truth is the
   `historical_blade_order` / `historical_ruling_order` copies, not event rows), the
-  intention-map rows, the `ruled-at` parent edges (replay re-fires the ruling verb),
+  intention-map rows (`chain_merge`'s map union only — chain_put/split
+  map inserts mint their `intention / attach` ride-alongs), the `ruled-at`
+  parent edges (replay re-fires the ruling verb),
   every verb-inherent cascade
   (delete / dissolve consequences — re-derived on replay from verb + subject +
   state), failed / deflected writes (the deflected cache mints no timeline row
@@ -1841,7 +1849,7 @@ family row (replay re-fires delete by uuid off the anchor).
   untouched. Unknown intention or unresolvable chain is `not_found`. Returns the
   intention record + write id. (User ruling 2026-12-06: any recorded op needs a
   visible tool surface — attach is the standalone surface; the chain_put
-  ride-along's attach mint hooks in as a LATER step.)
+  ride-along attach mints are BUILT -- each newly inserted membership mints it under the intention (2026-12-06).)
 
 - `delete` — address by `id` or `name`. While member chains exist, reject `not_empty`
   (the message carries the member count + a few names) and delete nothing — emptiness
@@ -1855,16 +1863,16 @@ chain-side effect.
 ```json
 {
   "name": "intention",
-  "description": "The write surface for the intention space. Actions: put (presence-masked upsert by name; id takes precedence and must agree with a supplied name; a nameless put with an unresolvable id is not_found and can never mint; the name-addressed response carries the created marker; no_autolink 0|1 default 0 on mint; put mints the entity row on the intention's own uuid - field name NULL->name on a fresh mint (a first appearance is a change), ONE row for an existing entity whose refining variables change (the identity field, old == new - the open_item O1 shape; the refining values mint no dedicated field rows), a no-op put mints nothing), rename (id/name + required new_name; case-insensitive collision with another intention is duplicate_name, self excluded; mints the field-name old->new row; a rename onto the own name is a no-op write without a row; membership rows and the no_autolink flag travel), detach (required chain by id or name; deletes the membership row if present; idempotent - the response carries detached true|false and a no-op still occupies its write id; an actual removal moves the owning chain's updated and mints the membership-event row UNDER THE INTENTION - the subject, ruling 2026-12-06 - field `intention`, the chain's name->NULL; the intention's entity row is untouched; unknown intention or unresolvable chain is not_found), delete (rejects not_empty while member chains exist; nothing is deleted). Only put mints. Returns the intention record and the minted write id.",
+  "description": "The write surface for the intention space. Actions: put (presence-masked upsert by name; id takes precedence and must agree with a supplied name; a nameless put with an unresolvable id is not_found and can never mint; the name-addressed response carries the created marker; no_autolink 0|1 default 0 on mint; put mints the entity row on the intention's own uuid - field name NULL->name on a fresh mint (a first appearance is a change), ONE row for an existing entity whose refining variables change (the identity field, old == new - the open_item O1 shape; the refining values mint no dedicated field rows), a no-op put mints nothing), rename (id/name + required new_name; case-insensitive collision with another intention is duplicate_name, self excluded; mints the field-name old->new row; a rename onto the own name is a no-op write without a row; membership rows and the no_autolink flag travel), detach (required chain by id or name; deletes the membership row if present; idempotent - the response carries detached true|false and a no-op still occupies its write id; an actual removal moves the owning chain's updated and mints the membership-event row UNDER THE INTENTION - the subject, ruling 2026-12-06 - field `intention`, the chain's name->NULL; the intention's entity row is untouched; unknown intention or unresolvable chain is not_found), attach (required chain by id or name; adds the membership row if absent; idempotent - the response carries attached true|false and a no-op still occupies its write id; an actual addition moves the owning chain's updated and mints the membership-event row UNDER THE INTENTION - the subject, ruling 2026-12-06, symmetric with detach - field `intention`, NULL->the chain's name; the intention's entity row is untouched; unknown intention or unresolvable chain is not_found), delete (rejects not_empty while member chains exist; nothing is deleted). Only put mints. Returns the intention record and the minted write id.",
   "inputSchema": {
     "type": "object",
     "properties": {
       "vambrace": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$", "description": "Routing key: the UUIDv7 returned by vambrace (action=equip). Required — calls without a known key fail closed; there is no default vambrace."},
-      "action": {"type": "string", "enum": ["put", "rename", "detach", "delete"]},
+      "action": {"type": "string", "enum": ["put", "rename", "detach", "attach", "delete"]},
       "id": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", "description": "Intention uuid. Takes precedence over name." },
       "name": {"type": "string", "minLength": 1, "description": "Intention name (creation key on a put mint; addresses the intention otherwise)."},
       "new_name": {"type": "string", "minLength": 1, "description": "rename only: the new name."},
-      "chain": {"type": "string", "minLength": 1, "description": "detach only: the member chain, by id or name."},
+      "chain": {"type": "string", "minLength": 1, "description": "detach/attach only: the member chain, by id or name."},
 
       "no_autolink": {"type": "integer", "enum": [0, 1], "description": "put only: presence-masked; default 0 on mint. 1 = excluded from the autolink alias registry entirely."}
     },

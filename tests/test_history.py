@@ -550,24 +550,25 @@ class BladeMinting(Base):
 
 
 class ChainMinting(Base):
-    """SPEC 3.17 chain-header rows: `name` only when supplied and
-    changed; intention membership one row per name changed (a
-    refining-variable-only change adds no membership row, but the
-    modified entity row still claims its O1 event); split mints the new
-    header's
-    name + the driver + the travels; merge mints the driver (the fold's
-    header claims the verb, ruling 2026-12-01 22:21) + the travels + the
-    map rows; delete mints the header name and EVERY blade's text
-    (the rows survive the entity — the forensic surface)."""
+    """SPEC 3.17 chain-header rows + the intention ride-alongs: the
+    chain_put primary is `name` only when supplied and changed; the
+    supplied intentions mint ride-alongs under their own uuids (a fresh
+    entity -> `intention / put`; a refining-variable-only change -> one
+    O1 event on the entity; each newly mapped membership -> an
+    `intention / attach` ride-along, the hook, ruled 2026-12-06); split
+    mints the ride-along puts + attach ride-alongs + the driver; merge
+    mints the driver only (the fold's header claims the verb, ruling
+    2026-12-01 22:21); delete mints the header name and EVERY blade's
+    text (the rows survive the entity -- the forensic surface)."""
 
     def test_creation_mints_name_and_each_intention(self):
         key = self.make()
         res = self.w(key, "chain_put", name="A",
                      intentions=[{"name": "alpha"},
                                  {"name": "beta", "no_autolink": 1}])
-        # ruled 2026-12-02: the map rows are disk-only consequences; the
-        # ride-along entity mints live under the INTENTIONS' uuids, so the
-        # chain's own rows are just the primary header row
+        # the ride-along entity mints AND the attach ride-alongs (the map
+        # inserts, the hook, ruled 2026-12-06) live under the INTENTIONS'
+        # uuids, so the chain's own rows are just the primary header row
         self.assertEqual(
             [r[:4] for r in self.rows_for(key, res["id"])],
             [(res["id"], "name", None, "A")])
@@ -586,11 +587,12 @@ class ChainMinting(Base):
                      intentions=[{"name": "alpha"}, {"name": "beta"}])["id"]
         self.w(key, "chain_put", id=cid, intentions=[{"name": "gamma"}])
         self.w(key, "intention", action="detach", name="alpha", chain=cid)
-        # ruled 2026-12-02: the map add is a disk-only consequence; only
-        # the header birth claims a row under the CHAIN. The detach
-        # claims its membership-event row UNDER THE INTENTION (the
-        # subject, ruling 2026-12-06) -- stamped by the visit-3
-        # spin-out (the chain endpoint rides the map table)
+        # the map add is a ride-along: each newly mapped membership
+        # claims an `intention / attach` row UNDER THE INTENTION (the
+        # hook, 2026-12-06); the header birth claims a row under the
+        # CHAIN; the detach claims its membership-event row UNDER THE
+        # INTENTION (the subject, ruling 2026-12-06) -- all stamped by
+        # the visit-3 spin-out (the chain endpoint rides the map table)
         conn = db.connect(self.live_path(key))
         try:
             sid = conn.execute(
@@ -604,16 +606,18 @@ class ChainMinting(Base):
         self.assertEqual(
             [r[:4] for r in self.rows_for(key, sid)],
             [(sid, "--->[PHASE 2]", "--->[PHASE 2]", "--->[PHASE 2]"),
+             (sid, "--->[PHASE 2]", "--->[PHASE 2]", "--->[PHASE 2]"),
              (sid, "--->[PHASE 2]", "--->[PHASE 2]",
-              "--->[PHASE 2]")])   # the detach; beta unchanged
+              "--->[PHASE 2]")])   # the attach ride-along + the detach; beta unchanged
 
     def test_no_autolink_change_mints_the_entity_o1_row(self):
         # a no_autolink-only change adds no membership (add-only): the
-        # CHAIN mints nothing, but the modified entity row (refining-
-        # variable-only) claims exactly ONE event, O1 shape (identity
-        # field, old == new) with the family op `intention / put` -- both
-        # rows carry the visit-3 stamp (the payloads ride
-        # historical_chain_intentions)
+        # CHAIN mints nothing AND the re-issued attach is a no-op (the
+        # map already exists -- the same guard as everywhere), but the
+        # modified entity row (refining-variable-only) claims exactly
+        # ONE event, O1 shape (identity field, old == new) with the
+        # family op `intention / put` -- all three rows under sid carry
+        # the visit-3 stamp (the payloads ride historical_chain_intentions)
         key = self.make()
         cid = self.w(key, "chain_put", name="A",
                      intentions=[{"name": "alpha"}])["id"]
@@ -631,6 +635,7 @@ class ChainMinting(Base):
         self.assertEqual(
             [r[:4] for r in self.rows_for(key, sid)],
             [(sid, "--->[PHASE 2]", "--->[PHASE 2]", "--->[PHASE 2]"),
+             (sid, "--->[PHASE 2]", "--->[PHASE 2]", "--->[PHASE 2]"),
              (sid, "--->[PHASE 2]", "--->[PHASE 2]", "--->[PHASE 2]")])
         conn = db.connect(self.live_path(key))
         try:
@@ -655,14 +660,17 @@ class ChainMinting(Base):
             ).fetchone()["id"]
         finally:
             conn.close()
-        # the ride-along: the supplied intention entity (family
-        # `intention / put`, under the intention's own uuid). The new
-        # chain's
-        # header birth, map rows, the travel, and the traveler autolinks
-        # are disk-only consequences (ruled 2026-12-02: one verb = one
-        # history_id; everything inherent to the split mints no row).
+        # the ride-alongs: the supplied intention entity (family
+        # `intention / put`) AND the map insert it claims (family
+        # `intention / attach`, the hook, 2026-12-06), both under the
+        # intention's own uuid. The new chain's header birth, the
+        # travel, and the traveler autolinks are disk-only consequences
+        # (ruled 2026-12-02: one verb = one history_id; everything
+        # inherent to the split mints no row).
         self.assertEqual([r[:4] for r in self.rows_for(key, sid)],
                          [(sid, "--->[PHASE 2]", "--->[PHASE 2]",
+                           "--->[PHASE 2]"),
+                          (sid, "--->[PHASE 2]", "--->[PHASE 2]",
                            "--->[PHASE 2]")])
         self.assertEqual([r[:4] for r in self.rows_for(key, nid)], [])
         self.assertEqual([r[:4] for r in self.rows_for(key, cid)],
@@ -672,9 +680,9 @@ class ChainMinting(Base):
                          [(b1, "text", None, "one")])
         self.assertEqual([r[:4] for r in self.rows_for(key, b2)],
                          [(b2, "text", None, "two")])
-        # the write's ONLY ops: the ride-along `intention / put` + the
-        # `chain / split` driver (the family-op rows are gone, ruled
-        # 2026-12-02)
+        # the write's ops: the ride-along `intention / put`, the
+        # `intention / attach` ride-along, and the `chain / split
+        # driver (the family-op rows are gone, ruled 2026-12-02)
         self.assertEqual(
             [r[7] for r in self.rows_for(key, nid)], [])
         self.assertEqual(
@@ -692,11 +700,11 @@ class ChainMinting(Base):
 
     def test_split_mints_no_rows_for_inherited_memberships(self):
         # 2026-12-01 ruling (inheritance + additions) fixed the map
-        # SHAPE; 2026-12-02 ruling made the map rows disk-only: the new
-        # chain's map rows (inherited members + supplied additions)
-        # claim no history ids -- replay re-fires the split and the
-        # union re-derives. The only write rows are the ride-along
-        # intention entity mint and the driver.
+        # SHAPE; the 2026-12-06 hook claims each map insert as an
+        # `intention / attach` ride-along under the intention's own
+        # uuid. The new chain claims no rows of its own; the write's
+        # rows are the ride-along puts, the attach ride-alongs, and
+        # the driver.
         key = self.make()
         cid = self.w(key, "chain_put", name="A",
                      intentions=[{"name": "fruit"}])["id"]
@@ -707,13 +715,15 @@ class ChainMinting(Base):
         sid = self.w(key, "intention", action="put", name="alpha")["id"]
         # the new chain claims nothing of its own
         self.assertEqual([r[:4] for r in self.rows_for(key, nid)], [])
-        # the ride-along lives under the intention's own uuid
+        # the ride-alongs live under the intention's own uuid
         self.assertEqual([r[:4] for r in self.rows_for(key, sid)],
                          [(sid, "--->[PHASE 2]", "--->[PHASE 2]",
+                           "--->[PHASE 2]"),
+                          (sid, "--->[PHASE 2]", "--->[PHASE 2]",
                            "--->[PHASE 2]")])
         # the source keeps its membership untouched: its own rows are the
-        # header birth plus the split's driver row (the fruit map row
-        # from the chain_put is disk-only, like all map rows)
+        # header birth plus the split's driver row (the map inserts claim
+        # their attach ride-alongs under the intentions' own uuids)
         self.assertEqual([r[:4] for r in self.rows_for(key, cid)],
                          [(cid, "name", None, "A"),
                           (cid, "chain_split", None, nid)])

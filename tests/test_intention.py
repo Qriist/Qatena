@@ -170,8 +170,8 @@ class Rename(QatenaTestCase):
             ("intention / rename", sid, "--->[PHASE 2]",
              "--->[PHASE 2]", "--->[PHASE 2]"))
         self.assertEqual(self.intention_family_rows(),
-                         [(1, "Vault", 0), (3, "Vault", 1),
-                          (4, "Depot", 1)])
+                         [(1, "Vault", 0), (4, "Vault", 1),
+                          (5, "Depot", 1)])
 
     def test_by_name(self):
         self.insert_section("Vault")
@@ -244,8 +244,8 @@ class Detach(QatenaTestCase):
             self.sidecar_rev_rows(sid)[-1],
             ("intention / detach", sid, "--->[PHASE 2]",
              "--->[PHASE 2]", "--->[PHASE 2]"))
-        self.assertEqual(self.intention_map_rows(3), [(3, cid)])
-        self.assertEqual(self.intention_map_write_ids(3),
+        self.assertEqual(self.intention_map_rows(4), [(4, cid)])
+        self.assertEqual(self.intention_map_write_ids(4),
                          [res["write_id"]])
         # the tool never touches chain content
         self.assertEqual(self.verb("chain_put", name="Alpha")["id"], cid)
@@ -543,29 +543,36 @@ class EntityRows(QatenaTestCase):
         # a fresh upsert mints the name row under the intention's uuid
         # (FAMILY op `intention / put` -- the ride-along, not the
         # request's chain_put) in the SAME write as the chain's name row
-        # (the primary; the map rows are disk-only, ruled 2026-12-02)
+        # (the primary) + the attach ride-along (the map insert, user
+        # ruling 2026-12-06 -- the attach rows follow the header:
+        # intention exists, chain exists, link the two)
         res = self.verb("chain_put", name="Alpha", intentions=[
             {"name": "vault"},
             {"name": "depot", "no_autolink": 1}])
         cid, vsid, dsid = res["id"], self._sid("vault"), self._sid("depot")
         self.assertEqual(self.sidecar_rev_rows(vsid),
                          [("intention / put", vsid, "--->[PHASE 2]",
+                           "--->[PHASE 2]", "--->[PHASE 2]"),
+                          ("intention / attach", vsid, "--->[PHASE 2]",
                            "--->[PHASE 2]", "--->[PHASE 2]")])
         # the supplied refining variable stands as state; the mint's
-        # single row event carries the stamp (the flag rides the family
+        # row events carry the stamp (the flag rides the family
         # snapshot)
         self.assertEqual(self.section_no_autolink("depot"), 1)
         self.assertEqual(self.sidecar_rev_rows(dsid),
                          [("intention / put", dsid, "--->[PHASE 2]",
+                           "--->[PHASE 2]", "--->[PHASE 2]"),
+                          ("intention / attach", dsid, "--->[PHASE 2]",
                            "--->[PHASE 2]", "--->[PHASE 2]")])
-        # the chain claims only the primary header row (the map rows are
-        # disk-only, ruled 2026-12-02; the ride-alongs are above, under
-        # the intentions' own uuids)
+        # the chain claims only the primary header row (the attach
+        # ride-alongs are above, under the intentions' own uuids)
         self.assertEqual(self.sidecar_rev_rows(cid),
                          [("chain / put", cid, "name", None, "Alpha")])
         # an existing upsert that changes only no_autolink: the CHAIN
-        # mints nothing (no map change) but the modified entity row
-        # claims its ONE O1 event (identity field, old == new)
+        # mints nothing -- and vault is ALREADY mapped, so the attach
+        # mint is the NO-OP check (an already-mapped membership mints
+        # NOTHING) -- but the modified entity row claims its ONE O1
+        # event (identity field, old == new)
         before = self.sidecar_rev_rows()
         self.verb("chain_put", id=cid,
                   intentions=[{"name": "vault", "no_autolink": 1}])
@@ -575,11 +582,11 @@ class EntityRows(QatenaTestCase):
                                     "--->[PHASE 2]", "--->[PHASE 2]",
                                     "--->[PHASE 2]")])
         # the family snapshots: the two mints (the ride-alongs lead --
-        # history_id 1, 2; the first write's header row is 3) + the O1
-        # post-image (4)
+        # history_id 1, 2; the first write's header row is 3; the two
+        # attach rows are 4, 5) + the O1 post-image (6)
         self.assertEqual(self.intention_family_rows(),
                          [(1, "vault", 0), (2, "depot", 1),
-                          (4, "vault", 1)])
+                          (6, "vault", 1)])
 
     def test_detach_mints_the_membership_row_under_the_intention(self):
         self.verb("chain_put", name="Alpha", intentions=[{"name": "vault"}])
@@ -587,19 +594,23 @@ class EntityRows(QatenaTestCase):
         vsid = self._sid("vault")
         res = self.verb("intention", action="detach", id=vsid, chain=cid)
         self.assertTrue(res["detached"])
-        # the map-add row is disk-only; the header birth (the chain_put
-        # primary) is the ONLY row under the chain's uuid -- the detach
-        # claims its membership-event row under the INTENTION's uuid
-        # (the subject, ruling 2026-12-06; the chain's name -> NULL)
+        # the header birth (the chain_put primary) is the ONLY row under
+        # the chain's uuid (the map-add claims its attach ride-along under
+        # the INTENTION, below) -- the detach claims its membership-event
+        # row under the INTENTION's uuid (the subject, ruling 2026-12-06;
+        # the chain's name -> NULL)
         self.assertEqual(self.sidecar_rev_rows(cid),
                          [("chain / put", cid, "name", None, "Alpha")])
         # under the intention: the entity's name row (the FAMILY op
-        # `intention / put`, from chain_put's ride-along) + the detach
-        # -- both stamped by the visit-3 spin-out (the payloads ride
-        # the family tables; the detach's chain endpoint rides the
-        # map table)
+        # `intention / put`, from chain_put's ride-along) + the attach
+        # ride-along (the map insert, user ruling 2026-12-06) + the
+        # detach -- all stamped by the visit-3 spin-out (the payloads
+        # ride the family tables; the chain endpoint rides the map
+        # table)
         self.assertEqual(self.sidecar_rev_rows(vsid),
                          [("intention / put", vsid, "--->[PHASE 2]",
+                           "--->[PHASE 2]", "--->[PHASE 2]"),
+                          ("intention / attach", vsid, "--->[PHASE 2]",
                            "--->[PHASE 2]", "--->[PHASE 2]"),
                           ("intention / detach", vsid, "--->[PHASE 2]",
                            "--->[PHASE 2]", "--->[PHASE 2]")])

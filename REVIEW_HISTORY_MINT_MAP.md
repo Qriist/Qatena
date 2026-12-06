@@ -24,12 +24,12 @@ live tool — the interface null-collapse; PENDING investigation item).
 | 1 | PENDING | `chain_put` | `(cid, name, ∅→name)` — new chain (a first appearance is a change) |
 | 2 | PENDING | `chain_put` | `(cid, name, old→new)` — rename (an id-addressed put with a differing name) |
 | 3 | PENDING | `chain_put` | `(sid, name, ∅→name)` — each freshly created intention in the call |
-| 4 | PENDING | `chain_put` | `(cid, intention, ∅→name)` — each intention newly mapped to the chain |
+| 4 | PENDING | `chain_put` | `(sid, intention, ∅→chain name)` — each intention newly mapped to the chain, UNDER THE INTENTION (the `intention / attach` ride-along, the hook 2026-12-06; the same shape as row 47); the chain endpoint (`chain_id`) rides `historical_chain_intention_map`; an already-mapped membership mints nothing |
 | 5 | PENDING | `chain_delete` | `(cid, name, name→∅)` — the header (forensic) |
 | 6 | PENDING | `chain_delete` | `(bid, text, text→∅)` — per cascade-deleted blade |
 | 7 | PENDING | `chain_split` | `(nid, name, ∅→name)` — the new chain header |
 | 8 | PENDING | `chain_split` | `(sid, name, ∅→name)` — each freshly created intention (the call's `intentions` param) |
-| 9 | PENDING | `chain_split` | `(nid, intention, ∅→name)` — each intention newly mapped to the new chain |
+| 9 | PENDING | `chain_split` | `(sid, intention, ∅→chain name)` — each intention newly mapped to the NEW chain, UNDER THE INTENTION (the attach ride-along, inherited source members + supplied additions); the chain endpoint rides `historical_chain_intention_map` |
 | 10 | PENDING | `chain_merge` | `(did, name, name→∅)` — the dissolved header |
 | 11 | PENDING | `chain_merge` | `(vid, intention, ∅→name)` — each dissolved intention newly mapped to the survivor |
 | 12 | PENDING | `blade_insert` | `(bid, text, ∅→text)` |
@@ -67,7 +67,7 @@ live tool — the interface null-collapse; PENDING investigation item).
 | 44 | PENDING | `register_autoexport` | **aggregate** — a same-path replace (format/fidelity change) is a zero-event write |
 | 45 | PENDING | `deregister_autoexport` | `(root, autoexport, path→∅)` — `op` = `deregister_autoexport` |
 | 46 | PENDING | `deregister_autoexport` | **aggregate** — the caller pre-checks register existence → `not_found` |
-| 47 | PENDING | `intention` attach | `(sid, intention, ∅→chain name)` — under the *intention* (the detach mirror, ruling 2026-12-06; the visit-3 stamp); the chain endpoint (`chain_id`) rides `historical_chain_intention_map`; the idempotent no-op (already a member) mints nothing |
+| 47 | PENDING | `intention` attach | `(sid, intention, ∅→chain name)` — under the *intention* (the detach mirror, ruling 2026-12-06; the visit-3 stamp); the chain endpoint (`chain_id`) rides `historical_chain_intention_map`; the idempotent no-op (already a member) mints nothing; the chain_put / chain_split ride-along mints this SAME shape (the hook, 2026-12-06) |
 
 ## Zero-event writes (write_id minted + returned, no rows)
 

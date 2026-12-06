@@ -776,14 +776,21 @@ def _intention_entries(conn, tx, intentions):
     return members, changed
 
 
-def _map_intentions(conn, tx, chain_id, members):
+def _map_intentions(conn, tx, chain_id, members, chain_name):
     """The upsert MAP phase (SPEC 3.1; the chain_split / chain_put
     membership rows). Memberships not already mapped are inserted
-    (add-only). NO history rows (ruled 2026-12-02, one user-requestable
-    verb = one history_id): the map rows are a derived consequence
-    inherent to the carrying verb -- replay re-fires the verb and the
-    union re-derives. Returns changed = any map row inserted (it gates
-    the owning chain's updated sidekick)."""
+    (add-only). Each NEWLY inserted membership mints ONE
+    `intention / attach` ride-along row (user ruling 2026-12-06: the
+    intention is a ride-along verb -- its events are not subsumed by
+    the chain action; emission order: intention exists, chain exists,
+    link the two). The attach mint is OPTIONAL -- the same no-op check
+    everywhere else: an already-mapped membership (INSERT OR IGNORE,
+    rowcount 0) mints NOTHING. The row sits UNDER THE INTENTION (the
+    subject, the detach mirror), value slots NULL -> the chain's name;
+    the chain endpoint (chain_id -- the typed replay datum) rides
+    historical_chain_intention_map (the visit-3 family). Returns
+    changed = any map row inserted (it gates the owning chain's
+    updated sidekick)."""
     changed = False
     for sid, _mname, _flag in members:
         cur = conn.execute(
@@ -792,6 +799,13 @@ def _map_intentions(conn, tx, chain_id, members):
         )
         if cur.rowcount == 1:  # a membership newly mapped to this chain
             changed = True
+            # the attach ride-along: the membership is new -> the
+            # membership-event row mints (the detach mirror); an
+            # already-mapped membership (rowcount 0) mints nothing
+            idx = len(tx.revisions)
+            _rev(tx, sid, "intention", None, chain_name,
+                 op=_op_token("intention", "attach"))
+            tx.families[idx] = (chain_id,)
     return changed
 
 
@@ -833,9 +847,11 @@ def _h_chain_put(conn, args, tx):
         raise VerbError("validation_failed", "name is required to create a chain")
     # Ride-alongs lead (ruled 2026-12-02): the supplied intention entities
     # are checked/minted BEFORE the chain_put itself -- the entity phase
-    # needs no chain id; the map phase (a disk-only consequence) runs
-    # after the header exists. One row per ride-along (family `intention`);
-    # the primary (the header row below) is the write's single chain_put row.
+    # needs no chain id; the map phase runs after the header exists and
+    # mints an `intention / attach` ride-along per newly inserted
+    # membership (the hook, ruled 2026-12-06). One row per entity
+    # ride-along (family `intention`); the header row below is the write's
+    # single `chain / put` row.
     members = None
     ent_changed = False
     if intentions is not None:
@@ -868,11 +884,15 @@ def _h_chain_put(conn, args, tx):
             _rev(tx, cid, "name", row["name"], name)  # the primary (the rename)
         final_name = name if renamed else row["name"]
     if members is not None:
-        # the map phase: disk-only consequence, NO rows (ruled 2026-12-02).
-        # The owning chain's updated sidekick rides only on an actual row
-        # change (no entity update, no map insert -> no bump: a no-op
-        # chain_put is a zero-event write, the 2026-12-01 timestamp guard).
-        map_changed = _map_intentions(conn, tx, cid, members)
+        # the map phase: each NEWLY inserted membership mints an
+        # `intention / attach` ride-along row (user ruling 2026-12-06 --
+        # the attach rows follow the header: intention exists, chain
+        # exists, link the two); an already-mapped membership mints
+        # NOTHING (the no-op check). The owning chain's updated sidekick
+        # rides only on an actual row change (no entity update, no map
+        # insert -> no bump: a no-op chain_put is a zero-event write,
+        # the 2026-12-01 timestamp guard).
+        map_changed = _map_intentions(conn, tx, cid, members, final_name)
         if ent_changed or map_changed:
             conn.execute("UPDATE chain_headers SET updated = ? WHERE id = ?",
                          (tx.now, cid))
@@ -1015,16 +1035,20 @@ def _h_chain_split(conn, args, tx):
             "JOIN chain_intentions s ON s.id = m.intention_id "
             "WHERE m.chain_id = ? ORDER BY s.name COLLATE NOCASE", (sid,))
     ]
-    # Phase 2: the effective chain_put (disk-only consequence, NO rows --
-    # ruled 2026-12-02: the header birth and the map rows are inherent to
-    # the split and re-derive on replay; the ride-along entity mints of
-    # phase 1 are the write's other rows).
+    # Phase 2: the effective chain_put. The header birth is disk-only
+    # (inherent to the split, re-derived on replay); each NEWLY inserted
+    # membership mints an `intention / attach` ride-along row (user
+    # ruling 2026-12-06 -- ROUGH coverage, settled at the chain visit:
+    # the attach rows land in phase 2, BEFORE the phase-3 driver row that
+    # introduces the new chain's uuid -- the deliberate trade for leaving
+    # the settled split machinery (anchor / snapshots) untouched). The
+    # ride-along entity mints of phase 1 are the write's other rows.
     nid = new_uuid7()
     conn.execute(
         "INSERT INTO chain_headers (id, name, created, updated) VALUES (?, ?, ?, ?)",
         (nid, name, tx.now, tx.now),
     )
-    _map_intentions(conn, tx, nid, inherited + members)
+    _map_intentions(conn, tx, nid, inherited + members, name)
     # Phase 3: the split proper.
     # 3a: the driver row -- subject = the source ("it is being split
     # from"), new_val = the uuid of phase 2's chain, field = the

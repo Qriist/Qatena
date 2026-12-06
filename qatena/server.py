@@ -695,7 +695,7 @@ TOOLS = [
                 "chain": {
                     "type": "string",
                     "minLength": 1,
-                    "description": "detach only: the member chain, by id or name."
+                    "description": "detach/attach only: the member chain, by id or name."
                 },
                 "no_autolink": {
                     "type": "integer",
