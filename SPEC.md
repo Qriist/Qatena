@@ -949,6 +949,36 @@ CREATE TABLE IF NOT EXISTS historical_vambrace_ops (
   source_uuid TEXT,
   saga       TEXT
 );
+-- the open-items family table (Phase 2 visit 2, ruled 2026-12-05): the
+-- COMPLETE POST-PUT image of the open_items row an open_item put claims -
+-- the wide SNAPSHOT shape (the historical_blade_order species: the
+-- recorded datum is the state after the verb, not the delta). Ten content
+-- columns mirror the live table's content columns exactly; id / created /
+-- updated excluded (the anchor row carries the uuid and created; updated
+-- is a machine-timestamp sidekick, never an independent claim).
+-- history_id = the claiming row's PK, 1:1; write_id = the request's
+-- UUIDv7 as a regular column (the double anchor, ruled 2026-12-05 - the
+-- pair catches a whole payload). open_item / delete mints ZERO rows
+-- here (replay walks the main history as the source of truth; the
+-- delete's single STAMPED row is the record - the delete token joins
+-- the family's stamping lifecycle, ruled 2026-12-05). No history rows
+-- and no history_refs mirror -- the anchor is a pointer, not a claim;
+-- the table sits outside the full-bijection subject set (the visit-1
+-- precedent).
+CREATE TABLE IF NOT EXISTS historical_open_items (
+  history_id        INTEGER PRIMARY KEY,
+  write_id          TEXT(36),
+  name              TEXT,
+  state             TEXT,
+  text              TEXT,
+  freeform_current  INTEGER   DEFAULT NULL,
+  freeform_pending  INTEGER   DEFAULT NULL,
+  freeform_total    INTEGER   DEFAULT NULL,
+  freeform_next     TEXT      DEFAULT NULL,
+  freeform_last     TEXT      DEFAULT NULL,
+  freeform_due      TEXT      DEFAULT NULL,
+  freeform_priority TEXT      DEFAULT NULL
+);
 ```
 
 All-scalar, no JSON. No `reason` column: the write IS the why — `op` on the row,
@@ -968,7 +998,19 @@ WIDE and new-value-only (the old value is derivable under function replay).
 Ops not yet visited keep their real field/old/new (no stamp — the slots are
 current there). Visit 1 (BUILT + CONFIRMED by the user 2026-12-05): the
 vambrace ops (`vambrace / equip`, `vambrace / acquire`, `vambrace / saga`) →
-`historical_vambrace_ops`.
+`historical_vambrace_ops`. Visit 2 (ruled 2026-12-05; BUILT 2026-12-05,
+`aadda0b`; CONFIRMED by the user 2026-12-05): `open_item / put` →
+`historical_open_items` (the wide SNAPSHOT shape: the complete post-put
+image of the item's ten content columns - a clear records NULL; the
+double anchor: the claiming row's `history_id` PK + the request's
+`write_id` as a regular column); `open_item / delete` mints NO family
+row (replay walks the main `history` as the source of truth), and its
+single row carries the family stamp (ruled 2026-12-05: a family's
+delete token joins the stamping lifecycle - `--->[PHASE 2]` during the
+shape work, `[PHASE 2][COMPLETE]` after confirmation - so the open_item
+put's and delete's rows both carry `[PHASE 2][COMPLETE]`); the
+host-side `rulings` ride-alongs carry no family payload - rulings get
+their own shape-establishing visit).
 
 **The three ids and the one-verb law.** A request mints a UUIDv7 `write_id`
 (§1.5) and — for every row-modifying event it causes — one `history` row plus
@@ -1027,10 +1069,18 @@ modifies no in-scope row mints nothing — a true no-op is not an event.
   NULL→dst)` / `(src, kind, dst→NULL)`. `reblade_add` is idempotent on
   `(src, dst, kind)` — an existing edge is returned, not re-minted. The reblade
   NOTE mints nothing (the only reblade datum without a slot — Phase 2 material).
-- **`open_item` `put`** — one row per MODIFIED `open_items` row, uniformly the
-  identity field `name`: mint ∅→name, rename old→new, a non-rename update
-  old == new. A no-op put mints nothing. **`open_item` `delete`** — one
-  forensic row (`name` v→NULL); the cascade mints nothing.
+- **`open_item` `put`** — one row per MODIFIED `open_items` row. A no-op put mints nothing. Phase 2 visit 2 (ruled + built 2026-12-05, `aadda0b`; confirmed 2026-12-05):
+  the put's row is SPUN OUT - the value slots carry the spin-out stamp (now
+  `[PHASE 2][COMPLETE]`) and the complete post-put image of the ten
+  content columns rides 1:1 in `historical_open_items` (the double anchor:
+  the claiming row's `history_id` PK + the request's `write_id` as a regular
+  column).
+  **`open_item` `delete`** — one
+  row, STAMPED like the put's (ruled 2026-12-05: a family's delete
+  token joins the stamping lifecycle - the value slots carry the stamp,
+  not the forensic value); ZERO family rows (replay walks the main
+  `history` as the source of truth - the stamped row is the record);
+  the cascade mints nothing.
 - **`intention` `put`** — the entity row: a fresh mint `name` NULL→name; an
   existing entity whose refining variables change claims one row (`name`
   old == new). A no-op upsert mints nothing. **`rename`** — the `name` row

@@ -228,8 +228,8 @@ class PutNoOp(QatenaTestCase):
         # wide-snapshot payload lives in historical_open_items)
         self.assertEqual(
             self.sidecar_rev_rows(oid)[-1],
-            ("open_item / put", oid, "--->[PHASE 2]",
-             "--->[PHASE 2]", "--->[PHASE 2]"))
+            ("open_item / put", oid, "[PHASE 2][COMPLETE]",
+             "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]"))
         # wide snapshot: one row per claiming put, the complete post-put
         # image (the update's row carries the name + the new state --
         # everything else stayed NULL)
@@ -289,8 +289,9 @@ class Timeline(QatenaTestCase):
     put: the complete post-put image of the row's ten content columns,
     1:1 with the main row via the history_id PK, double-anchored on the
     request's write_id (a regular column); cleared columns are NULL as
-    stored. A delete keeps its real forensic values (unstamped) and
-    mints no family row; a no-op put mints nothing at all. The full
+    stored. A delete mints no family row and its row carries the
+    family stamp (the delete token joins the stamping lifecycle,
+    ruled 2026-12-05); a no-op put mints nothing at all. The full
     2^10 optional-field permutation (incl. the family-row counts) is
     covered by RowGrainPermutation."""
 
@@ -308,7 +309,7 @@ class Timeline(QatenaTestCase):
         self.assertEqual(
             self.sidecar_rev_rows(res["id"]),
             [("open_item / put", res["id"],
-              "--->[PHASE 2]", "--->[PHASE 2]", "--->[PHASE 2]")])
+              "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]")])
         self.assertEqual(
             self.history_ref_rows(res["write_id"]),
             [(1, res["write_id"], 1, res["id"])])
@@ -329,7 +330,7 @@ class Timeline(QatenaTestCase):
         self.assertEqual(
             self.sidecar_rev_rows(res2["id"]),
             [("open_item / put", res2["id"],
-              "--->[PHASE 2]", "--->[PHASE 2]", "--->[PHASE 2]")])
+              "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]")])
         # family row: the complete post-put image (name, the supplied
         # state, text, freeform_current; the rest NULL)
         self.assertEqual(
@@ -351,8 +352,8 @@ class Timeline(QatenaTestCase):
         self.assertEqual(self.log_count(), before + 1)
         self.assertEqual(
             self.sidecar_rev_rows(oid)[-1],
-            ("open_item / put", oid, "--->[PHASE 2]",
-             "--->[PHASE 2]", "--->[PHASE 2]"))
+            ("open_item / put", oid, "[PHASE 2][COMPLETE]",
+             "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]"))
         self.assertEqual(
             self.history_ref_rows(res["write_id"]),
             [(2, res["write_id"], 1, oid)])
@@ -373,8 +374,8 @@ class Timeline(QatenaTestCase):
         self.assertEqual(self.log_count(), before + 2)
         self.assertEqual(
             self.sidecar_rev_rows(oid)[-1],
-            ("open_item / put", oid, "--->[PHASE 2]",
-             "--->[PHASE 2]", "--->[PHASE 2]"))
+            ("open_item / put", oid, "[PHASE 2][COMPLETE]",
+             "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]"))
         # family row: the complete post-put image (the rename + the new
         # total over the prior state)
         self.assertEqual(
@@ -412,18 +413,18 @@ class Timeline(QatenaTestCase):
                 "SELECT text FROM open_items WHERE id=?", (oid,),
             ).fetchone()["text"])
 
-    def test_delete_mints_one_forensic_event(self):
+    def test_delete_mints_one_stamped_event(self):
         oid = self.verb("open_item", action="put", name="Alpha",
                         text="body", current=3)["id"]
         before = self.log_count()
         res = self.verb("open_item", action="delete", id=oid)
         self.assertEqual(self.log_count(), before + 1)
-        # the deleted row is ONE forensic event -- the identity field
-        # (name -> NULL), UNSTAMPED with real values (the delete is not
-        # spun out) and no family rows
+        # the deleted row is ONE event -- STAMPED like the family's put
+        # (the delete token joins the family's stamping lifecycle,
+        # ruled 2026-12-05) and no family rows
         self.assertEqual(
             self.sidecar_rev_rows(oid)[-1],
-            ("open_item / delete", oid, "name", "Alpha", None))
+            ("open_item / delete", oid, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]"))
         self.assertEqual(
             self.history_ref_rows(res["write_id"]),
             [(2, res["write_id"], 1, oid)])
@@ -500,8 +501,8 @@ class RowGrainPermutation(QatenaTestCase):
                             **{f: self._values(i)[f]})["id"]
             self.assertEqual(
                 [tuple(r[3:8]) for r in self.sidecar_history_rows(oid)],
-                [("open_item / put", oid, "--->[PHASE 2]",
-                  "--->[PHASE 2]", "--->[PHASE 2]")])
+                [("open_item / put", oid, "[PHASE 2][COMPLETE]",
+                  "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]")])
         self.assertEqual(len(self.sidecar_history_rows()),
                          len(self.FIELDS) - 1)
 
@@ -517,8 +518,8 @@ class RowGrainPermutation(QatenaTestCase):
             self.assertEqual(
                 (rows[-1][3], rows[-1][4], rows[-1][5], rows[-1][6],
                  rows[-1][7]),
-                ("open_item / put", oid, "--->[PHASE 2]",
-                 "--->[PHASE 2]", "--->[PHASE 2]"))
+                ("open_item / put", oid, "[PHASE 2][COMPLETE]",
+                 "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]"))
         self.assertEqual(len(self.sidecar_history_rows()),
                          len(self.FIELDS) - 1)
 
@@ -543,8 +544,8 @@ class RowGrainPermutation(QatenaTestCase):
                 self.assertEqual(
                     [tuple(r[3:8]) for r in rows],
                     [("open_item / put", res["id"],
-                      "--->[PHASE 2]", "--->[PHASE 2]",
-                      "--->[PHASE 2]")])
+                      "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]",
+                      "[PHASE 2][COMPLETE]")])
                 # the 1:1 mirror: one ref for the request's write_id
                 self.assertEqual(
                     self.history_ref_rows(res["write_id"]),
@@ -594,8 +595,8 @@ class RowGrainPermutation(QatenaTestCase):
                 self.assertEqual(
                     (rows[-1][3], rows[-1][4], rows[-1][5], rows[-1][6],
                      rows[-1][7]),
-                    ("open_item / put", oid, "--->[PHASE 2]",
-                     "--->[PHASE 2]", "--->[PHASE 2]"))
+                    ("open_item / put", oid, "[PHASE 2][COMPLETE]",
+                     "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]"))
                 self.assertEqual(
                     self.history_ref_rows(res["write_id"]),
                     [(rows[-1][0], res["write_id"], 1, oid)])
@@ -622,7 +623,7 @@ class RowGrainPermutation(QatenaTestCase):
 
     def test_delete_permutation(self):
         # a fully-populated row (every field present on the mint): one
-        # event for the mint, one forensic event for the delete
+        # event for the mint, one stamped event for the delete
         res = self.verb("open_item", action="put", **self._values(0))
         self.assertEqual(len(self.sidecar_history_rows(res["id"])), 1)
         # Phase 2 visit 2 (wide snapshot): the mint's family row = the
@@ -634,9 +635,10 @@ class RowGrainPermutation(QatenaTestCase):
         rows = self.sidecar_history_rows(res["id"])
         self.assertEqual(
             [tuple(r[3:8]) for r in rows],
-            [("open_item / put", res["id"], "--->[PHASE 2]",
-              "--->[PHASE 2]", "--->[PHASE 2]"),
-             ("open_item / delete", res["id"], "name", "perm-0000", None)])
+            [("open_item / put", res["id"], "[PHASE 2][COMPLETE]",
+              "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]"),
+             ("open_item / delete", res["id"], "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]")]
+)
         self.assertEqual(
             self.history_ref_rows(resd["write_id"]),
             [(rows[-1][0], resd["write_id"], 1, res["id"])])
@@ -649,9 +651,10 @@ class RowGrainPermutation(QatenaTestCase):
         rows2 = self.sidecar_history_rows(oid2)
         self.assertEqual(
             [tuple(r[3:8]) for r in rows2],
-            [("open_item / put", oid2, "--->[PHASE 2]",
-              "--->[PHASE 2]", "--->[PHASE 2]"),
-             ("open_item / delete", oid2, "name", "Vestige", None)])
+            [("open_item / put", oid2, "[PHASE 2][COMPLETE]",
+              "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]"),
+             ("open_item / delete", oid2, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]")]
+)
         self.assertEqual(
             self.history_ref_rows(resd2["write_id"]),
             [(rows2[-1][0], resd2["write_id"], 1, oid2)])

@@ -412,7 +412,7 @@ class StressBijection(unittest.TestCase):
                 return r["history_id"]
             if ov == "open_item" and oa.get("action") == "put" \
                     and r["op"] == "open_item / put" \
-                    and r["field"] == "--->[PHASE 2]":  # Phase 2 visit 2: the put's value slots carry the spin-out stamp
+                    and r["field"] == "[PHASE 2][COMPLETE]":  # Phase 2 visit 2: the put's value slots carry the spin-out stamp (confirmed)
                 return r["history_id"]
         if ov in ("chain_put", "blade_insert", "open_item"):
             # a no-op host: the default anchor position is the first

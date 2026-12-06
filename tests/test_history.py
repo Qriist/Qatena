@@ -799,8 +799,9 @@ class OpenItemMinting(Base):
     historical_open_items, one row per claiming put (the complete
     post-put image of the row's ten content columns, 1:1 with the
     main row's history_id); a no-op put: nothing; a
-    delete: one forensic (name, name -> NULL) with real values
-    (unstamped, no family rows). The full 2^10 optional-field
+    delete: one STAMPED row (the delete token joins the
+    family's stamping lifecycle, ruled 2026-12-05; no family
+    rows). The full 2^10 optional-field
     permutation (incl. the family-row counts) is covered in
     tests/test_open_item.py::RowGrainPermutation."""
 
@@ -818,9 +819,9 @@ class OpenItemMinting(Base):
         # payload lives in historical_open_items)
         self.assertEqual(
             [r[:4] for r in self.rows_for(key, oid)],
-            [(oid, "--->[PHASE 2]",
-              "--->[PHASE 2]",
-              "--->[PHASE 2]")])
+            [(oid, "[PHASE 2][COMPLETE]",
+              "[PHASE 2][COMPLETE]",
+              "[PHASE 2][COMPLETE]")])
 
     def test_creation_with_default_state_mints_only_the_name_row(self):
         key = self.make()
@@ -829,9 +830,9 @@ class OpenItemMinting(Base):
         # carry the Phase 2 spin-out stamp
         self.assertEqual(
             [r[:4] for r in self.rows_for(key, oid)],
-            [(oid, "--->[PHASE 2]",
-              "--->[PHASE 2]",
-              "--->[PHASE 2]")])
+            [(oid, "[PHASE 2][COMPLETE]",
+              "[PHASE 2][COMPLETE]",
+              "[PHASE 2][COMPLETE]")])
 
     def test_rename_state_and_text_changes(self):
         key = self.make()
@@ -842,12 +843,12 @@ class OpenItemMinting(Base):
         # slots carry the Phase 2 spin-out stamp
         self.assertEqual(
             [r[:4] for r in self.rows_for(key, oid)],
-            [(oid, "--->[PHASE 2]",
-              "--->[PHASE 2]",
-              "--->[PHASE 2]"),
-             (oid, "--->[PHASE 2]",
-              "--->[PHASE 2]",
-              "--->[PHASE 2]")])
+            [(oid, "[PHASE 2][COMPLETE]",
+              "[PHASE 2][COMPLETE]",
+              "[PHASE 2][COMPLETE]"),
+             (oid, "[PHASE 2][COMPLETE]",
+              "[PHASE 2][COMPLETE]",
+              "[PHASE 2][COMPLETE]")])
 
     def test_update_mints_one_row_event_whatever_the_columns(self):
         key = self.make()
@@ -860,12 +861,12 @@ class OpenItemMinting(Base):
         # payload lives in historical_open_items)
         self.assertEqual(
             [r[:4] for r in self.rows_for(key, oid)],
-            [(oid, "--->[PHASE 2]",
-              "--->[PHASE 2]",
-              "--->[PHASE 2]"),
-             (oid, "--->[PHASE 2]",
-              "--->[PHASE 2]",
-              "--->[PHASE 2]")])
+            [(oid, "[PHASE 2][COMPLETE]",
+              "[PHASE 2][COMPLETE]",
+              "[PHASE 2][COMPLETE]"),
+             (oid, "[PHASE 2][COMPLETE]",
+              "[PHASE 2][COMPLETE]",
+              "[PHASE 2][COMPLETE]")])
 
     def test_clearing_fields_mints_the_row_event(self):
         key = self.make()
@@ -879,27 +880,29 @@ class OpenItemMinting(Base):
         # historical_open_items)
         self.assertEqual(
             [r[:4] for r in self.rows_for(key, oid)],
-            [(oid, "--->[PHASE 2]",
-              "--->[PHASE 2]",
-              "--->[PHASE 2]"),
-             (oid, "--->[PHASE 2]",
-              "--->[PHASE 2]",
-              "--->[PHASE 2]")])
+            [(oid, "[PHASE 2][COMPLETE]",
+              "[PHASE 2][COMPLETE]",
+              "[PHASE 2][COMPLETE]"),
+             (oid, "[PHASE 2][COMPLETE]",
+              "[PHASE 2][COMPLETE]",
+              "[PHASE 2][COMPLETE]")])
 
-    def test_delete_mints_one_forensic_event(self):
+    def test_delete_mints_one_stamped_event(self):
         key = self.make()
         oid = self.w(key, "open_item", action="put", name="A",
                      state="shelved", text="t", current=5)["id"]
         self.w(key, "open_item", action="delete", id=oid)
-        # the deleted row is ONE forensic event -- the identity field
-        # (name -> NULL) with REAL values (the delete is not spun out,
-        # no family rows); the mint's put row carries the stamp
+        # the deleted row is ONE event -- STAMPED like the mint's put
+        # (the delete token joins the family's stamping lifecycle,
+        # ruled 2026-12-05; no family rows)
         self.assertEqual(
             [r[:4] for r in self.rows_for(key, oid)],
-            [(oid, "--->[PHASE 2]",
-              "--->[PHASE 2]",
-              "--->[PHASE 2]"),
-             (oid, "name", "A", None)])
+            [(oid, "[PHASE 2][COMPLETE]",
+              "[PHASE 2][COMPLETE]",
+              "[PHASE 2][COMPLETE]"),
+             (oid, "[PHASE 2][COMPLETE]",
+              "[PHASE 2][COMPLETE]",
+              "[PHASE 2][COMPLETE]")])
 
 
 class NeverMints(Base):

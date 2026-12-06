@@ -338,8 +338,10 @@ SIDECAR_STATEMENTS = [
     # independent claim). history_id = the claiming row's PK, 1:1;
     # write_id = the request's UUIDv7 as a regular column (the double
     # anchor, ruled 2026-12-05 -- the pair catches a whole payload).
-    # open_item / delete mints ZERO rows (replay walks the main history;
-    # the delete's forensic row is the record). Rows mint NO history rows
+    # open_item / delete mints ZERO rows here (replay walks the main
+    # history as the source of truth; the delete's single STAMPED row is
+    # the record - the delete token joins the family's stamping
+    # lifecycle, ruled 2026-12-05). Rows mint NO history rows
     # and NO history_refs mirror (the anchor is a pointer, not a claim);
     # the table sits outside the full-bijection subject set (the visit-1
     # precedent).

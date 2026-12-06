@@ -964,8 +964,8 @@ class HostSideRulings(QatenaTestCase):
         oid, rid = res["id"], res["rulings"][0]["id"]
         rows = _rows_for_wid(self, res["write_id"])
         self.assertEqual(rows, [
-            ("open_item / put", oid, "--->[PHASE 2]",
-             "--->[PHASE 2]", "--->[PHASE 2]"),
+            ("open_item / put", oid, "[PHASE 2][COMPLETE]",
+             "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]"),
             ("ruling / put", rid, "name", None, "Rule C")])
         self.assertEqual(self.ruling_slots(oid), [rid])
         self.assertNotIn("rulings",

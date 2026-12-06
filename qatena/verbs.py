@@ -481,9 +481,11 @@ _PHASE2_STAMPS = {
     _OP_TOKENS["equip"]: PHASE2_STAMP_COMPLETE,
     _OP_TOKENS["acquire"]: PHASE2_STAMP_COMPLETE,
     _OP_TOKENS["saga"]: PHASE2_STAMP_COMPLETE,
-    # visit 2 (the open_item put) -- IN DISCUSSION until the user
-    # confirms historical_open_items (the payload lives there):
-    "open_item / put": PHASE2_STAMP_IN_DISCUSSION,
+    # visit 2 (the open_item family) -- CONFIRMED by the user 2026-12-05
+    # (the put's payload lives in historical_open_items; the delete token
+    # joins the family's stamping lifecycle, ruled 2026-12-05):
+    "open_item / put": PHASE2_STAMP_COMPLETE,
+    "open_item / delete": PHASE2_STAMP_COMPLETE,
 }
 
 
@@ -1754,11 +1756,15 @@ def _h_open_item_delete(conn, args, tx):
     conn.execute("DELETE FROM open_items WHERE id = ?", (oid,))
     tx.deleted.add(oid)
     # SUBJECT ROW ONLY (ruling 2026-12-01 18:11, "cascades ride on the
-    # verb"): the deleted row mints exactly ONE forensic history_id --
-    # the identity field (name -> NULL). The cascade-deleted OUTGOING
-    # reblades are modified-but-unclaimed (re-derived on replay from
-    # verb + subject + state). Per-field NULL-ings are phase-2
-    # side-table material.
+    # verb"): the deleted row mints exactly ONE history_id -- the family
+    # row's stamp goes in the value slots (the delete token joins the
+    # family's stamping lifecycle, ruled 2026-12-05: the row keeps the
+    # op + uuid; replay re-fires the delete by uuid, so the forensic
+    # name value no longer rides the row). ZERO family rows (replay
+    # walks the main history as the source of truth; the stamped row is
+    # the record). The cascade-deleted OUTGOING reblades are
+    # modified-but-unclaimed (re-derived on replay from verb + subject +
+    # state).
     _rev(tx, oid, "name", oname, None)
     return (
         {"id": oid, "name": oname, "incoming": [_reblade_dict(r) for r in incoming],
