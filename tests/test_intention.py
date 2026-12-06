@@ -157,11 +157,17 @@ class Rename(QatenaTestCase):
         self.assertEqual(self.section_names(cid), ["Depot"])  # membership travels
         self.assertEqual(self.chain_ids("Alpha"), [cid])  # chains never touched
         self.assertEqual(self.log_count(), before + 1)
-        # the rename mints the name old->new row on the intention's uuid
-        # (the chain_put upsert's own name row precedes it)
+        # the rename mints the name row on the intention's uuid (the
+        # chain_put upsert's own name row precedes it); visit-3
+        # spin-out: the row carries the stamp, the post-image (the new
+        # name + the traveling flag) rides the family table
         self.assertEqual(
             self.sidecar_rev_rows(sid)[-1],
-            ("intention / rename", sid, "name", "Vault", "Depot"))
+            ("intention / rename", sid, "--->[PHASE 2]",
+             "--->[PHASE 2]", "--->[PHASE 2]"))
+        self.assertEqual(self.intention_family_rows(),
+                         [(1, "Vault", 0), (3, "Vault", 1),
+                          (4, "Depot", 1)])
 
     def test_by_name(self):
         self.insert_section("Vault")
@@ -443,8 +449,12 @@ class EntityRows(QatenaTestCase):
         self.assertEqual(self.sidecar_rev_rows(sid),
                          [("intention / put", sid, "--->[PHASE 2]",
                            "--->[PHASE 2]", "--->[PHASE 2]"),
-                          ("intention / rename", sid, "name",
-                           "Vault", "Coffer")])
+                          ("intention / rename", sid, "--->[PHASE 2]",
+                           "--->[PHASE 2]", "--->[PHASE 2]")])
+        # the family snapshots: the mint + the rename's post-image
+        # (the new name; the flag travels unchanged)
+        self.assertEqual(self.intention_family_rows(),
+                         [(1, "Vault", 0), (2, "Coffer", 0)])
         # onto the own name (Coffer, post-rename): a no-op write, no row
         before = self.sidecar_rev_rows(sid)
         self.verb("intention", action="rename", id=sid, new_name="Coffer")

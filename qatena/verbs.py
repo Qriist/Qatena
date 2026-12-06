@@ -372,12 +372,15 @@ def _mint_events(conn, write_id, tx):
         # the anchor is a pointer, not a claim; the table sits outside
         # the full-bijection subject set. The op picks the table:
         # visit 2 `open_item / put` -> historical_open_items (the ten
-        # content columns); visit 3 `intention / put` ->
-        # historical_chain_intentions (name + no_autolink -- the row's
-        # entire content surface; ride-along mints land here too).
+        # content columns); visit 3 `intention / put` AND
+        # `intention / rename` -> historical_chain_intentions (name +
+        # no_autolink -- the row's entire content surface; ride-along
+        # mints land here too; the rename's post-image -- the new name
+        # + the traveling flag -- rides the SAME table).
         family = tx.families.get(i - 1)
         if family is not None:
-            if op == _op_token("intention", "put"):
+            if op in (_op_token("intention", "put"),
+                      _op_token("intention", "rename")):
                 conn.execute(
                     "INSERT INTO hist.historical_chain_intentions "
                     "(history_id, write_id, name, no_autolink) "
@@ -496,14 +499,17 @@ _PHASE2_STAMPS = {
     # joins the family's stamping lifecycle, ruled 2026-12-05):
     "open_item / put": PHASE2_STAMP_COMPLETE,
     "open_item / delete": PHASE2_STAMP_COMPLETE,
-    # visit 3 (the intention family) -- put + delete first (user
-    # 2026-12-06): the put's payload lives in historical_chain_intentions
-    # (the wide snapshot: name + no_autolink -- the row's entire content
-    # surface; ride-along mints land there too, the family op); delete
-    # mints ZERO family rows (the visit-2 precedent -- replay re-fires
-    # delete by uuid off the anchor). rename / detach join at their own
-    # visits (their rows keep real field/old/new until then).
+    # visit 3 (the intention family) -- put + delete + rename (user
+    # 2026-12-06): the put's AND the rename's payload live in
+    # historical_chain_intentions (the wide snapshot: name +
+    # no_autolink -- the row's entire content surface; ride-along mints
+    # land there too, the family op; the rename's post-image -- the new
+    # name + the traveling flag -- rides the SAME table); delete mints
+    # ZERO family rows (the visit-2 precedent -- replay re-fires delete
+    # by uuid off the anchor). detach joins at its own visit (its row
+    # keeps real field/old/new until then).
     "intention / put": PHASE2_STAMP_IN_DISCUSSION,
+    "intention / rename": PHASE2_STAMP_IN_DISCUSSION,
     "intention / delete": PHASE2_STAMP_IN_DISCUSSION,
 }
 
@@ -2779,7 +2785,13 @@ def _h_intention_rename(conn, args, tx):
             "UPDATE chain_intentions SET name = ?, updated = ? WHERE id = ?",
             (new_name, tx.now, sid),
         )
+        # visit 3 spin-out: the rename's post-image rides the SAME
+        # family table (the new name + the traveling no_autolink --
+        # rename touches only the name); the row is stamped, replay
+        # re-fires rename(uuid, new_name) off the snapshot
+        idx = len(tx.revisions)
         _rev(tx, sid, "name", old, new_name)  # the name row (SPEC 3.17)
+        tx.families[idx] = (new_name, row["no_autolink"])
     fresh = conn.execute(
         "SELECT * FROM chain_intentions WHERE id = ?", (sid,)).fetchone()
     return _bare(fresh)

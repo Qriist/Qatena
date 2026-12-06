@@ -1031,14 +1031,16 @@ shape work, `[PHASE 2][COMPLETE]` after confirmation - so the open_item
 put's and delete's rows both carry `[PHASE 2][COMPLETE]`); the
 host-side `rulings` ride-alongs carry no family payload - rulings get
 their own shape-establishing visit). Visit 3 (ruled 2026-12-06; BUILT
-2026-12-06, put + delete first): `intention / put` →
-`historical_chain_intentions` (the wide SNAPSHOT of the entity's ENTIRE
-content surface - name + no_autolink; the subject uuid is derived from
-the anchor -- "derived on the JOIN walk" -- so the table carries no
-intention_id; the chain_put / chain_split ride-along mints land there
-too, the family op); `intention / delete` mints NO family row (the
-visit-2 precedent) and its row carries the stamp; rename / detach keep
-real values until their visits).
+2026-12-06, put + delete + rename): `intention / put` AND
+`intention / rename` → `historical_chain_intentions` (the wide SNAPSHOT
+of the entity's ENTIRE content surface - name + no_autolink; the
+subject uuid is derived from the anchor -- "derived on the JOIN walk"
+-- so the table carries no intention_id; the chain_put / chain_split
+ride-along mints land there too, the family op; the rename's
+post-image -- the new name + the traveling flag -- rides the SAME
+table); `intention / delete` mints NO family row (the visit-2
+precedent) and its row carries the stamp; detach keeps real values
+until its visit).
 
 **The three ids and the one-verb law.** A request mints a UUIDv7 `write_id`
 (§1.5) and — for every row-modifying event it causes — one `history` row plus
@@ -1769,13 +1771,15 @@ entity row (a no-op upsert claims none), `rename` claims the `name` row, `detach
 claims the membership-event row UNDER THE INTENTION (the subject, ruling
 2026-12-06), and `delete` claims the forensic row. A no-op action is a
 zero-event write: no `history` row, no refs, no bump. The visit-3 spin-out
-(put + delete, ruled 2026-12-06): the put/delete rows carry the stamp in
-their value slots — the put's payload rides 1:1 in `historical_chain_intentions`
-(the wide snapshot: name + no_autolink -- the entity's entire content surface;
-the subject is derived from the anchor, so the table carries no intention_id;
-the chain_put / chain_split ride-along mints land there too), and the delete
-mints NO family row (replay re-fires delete by uuid off the anchor); rename /
-detach keep real values until their visits.
+(put + delete + rename, ruled 2026-12-06): the put/rename/delete rows
+carry the stamp in their value slots — the put's AND the rename's
+payload ride 1:1 in `historical_chain_intentions` (the wide snapshot:
+name + no_autolink -- the entity's entire content surface; the subject
+is derived from the anchor, so the table carries no intention_id; the
+chain_put / chain_split ride-along mints land there too; the rename's
+post-image -- the new name + the traveling flag -- rides the SAME
+table), and the delete mints NO family row (replay re-fires delete by
+uuid off the anchor); detach keeps real values until its visit.
 
 - `put` — open_item-style presence-masked upsert by name. `id` takes precedence and must
   agree with a supplied `name` (an id-addressed put is not a rename — rename is the
