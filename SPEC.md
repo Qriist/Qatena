@@ -1127,9 +1127,10 @@ the cascade functionally verified 15/15; put's earlier hold — the
 per-token stamp vs the same-token DEFERRED pen-birth site — resolved:
 the pen birth's ruling behavior is recorded and mint-map row 66 stands
 as the reminder, the DEFERRED state living on row 59); `chain / split`
-carries `--->[PHASE 2]` — the user worded the pending token for the
-driver rows while the split visit hasn't happened (the driver's
-placeholder field + the new chain's uuid do not ride the row meanwhile);
+carries `[PHASE 2][COMPLETE]` — CONFIRMED by the user 2026-12-06 after
+the on-disk verification of the attach-is-intrinsic build (rows 7/8/9
+OK; the driver's placeholder field + the new chain's uuid still do not
+ride the row's value slots);
 `chain / merge` remains UNSTAMPED (its visit is next).
 
 **The three ids and the one-verb law.** A request mints a UUIDv7 `write_id`
@@ -1159,7 +1160,8 @@ modifies no in-scope row mints nothing — a true no-op is not an event.
   rows. A plain `chain_put` (no intentions) = 1 row. A no-op put mints
   nothing. Phase 2 visit 4 (ruled + built 2026-12-06, the put + delete
   increment): the header row is SPUN OUT — the value slots carry the
-  spin-out stamp (`--->[PHASE 2]` — visit 4 unconfirmed) and the
+  spin-out stamp (`[PHASE 2][COMPLETE]` — CONFIRMED by the user
+  2026-12-06) and the
   complete POST-PUT name rides 1:1 in `historical_chain_headers` (the
   wide SNAPSHOT: ALL THREE `chain / put` sites — the fresh birth, the
   rename's post-image (the old name stays derivable — walk the prior
@@ -1167,8 +1169,8 @@ modifies no in-scope row mints nothing — a true no-op is not an event.
   pen birth (minted under ruling detach but op `chain / put` per the
   family-op ruling; uniform treatment — the token IS the family)). The
   ride-alongs keep their own tokens / families; the `chain_split`
-  drivers stamp as in-process `--->[PHASE 2]` (the user-worded pending
-  token, 2026-12-06 — their visit hasn't happened); the `chain_merge`
+  drivers carry `[PHASE 2][COMPLETE]` (CONFIRMED by the user
+  2026-12-06 after the on-disk verification); the `chain_merge`
   drivers remain UNSTAMPED.
 - **`chain_split`** — the DRIVER row `(source uuid, 'chain_split', NULL→the new
   chain's uuid, op chain / split)`, minted after the ride-alongs and ANCHORED (it
@@ -1200,7 +1202,8 @@ modifies no in-scope row mints nothing — a true no-op is not an event.
 - **`chain_delete`** — one forensic row; Phase 2 visit 4 (ruled + built
   2026-12-06): the row is STAMPED (ruled 2026-12-05, the visit-2 #5
   precedent: a family's delete token joins the stamping lifecycle) —
-  the value slots carry `--->[PHASE 2]` (visit 4 unconfirmed), op +
+  the value slots carry `[PHASE 2][COMPLETE]` (CONFIRMED by the user
+  2026-12-06; rows 5/6 OK; the cascade functionally verified 15/15), op +
   uuid only; the forensic name no longer rides the row; ZERO family
   rows (replay walks the main `history` as the source of truth — the
   delete re-fired by uuid, the name derivable from the last

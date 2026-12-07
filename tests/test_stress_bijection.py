@@ -412,7 +412,7 @@ class StressBijection(unittest.TestCase):
                     and r["uuid"] == oa["id"] and r["field"] == "text":
                 return r["history_id"]
             if ov == "chain_split" and r["op"] == "chain / split" \
-                    and r["field"] == "--->[PHASE 2]":  # Phase 2: the split driver's value slots carry the in-discussion stamp (the placeholder field no longer rides the row)
+                    and r["field"] == "[PHASE 2][COMPLETE]":  # Phase 2: the split driver's value slots carry the COMPLETE stamp (confirmed by the user 2026-12-06; the placeholder field no longer rides the row)
                 return r["history_id"]
             if ov == "chain_merge" and r["op"] == "chain / merge" \
                     and r["field"] == "chain_merge" \

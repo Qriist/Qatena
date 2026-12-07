@@ -578,13 +578,14 @@ _PHASE2_STAMPS = {
     # chain / delete CONFIRMED by the user 2026-12-06 (rows 5/6 OK; the
     # cascade functionally verified 15/15 the same day).
     _OP_TOKENS["chain_delete"]: PHASE2_STAMP_COMPLETE,
-    # chain / split -- the user worded the PENDING token 2026-12-06
-    # ("set chain_split to the pending token"): the family visit has NOT
-    # happened (no family table yet) -- the driver rows stamp as
-    # in-process until the split visit settles their shape (the driver's
-    # placeholder field + the new chain's uuid in the value slot do not
-    # ride the row meanwhile).
-    _OP_TOKENS["chain_split"]: PHASE2_STAMP_IN_DISCUSSION,
+    # chain / split CONFIRMED by the user 2026-12-06 (the on-disk
+    # verification of the attach-is-intrinsic build; mint-map rows 7/8/9
+    # set OK the same pass). The driver rows stamp COMPLETE; the
+    # driver's placeholder field + the new chain's uuid remain off the
+    # row's value slots (the Phase 2 revisit of the driver's table shape
+    # stands -- the spin-out is a later increment, the stamp is the
+    # user's confirmation of the token's current surface).
+    _OP_TOKENS["chain_split"]: PHASE2_STAMP_COMPLETE,
 }
 
 

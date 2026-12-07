@@ -57,7 +57,7 @@ class Split(QatenaTestCase):
                  if r[1] == res["write_id"]]
         self.assertEqual(
             [(r[4], r[5], r[3]) for r in wrows],
-            [(sid, "--->[PHASE 2]", "chain / split")])
+            [(sid, "[PHASE 2][COMPLETE]", "chain / split")])
         anchor = rows[0][0]  # the driver row
         self.assertEqual(
             self.order_snapshot_rows(history_id=anchor),

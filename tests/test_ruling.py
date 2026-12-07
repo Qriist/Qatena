@@ -37,10 +37,11 @@ from qatena.uuid7 import new_uuid7
 from helpers import QatenaTestCase, UUID7_RE
 
 
-# the chain / split driver's stamp (PHASE2_STAMP_IN_DISCUSSION -- the
-# split visit has not happened; the placeholder field + the new chain's
-# uuid no longer ride the row)
-SPLIT_STAMP = "--->[PHASE 2]"
+# the chain / split driver's stamp (COMPLETE -- CONFIRMED by the user
+# 2026-12-06 after the on-disk verification of the attach-is-intrinsic
+# build; the placeholder field + the new chain's uuid still do not ride
+# the row's value slots)
+SPLIT_STAMP = "[PHASE 2][COMPLETE]"
 
 
 def _rows_for_wid(testcase, wid):

@@ -27,13 +27,15 @@ from helpers import ISO_RE, UUID_RE
 # carry the COMPLETE stamp (put CONFIRMED by the user 2026-12-06 -- the
 # deferred pen-birth ruling is recorded, mint-map rows 56/66); the
 # post-put name rides historical_chain_headers instead. The chain /
-# split driver row is STAMPED IN_DISCUSSION (the split visit has not
-# happened -- the placeholder field + the new chain's uuid no longer
-# ride the row).
+# split driver row is STAMPED COMPLETE (CONFIRMED by the user
+# 2026-12-06 after the on-disk verification of the attach-is-intrinsic
+# build, mint-map rows 7/8/9 OK; the placeholder field + the new
+# chain's uuid still do not ride the row's value slots).
 CHAIN_STAMP = "[PHASE 2][COMPLETE]"
 CHAIN_DELETE_STAMP = "[PHASE 2][COMPLETE]"  # flipped at the user confirmation
 # 2026-12-06 (rows 5/6 OK; cascade verified 15/15)
-SPLIT_STAMP = "--->[PHASE 2]"
+SPLIT_STAMP = "[PHASE 2][COMPLETE]"  # flipped at the user confirmation
+# 2026-12-06 (on-disk verification; rows 7/8/9 OK)
 
 
 class Base(unittest.TestCase):
