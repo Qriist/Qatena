@@ -139,8 +139,8 @@ class Delete(QatenaTestCase):
             [("chain / put", cid, "--->[PHASE 2]", "--->[PHASE 2]",
               "--->[PHASE 2]"),
              ("reblade / add", cid, "part-of", None, b),
-             ("chain / delete", cid, "--->[PHASE 2]", "--->[PHASE 2]",
-              "--->[PHASE 2]")])
+             ("chain / delete", cid, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]",
+              "[PHASE 2][COMPLETE]")])
         # the births' names ride the family table; the delete adds none
         # (a delete family row would surface as an extra, NULL-less row)
         self.assertEqual(

@@ -26,7 +26,11 @@ from helpers import ISO_RE, UUID_RE
 # Phase 2 visit 4 (the chain family, in shape work -- unconfirmed):
 # the chain_put / chain_delete rows carry the in-discussion stamp;
 # the post-put name rides historical_chain_headers instead.
-CHAIN_STAMP = "--->[PHASE 2]"
+CHAIN_STAMP = "--->[PHASE 2]"  # chain / put: stays IN_DISCUSSION --
+# the DEFERRED pen-birth site (mint-map row 59) rides the same token
+# and the stamp is per-token (user condition 2026-12-06)
+CHAIN_DELETE_STAMP = "[PHASE 2][COMPLETE]"  # flipped at the user
+# confirmation 2026-12-06 (rows 5/6 OK; cascade verified 15/15)
 
 
 class Base(unittest.TestCase):
@@ -861,12 +865,16 @@ class ChainMinting(Base):
         # (ruling 2026-12-01 18:11, "cascades ride on the verb"): the
         # deleted blades claim no rows -- modified-but-unclaimed,
         # re-derived on replay from verb + subject + state. BOTH rows
-        # stamped (visit 4): the birth's payload already rides the
-        # family table; delete mints ZERO family rows (the visit-2
-        # precedent #5 -- replay re-fires the delete by uuid).
+        # stamped: the birth IN_DISCUSSION (its payload rides the
+        # family table; put stays unflipped -- the deferred pen-birth
+        # site rides the token), the delete row COMPLETE (flipped at
+        # the user confirmation 2026-12-06); delete mints ZERO family
+        # rows (the visit-2 precedent #5 -- replay re-fires the
+        # delete by uuid).
         self.assertEqual([r[:4] for r in self.rows_for(key, cid)],
                          [(cid, CHAIN_STAMP, CHAIN_STAMP, CHAIN_STAMP),
-                          (cid, CHAIN_STAMP, CHAIN_STAMP, CHAIN_STAMP)])
+                          (cid, CHAIN_DELETE_STAMP, CHAIN_DELETE_STAMP,
+                           CHAIN_DELETE_STAMP)])
         self.assertEqual(
             [r[1] for r in self.chain_header_family_rows(key)],
             ["A"])  # the birth's row only; delete adds none

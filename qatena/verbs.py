@@ -567,8 +567,18 @@ _PHASE2_STAMPS = {
     # token IS the family)); delete mints ZERO family rows (the
     # visit-2 precedent #5 -- replay re-fires the delete by uuid; the
     # forensic name no longer rides the row).
+    # chain / put STAYS IN_DISCUSSION after the user reviewed its rows
+    # (2026-12-06, the mint map rows 1-4 + 52 OK): the DEFERRED
+    # pen-birth site (mint-map row 59, revisited during the rulings
+    # visit -- it's entangled with the rescue machinery there) rides
+    # this token, and the stamp is per-TOKEN: flipping it would stamp
+    # that row COMPLETE too, with no per-site distinction in the
+    # value slots (user condition: "don't flip put unless you can
+    # distinguish the deferred item" -- it cannot be).
     _OP_TOKENS["chain_put"]: PHASE2_STAMP_IN_DISCUSSION,
-    _OP_TOKENS["chain_delete"]: PHASE2_STAMP_IN_DISCUSSION,
+    # chain / delete CONFIRMED by the user 2026-12-06 (rows 5/6 OK; the
+    # cascade functionally verified 15/15 the same day).
+    _OP_TOKENS["chain_delete"]: PHASE2_STAMP_COMPLETE,
 }
 
 

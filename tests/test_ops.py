@@ -268,16 +268,17 @@ class ChainDelete(QatenaTestCase):
         self.assertEqual(res["incoming"][0]["src"], tid)
         # the deleted entity is recorded by its own forensic event --
         # the SUBJECT ROW ONLY (ruling 2026-12-01 18:11, "cascades ride
-        # on the verb"), carrying the visit-4 stamp: op + uuid only (the
-        # name no longer rides the row; ZERO family rows -- the visit-2
-        # precedent). The cascade blade's text row and the cascade
-        # OUTGOING reblade (cid's `see` to tid) are modified-but-
-        # unclaimed. Incoming (tid -> cid) is preserved.
+        # on the verb"), carrying the delete token's stamp (flipped to
+        # [PHASE 2][COMPLETE] at the user confirmation 2026-12-06): op +
+        # uuid only (the name no longer rides the row; ZERO family rows --
+        # the visit-2 precedent). The cascade blade's text row and the
+        # cascade OUTGOING reblade (cid's `see` to tid) are
+        # modified-but-unclaimed. Incoming (tid -> cid) is preserved.
         self.assertEqual(
             [(r[4], r[5], r[6], r[7], r[3]) for r in
              self.sidecar_history_rows() if r[1] == res["write_id"]],
-            [(cid, "--->[PHASE 2]", "--->[PHASE 2]", "--->[PHASE 2]",
-              "chain / delete")])
+            [(cid, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]",
+              "[PHASE 2][COMPLETE]", "chain / delete")])
         self.assertEqual(
             [(r[2], r[3]) for r in self.history_ref_rows(res["write_id"])],
             [(1, cid)])

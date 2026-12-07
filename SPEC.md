@@ -1110,21 +1110,26 @@ the SOURCE intention; a fresh `to_intention` NAME spawns an
 `intention / delete` mints NO family row (the visit-2 precedent) and
 its row carries the stamp); the family is confirmed, so all six
 tokens' rows carry `[PHASE 2][COMPLETE]`. Visit 4 (ruled 2026-12-06;
-BUILT 2026-12-06, the chain family's put + delete increment; NOT yet
-user-confirmed): `chain / put` AND `chain / delete` →
-`historical_chain_headers` (the wide SNAPSHOT of the post-put name —
-ALL THREE `chain / put` sites ride the SAME table: the fresh birth, the
-rename's post-image — the old name stays derivable: walk the prior
-snapshots, the visit-1 new-value-only ruling — and the orphan-rescue
-pen birth, minted under ruling detach but op `chain / put` per the
-family-op ruling; uniform treatment — the token IS the family);
+BUILT 2026-12-06, the chain family's put + delete increment; DELETE
+CONFIRMED by the user 2026-12-06, PUT held): `chain / put` AND
+`chain / delete` → `historical_chain_headers` (the wide SNAPSHOT of the
+post-put name — ALL THREE `chain / put` sites ride the SAME table: the
+fresh birth, the rename's post-image — the old name stays derivable:
+walk the prior snapshots, the visit-1 new-value-only ruling — and the
+orphan-rescue pen birth, minted under ruling detach but op `chain / put`
+per the family-op ruling; uniform treatment — the token IS the family);
 `chain / delete` mints NO family row (the visit-2 precedent) and its
 row carries the stamp — op + uuid only, the forensic name no longer
 riding the row (the name derivable from the last snapshot); the
 `chain_split` / `chain_merge` drivers remain UNSTAMPED — their
-increments haven't happened). Until confirmation the two chain tokens'
-rows carry `--->[PHASE 2]`; the flip lands on the user's confirmation
-(the visits 1–3 pattern).
+increments haven't happened). Stamp state: `chain / delete` CONFIRMED
+2026-12-06 (its rows carry `[PHASE 2][COMPLETE]`; the mint-map rows 5/6
+OK'd, the cascade functionally verified 15/15); `chain / put` STAYS
+`--->[PHASE 2]` by the user's condition — the stamp is per-TOKEN and the
+DEFERRED pen-birth site (mint-map row 59, revisited during the rulings
+visit — entangled with the rescue machinery there) rides the same
+token, so flipping it would stamp that row COMPLETE with no per-site
+distinction in the value slots.
 
 **The three ids and the one-verb law.** A request mints a UUIDv7 `write_id`
 (§1.5) and — for every row-modifying event it causes — one `history` row plus
