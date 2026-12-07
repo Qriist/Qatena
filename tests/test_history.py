@@ -29,7 +29,7 @@ from helpers import ISO_RE, UUID_RE
 CHAIN_STAMP = "--->[PHASE 2]"  # chain / put: stays IN_DISCUSSION --
 # the DEFERRED pen-birth site (mint-map row 59) rides the same token
 # and the stamp is per-token (user condition 2026-12-06)
-CHAIN_DELETE_STAMP = "[PHASE 2][COMPLETE]"  # flipped at the user
+CHAIN_DELETE_STAMP = "[PHASE 2][COMPLETE]"  # flipped at the user
 # confirmation 2026-12-06 (rows 5/6 OK; cascade verified 15/15)
 
 
