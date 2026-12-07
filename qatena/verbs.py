@@ -1093,19 +1093,13 @@ def _h_chain_split(conn, args, tx):
             "WHERE m.chain_id = ? ORDER BY s.name COLLATE NOCASE", (sid,))
     ]
     # Phase 2: the effective chain_put. The header birth is disk-only
-    # (inherent to the split, re-derived on replay); each NEWLY inserted
-    # membership mints an `intention / attach` ride-along row (user
-    # ruling 2026-12-06 -- ROUGH coverage, settled at the chain visit:
-    # the attach rows land in phase 2, BEFORE the phase-3 driver row that
-    # introduces the new chain's uuid -- the deliberate trade for leaving
-    # the settled split machinery (anchor / snapshots) untouched). The
-    # ride-along entity mints of phase 1 are the write's other rows.
+    # (inherent to the split, re-derived on replay). The ride-along
+    # entity mints of phase 1 are the write's other rows.
     nid = new_uuid7()
     conn.execute(
         "INSERT INTO chain_headers (id, name, created, updated) VALUES (?, ?, ?, ?)",
         (nid, name, tx.now, tx.now),
     )
-    _map_intentions(conn, tx, nid, inherited + members, name)
     # Phase 3: the split proper.
     # 3a: the driver row -- subject = the source ("it is being split
     # from"), new_val = the uuid of phase 2's chain, field = the
@@ -1113,6 +1107,14 @@ def _h_chain_split(conn, args, tx):
     # table). This row is the historical_blade_order anchor.
     tx.set_anchor()
     _rev(tx, sid, "chain_split", None, nid, op=_op_token("chain_split"))
+    # 3a1: the attach rows (user ruling 2026-12-06: the split mints a
+    # new chain uuid, so the attach rows follow the driver -- the
+    # referent must lead the reference on forward replay; mirrors
+    # chain_put's attach-last flow). Each NEWLY inserted membership
+    # mints one `intention / attach` ride-along row; the map INSERTs
+    # are disk work whose ordering vs the driver is irrelevant to the
+    # mirror (the anchor rides the driver either way).
+    _map_intentions(conn, tx, nid, inherited + members, name)
     # 3a2: the ruling disposition rows -- the clone rows (deterministic
     # order: the source's slot list) then the move rows (param order);
     # stay rulings mint nothing. The edges + slots are disk work; the

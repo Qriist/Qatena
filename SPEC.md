@@ -1177,10 +1177,14 @@ modifies no in-scope row mints nothing — a true no-op is not an event.
   (inherited strata already exist from write time) and the ruling disposition rows:
   the CLONED rulings (default; one `ruling / put` row each, deterministic order) and
   the `move_rulings` (one `ruling / move` row each, param order; `stay_rulings` mint
-  nothing). A split never cascade-kills a ruling. The map phase — BEFORE the
-  driver — mints an `intention / attach` ride-along per NEWLY inserted
+  nothing). A split never cascade-kills a ruling. The map phase — AFTER the
+  driver (user ruling 2026-12-06: the split mints a new chain uuid, so the
+  attach rows follow the driver — the referent must lead the reference on
+  forward replay; mirrors `chain_put`'s attach-last flow) — mints an
+  `intention / attach` ride-along per NEWLY inserted
   membership (inherited source members + supplied additions — J3 map semantics
   stand; an already-mapped membership mints nothing — the no-op check).
+  Emission: [put ride-alongs] → [driver] → [attach rows] → [ruling rows].
   UNCLAIMED: the new header's birth, the travels (the moved blades' `chain_id`),
   and the travelers' new name-refs. A plain split (no fresh intentions, no
   rulings) = 1 row; a split of a chain WITH members mints attach rows for the

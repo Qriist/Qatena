@@ -33,8 +33,9 @@ Per write the test asserts:
           ride-along verb, its events not subsumed by the chain action);
         - chain_split: the new header, the travels, the traveler
           autolink name-refs (the map rows are claimed by the attach
-          ride-alongs -- ROUGH coverage settled at the chain visit: the
-          attach rows land before the driver row; the driver row claims
+          ride-alongs -- the attach rows land AFTER the driver row
+          (user ruling 2026-12-06: the referent must lead the reference
+          on forward replay); the driver row claims
           the UNMODIFIED source header -- the one ruled extra);
         - chain_merge: the travels, the map union (inserts under the
           survivor, deaths under the fold), the reblade retarget pair,
@@ -503,8 +504,8 @@ class StressBijection(unittest.TestCase):
                         added["chain_headers"].remove(k)
                         mod_count -= 1
                     # the map inserts are NOT excluded: the attach
-                    # ride-alongs claim them 1:1 (rough coverage -- the
-                    # attach rows land before the driver row)
+                    # ride-alongs claim them 1:1 (the attach rows land
+                    # after the driver row -- user ruling 2026-12-06)
                     travelers = [k for k in changed["chain_blades"]
                                  if pre_t["chain_blades"][k][1] == src
                                  and post_t["chain_blades"][k][1] == ncid]

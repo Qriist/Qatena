@@ -875,7 +875,7 @@ class SplitRulings(QatenaTestCase):
                           source=sid, blades=[blades[0]], name="N",
                           move_rulings=[rid, rid])
 
-    def test_emission_order_intention_then_driver_then_clones_then_moves(self):
+    def test_emission_order_intention_then_driver_then_attach_then_clones_then_moves(self):
         sid, blades = self._src()
         c1 = self.verb("chain_put", name="P1")["id"]
         r_clone = self.verb("ruling", action="put", name="Clone Me",
@@ -898,12 +898,14 @@ class SplitRulings(QatenaTestCase):
                           "[PHASE 2][COMPLETE]",
                           "[PHASE 2][COMPLETE]"))  # ride-along leads
         self.assertEqual(rows[1],
+                         ("chain / split", sid, SPLIT_STAMP, SPLIT_STAMP,
+                          SPLIT_STAMP))  # the driver introduces the new uuid
+        # the attach rows FOLLOW the driver (user ruling 2026-12-06: the
+        # referent must lead the reference on forward replay)
+        self.assertEqual(rows[2],
                          ("intention / attach", iid, "[PHASE 2][COMPLETE]",
                           "[PHASE 2][COMPLETE]",
                           "[PHASE 2][COMPLETE]"))  # the map insert's attach
-        self.assertEqual(rows[2],
-                         ("chain / split", sid, SPLIT_STAMP, SPLIT_STAMP,
-                          SPLIT_STAMP))
         # clones (the source's slot-list order) then moves (param order)
         self.assertEqual(rows[3],
                          ("ruling / put", r_clone, "ruled-at", None, nid))
