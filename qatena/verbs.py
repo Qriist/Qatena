@@ -586,6 +586,12 @@ _PHASE2_STAMPS = {
     # stands -- the spin-out is a later increment, the stamp is the
     # user's confirmation of the token's current surface).
     _OP_TOKENS["chain_split"]: PHASE2_STAMP_COMPLETE,
+    # chain / merge -- the user-worded PENDING token 2026-12-06 (the
+    # merge visit opens: "We'll start on `chain_merge`"): the driver
+    # rows stamp as in-process until the visit settles the driver's
+    # table shape (the placeholder field + the fold->survivor value do
+    # not ride the row meanwhile).
+    _OP_TOKENS["chain_merge"]: PHASE2_STAMP_IN_DISCUSSION,
 }
 
 

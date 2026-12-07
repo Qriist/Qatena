@@ -1131,7 +1131,9 @@ carries `[PHASE 2][COMPLETE]` — CONFIRMED by the user 2026-12-06 after
 the on-disk verification of the attach-is-intrinsic build (rows 7/8/9
 OK; the driver's placeholder field + the new chain's uuid still do not
 ride the row's value slots);
-`chain / merge` remains UNSTAMPED (its visit is next).
+`chain / merge` carries `--->[PHASE 2]` — the user-worded pending token
+(the merge visit opened 2026-12-06: the placeholder field + the
+fold→survivor value do not ride the row meanwhile).
 
 **The three ids and the one-verb law.** A request mints a UUIDv7 `write_id`
 (§1.5) and — for every row-modifying event it causes — one `history` row plus
@@ -1171,7 +1173,8 @@ modifies no in-scope row mints nothing — a true no-op is not an event.
   ride-alongs keep their own tokens / families; the `chain_split`
   drivers carry `[PHASE 2][COMPLETE]` (CONFIRMED by the user
   2026-12-06 after the on-disk verification); the `chain_merge`
-  drivers remain UNSTAMPED.
+  drivers carry `--->[PHASE 2]` (the visit opened 2026-12-06 -- the
+  user-worded pending token).
 - **`chain_split`** — the DRIVER row `(source uuid, 'chain_split', NULL→the new
   chain's uuid, op chain / split)`, minted after the ride-alongs and ANCHORED (it
   anchors the `historical_blade_order` AND the `historical_ruling_order` snapshots

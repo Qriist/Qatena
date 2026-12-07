@@ -186,7 +186,8 @@ class Merge(QatenaTestCase):
         self.assertEqual(
             [(r[4], r[5], r[6], r[7], r[3]) for r in
              self.sidecar_history_rows() if r[1] == res["write_id"]],
-            [(did, "chain_merge", None, vid, "chain / merge")])
+            [(did, "--->[PHASE 2]", "--->[PHASE 2]", "--->[PHASE 2]",
+              "chain / merge")])
         self.assertEqual(
             [(r[2], r[3]) for r in self.history_ref_rows(res["write_id"])],
             [(1, did)])
@@ -218,7 +219,8 @@ class Merge(QatenaTestCase):
         self.assertEqual(
             [(r[4], r[5], r[6], r[7], r[3]) for r in
              self.sidecar_history_rows() if r[1] == res["write_id"]],
-            [(did, "chain_merge", None, vid, "chain / merge")])
+            [(did, "--->[PHASE 2]", "--->[PHASE 2]", "--->[PHASE 2]",
+              "chain / merge")])
         # the 1:1 mirror carries the single subject row (the write
         # appears in the timeline)
         self.assertEqual(

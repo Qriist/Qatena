@@ -36,6 +36,7 @@ CHAIN_DELETE_STAMP = "[PHASE 2][COMPLETE]"  # flipped at the user confirmation
 # 2026-12-06 (rows 5/6 OK; cascade verified 15/15)
 SPLIT_STAMP = "[PHASE 2][COMPLETE]"  # flipped at the user confirmation
 # 2026-12-06 (on-disk verification; rows 7/8/9 OK)
+MERGE_STAMP = "--->[PHASE 2]"  # the visit opened 2026-12-06 (pending token)
 
 
 class Base(unittest.TestCase):
@@ -843,12 +844,15 @@ class ChainMinting(Base):
         # replay unit is the verb, so the record carries the verb's
         # identity + both parameters). Everything else in the merge --
         # blade travels, map union, reblade retargets -- is disk-only,
-        # re-derived on replay (ruled 2026-12-02).
+        # re-derived on replay (ruled 2026-12-02). The value slots carry
+        # the in-process stamp (the visit opened 2026-12-06: the
+        # placeholder field + the fold->survivor value no longer ride
+        # the row); the driver is identified by its OP.
         self.assertEqual([r[:4] for r in self.rows_for(key, vb)],
                          [(vb, CHAIN_STAMP, CHAIN_STAMP, CHAIN_STAMP),
-                          (vb, "chain_merge", None, va)])
+                          (vb, MERGE_STAMP, MERGE_STAMP, MERGE_STAMP)])
         self.assertEqual([r[7] for r in self.rows_for(key, vb)
-                          if r[1] == "chain_merge"], ["chain / merge"])
+                          if r[7] == "chain / merge"], ["chain / merge"])
         self.assertEqual([r[:4] for r in self.rows_for(key, va)],
                          [(va, CHAIN_STAMP, CHAIN_STAMP, CHAIN_STAMP)])
         self.assertEqual([r[:4] for r in self.rows_for(key, b)],
@@ -856,7 +860,7 @@ class ChainMinting(Base):
         # the survivor's post-merge slot list, anchored on the merge's
         # first row (the driver)
         driver = [r for r in self.rows_for(key, vb)
-                  if r[1] == "chain_merge"][0]
+                  if r[7] == "chain / merge"][0]
         self.assertEqual(
             self.order_snapshots(key, history_id=driver[4]),
             [(driver[4], res["write_id"], va, b, 0)])

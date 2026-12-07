@@ -415,9 +415,7 @@ class StressBijection(unittest.TestCase):
                     and r["field"] == "[PHASE 2][COMPLETE]":  # Phase 2: the split driver's value slots carry the COMPLETE stamp (confirmed by the user 2026-12-06; the placeholder field no longer rides the row)
                 return r["history_id"]
             if ov == "chain_merge" and r["op"] == "chain / merge" \
-                    and r["field"] == "chain_merge" \
-                    and r["uuid"] == om["fold_id"] \
-                    and r["new_val"] == om["into_id"]:
+                    and r["field"] == "--->[PHASE 2]":  # Phase 2: the merge driver's value slots carry the in-discussion stamp (the visit opened 2026-12-06; the placeholder field + the fold->survivor value no longer ride the row)
                 return r["history_id"]
             if ov == "chain_put" and r["op"] == "chain / put" \
                     and r["field"] == "[PHASE 2][COMPLETE]":  # Phase 2 visit 4: the put's value slots carry the spin-out stamp (confirmed 2026-12-06)
