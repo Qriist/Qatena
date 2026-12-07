@@ -43,7 +43,7 @@ intended-value consistency fixes on rows 8/9 and the stale row-51 pointer in row
 |---|--------------|-------------|-----------------------|
 | 1 | PENDING | `chain_put` | `(cid, name, ∅→name)` — the FRESH BIRTH (a first appearance is a change); the post-put name rides `historical_chain_headers` (visit 4 spin-out). One of the THREE `chain / put` sites (rows 1 / 2 / 59 — each a unique behavior, user worded 2026-12-06); a no-op put mints nothing |
 | 2 | PENDING | `chain_put` | `(cid, name, old→new)` — the RENAME POST-IMAGE (an id-addressed put with a differing name); the post-image rides `historical_chain_headers` (new-value-only — the old name stays derivable by walking prior snapshots). Second of the three `chain / put` sites |
-| 59 | PENDING | `chain_put` (pen birth) | `(oid, name, ∅→Orphaned Qatena Rulings)` — the ORPHAN-RESCUE PEN BIRTH: minted under RULING DETACH when a ruling would lose its last parent, but carrying op `chain / put` per the family-op ruling — the token IS the family — so it rides the SAME `historical_chain_headers` table under the uniform treatment (constant ORPHANED_CHAIN name); minted ONLY on the first-ever orphanage (the pen's existence is the state); the rescue row + the detach rows follow it (row 56). Third of the three `chain / put` sites (spun out 2026-12-06, user worded) |
+| 59 | PENDING | `chain_put` (pen birth) | `(oid, name, ∅→Orphaned Qatena Rulings)` — the ORPHAN-RESCUE PEN BIRTH: minted under RULING DETACH when a ruling would lose its last parent, but carrying op `chain / put` per the family-op ruling — the token IS the family — so it rides the SAME `historical_chain_headers` table under the uniform treatment (constant ORPHANED_CHAIN name); minted ONLY on the first-ever orphanage (the pen's existence is the state); the rescue row + the detach rows follow it (rows 56/66). Third of the three `chain / put` sites (spun out 2026-12-06, user worded) |
 | 3 | PENDING | `chain_put` | `(sid, name, ∅→name)` — each freshly created intention in the call (the `intention / put` ride-along; the payload rides `historical_chain_intentions`) |
 | 4 | PENDING | `chain_put` | `(sid, intention, ∅→chain name)` — each intention newly mapped to the chain, UNDER THE INTENTION (the `intention / attach` ride-along, the hook 2026-12-06; the same shape as row 47); the chain endpoint (`chain_id`) rides `historical_chain_intention_map`; an already-mapped membership mints nothing |
 | 52 | PENDING | `chain_put` | **family rows** (not `history` rows) — one `historical_chain_headers` row per put row, keyed on the claiming `history_id` (PK + FK), carrying `write_id` (the double anchor) + the post-put `name` (NOT NULL — a chain always has a name: birth requires it, rename always sets it, no clear path); NO `history_refs` mirror (outside the full-bijection subject set) |
@@ -58,16 +58,20 @@ intended-value consistency fixes on rows 8/9 and the stale row-51 pointer in row
 </details>
 
 <details>
-<summary><strong>blade</strong> — rows 12–18 · all PENDING (the family walk has not happened)</summary>
+<summary><strong>blade</strong> — rows 12–18, 60–63 · all PENDING (the family walk has not happened)</summary>
 
 | # | Review State | Verb/Action | history_id Mint Event |
 |---|--------------|-------------|-----------------------|
 | 12 | PENDING | `blade_insert` | `(bid, text, ∅→text)` |
 | 13 | PENDING | `blade_insert` | **none** — the autolinked name-ref mints are DISK-ONLY under the one-verb ruling (2026-12-02): replay re-fires the blade write and re-derives the refs; the blade's `text` row is the request's only history row (the pre-ruling `(bid, name-ref, ∅→dst)` per-ref rows are gone) |
-| 14 | PENDING | `blade_edit` | `(bid, text, old→new)` — skipped if unchanged; a state-changing identical-text edit (stale-ref reconciliation only) still claims its O1 row (`text`, old == new) |
+| 14 | PENDING | `blade_edit` | `(bid, text, old→new)` — a real text change |
+| 60 | PENDING | `blade_edit` | `(bid, text, old→new)` with old == new — the state-changing identical-text edit (stale-ref reconciliation only): the row still claims its O1 (the reconciliation changed it), while the autolink deletions themselves are DISK-ONLY (row 16) |
+| 61 | PENDING | `blade_edit` | **none** — the TRUE no-op (identical text, no stale refs): zero events, no `updated` bumps (the aac3ab3 audit gated every `updated` site — a successful write that changes no disk state records nothing); write_id minted-but-unrecorded |
 | 15 | PENDING | `blade_edit` | **none** — autolinked name-ref mints are DISK-ONLY (the one-verb ruling; replay re-fires the blade write) |
 | 16 | PENDING | `blade_edit` | **none** — stale-ref removals in reconciliation are DISK-ONLY (the one-verb ruling; the pre-ruling `(bid, name-ref, dst→∅)` rows are gone) |
-| 17 | PENDING | `blade_move` | three shapes: **cross-chain travel** `(bid, chain, src-cid→dst-cid)`; **same-chain reposition** `(bid, chain, cid→cid)` — O1, old == new, appended directly (a verb that changes a chain's order always mints ≥1 row so the snapshot's anchor exists); **positionally-identical same-chain** — TRUE no-op, zero events, no order churn, no `updated` bumps (the J1 ruling 2026-12-01). The old "none — order/travel deferred" predates the Option B sidecar ruling: order lives in `historical_blade_order`, travel claims the `chain` field |
+| 17 | PENDING | `blade_move` | **cross-chain travel** `(bid, chain, src-cid→dst-cid)` — the blade row's `chain` field claims the move; BOTH chains' slot lists change → both order snapshots (the travel row is the anchor); the order rows themselves live in `historical_blade_order` (Option B ruling) |
+| 62 | PENDING | `blade_move` | **same-chain reposition** `(bid, chain, cid→cid)` — O1, old == new, appended directly (the `_rev` dedup gate is bypassed on purpose: a verb that changes a chain's order always mints ≥1 row so the snapshot's anchor exists); the order snapshot lands only when the slot list actually changed |
+| 63 | PENDING | `blade_move` | **none** — the positionally-identical same-chain move (the J1 ruling 2026-12-01): TRUE no-op — the guard returns before any SQL: zero events, no order churn, no `updated` bumps; write_id minted-but-unrecorded |
 | 18 | PENDING | `blade_delete` | `(bid, text, text→∅)` — the J6 forensic |
 
 </details>
@@ -84,15 +88,18 @@ intended-value consistency fixes on rows 8/9 and the stale row-51 pointer in row
 </details>
 
 <details>
-<summary><strong>ruling</strong> — rows 54–58 · all PENDING (the verb was built 2026-12-04, after this table; its own shape-establishing visit is last in the walk)</summary>
+<summary><strong>ruling</strong> — rows 54–58, 66–68 · all PENDING (the verb was built 2026-12-04, after this table; its own shape-establishing visit is last in the walk)</summary>
 
 | # | Review State | Verb/Action | history_id Mint Event |
 |---|--------------|-------------|-----------------------|
 | 54 | PENDING | `ruling` put | `(rid, name, ∅→name)` — a fresh mint (one primary row, whatever body/state the entry carries); a row-changing update (a content column OR a gained parent) = ONE O1 row (`name`, old == new); a no-op = zero; parent edges (`ruled-at`, disk-only) mint nothing on put — parents are UUIDs (entities), the tool's `parents` param; rulings are NEVER autolink targets (the two UNION branches deleted from `load_aliases`) |
 | 55 | PENDING | `ruling` move | `(rid, ruled-at, old→new)` — the 1:1 parentage transfer, EXACTLY one live parent required; a move onto the current parent is a true no-op (zero events) |
-| 56 | PENDING | `ruling` detach | one `(rid, ruled-at, parent→∅)` row per popped parent, in param order; the ruling row itself unmodified. ORPHAN RESCUE: a detach that would leave ZERO live parents lands the ruling in the server-constant chain `Orphaned Qatena Rulings` in the same spanning tx — the pen's birth rides as a `chain / put` row (uniform treatment, row 1) minted ONLY on the first-ever orphanage, the rescue row `(rid, ruled-at, ∅→pen)` minted ONLY on an actual parent-gain; emission order: rescue birth → rescue row → detach rows; popping the pen as the SOLE live parent is refused `not_empty` (force1 is the verb that finishes the job) |
+| 56 | PENDING | `ruling` detach | one `(rid, ruled-at, parent→∅)` row per popped parent, in param order; the ruling row itself unmodified. Popping the pen as the SOLE live parent is refused `not_empty` (force1 is the verb that finishes the job); a detach listing the pen AND the last other parent excludes the pen from the effective detach set — the rescue is the last word |
+| 66 | PENDING | `ruling` detach (orphan rescue) | the ORPHAN RESCUE: a detach that would leave ZERO live parents lands the ruling in the server-constant chain `Orphaned Qatena Rulings` in the same spanning tx — the pen's birth rides as a `chain / put` row (row 59, uniform treatment) minted ONLY on the first-ever orphanage; the rescue row `(rid, ruled-at, ∅→pen)` minted ONLY on an actual parent-gain; emission order: rescue birth → rescue row → detach rows |
 | 57 | PENDING | `ruling` delete | default REJECTS `not_empty` (returns ALL live parent UUIDs, mints nothing); `force1` succeeds iff EXACTLY one live parent → exactly one forensic row `(rid, name, name→∅)` — the sole death gate; a ruling's zero-live-parents death from a delete verb's cascade (chain_delete incl. its blades, blade_delete, open_item delete) is inherent / unclaimed / re-derived — killed rulings reported (uuid + name) at those three sites (rows 6/18/27) |
-| 58 | PENDING | rulings riding on host verbs | **host-side `rulings` array** (chain_put / blade_insert / open_item put ONLY; entries by NAME = rulings created): each fresh entry = one `ruling / put` ride-along FOLLOWING the host's primary row (emission-order principle: a reference is never emitted before its referent exists) + a disk-only edge + slot. **chain_split ruling params**: clone (default) = `(r, ruled-at, ∅→new-chain)` rows in slot order; move = `(r, ruled-at, src→dst)` rows in param order; stay = zero rows; the split's driver anchors BOTH order snapshots; a split never cascade-kills. The `ruled-at` kind is PROTECTED on the public reblade surface (`reblade_add` / `reblade_remove` reject + deflect `protected_kind`; it stays in `reblades_of` / `follow`) |
+| 58 | PENDING | rulings riding on host verbs | **host-side `rulings` array** (chain_put / blade_insert / open_item put ONLY; entries by NAME = rulings created): each fresh entry = one `ruling / put` ride-along FOLLOWING the host's primary row (emission-order principle: a reference is never emitted before its referent exists) + a disk-only edge + slot |
+| 67 | PENDING | rulings riding on `chain_split` | the split's ruling params: clone (default) = `(r, ruled-at, ∅→new-chain)` rows in slot order; move = `(r, ruled-at, src→dst)` rows in param order; stay = zero rows; the split's driver anchors BOTH order snapshots; a split NEVER cascade-kills a ruling |
+| 68 | PENDING | `ruled-at` kind protection | the kind is PROTECTED on the public reblade surface: `reblade_add` / `reblade_remove` with kind `ruled-at` are rejected + deflected `protected_kind` (ruling parentage lives in the ruling verb family and the structural verbs); the kind drops from `reblade_add`'s enum but stays in `reblades_of` / `follow` |
 
 </details>
 
@@ -128,7 +135,7 @@ intended-value consistency fixes on rows 8/9 and the stale row-51 pointer in row
 </details>
 
 <details>
-<summary><strong>vambrace</strong> — rows 35–42 (equip / acquire / saga) · all OK except row 37's PITFALL (reviewed live 2026-11-30; visit-1 spin-out built + confirmed 2026-12-05)</summary>
+<summary><strong>vambrace</strong> — rows 35–42, 64–65 (equip / acquire / saga) · all OK except row 37's PITFALL (reviewed live 2026-11-30; visit-1 spin-out built + confirmed 2026-12-05)</summary>
 
 | # | Review State | Verb/Action | history_id Mint Event |
 |---|--------------|-------------|-----------------------|
@@ -139,7 +146,9 @@ intended-value consistency fixes on rows 8/9 and the stale row-51 pointer in row
 | 39 | OK | `acquire` | `(key, birth, ∅, ∅)` — `op` = `acquire` — observed live on `01a22b7b` |
 | 40 | OK | `acquire` | **aggregate** — + a genesis row (`kind='acquire'`, detail = the mythos source path); **no per-entity import rows** (the source's timeline is provenance, not truth) — observed live on `01a22b7b`; design rationale: Ruling 2 |
 | 41 | OK | `saga` | `(key, saga, old→new)` — `op` = `saga`, when the label changes the stored value (∅→name on first set, name→name′ on change) — both shapes observed live on `01a22b5c`. **Ruling 1, implemented:** the `name→∅` clear event is out of the event map — a saga can never be cleared |
-| 42 | OK | `saga` | **aggregate** — **Ruling 1, implemented:** `label: ""` and `label: null` (and non-strings) are rejected (standard error envelope, `validation_failed`) — a saga, once set, can never be cleared to ∅. Remaining: label == current → no-op success (zero-event write, settled — single-field check, no rejection); label omitted → not a write at all |
+| 42 | OK | `saga` | **none — no write_id at all** — `label: ""` / `label: null` / non-string are rejected (`validation_failed`, standard error envelope) BEFORE the connection: no write, no deflection, no rows. **Ruling 1, implemented:** a saga, once set, can never be cleared to ∅ — the clear path is gone from the mechanism |
+| 64 | OK | `saga` | **none** — set-identical (`label` == the current stored value): a checked ZERO-EVENT write — the write_id is minted-but-unrecorded and returned (J7); single-field check, no rejection (Ruling 1's settled shape) |
+| 65 | OK | `saga` | **not a write at all** — `label` OMITTED: the read path (no write_id minted, no rows) — omission = no-change, contrasted with the explicit-null rejection above |
 
 </details>
 
@@ -169,7 +178,7 @@ old system's intended values, not the interim stamps).
 *Current behavior:* positionally-identical same-chain `blade_move` (the J1
 true no-op — cross-chain travel claims the `chain` row and a same-chain
 different-position move claims its O1, 2026-12-01) · duplicate `reblade_add` ·
-no-op `open_item`/`chain_put`/`intention` put (a refining-only intention put
+no-op `open_item`/`chain_put`/`intention` put or identical-text `blade_edit` (a refining-only intention put
 claims its O1 row — the full-bijection ruling, 2026-12-01; only the true
 no-op lands here) · `intention` move to == from (the J1 shape, response
 `moved: 0`) · `saga` set-identical · `register_autoexport` /
