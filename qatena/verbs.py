@@ -384,8 +384,8 @@ def _mint_events(conn, write_id, tx):
         # (visit 4) `chain / put` -> historical_chain_headers (the
         # post-put name -- the fresh birth, the rename post-image, the
         # pen birth); `chain / split` -> the SAME table (the new
-        # chain's name on the driver's history_id -- user ruling
-        # 2026-12-07: the header birth is a standard header, no
+        # chain's name on the driver's history_id -- the driver row IS
+        # the birth; user ruling 2026-12-07: a standard header, no
         # specialized table); `chain / delete` mints ZERO family rows
         # (the visit-2 precedent #5 -- structurally: no payload is set).
         family = tx.families.get(i - 1)
@@ -1114,12 +1114,13 @@ def _h_chain_split(conn, args, tx):
             "JOIN chain_intentions s ON s.id = m.intention_id "
             "WHERE m.chain_id = ? ORDER BY s.name COLLATE NOCASE", (sid,))
     ]
-    # Phase 2: the effective chain_put. The header birth mints NO
-    # history row (unclaimed, inherent to the split) -- but its name
-    # rides the chain-header family table on the driver's history_id
-    # (user ruling 2026-12-07: the new chain is a standard header, so
-    # the name goes in historical_chain_headers on the same
-    # history_id -- no specialized table). The map phase is disk-only
+    # Phase 2: the effective chain_put. The header birth IS recorded
+    # by the `chain / split` driver row (phase 3a): the new chain's
+    # uuid rides the driver's value slot -- that row IS the birth --
+    # and (user ruling 2026-12-07: the new chain is a standard
+    # header) its name rides the chain-header family table on the
+    # driver's history_id (historical_chain_headers -- no specialized
+    # table). The map phase is disk-only
     # too -- the split's intention attaches are INTRINSIC (user ruling
     # 2026-12-06: the membership duplication is verb-inherent, like
     # chain_merge's map union; NO attach rows, unclaimed, re-derived
@@ -1132,13 +1133,14 @@ def _h_chain_split(conn, args, tx):
     )
     _map_intentions(conn, tx, nid, inherited + members, name, mint_rows=False)
     # Phase 3: the split proper.
-    # 3a: the driver row -- subject = the source ("it is being split
-    # from"), new_val = the uuid of phase 2's chain, field = the
+    # 3a: the driver row -- THIS IS THE BIRTH of phase 2's chain: the
+    # subject is the source ("it is being split from"), new_val = the
+    # uuid of the new chain (the birth recorded), field = the
     # placeholder 'chain_split' (the verb repeated). This row is the
     # historical_blade_order anchor AND carries the new chain's name as
     # its family payload (historical_chain_headers, on this row's
-    # history_id -- user ruling 2026-12-07: the header birth is a
-    # standard header, no specialized table).
+    # history_id -- user ruling 2026-12-07: a standard header, no
+    # specialized table).
     tx.set_anchor()
     idx = len(tx.revisions)
     _rev(tx, sid, "chain_split", None, nid, op=_op_token("chain_split"))

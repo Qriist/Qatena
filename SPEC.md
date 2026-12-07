@@ -1044,10 +1044,10 @@ CREATE TABLE IF NOT EXISTS historical_intention_moves (
 -- snapshots -- the visit-1 new-value-only ruling), and the orphan-rescue
 -- PEN BIRTH (minted under ruling detach but op `chain / put` per the
 -- family-op ruling; uniform treatment -- the token IS the family). The
--- `chain / split` driver ALSO carries its new chain's name here, anchored on
--- the driver's history_id (user ruling 2026-12-07 -- the header birth is a
--- standard header, no specialized table; the birth itself mints NO history
--- row).
+-- `chain / split` driver row IS the new chain's birth (the new uuid rides
+-- its value slot) and ALSO carries that name here, anchored on the
+-- driver's history_id (user ruling 2026-12-07 -- a standard header, no
+-- specialized table).
 -- `name` is NOT NULL -- a chain always has a name (birth requires it,
 -- rename always sets it, no clear path); id / created / updated excluded
 -- (the anchor row carries the uuid and created). `chain / delete` mints
@@ -1182,10 +1182,11 @@ modifies no in-scope row mints nothing — a true no-op is not an event.
 - **`chain_split`** — the DRIVER row `(source uuid, 'chain_split', NULL→the new
   chain's uuid, op chain / split)`, minted after the ride-alongs and ANCHORED (it
   anchors the `historical_blade_order` AND the `historical_ruling_order` snapshots
-  below); the driver carries the new chain's NAME as its family payload — it
+  below); the driver row IS the new chain's BIRTH (the new uuid rides its
+  value slot) and carries the new chain's NAME as its family payload — it
   rides `historical_chain_headers` anchored on the driver's history_id (user
-  ruling 2026-12-07 — a standard header, no specialized table; the header
-  birth itself mints NO history row) — plus the RIDE-ALONG mints for the fresh SUPPLIED intentions only
+  ruling 2026-12-07 — a standard header, no specialized table) — plus the
+  RIDE-ALONG mints for the fresh SUPPLIED intentions only
   (inherited strata already exist from write time) and the ruling disposition rows:
   the CLONED rulings (default; one `ruling / put` row each, deterministic order) and
   the `move_rulings` (one `ruling / move` row each, param order; `stay_rulings` mint
@@ -1197,10 +1198,11 @@ modifies no in-scope row mints nothing — a true no-op is not an event.
   replay by re-firing the verb; an already-mapped membership is
   INSERT OR IGNORE-deduped on disk as before).
   Emission: [put ride-alongs] → [driver] → [ruling rows].
-  UNCLAIMED: the new header's birth (the history row — but its NAME rides
-  `historical_chain_headers` anchored on the driver's history_id), the map
-  rows, the travels (the moved blades' `chain_id`), and the travelers' new
-  name-refs. A plain
+  UNCLAIMED (verb-inherent, re-derived on replay): the map rows, the
+  travels (the moved blades' `chain_id`), and the travelers' new name-refs.
+  The header birth is NOT unclaimed — the driver row IS the birth (its NAME
+  rides `historical_chain_headers` anchored on the driver's history_id). A
+  plain
   split (no fresh intentions, no rulings) = 1 row; a split of a chain
   WITH members mints NO attach rows for the inherited memberships
   (settled at the chain visit, 2026-12-06).
