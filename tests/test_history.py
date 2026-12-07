@@ -724,17 +724,17 @@ class ChainMinting(Base):
             ).fetchone()["id"]
         finally:
             conn.close()
-        # the ride-alongs: the supplied intention entity (family
-        # `intention / put`) AND the map insert it claims (family
-        # `intention / attach`, the hook, 2026-12-06), both under the
-        # intention's own uuid. The new chain's header birth, the
-        # travel, and the traveler autolinks are disk-only consequences
-        # (ruled 2026-12-02: one verb = one history_id; everything
-        # inherent to the split mints no row).
+        # the ride-along: the supplied intention entity ONLY (family
+        # `intention / put`) under the intention's own uuid. The map
+        # phase is INTRINSIC (user ruling 2026-12-06: the split's
+        # membership duplication is verb-inherent, like chain_merge's
+        # map union -- disk-only, NO attach rows). The new chain's
+        # header birth, the map inserts, the travel, and the traveler
+        # autolinks are disk-only consequences (ruled 2026-12-02: one
+        # verb = one history_id; everything inherent to the split mints
+        # no row).
         self.assertEqual([r[:4] for r in self.rows_for(key, sid)],
                          [(sid, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]",
-                           "[PHASE 2][COMPLETE]"),
-                          (sid, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]",
                            "[PHASE 2][COMPLETE]")])
         self.assertEqual([r[:4] for r in self.rows_for(key, nid)], [])
         self.assertEqual([r[:4] for r in self.rows_for(key, cid)],
@@ -744,9 +744,10 @@ class ChainMinting(Base):
                          [(b1, "text", None, "one")])
         self.assertEqual([r[:4] for r in self.rows_for(key, b2)],
                          [(b2, "text", None, "two")])
-        # the write's ops: the ride-along `intention / put`, the
-        # `intention / attach` ride-along, and the `chain / split
-        # driver (the family-op rows are gone, ruled 2026-12-02)
+        # the write's ops: the ride-along `intention / put` and the
+        # `chain / split` driver (the family-op rows are gone, ruled
+        # 2026-12-02; the split's map phase is intrinsic -- NO attach
+        # rows, ruled 2026-12-06)
         self.assertEqual(
             [r[7] for r in self.rows_for(key, nid)], [])
         self.assertEqual(
@@ -766,11 +767,11 @@ class ChainMinting(Base):
 
     def test_split_mints_no_rows_for_inherited_memberships(self):
         # 2026-12-01 ruling (inheritance + additions) fixed the map
-        # SHAPE; the 2026-12-06 hook claims each map insert as an
-        # `intention / attach` ride-along under the intention's own
-        # uuid. The new chain claims no rows of its own; the write's
-        # rows are the ride-along puts, the attach ride-alongs, and
-        # the driver.
+        # SHAPE; user ruling 2026-12-06 settled the CLAIM: the split's
+        # intention attaches are INTRINSIC (the membership duplication
+        # is verb-inherent, like chain_merge's map union -- disk-only,
+        # NO attach rows). The new chain claims no rows of its own; the
+        # write's rows are the ride-along puts and the driver.
         key = self.make()
         cid = self.w(key, "chain_put", name="A",
                      intentions=[{"name": "fruit"}])["id"]
@@ -781,15 +782,14 @@ class ChainMinting(Base):
         sid = self.w(key, "intention", action="put", name="alpha")["id"]
         # the new chain claims nothing of its own
         self.assertEqual([r[:4] for r in self.rows_for(key, nid)], [])
-        # the ride-alongs live under the intention's own uuid
+        # the ride-alongs live under the intention's own uuid -- the
+        # entity put ONLY (the map inserts mint nothing)
         self.assertEqual([r[:4] for r in self.rows_for(key, sid)],
                          [(sid, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]",
-                           "[PHASE 2][COMPLETE]"),
-                          (sid, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]",
                            "[PHASE 2][COMPLETE]")])
         # the source keeps its membership untouched: its own rows are the
-        # header birth plus the split's driver row (the map inserts claim
-        # their attach ride-alongs under the intentions' own uuids)
+        # header birth plus the split's driver row (the map inserts are
+        # disk-only -- intrinsic, ruled 2026-12-06)
         self.assertEqual([r[:4] for r in self.rows_for(key, cid)],
                          [(cid, CHAIN_STAMP, CHAIN_STAMP, CHAIN_STAMP),
                           (cid, SPLIT_STAMP, SPLIT_STAMP, SPLIT_STAMP)])

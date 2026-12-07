@@ -31,11 +31,11 @@ Per write the test asserts:
           (chain_intention_map inserts) are CLAIMED by the attach
           ride-alongs (user ruling 2026-12-06: the intention is a
           ride-along verb, its events not subsumed by the chain action);
-        - chain_split: the new header, the travels, the traveler
-          autolink name-refs (the map rows are claimed by the attach
-          ride-alongs -- the attach rows land AFTER the driver row
-          (user ruling 2026-12-06: the referent must lead the reference
-          on forward replay); the driver row claims
+        - chain_split: the new header, the map rows (the split's
+          intention attaches are INTRINSIC -- user ruling 2026-12-06:
+          the membership duplication is verb-inherent, like
+          chain_merge's map union; disk-only, NO rows), the travels,
+          the traveler autolink name-refs (the driver row claims
           the UNMODIFIED source header -- the one ruled extra);
         - chain_merge: the travels, the map union (inserts under the
           survivor, deaths under the fold), the reblade retarget pair,
@@ -503,9 +503,13 @@ class StressBijection(unittest.TestCase):
                               if k[0] == ncid]:
                         added["chain_headers"].remove(k)
                         mod_count -= 1
-                    # the map inserts are NOT excluded: the attach
-                    # ride-alongs claim them 1:1 (the attach rows land
-                    # after the driver row -- user ruling 2026-12-06)
+                    # the map inserts are intrinsic too (user ruling
+                    # 2026-12-06: the split's intention attaches are
+                    # intrinsic -- disk-only, NO rows)
+                    for k in [k for k in added["chain_intention_map"]
+                              if k[0] == ncid]:
+                        added["chain_intention_map"].remove(k)
+                        mod_count -= 1
                     travelers = [k for k in changed["chain_blades"]
                                  if pre_t["chain_blades"][k][1] == src
                                  and post_t["chain_blades"][k][1] == ncid]
