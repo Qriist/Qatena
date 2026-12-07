@@ -36,8 +36,6 @@ intended-value consistency fixes on rows 8/9 and the stale row-51 pointer in row
 
 ## Mint map
 
-### chain family
-
 <details>
 <summary><strong>chain</strong> — rows 1–11, 52 · all PENDING (the family walk has not happened; put/delete built as visit 4, awaiting review)</summary>
 
@@ -58,8 +56,6 @@ intended-value consistency fixes on rows 8/9 and the stale row-51 pointer in row
 
 </details>
 
-### blade family
-
 <details>
 <summary><strong>blade</strong> — rows 12–18 · all PENDING (the family walk has not happened)</summary>
 
@@ -75,8 +71,6 @@ intended-value consistency fixes on rows 8/9 and the stale row-51 pointer in row
 
 </details>
 
-### reblade family
-
 <details>
 <summary><strong>reblade</strong> — rows 19–21 · all PENDING (the family walk has not happened)</summary>
 
@@ -87,8 +81,6 @@ intended-value consistency fixes on rows 8/9 and the stale row-51 pointer in row
 | 21 | PENDING | `reblade_remove` | `(src, kind, dst→∅)` — explicit removals mint; cascaded removals (delete/dissolve verbs, merge retarget) ride on the verb and mint nothing (row 6) |
 
 </details>
-
-### ruling family
 
 <details>
 <summary><strong>ruling</strong> — rows 54–58 · all PENDING (the verb was built 2026-12-04, after this table; its own shape-establishing visit is last in the walk)</summary>
@@ -102,8 +94,6 @@ intended-value consistency fixes on rows 8/9 and the stale row-51 pointer in row
 | 58 | PENDING | rulings riding on host verbs | **host-side `rulings` array** (chain_put / blade_insert / open_item put ONLY; entries by NAME = rulings created): each fresh entry = one `ruling / put` ride-along FOLLOWING the host's primary row (emission-order principle: a reference is never emitted before its referent exists) + a disk-only edge + slot. **chain_split ruling params**: clone (default) = `(r, ruled-at, ∅→new-chain)` rows in slot order; move = `(r, ruled-at, src→dst)` rows in param order; stay = zero rows; the split's driver anchors BOTH order snapshots; a split never cascade-kills. The `ruled-at` kind is PROTECTED on the public reblade surface (`reblade_add` / `reblade_remove` reject + deflect `protected_kind`; it stays in `reblades_of` / `follow`) |
 
 </details>
-
-### intention family
 
 <details>
 <summary><strong>intention</strong> — rows 29–33, 47–50 · all OK (the family is CONFIRMED 2026-12-06; visit 3 + the move extension)</summary>
@@ -122,8 +112,6 @@ intended-value consistency fixes on rows 8/9 and the stale row-51 pointer in row
 
 </details>
 
-### open_item family
-
 <details>
 <summary><strong>open_item</strong> — rows 23–28 · reviewed live on `review-openitem` 2026-11-30 (5 OK, 1 NULL ISSUE) + visit-2 spin-out built 2026-12-05</summary>
 
@@ -137,8 +125,6 @@ intended-value consistency fixes on rows 8/9 and the stale row-51 pointer in row
 | 28 | OK | `open_item` put | **aggregate** — per-row ruling: one `history_id` per modified `open_items` row; the P3 per-field fan-out (state rows, per-supplied-column rows, decimal-string normalization) is REMOVED — per-field deltas are phase-2 side-table material; open_item is excluded from batching, so the combinatorial surface is finite: the full 2^10 optional-field permutation + a one-field-at-a-time walk are test-pinned (`tests/test_open_item.py::RowGrainPermutation`); phase-1 data loss accepted per ruling — the live walk on `review-openitem` (12 write requests: 7 row-modifying, 7 `history_id`s for the items, 2 no-ops, 3 deflected rejections) matches the grain exactly |
 
 </details>
-
-### vambrace family
 
 <details>
 <summary><strong>vambrace</strong> — rows 35–42 (equip / acquire / saga) · all OK except row 37's PITFALL (reviewed live 2026-11-30; visit-1 spin-out built + confirmed 2026-12-05)</summary>
@@ -155,8 +141,6 @@ intended-value consistency fixes on rows 8/9 and the stale row-51 pointer in row
 | 42 | OK | `saga` | **aggregate** — **Ruling 1, implemented:** `label: ""` and `label: null` (and non-strings) are rejected (standard error envelope, `validation_failed`) — a saga, once set, can never be cleared to ∅. Remaining: label == current → no-op success (zero-event write, settled — single-field check, no rejection); label omitted → not a write at all |
 
 </details>
-
-### misc — batch & deflection
 
 <details>
 <summary><strong>misc</strong> — rows 22, 34 (the batch aggregate + the deflected-write clear)</summary>
