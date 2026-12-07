@@ -537,14 +537,24 @@ class StressBijection(unittest.TestCase):
                         removed["chain_intention_map"].remove(k)
                         mod_count -= 1
                     retargeted = set()
+                    resourced = set()
                     for k in [k for k in removed["reblades"]
                               if k[1] == fold or k[0] == fold]:
                         removed["reblades"].remove(k)
                         mod_count -= 1
                         if k[1] == fold:  # an incoming link retargets
                             retargeted.add((k[0], k[2]))
+                        if k[0] == fold:  # an outgoing link re-sources
+                            # (user ruling 2026-12-07: re-sourced to the
+                            # survivor, NOT deleted -- the incoming
+                            # treatment mirrored outward)
+                            resourced.add((k[1], k[2]))
                     for k in [k for k in added["reblades"]
                               if k[1] == into and (k[0], k[2]) in retargeted]:
+                        added["reblades"].remove(k)
+                        mod_count -= 1
+                    for k in [k for k in added["reblades"]
+                              if k[0] == into and (k[1], k[2]) in resourced]:
                         added["reblades"].remove(k)
                         mod_count -= 1
                 elif ov == "blade_delete":

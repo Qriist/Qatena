@@ -1287,7 +1287,35 @@ def _h_chain_merge(conn, args, tx):
     if vid_list != pre_vid:
         _rebuild_ruling_order(conn, vid, vid_list)
         tx.snapshot_ruling_order(conn, [vid])
-    conn.execute("DELETE FROM reblades WHERE src_uuid = ?", (did,))  # its outgoing: NO rows
+    # The fold's OUTGOING reblades are RE-SOURCED onto the survivor
+    # (user ruling 2026-12-07: "the dissolving chain's outgoing reblades
+    # should get re-sourced to the target chain. Otherwise it's not
+    # actually a merge" -- the incoming treatment mirrored outward).
+    # The ruling relink above already moved the ruled-at family; what
+    # remains here is every other kind. Same clash-dedupe as the
+    # incoming pass: a (survivor, dst, kind) pair already present keeps
+    # the survivor's link (the remove half only). Still DISK-ONLY --
+    # NO rows (the one-verb row set is unchanged: the driver alone).
+    outgoing = conn.execute(
+        "SELECT * FROM reblades WHERE src_uuid = ?", (did,)).fetchall()
+    for p in outgoing:
+        clash = conn.execute(
+            "SELECT 1 FROM reblades WHERE src_uuid = ? AND dst_uuid = ? AND kind = ?",
+            (vid, p["dst_uuid"], p["kind"]),
+        ).fetchone()
+        conn.execute(
+            "DELETE FROM reblades WHERE src_uuid = ? AND dst_uuid = ? AND kind = ?",
+            (did, p["dst_uuid"], p["kind"]),
+        )
+        if clash is None:  # (survivor, dst, kind) absent: the new link is born
+            conn.execute(
+                "INSERT INTO reblades (src_uuid, dst_uuid, kind, note, created) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (vid, p["dst_uuid"], p["kind"], p["note"], p["created"]),
+            )
+            retargeted.append(
+                _pd(vid, p["dst_uuid"], p["kind"], p["note"], p["created"]))
+        # else: clash-dedupe -- the remove half only
     # the fold's map rows die with the header (cascade; NO rows -- ruled
     # 2026-12-02; the driver claims the dissolved header)
     conn.execute("DELETE FROM chain_headers WHERE id = ?", (did,))   # stops resolving

@@ -165,13 +165,22 @@ class Merge(QatenaTestCase):
         self.assert_gapless(vid)
         # intention memberships unioned
         self.assertEqual(self.section_names(vid), ["Core", "Extra"])
-        # reblade aimed at the dissolved header is retargeted onto the survivor
-        self.assertEqual(len(res["retargeted"]), 1)
+        # reblade aimed at the dissolved header is retargeted onto the
+        # survivor, AND the dissolved chain's outgoing reblade is
+        # re-sourced onto the survivor (user ruling 2026-12-07:
+        # "Otherwise it's not actually a merge" -- the incoming
+        # treatment mirrored outward; clash-dedupe as the incoming pass)
+        self.assertEqual(len(res["retargeted"]), 2)
         self.assertEqual((res["retargeted"][0]["src"], res["retargeted"][0]["dst"],
                           res["retargeted"][0]["kind"]), (tid, vid, "source"))
+        self.assertEqual((res["retargeted"][1]["src"], res["retargeted"][1]["dst"],
+                          res["retargeted"][1]["kind"]), (vid, tid, "see"))
         edges = self.verb("reblades_of", id=vid, direction="in")["edges"]
         self.assertIn((tid, vid, "source"),
                       {(e["src"], e["dst"], e["kind"]) for e in edges})
+        out_edges = self.verb("reblades_of", id=vid, direction="out")["edges"]
+        self.assertIn((vid, tid, "see"),
+                      {(e["src"], e["dst"], e["kind"]) for e in out_edges})
         # dissolved header stops resolving; its reblades are gone
         self.expect_error("not_found", "get", id=did)
         self.assertEqual(self.pkeys(src_uuid=did), set())

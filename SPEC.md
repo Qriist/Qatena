@@ -534,7 +534,7 @@ A split never cascade-kills a ruling. Response: the two chain composites + the
 ```json
 {
   "name": "chain_merge",
-  "description": "Fold one chain into a survivor. The dissolved chain's blades are appended to the survivor in their order; intention memberships are unioned into the survivor; reblades aimed at the dissolved header are retargeted onto the survivor; the dissolved header's UUID stops resolving (recoverable via history on that UUID). Blade UUIDs and their reblades are unchanged. Returns the survivor composite, the retargeted reblades, and the minted write id.",
+  "description": "Fold one chain into a survivor. The dissolved chain's blades are appended to the survivor in their order; intention memberships are unioned into the survivor; reblades aimed at the dissolved header are retargeted onto the survivor AND the dissolved chain's outgoing reblades are re-sourced onto the survivor (user ruling 2026-12-07); the dissolved header's UUID stops resolving (recoverable via history on that UUID). Blade UUIDs and their reblades are unchanged. Returns the survivor composite, the retargeted reblades, and the minted write id.",
   "inputSchema": {
     "type": "object",
     "properties": {
@@ -1198,9 +1198,13 @@ modifies no in-scope row mints nothing — a true no-op is not an event.
 - **`chain_merge`** — EXACTLY ONE row: the DRIVER `(the fold/dissolving chain,
   'chain_merge', NULL→the survivor's uuid, op chain / merge)`, minted first and
   anchored; it claims the dissolved header. UNCLAIMED: the travels, the map
-  union (inserts under the survivor, deaths under the fold), the reblade
-  retarget pairs (old link dies, new link born — both disk-only), and the fold's
-  outgoing reblades. An empty-fold merge is still exactly 1 row —
+  union (inserts under the survivor, deaths under the fold), and the reblade
+  moves — incoming links (aimed at the fold) retarget onto the survivor AND
+  the fold's OUTGOING reblades are re-sourced onto the survivor (user ruling
+  2026-12-07: "Otherwise it's not actually a merge" — the incoming treatment
+  mirrored outward; clash-dedupe both ways: a pair already present under the
+  survivor keeps it, the remove half only; old link dies, new link born —
+  both disk-only). An empty-fold merge is still exactly 1 row —
   timeline-visible.
 - **`chain_delete`** — one forensic row; Phase 2 visit 4 (ruled + built
   2026-12-06): the row is STAMPED (ruled 2026-12-05, the visit-2 #5
