@@ -37,12 +37,13 @@ intended-value consistency fixes on rows 8/9 and the stale row-51 pointer in row
 ## Mint map
 
 <details>
-<summary><strong>chain</strong> — rows 1–11, 52 · all PENDING (the family walk has not happened; put/delete built as visit 4, awaiting review)</summary>
+<summary><strong>chain</strong> — rows 1–11, 52, 59 · all PENDING (the family walk has not happened; put/delete built as visit 4, awaiting review)</summary>
 
 | # | Review State | Verb/Action | history_id Mint Event |
 |---|--------------|-------------|-----------------------|
-| 1 | PENDING | `chain_put` | `(cid, name, ∅→name)` — new chain (a first appearance is a change). The post-put name also rides `historical_chain_headers` (visit 4 spin-out): the table covers ALL THREE `chain / put` sites — the fresh birth, the rename post-image, and the orphan-rescue pen birth (minted under ruling detach but op `chain / put` per the family-op ruling — uniform treatment, the token IS the family). A no-op put mints nothing |
-| 2 | PENDING | `chain_put` | `(cid, name, old→new)` — rename (an id-addressed put with a differing name); the post-image rides `historical_chain_headers` (new-value-only — the old name stays derivable by walking prior snapshots) |
+| 1 | PENDING | `chain_put` | `(cid, name, ∅→name)` — the FRESH BIRTH (a first appearance is a change); the post-put name rides `historical_chain_headers` (visit 4 spin-out). One of the THREE `chain / put` sites (rows 1 / 2 / 59 — each a unique behavior, user worded 2026-12-06); a no-op put mints nothing |
+| 2 | PENDING | `chain_put` | `(cid, name, old→new)` — the RENAME POST-IMAGE (an id-addressed put with a differing name); the post-image rides `historical_chain_headers` (new-value-only — the old name stays derivable by walking prior snapshots). Second of the three `chain / put` sites |
+| 59 | PENDING | `chain_put` (pen birth) | `(oid, name, ∅→Orphaned Qatena Rulings)` — the ORPHAN-RESCUE PEN BIRTH: minted under RULING DETACH when a ruling would lose its last parent, but carrying op `chain / put` per the family-op ruling — the token IS the family — so it rides the SAME `historical_chain_headers` table under the uniform treatment (constant ORPHANED_CHAIN name); minted ONLY on the first-ever orphanage (the pen's existence is the state); the rescue row + the detach rows follow it (row 56). Third of the three `chain / put` sites (spun out 2026-12-06, user worded) |
 | 3 | PENDING | `chain_put` | `(sid, name, ∅→name)` — each freshly created intention in the call (the `intention / put` ride-along; the payload rides `historical_chain_intentions`) |
 | 4 | PENDING | `chain_put` | `(sid, intention, ∅→chain name)` — each intention newly mapped to the chain, UNDER THE INTENTION (the `intention / attach` ride-along, the hook 2026-12-06; the same shape as row 47); the chain endpoint (`chain_id`) rides `historical_chain_intention_map`; an already-mapped membership mints nothing |
 | 52 | PENDING | `chain_put` | **family rows** (not `history` rows) — one `historical_chain_headers` row per put row, keyed on the claiming `history_id` (PK + FK), carrying `write_id` (the double anchor) + the post-put `name` (NOT NULL — a chain always has a name: birth requires it, rename always sets it, no clear path); NO `history_refs` mirror (outside the full-bijection subject set) |
