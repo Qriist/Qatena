@@ -411,7 +411,7 @@ class StressBijection(unittest.TestCase):
                     and r["uuid"] == oa["id"] and r["field"] == "text":
                 return r["history_id"]
             if ov == "chain_split" and r["op"] == "chain / split" \
-                    and r["field"] == "chain_split":
+                    and r["field"] == "--->[PHASE 2]":  # Phase 2: the split driver's value slots carry the in-discussion stamp (the placeholder field no longer rides the row)
                 return r["history_id"]
             if ov == "chain_merge" and r["op"] == "chain / merge" \
                     and r["field"] == "chain_merge" \
@@ -419,7 +419,7 @@ class StressBijection(unittest.TestCase):
                     and r["new_val"] == om["into_id"]:
                 return r["history_id"]
             if ov == "chain_put" and r["op"] == "chain / put" \
-                    and r["field"] == "--->[PHASE 2]":  # Phase 2 visit 4: the put's value slots carry the spin-out stamp (in shape work)
+                    and r["field"] == "[PHASE 2][COMPLETE]":  # Phase 2 visit 4: the put's value slots carry the spin-out stamp (confirmed 2026-12-06)
                 return r["history_id"]
             if ov == "open_item" and oa.get("action") == "put" \
                     and r["op"] == "open_item / put" \

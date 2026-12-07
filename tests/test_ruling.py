@@ -37,6 +37,12 @@ from qatena.uuid7 import new_uuid7
 from helpers import QatenaTestCase, UUID7_RE
 
 
+# the chain / split driver's stamp (PHASE2_STAMP_IN_DISCUSSION -- the
+# split visit has not happened; the placeholder field + the new chain's
+# uuid no longer ride the row)
+SPLIT_STAMP = "--->[PHASE 2]"
+
+
 def _rows_for_wid(testcase, wid):
     """A request's sidecar rows as (op, uuid, field, old, new) in
     emission order."""
@@ -369,8 +375,8 @@ class RulingDetach(QatenaTestCase):
         # the pen birth carries the visit-4 stamp (op chain / put, per
         # the family-op ruling); its name rides historical_chain_headers
         self.assertEqual(rows, [
-            ("chain / put", pen, "--->[PHASE 2]", "--->[PHASE 2]",
-             "--->[PHASE 2]"),
+            ("chain / put", pen, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]",
+             "[PHASE 2][COMPLETE]"),
             ("ruling / put", rid, "ruled-at", None, pen),
             ("ruling / detach", rid, "ruled-at", c1, None)])
         self.assertIn(ORPHANED_CHAIN,
@@ -775,7 +781,8 @@ class SplitRulings(QatenaTestCase):
         rows = _rows_for_wid(self, res["write_id"])
         self.assertEqual(len(rows), 2)
         self.assertEqual(rows[0],
-                         ("chain / split", sid, "chain_split", None, nid))
+                         ("chain / split", sid, SPLIT_STAMP, SPLIT_STAMP,
+                          SPLIT_STAMP))
         self.assertEqual(rows[1],
                          ("ruling / put", rid, "ruled-at", None, nid))
         # R keeps S and gains S'
@@ -784,7 +791,7 @@ class SplitRulings(QatenaTestCase):
         self.assertEqual(self.ruling_slots(nid), [rid])
         # the driver anchors BOTH the blade-order and the ruling-order
         # snapshots
-        anchor = _anchor(self, pre, sid, "chain_split",
+        anchor = _anchor(self, pre, sid, SPLIT_STAMP,
                          "chain / split")
         self.assertEqual(
             self.ruling_order_snapshot_rows(history_id=anchor),
@@ -804,14 +811,15 @@ class SplitRulings(QatenaTestCase):
         self.assertEqual(res["cloned"], [])
         rows = _rows_for_wid(self, res["write_id"])
         self.assertEqual(rows[0],
-                         ("chain / split", sid, "chain_split", None, nid))
+                         ("chain / split", sid, SPLIT_STAMP, SPLIT_STAMP,
+                          SPLIT_STAMP))
         self.assertEqual(rows[1],
                          ("ruling / move", rid, "ruled-at", sid, nid))
         # the slot swap: S empties (zero rows), S' gains the slot
         self.assertEqual(self.ruling_parents(rid), [nid])
         self.assertEqual(self.ruling_slots(sid), [])
         self.assertEqual(self.ruling_slots(nid), [rid])
-        anchor = _anchor(self, pre, sid, "chain_split",
+        anchor = _anchor(self, pre, sid, SPLIT_STAMP,
                          "chain / split")
         self.assertEqual(
             self.ruling_order_snapshot_rows(history_id=anchor),
@@ -827,8 +835,8 @@ class SplitRulings(QatenaTestCase):
         rows = _rows_for_wid(self, res["write_id"])
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0],
-                         ("chain / split", sid, "chain_split", None,
-                          res["new"]["id"]))
+                         ("chain / split", sid, SPLIT_STAMP, SPLIT_STAMP,
+                          SPLIT_STAMP))
         self.assertEqual(res["cloned"], [])
         self.assertEqual(res["moved"], [])
         self.assertEqual(self.ruling_parents(rid), [sid])
@@ -894,7 +902,8 @@ class SplitRulings(QatenaTestCase):
                           "[PHASE 2][COMPLETE]",
                           "[PHASE 2][COMPLETE]"))  # the map insert's attach
         self.assertEqual(rows[2],
-                         ("chain / split", sid, "chain_split", None, nid))
+                         ("chain / split", sid, SPLIT_STAMP, SPLIT_STAMP,
+                          SPLIT_STAMP))
         # clones (the source's slot-list order) then moves (param order)
         self.assertEqual(rows[3],
                          ("ruling / put", r_clone, "ruled-at", None, nid))
@@ -941,8 +950,8 @@ class HostSideRulings(QatenaTestCase):
         # historical_chain_headers), then the ride-alongs in array order
         rows = _rows_for_wid(self, res["write_id"])
         self.assertEqual(rows, [
-            ("chain / put", cid, "--->[PHASE 2]", "--->[PHASE 2]",
-             "--->[PHASE 2]"),
+            ("chain / put", cid, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]",
+             "[PHASE 2][COMPLETE]"),
             ("ruling / put", a["id"], "name", None, "Rule A"),
             ("ruling / put", b["id"], "name", None, "Rule B")])
         # the ride-along's state change is recorded on the ruling row

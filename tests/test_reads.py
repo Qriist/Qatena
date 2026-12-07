@@ -246,8 +246,8 @@ class ListLogs(QatenaTestCase):
         self.assertRegex(item["created"], ISO_RE)
         # the chain_put row is stamped (visit 4): op + uuid only
         self.assertEqual(item["events"], [
-            {"uuid": cid, "field": "--->[PHASE 2]", "op": "chain / put",
-             "old": "--->[PHASE 2]", "new": "--->[PHASE 2]",
+            {"uuid": cid, "field": "[PHASE 2][COMPLETE]", "op": "chain / put",
+             "old": "[PHASE 2][COMPLETE]", "new": "[PHASE 2][COMPLETE]",
              "created": item["created"]}])
         # since/until are ISO ranges over the request's created
         res = self.verb("list", space="log",
@@ -427,9 +427,9 @@ class History(QatenaTestCase):
         self.assertRegex(e0["created"], ISO_RE)
         # the trace rows carry the stamp too (visit 4): op + uuid only
         self.assertEqual((e0["rows"][0]["old"], e0["rows"][0]["new"]),
-                         ("--->[PHASE 2]", "--->[PHASE 2]"))
+                         ("[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]"))
         self.assertEqual((e1["rows"][0]["old"], e1["rows"][0]["new"]),
-                         ("--->[PHASE 2]", "--->[PHASE 2]"))
+                         ("[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]"))
 
     def test_limit_governs_the_page_and_unknown_uuid_empty(self):
         cid = self.verb("chain_put", name="Alpha")["id"]

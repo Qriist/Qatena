@@ -1120,16 +1120,17 @@ orphan-rescue pen birth, minted under ruling detach but op `chain / put`
 per the family-op ruling; uniform treatment — the token IS the family);
 `chain / delete` mints NO family row (the visit-2 precedent) and its
 row carries the stamp — op + uuid only, the forensic name no longer
-riding the row (the name derivable from the last snapshot); the
-`chain_split` / `chain_merge` drivers remain UNSTAMPED — their
-increments haven't happened). Stamp state: `chain / delete` CONFIRMED
-2026-12-06 (its rows carry `[PHASE 2][COMPLETE]`; the mint-map rows 5/6
-OK'd, the cascade functionally verified 15/15); `chain / put` STAYS
-`--->[PHASE 2]` by the user's condition — the stamp is per-TOKEN and the
-DEFERRED pen-birth site (mint-map row 59, revisited during the rulings
-visit — entangled with the rescue machinery there) rides the same
-token, so flipping it would stamp that row COMPLETE with no per-site
-distinction in the value slots.
+riding the row (the name derivable from the last snapshot)). Stamp
+state (all user-worded 2026-12-06): `chain / put`
+AND `chain / delete` carry `[PHASE 2][COMPLETE]` (rows 1-6 + 52 OK'd;
+the cascade functionally verified 15/15; put's earlier hold — the
+per-token stamp vs the same-token DEFERRED pen-birth site — resolved:
+the pen birth's ruling behavior is recorded and mint-map row 66 stands
+as the reminder, the DEFERRED state living on row 59); `chain / split`
+carries `--->[PHASE 2]` — the user worded the pending token for the
+driver rows while the split visit hasn't happened (the driver's
+placeholder field + the new chain's uuid do not ride the row meanwhile);
+`chain / merge` remains UNSTAMPED (its visit is next).
 
 **The three ids and the one-verb law.** A request mints a UUIDv7 `write_id`
 (§1.5) and — for every row-modifying event it causes — one `history` row plus
@@ -1165,9 +1166,10 @@ modifies no in-scope row mints nothing — a true no-op is not an event.
   snapshots, the visit-1 new-value-only ruling), and the orphan-rescue
   pen birth (minted under ruling detach but op `chain / put` per the
   family-op ruling; uniform treatment — the token IS the family)). The
-  ride-alongs keep their own tokens / families; the `chain_split` /
-  `chain_merge` drivers remain UNSTAMPED (their increments haven't
-  happened).
+  ride-alongs keep their own tokens / families; the `chain_split`
+  drivers stamp as in-process `--->[PHASE 2]` (the user-worded pending
+  token, 2026-12-06 — their visit hasn't happened); the `chain_merge`
+  drivers remain UNSTAMPED.
 - **`chain_split`** — the DRIVER row `(source uuid, 'chain_split', NULL→the new
   chain's uuid, op chain / split)`, minted after the ride-alongs and ANCHORED (it
   anchors the `historical_blade_order` AND the `historical_ruling_order` snapshots

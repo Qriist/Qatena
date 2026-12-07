@@ -528,8 +528,8 @@ class VambraceOpFamilyRows(Base):
         # historical_chain_headers, NOT historical_vambrace_ops
         self.assertEqual(self.fam_rows(key), [(key, None)])
         rows = self.rev_rows(key)
-        self.assertEqual(rows[1][:4], (cid, "--->[PHASE 2]",
-                                       "--->[PHASE 2]", "--->[PHASE 2]"))
+        self.assertEqual(rows[1][:4], (cid, "[PHASE 2][COMPLETE]",
+                                       "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]"))
         self.assertEqual(rows[1][5], "chain / put")
 
 

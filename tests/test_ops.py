@@ -57,7 +57,7 @@ class Split(QatenaTestCase):
                  if r[1] == res["write_id"]]
         self.assertEqual(
             [(r[4], r[5], r[3]) for r in wrows],
-            [(sid, "chain_split", "chain / split")])
+            [(sid, "--->[PHASE 2]", "chain / split")])
         anchor = rows[0][0]  # the driver row
         self.assertEqual(
             self.order_snapshot_rows(history_id=anchor),
@@ -462,8 +462,8 @@ class SystemLogs(QatenaTestCase):
         w1, w2, w3, w4 = sorted(per_write, key=first.get)
         # the chain_put row is stamped (visit 4): op + uuid only
         self.assertEqual(per_write[w1],
-                         [(cid, "--->[PHASE 2]", "--->[PHASE 2]",
-                           "--->[PHASE 2]")])
+                         [(cid, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]",
+                           "[PHASE 2][COMPLETE]")])
         self.assertEqual(per_write[w2], [(cid, "see", None, tid)])
         self.assertEqual(per_write[w3], [(bid, "text", None, "first line")])
         self.assertEqual(per_write[w4], [(bid, "text", "first line", "second line")])
@@ -517,6 +517,6 @@ class SystemLogs(QatenaTestCase):
         # the chain_put row is stamped (visit 4): the name no longer
         # rides the row (it rides historical_chain_headers)
         self.assertEqual(item["events"], [
-            {"uuid": cid, "field": "--->[PHASE 2]", "op": "chain / put",
-             "old": "--->[PHASE 2]", "new": "--->[PHASE 2]",
+            {"uuid": cid, "field": "[PHASE 2][COMPLETE]", "op": "chain / put",
+             "old": "[PHASE 2][COMPLETE]", "new": "[PHASE 2][COMPLETE]",
              "created": item["created"]}])

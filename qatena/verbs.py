@@ -567,18 +567,24 @@ _PHASE2_STAMPS = {
     # token IS the family)); delete mints ZERO family rows (the
     # visit-2 precedent #5 -- replay re-fires the delete by uuid; the
     # forensic name no longer rides the row).
-    # chain / put STAYS IN_DISCUSSION after the user reviewed its rows
-    # (2026-12-06, the mint map rows 1-4 + 52 OK): the DEFERRED
-    # pen-birth site (mint-map row 59, revisited during the rulings
-    # visit -- it's entangled with the rescue machinery there) rides
-    # this token, and the stamp is per-TOKEN: flipping it would stamp
-    # that row COMPLETE too, with no per-site distinction in the
-    # value slots (user condition: "don't flip put unless you can
-    # distinguish the deferred item" -- it cannot be).
-    _OP_TOKENS["chain_put"]: PHASE2_STAMP_IN_DISCUSSION,
+    # chain / put -- CONFIRMED by the user 2026-12-06 ("flip put's
+    # token. We've already noted the ruling behavior AND have #66 to
+    # remind us"): the earlier hold (the stamp is per-TOKEN and the
+    # DEFERRED pen-birth site rides the same token) is resolved -- the
+    # pen birth's ruling behavior is recorded (mint-map rows 56/66) and
+    # row 66 stands as the reminder; the DEFERRED state lives on row 59,
+    # not in the stamp.
+    _OP_TOKENS["chain_put"]: PHASE2_STAMP_COMPLETE,
     # chain / delete CONFIRMED by the user 2026-12-06 (rows 5/6 OK; the
     # cascade functionally verified 15/15 the same day).
     _OP_TOKENS["chain_delete"]: PHASE2_STAMP_COMPLETE,
+    # chain / split -- the user worded the PENDING token 2026-12-06
+    # ("set chain_split to the pending token"): the family visit has NOT
+    # happened (no family table yet) -- the driver rows stamp as
+    # in-process until the split visit settles their shape (the driver's
+    # placeholder field + the new chain's uuid in the value slot do not
+    # ride the row meanwhile).
+    _OP_TOKENS["chain_split"]: PHASE2_STAMP_IN_DISCUSSION,
 }
 
 

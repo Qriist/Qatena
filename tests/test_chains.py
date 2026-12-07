@@ -136,8 +136,8 @@ class Delete(QatenaTestCase):
         # preserved: no row.
         self.assertEqual(
             self.sidecar_rev_rows(uuid=cid),
-            [("chain / put", cid, "--->[PHASE 2]", "--->[PHASE 2]",
-              "--->[PHASE 2]"),
+            [("chain / put", cid, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]",
+              "[PHASE 2][COMPLETE]"),
              ("reblade / add", cid, "part-of", None, b),
              ("chain / delete", cid, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]",
               "[PHASE 2][COMPLETE]")])

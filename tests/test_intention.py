@@ -827,8 +827,8 @@ class EntityRows(QatenaTestCase):
         # stamped by the visit-4 chain spin-out (the name rides
         # historical_chain_headers)
         self.assertEqual(self.sidecar_rev_rows(cid),
-                         [("chain / put", cid, "--->[PHASE 2]",
-                           "--->[PHASE 2]", "--->[PHASE 2]")])
+                         [("chain / put", cid, "[PHASE 2][COMPLETE]",
+                           "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]")])
         self.assertEqual([r[1] for r in self.chain_header_family_rows()],
                          ["Alpha"])
         # an existing upsert that changes only no_autolink: the CHAIN
@@ -863,8 +863,8 @@ class EntityRows(QatenaTestCase):
         # claims its membership-event row under the INTENTION's uuid (the
         # subject, ruling 2026-12-06)
         self.assertEqual(self.sidecar_rev_rows(cid),
-                         [("chain / put", cid, "--->[PHASE 2]",
-                           "--->[PHASE 2]", "--->[PHASE 2]")])
+                         [("chain / put", cid, "[PHASE 2][COMPLETE]",
+                           "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]")])
         # under the intention: the entity's name row (the FAMILY op
         # `intention / put`, from chain_put's ride-along) + the attach
         # ride-along (the map insert, user ruling 2026-12-06) + the

@@ -23,14 +23,17 @@ from qatena.uuid7 import new_uuid7
 
 from helpers import ISO_RE, UUID_RE
 
-# Phase 2 visit 4 (the chain family, in shape work -- unconfirmed):
-# the chain_put / chain_delete rows carry the in-discussion stamp;
-# the post-put name rides historical_chain_headers instead.
-CHAIN_STAMP = "--->[PHASE 2]"  # chain / put: stays IN_DISCUSSION --
-# the DEFERRED pen-birth site (mint-map row 59) rides the same token
-# and the stamp is per-token (user condition 2026-12-06)
-CHAIN_DELETE_STAMP = "[PHASE 2][COMPLETE]"  # flipped at the user
-# confirmation 2026-12-06 (rows 5/6 OK; cascade verified 15/15)
+# Phase 2 visit 4 (the chain family): the chain_put / chain_delete rows
+# carry the COMPLETE stamp (put CONFIRMED by the user 2026-12-06 -- the
+# deferred pen-birth ruling is recorded, mint-map rows 56/66); the
+# post-put name rides historical_chain_headers instead. The chain /
+# split driver row is STAMPED IN_DISCUSSION (the split visit has not
+# happened -- the placeholder field + the new chain's uuid no longer
+# ride the row).
+CHAIN_STAMP = "[PHASE 2][COMPLETE]"
+CHAIN_DELETE_STAMP = "[PHASE 2][COMPLETE]"  # flipped at the user confirmation
+# 2026-12-06 (rows 5/6 OK; cascade verified 15/15)
+SPLIT_STAMP = "--->[PHASE 2]"
 
 
 class Base(unittest.TestCase):
@@ -598,7 +601,7 @@ class BladeMinting(Base):
 
 class ChainMinting(Base):
     """SPEC 3.17 chain-header rows + the intention ride-alongs: the
-    chain_put primary is STAMPED (visit 4, in shape work) -- its
+    chain_put primary is STAMPED (visit 4; put/delete confirmed) -- its
     post-put name rides historical_chain_headers; the
     supplied intentions mint ride-alongs under their own uuids (a fresh
     entity -> `intention / put`; a refining-variable-only change -> one
@@ -736,7 +739,7 @@ class ChainMinting(Base):
         self.assertEqual([r[:4] for r in self.rows_for(key, nid)], [])
         self.assertEqual([r[:4] for r in self.rows_for(key, cid)],
                          [(cid, CHAIN_STAMP, CHAIN_STAMP, CHAIN_STAMP),
-                          (cid, "chain_split", None, nid)])
+                          (cid, SPLIT_STAMP, SPLIT_STAMP, SPLIT_STAMP)])
         self.assertEqual([r[:4] for r in self.rows_for(key, b1)],
                          [(b1, "text", None, "one")])
         self.assertEqual([r[:4] for r in self.rows_for(key, b2)],
@@ -752,8 +755,10 @@ class ChainMinting(Base):
         # the snapshot: anchored on the DRIVER row, both touched chains'
         # complete post-verb slot lists (the source lost b1, the new
         # chain holds it)
+        # the driver is identified by its OP: the stamp degenerated the
+        # value slots, so field no longer distinguishes it from the birth
         driver = [r for r in self.rows_for(key, cid)
-                  if r[1] == "chain_split"][0]
+                  if r[7] == "chain / split"][0]
         self.assertEqual(
             self.order_snapshots(key, history_id=driver[4]),
             [(driver[4], res["write_id"], cid, b2, 0),
@@ -787,7 +792,7 @@ class ChainMinting(Base):
         # their attach ride-alongs under the intentions' own uuids)
         self.assertEqual([r[:4] for r in self.rows_for(key, cid)],
                          [(cid, CHAIN_STAMP, CHAIN_STAMP, CHAIN_STAMP),
-                          (cid, "chain_split", None, nid)])
+                          (cid, SPLIT_STAMP, SPLIT_STAMP, SPLIT_STAMP)])
 
     def test_split_mints_own_intention_name_refs(self):
         key = self.make()
