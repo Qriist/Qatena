@@ -17,23 +17,28 @@ cascade-rides-verb ruling (2026-12-01 18:11), and the visit-4 stamps folded in; 
 verb (built 2026-12-04, after this table) gains its own rows 54–58, PENDING. NOTE on op
 tokens: since ruling 2026-12-03 the `op` column carries the `class / action` form
 (space-slash-space, e.g. `chain / put`); the table's Verb/Action column keeps verb names
-for readability.
+for readability. Fifth update (same day, user words): the table reflects the old
+system's INTENDED values as the reference point (value slots die at the end of Phase 3 —
+stamps are interim, not this doc's concern); rows 1/2/5 absorb the deleted 51/53; the
+autoexport rows 43-46 are DELETED (out of scope); the intention family (rows 29-33,
+47-50) flipped to OK; findings 1/2/5 annotated with their resolutions.
 
 ## How the minting works
 
 - Every write request mints **one `write_id`** (UUIDv7), even when it stores zero rows (returned, never recorded).
 - Each row-modifying event mints **one `history_id`** (dense global, +1 per event in the request), landing as a sidecar `history` row + its 1:1 `history_refs` mirror in the same spanning tx.
 - A no-op change (`old == new`) mints nothing (`_rev` gate).
+- **On value slots (user worded 2026-12-06):** the tuples below reflect the OLD system's INTENDED values as a reference point for the reconstruction review — the `field`/`old`/`new` columns carry interim Phase 2 stamps on spun-out ops and are deleted altogether at the end of Phase 3 (the condensed `history` + `ops` register is the target shape). The family tables carry the real payloads meanwhile. Stamp states are not this doc's concern.
 
 ## Mint map
 
 | # | Review State | Verb/Action | history_id Mint Event |
 |---|--------------|-------------|-----------------------|
-| 1 | PENDING | `chain_put` | `(cid, name, --->[PHASE 2]×3)` — the fresh birth, STAMPED (visit 4); the name rides `historical_chain_headers` — full description row 51 (re-pointed 2026-12-06) |
-| 2 | PENDING | `chain_put` | `(cid, name, --->[PHASE 2]×3)` — the rename's post-image, STAMPED; the old name stays derivable by walking prior snapshots — full description row 51 (re-pointed 2026-12-06) |
-| 3 | PENDING | `chain_put` | `(sid, name, [PHASE 2][COMPLETE]×3)` — each freshly created intention in the call (the `intention / put` ride-along; stamped, family CONFIRMED 2026-12-06 — the payload rides `historical_chain_intentions`; pre-stamp shape was `∅→name`) |
-| 4 | PENDING | `chain_put` | `(sid, intention, [PHASE 2][COMPLETE]×3)` — each intention newly mapped to the chain, UNDER THE INTENTION (the `intention / attach` ride-along, the hook 2026-12-06; the same shape as row 47); the chain endpoint (`chain_id`) rides `historical_chain_intention_map`; an already-mapped membership mints nothing; STAMPED (value slots; the pre-stamp shape was `∅→chain name`) |
-| 5 | PENDING | `chain_delete` | `(cid, name, --->[PHASE 2]×3)` — the header (forensic), STAMPED — the name no longer rides the row — full description row 53 (re-pointed 2026-12-06) |
+| 1 | PENDING | `chain_put` | `(cid, name, ∅→name)` — new chain (a first appearance is a change). The post-put name also rides `historical_chain_headers` (visit 4 spin-out): the table covers ALL THREE `chain / put` sites — the fresh birth, the rename post-image, and the orphan-rescue pen birth (minted under ruling detach but op `chain / put` per the family-op ruling — uniform treatment, the token IS the family). A no-op put mints nothing |
+| 2 | PENDING | `chain_put` | `(cid, name, old→new)` — rename (an id-addressed put with a differing name); the post-image rides `historical_chain_headers` (new-value-only — the old name stays derivable by walking prior snapshots) |
+| 3 | PENDING | `chain_put` | `(sid, name, ∅→name)` — each freshly created intention in the call (the `intention / put` ride-along; the payload rides `historical_chain_intentions`) |
+| 4 | PENDING | `chain_put` | `(sid, intention, ∅→chain name)` — each intention newly mapped to the chain, UNDER THE INTENTION (the `intention / attach` ride-along, the hook 2026-12-06; the same shape as row 47); the chain endpoint (`chain_id`) rides `historical_chain_intention_map`; an already-mapped membership mints nothing |
+| 5 | PENDING | `chain_delete` | `(cid, name, name→∅)` — the header (forensic). ZERO family rows: replay walks the main `history` as the source of truth — the delete re-fired by uuid off the anchor, the name derivable from the last `historical_chain_headers` snapshot; the cascade (row 6) mints nothing; incoming reblades preserved + reported |
 | 6 | PENDING | `chain_delete` | **none** — cascades ride on the verb (ruling 2026-12-01 18:11 + one-verb 2026-12-02): the cascade-deleted blades, membership-map deaths, and the chain's outgoing reblades are modified-but-unclaimed — re-derived on replay by re-firing the verb; incoming reblades preserved + reported; killed rulings reported at the site (re-pointed 2026-12-06 — the pre-ruling `(bid, text, text→∅)` per-blade rows are gone) |
 | 7 | PENDING | `chain_split` | `(sid, chain_split, ∅→new-uuid, op=chain_split)` — the DRIVER, minted after the ride-alongs with `tx.set_anchor()` (it anchors BOTH order snapshots); the new chain's header birth + the travels + the map rows are UNCLAIMED (one-verb ruling); the driver's `field` is the op-repeated placeholder (provisional, Phase 2 revisits) — UNSTAMPED (the split visit has not happened; re-pointed 2026-12-06 — the pre-one-verb `(nid, name, ∅→name)` header row is gone) |
 | 8 | PENDING | `chain_split` | `(sid, name, [PHASE 2][COMPLETE]×3)` — each freshly created intention (the call's `intentions` param) — the `intention / put` ride-along, stamped (payload rides `historical_chain_intentions`) |
@@ -57,11 +62,11 @@ for readability.
 | 26 | OK | `open_item` put | **none** — a no-op put (all supplied values equal the stored values) is a zero-event write — observed live on `review-openitem` (two data points: the exact re-issue and the accidental string-equal re-issue; `updated` unbumped, write_id minted-but-unrecorded) |
 | 27 | OK | `open_item` delete | `(oid, name, name→∅)` — exactly ONE forensic event per deleted row — observed live on `review-openitem` (rows 8, 10: by id and by name); the absent-target re-delete minted nothing and was deflected |
 | 28 | OK | `open_item` put | **aggregate** — per-row ruling: one `history_id` per modified `open_items` row; the P3 per-field fan-out (state rows, per-supplied-column rows, decimal-string normalization) is REMOVED — per-field deltas are phase-2 side-table material; open_item is excluded from batching, so the combinatorial surface is finite: the full 2^10 optional-field permutation + a one-field-at-a-time walk are test-pinned (`tests/test_open_item.py::RowGrainPermutation`); phase-1 data loss accepted per ruling — the live walk on `review-openitem` (12 write requests: 7 row-modifying, 7 `history_id`s for the items, 2 no-ops, 3 deflected rejections) matches the grain exactly |
-| 29 | PENDING | `intention` put | `(sid, name, ∅→name)` — a fresh mint |
-| 30 | PENDING | `intention` put | **O1 on a refining-only update** — no_autolink is the refining variable: the UPDATE stands and the modified row claims exactly ONE event, O1 shape (name old==new, op `intention / put`) — the 2026-12-01 full-bijection ruling (the "none on update, no events" text was the pre-ruling shape; the step was re-aimed to a no_autolink 1→0 flip by the 2026-12-05 orientation excision) |
-| 31 | PENDING | `intention` rename | `(sid, name, old→new)` |
-| 32 | PENDING | `intention` detach | `(sid, intention, chain name→∅)` — under the *intention* (the subject-flip ruling 2026-12-06: "the intention is supposed to be the subject in the mapping" — the chain-subject shape was an overlooked artifact of the tool surface's later build; the chain endpoint rides `historical_chain_intention_map`, visit 3) |
-| 33 | PENDING | `intention` delete | `(sid, name, name→∅)` — exactly ONE forensic row per deleted row (the J6 precedent; the 2026-12-01 full-bijection ruling closed the step-27 violator in this shape); the `not_empty` gate rejects while member chains exist — emptiness established by prior detaches, never asserted; the visit-3 spin-out stamps the row and mints NO family row (the visit-2 precedent — replay re-fires delete by uuid off the anchor) |
+| 29 | OK | `intention` put | `(sid, name, ∅→name)` — a fresh mint |
+| 30 | OK | `intention` put | **O1 on a refining-only update** — no_autolink is the refining variable: the UPDATE stands and the modified row claims exactly ONE event, O1 shape (name old==new, op `intention / put`) — the 2026-12-01 full-bijection ruling (the "none on update, no events" text was the pre-ruling shape; the step was re-aimed to a no_autolink 1→0 flip by the 2026-12-05 orientation excision) |
+| 31 | OK | `intention` rename | `(sid, name, old→new)` — the post-image (new name + the traveling flag) rides `historical_chain_intentions` |
+| 32 | OK | `intention` detach | `(sid, intention, chain name→∅)` — under the *intention* (the subject-flip ruling 2026-12-06: "the intention is supposed to be the subject in the mapping" — the chain-subject shape was an overlooked artifact of the tool surface's later build; the chain endpoint rides `historical_chain_intention_map`, visit 3) |
+| 33 | OK | `intention` delete | `(sid, name, name→∅)` — exactly ONE forensic row per deleted row (the J6 precedent; the 2026-12-01 full-bijection ruling closed the step-27 violator in this shape); the `not_empty` gate rejects while member chains exist — emptiness established by prior detaches, never asserted; the visit-3 spin-out mints NO family row (the visit-2 precedent — replay re-fires delete by uuid off the anchor) |
 | 34 | PENDING | `deflected_write` clear | **none** — write_id minted-but-unrecorded; deflection sits off the axis |
 | 35 | OK | `equip` | `(key, birth, ∅, ∅)` — event 1, `op` = `equip` — observed live on `01a22b5c` |
 | 36 | OK | `equip` | `(key, saga, ∅→saga)` — if a saga was supplied; `op` = `saga` — observed live on `01a22b99` |
@@ -71,22 +76,25 @@ for readability.
 | 40 | OK | `acquire` | **aggregate** — + a genesis row (`kind='acquire'`, detail = the mythos source path); **no per-entity import rows** (the source's timeline is provenance, not truth) — observed live on `01a22b7b`; design rationale: Ruling 2 |
 | 41 | OK | `saga` | `(key, saga, old→new)` — `op` = `saga`, when the label changes the stored value (∅→name on first set, name→name′ on change) — both shapes observed live on `01a22b5c`. **Ruling 1, implemented:** the `name→∅` clear event is out of the event map — a saga can never be cleared |
 | 42 | OK | `saga` | **aggregate** — **Ruling 1, implemented:** `label: ""` and `label: null` (and non-strings) are rejected (standard error envelope, `validation_failed`) — a saga, once set, can never be cleared to ∅. Remaining: label == current → no-op success (zero-event write, settled — single-field check, no rejection); label omitted → not a write at all |
-| 43 | PENDING | `register_autoexport` | `(root, autoexport, old→path)` — `op` = `register_autoexport`, when the registered path changes (old = the root's most recent still-present registered path; ∅ on first) |
-| 44 | PENDING | `register_autoexport` | **aggregate** — a same-path replace (format/fidelity change) is a zero-event write |
-| 45 | PENDING | `deregister_autoexport` | `(root, autoexport, path→∅)` — `op` = `deregister_autoexport` |
-| 46 | PENDING | `deregister_autoexport` | **aggregate** — the caller pre-checks register existence → `not_found` |
-| 47 | PENDING | `intention` attach | `(sid, intention, ∅→chain name)` — under the *intention* (the detach mirror, ruling 2026-12-06; the visit-3 stamp); the chain endpoint (`chain_id`) rides `historical_chain_intention_map`; the idempotent no-op (already a member) mints nothing; the chain_put / chain_split ride-along mints this SAME shape (the hook, 2026-12-06) |
-| 48 | PENDING | `intention` move | `(sid, intention, [PHASE 2][COMPLETE]×3)` — per moved chain, ONE row UNDER THE SOURCE intention (the subject — the membership being popped; the value slots carry the visit-3 stamp `[PHASE 2][COMPLETE]` in all three columns — the family CONFIRMED by the user 2026-12-06); the two NON-subject endpoints (`chain_id` = the mover + `to_intention_id` = the destination) ride `historical_intention_moves`; a batch of N chains = N rows under ONE `write_id`, `write_index` spanning them (the one-verb ruling's exception — discrete per-chain actions), atomic pass-or-fail; `to` == `from` is a TRUE no-op (`moved: 0`, zero events); a chain NOT under the source deflects `not_found` (one bad chain fails the whole batched call); a chain ALREADY under the destination is a non-blocking dedupe (the move row still mints, no marker) |
-| 49 | PENDING | `intention` move | **family rows** (not `history` rows) — one `historical_intention_moves` row per move row, keyed on the claiming `history_id` (PK + FK), carrying the two non-subject endpoints: `chain_id` + `to_intention_id`; the subject (source intention) is derived from the anchor — never repeated; NO `history_refs` mirror (outside the full-bijection subject set) |
-| 50 | PENDING | `intention` move | `(did, name, ∅→name)` — a fresh-destination mint: when the `to_intention` NAME does not resolve, the destination is MINTED via an `intention / put` ride-along emitted BEFORE the move rows (payload rides `historical_chain_intentions`); an unresolvable `to_intention` ID (uuid format) stays `not_found` |
-| 51 | PENDING | `chain_put` | `(cid, name, --->[PHASE 2]×3)` — the stamped header row (visit 4, the chain family's put + delete increment; UNCONFIRMED — the flip on confirmation): the value slots carry the visit-4 stamp `--->[PHASE 2]`; the complete post-put name rides `historical_chain_headers` (row 52). Covers ALL THREE `chain / put` sites: the fresh birth, the rename's post-image (an id-addressed put with a differing name — the old name stays derivable: walk the prior snapshots, the visit-1 new-value-only ruling), and the orphan-rescue pen birth (minted under ruling detach but op `chain / put` per the family-op ruling — uniform treatment, the token IS the family). A no-op put mints nothing; the ride-alongs (rows 3/4) keep their own tokens / families |
+| 47 | OK | `intention` attach | `(sid, intention, ∅→chain name)` — under the *intention* (the detach mirror, ruling 2026-12-06; the visit-3 stamp); the chain endpoint (`chain_id`) rides `historical_chain_intention_map`; the idempotent no-op (already a member) mints nothing; the chain_put / chain_split ride-along mints this SAME shape (the hook, 2026-12-06) |
+| 48 | OK | `intention` move | one row UNDER THE SOURCE intention, field `intention`, per moved chain (the subject — the membership being popped); the two NON-subject endpoints (`chain_id` = the mover + `to_intention_id` = the destination) ride `historical_intention_moves`; a batch of N chains = N rows under ONE `write_id`, `write_index` spanning them (the one-verb ruling's exception — discrete per-chain actions), atomic pass-or-fail; `to` == `from` is a TRUE no-op (`moved: 0`, zero events); a chain NOT under the source deflects `not_found` (one bad chain fails the whole batched call); a chain ALREADY under the destination is a non-blocking dedupe (the move row still mints, no marker) |
+| 49 | OK | `intention` move | **family rows** (not `history` rows) — one `historical_intention_moves` row per move row, keyed on the claiming `history_id` (PK + FK), carrying the two non-subject endpoints: `chain_id` + `to_intention_id`; the subject (source intention) is derived from the anchor — never repeated; NO `history_refs` mirror (outside the full-bijection subject set) |
+| 50 | OK | `intention` move | `(did, name, ∅→name)` — a fresh-destination mint: when the `to_intention` NAME does not resolve, the destination is MINTED via an `intention / put` ride-along emitted BEFORE the move rows (payload rides `historical_chain_intentions`); an unresolvable `to_intention` ID (uuid format) stays `not_found` |
 | 52 | PENDING | `chain_put` | **family rows** (not `history` rows) — one `historical_chain_headers` row per put row, keyed on the claiming `history_id` (PK + FK), carrying `write_id` (the double anchor) + the post-put `name` (NOT NULL — a chain always has a name: birth requires it, rename always sets it, no clear path); NO `history_refs` mirror (outside the full-bijection subject set) |
-| 53 | PENDING | `chain_delete` | `(cid, name, --->[PHASE 2]×3)` — the forensic row STAMPED (ruled 2026-12-05, the visit-2 #5 precedent: a family's delete token joins the stamping lifecycle): op + uuid only — the name no longer rides the row; ZERO family rows (replay walks the main `history` as the source of truth — the delete re-fired by uuid off the anchor, the name derivable from the last `historical_chain_headers` snapshot); the cascade (row 6's blades, memberships, outgoing reblades) mints nothing; incoming reblades preserved + reported |
 | 54 | PENDING | `ruling` put | `(rid, name, ∅→name)` — a fresh mint (one primary row, whatever body/state the entry carries); a row-changing update (a content column OR a gained parent) = ONE O1 row (`name`, old == new); a no-op = zero; parent edges (`ruled-at`, disk-only) mint nothing on put — parents are UUIDs (entities), the tool's `parents` param; rulings are NEVER autolink targets (the two UNION branches deleted from `load_aliases`) |
 | 55 | PENDING | `ruling` move | `(rid, ruled-at, old→new)` — the 1:1 parentage transfer, EXACTLY one live parent required; a move onto the current parent is a true no-op (zero events) |
 | 56 | PENDING | `ruling` detach | one `(rid, ruled-at, parent→∅)` row per popped parent, in param order; the ruling row itself unmodified. ORPHAN RESCUE: a detach that would leave ZERO live parents lands the ruling in the server-constant chain `Orphaned Qatena Rulings` in the same spanning tx — the pen's birth rides as a `chain / put` row (uniform treatment, row 1/51) minted ONLY on the first-ever orphanage, the rescue row `(rid, ruled-at, ∅→pen)` minted ONLY on an actual parent-gain; emission order: rescue birth → rescue row → detach rows; popping the pen as the SOLE live parent is refused `not_empty` (force1 is the verb that finishes the job) |
 | 57 | PENDING | `ruling` delete | default REJECTS `not_empty` (returns ALL live parent UUIDs, mints nothing); `force1` succeeds iff EXACTLY one live parent → exactly one forensic row `(rid, name, name→∅)` — the sole death gate; a ruling's zero-live-parents death from a delete verb's cascade (chain_delete incl. its blades, blade_delete, open_item delete) is inherent / unclaimed / re-derived — killed rulings reported (uuid + name) at those three sites (rows 6/18/27) |
 | 58 | PENDING | rulings riding on host verbs | **host-side `rulings` array** (chain_put / blade_insert / open_item put ONLY; entries by NAME = rulings created): each fresh entry = one `ruling / put` ride-along FOLLOWING the host's primary row (emission-order principle: a reference is never emitted before its referent exists) + a disk-only edge + slot. **chain_split ruling params**: clone (default) = `(r, ruled-at, ∅→new-chain)` rows in slot order; move = `(r, ruled-at, src→dst)` rows in param order; stay = zero rows; the split's driver anchors BOTH order snapshots; a split never cascade-kills. The `ruled-at` kind is PROTECTED on the public reblade surface (`reblade_add` / `reblade_remove` reject + deflect `protected_kind`; it stays in `reblades_of` / `follow`) |
+
+## Row-numbering note (2026-12-06)
+
+Rows are append-only identifiers — numbers are never reused. Gaps: **43–46 DELETED**
+(`register_autoexport` / `deregister_autoexport` — EMPTY writes, out of history tracking by
+ruling 2026-12-04; out of scope for this table, user worded); **51 / 53 DELETED** — their
+content folded into rows 1 / 2 / 5 (the visit-4 description belongs with the verb rows;
+the stamp-emphasis framing dropped per the user's guidance that this doc reflects the
+old system's intended values, not the interim stamps).
 
 ## Zero-event writes (write_id minted + returned, no rows)
 
@@ -141,8 +149,16 @@ deflection-cache insert on a failed write.
 1. **Cascade reblade deletion mints no events** — `chain_delete`, `blade_delete`,
    `open_item` delete, merge dedupe, and merge *retarget* all remove/rewrite reblade rows
    silently, while explicit `reblade_add`/`remove`/autolink do mint. Asymmetric.
+   **RESOLVED BY RULING (2026-12-01 18:11 + one-verb 2026-12-02): the asymmetry is by
+   design** — cascades ride on the verb: verb-inherent consequences are
+   modified-but-unclaimed and re-derived on replay by re-firing the verb (rewinds cut at
+   write_id boundaries); only DISCRETE user-requestable actions mint (explicit
+   reblade_add/remove; the deliberate detach/attach/move verbs). Rows 6/21/57.
 2. **`intention` delete has no forensic row**, unlike `chain_delete` (name→∅),
    `blade_delete` (text→∅), `open_item` delete (all columns→∅).
+   **RESOLVED (2026-12-01 fix; the step-27 violator of the full-bijection ruling):**
+   intention delete now mints exactly ONE forensic row `(sid, name, name→∅)` — the J6
+   precedent; row 33.
 3. **Op mix within the birth write — RESOLVED by design (user, 2026-11-30).** The saga
    event keeping `op='saga'` inside an `equip` request is correct: each row carries its
    own event identity. The user's confirmation extended it: the seeded stratum rows are
@@ -163,4 +179,7 @@ deflection-cache insert on a failed write.
    per-entity map was superseded by the locked shape — confirming that's the intended
    reading).
 5. **`open_item` event fields use storage column names** (`freeform_current`, …) with
-   int→decimal-string normalization.
+   int→decimal-string normalization. **SUPERSEDED (visit 2, 2026-12-05):** the history
+   row claims only `name` (the O1 identity shape); the ten content columns (under their
+   storage names) ride `historical_open_items` as the complete post-put snapshot; the
+   value slots themselves are slated for deletion at the end of Phase 3.
