@@ -80,14 +80,20 @@ Per write the test asserts:
   (b) every history row's uuid is a live (pre or post) entity; the
       write_index sequence is 1..N; the history_id run is dense; and the
       main history_refs mirror matches the sidecar row-for-row.
-  (c) historical_blade_order: for the snapshot verbs, the exact
-      post-verb slot lists per anchor (gapless pos, equal to the post
-      blade_order); a chain ending a verb empty contributes zero rows;
-      the set of snapshot chains == touched chains with a changed,
-      surviving post order; only touched chains change order; no rows for
-      non-snapshot verbs. Anchors: the op's first minted row -- for
-      chain_split / chain_merge that is the driver row (the ride-along
-      rows, minted before it, anchor nothing).
+  (c) historical_blade_order: SHIFT-GATED (visit 5, ruled 2026-12-07) --
+      the twin fires ONLY for genuine rebuilds (an existing blade's slot
+      position changed): tail appends / tail deletes / tail landings
+      write ZERO rows. For the blade ops the model simulates the working
+      slot lists op-by-op and expects each anchor group to equal the
+      SIMULATED post-op list (gapless pos); a chain ending a verb empty
+      contributes zero rows. chain_split / chain_merge keep their as-is
+      firing (split: [source, new] on the driver anchor -- the only
+      record of which blades traveled; merge: the survivor when blades
+      moved), expected via the write-level changed-order set. Only
+      touched chains change order; no rows for non-snapshot verbs.
+      Anchors: the op's first minted row -- for chain_split /
+      chain_merge that is the driver row (the ride-along rows, minted
+      before it, anchor nothing).
       historical_ruling_order: the same parity, mirrored over the fourth
       ordering axis (parent -> rulings). For every ruling-touching verb
       (ruling put/move/detach/delete, chain_split, chain_merge, and the
@@ -135,7 +141,9 @@ WORDS = [
     "opaline", "pinnacle", "rustic", "sentry", "tundra", "vault",
 ]
 # unique trailing tokens for battery texts: not aliases, so they mint no
-# refs and keep the per-op anchor predicates unambiguous inside batches
+# refs (the per-op anchor predicates are op-based since visit 5 -- the
+# blade tokens' value slots carry the stamp -- so uniqueness is no
+# longer load-bearing for anchors, only for the text itself)
 NONCE = [f"nonce{j:03d}" for j in range(300)]
 
 # the bijection subject set (SPEC §1): every main-db table except
@@ -402,14 +410,16 @@ class StressBijection(unittest.TestCase):
                         "id" not in oa or r["uuid"] == oa["id"]):
                     return r["history_id"]
         for r in rows:  # emission order: the first match is the op's
-            if ov == "blade_insert" and r["op"] == "blade / insert" \
-                    and r["field"] == "text" and r["new_val"] == oa["text"]:
+            # (visit 5: the blade tokens' value slots carry the
+            # IN_DISCUSSION stamp -- the field/new_val identity
+            # matchers degenerated; the OP column + uuid stand)
+            if ov == "blade_insert" and r["op"] == "blade / insert":
                 return r["history_id"]
             if ov == "blade_move" and r["op"] == "blade / move" \
-                    and r["uuid"] == oa["id"] and r["field"] == "chain":
+                    and r["uuid"] == oa["id"]:
                 return r["history_id"]
             if ov == "blade_delete" and r["op"] == "blade / delete" \
-                    and r["uuid"] == oa["id"] and r["field"] == "text":
+                    and r["uuid"] == oa["id"]:
                 return r["history_id"]
             if ov == "chain_split" and r["op"] == "chain / split" \
                     and r["field"] == "[PHASE 2][COMPLETE]":  # Phase 2: the split driver's value slots carry the COMPLETE stamp (confirmed by the user 2026-12-06; the placeholder field no longer rides the row)
@@ -714,49 +724,121 @@ class StressBijection(unittest.TestCase):
                     changed_order, touched_all,
                     f"{label}: order changed on an untouched chain "
                     f"{changed_order - touched_all}")
-                expect_snap = {c for c in touched_all
-                               if c in changed_order and post_o.get(c)}
+                # Shift-gate simulation (visit 5, ruled 2026-12-07): the
+                # twin fires ONLY for genuine rebuilds -- an existing
+                # blade's slot position changed. For the blade ops the
+                # model simulates the working slot lists op-by-op (a
+                # batch evolves them): tail appends / tail deletes /
+                # tail landings expect ZERO rows. chain_split /
+                # chain_merge keep their as-is changed_order logic.
+                work = {c: list(l) for c, l in pre_o.items()}
+
+                def _chain_of(bid):
+                    for c, l in work.items():
+                        if bid in l:
+                            return c
+                    return None
+
+                def _idx(oa, limit):
+                    i = oa.get("index")
+                    return limit if i is None else i
+
+                sim_expect = {}  # op index -> {chain_id: post-op list}
+                # a batch's per-op results (the inserted blade's REAL
+                # uuid rides op res -- the sim must place the actual id)
+                op_res = (res["ops"] if isinstance(res, dict)
+                          and "ops" in res else None)
+                for pos_i, ((ov, _t), (_ov, oa, _om)) in enumerate(
+                        zip(resolved, ops)):
+                    if ov == "blade_insert":
+                        c = oa["chain"]
+                        before = work.setdefault(c, [])
+                        idx = _idx(oa, len(before))
+                        new_bid = (op_res[pos_i] if op_res else res
+                                   )["blade"]["id"]
+                        work[c] = before[:idx] + [new_bid] + before[idx:]
+                        sim_expect[pos_i] = (
+                            {c: list(work[c])} if idx < len(before) else {})
+                    elif ov == "blade_delete":
+                        c = _chain_of(oa["id"])
+                        before = work[c]
+                        at_tail = before.index(oa["id"]) == len(before) - 1
+                        work[c] = [b for b in before if b != oa["id"]]
+                        sim_expect[pos_i] = (
+                            {} if at_tail or not work[c]
+                            else {c: list(work[c])})
+                    elif ov == "blade_move":
+                        bid = oa["id"]
+                        src = _chain_of(bid)
+                        dst = oa.get("to_chain")
+                        if dst is None or dst == src:
+                            before = work[src]
+                            pos = before.index(bid)
+                            idx = _idx(oa, len(before) - 1)
+                            if idx == pos:
+                                sim_expect[pos_i] = {}  # J1 true no-op
+                            else:
+                                rest = [b for b in before if b != bid]
+                                work[src] = rest[:idx] + [bid] + rest[idx:]
+                                sim_expect[pos_i] = {src: list(work[src])}
+                        else:
+                            before_src = work[src]
+                            src_shift = bid != before_src[-1]
+                            before_dst = list(work.get(dst, []))
+                            idx = _idx(oa, len(before_dst))
+                            work[src] = [b for b in before_src if b != bid]
+                            work[dst] = (before_dst[:idx] + [bid]
+                                         + before_dst[idx:])
+                            exp = {}
+                            if src_shift and work[src]:
+                                exp[src] = list(work[src])
+                            if idx < len(before_dst):
+                                exp[dst] = list(work[dst])
+                            sim_expect[pos_i] = exp
                 groups = {}  # anchor history_id -> {chain_id: [rows]}
                 for r in hbo:
                     groups.setdefault(r["history_id"], {}) \
-                          .setdefault(r["chain_id"], []).append(r)
+                           .setdefault(r["chain_id"], []).append(r)
                 for hid, chains in groups.items():
                     for cid, g in chains.items():
                         self.assertEqual(
                             [r["pos"] for r in g], list(range(len(g))),
                             f"{label}: gapless pos for chain {cid}")
-                # the consumer-side lookup (SPEC §3): the state of chain X
-                # at write W is the max-history_id set for X within W --
-                # earlier anchor groups in the same write are intermediate
-                # post-op states (a batch's ops each anchor their own set)
-                latest = {}
-                for hid, chains in groups.items():
-                    for cid in chains:
-                        if cid not in latest or hid > latest[cid]:
-                            latest[cid] = hid
-                for cid, hid in latest.items():
-                    self.assertEqual(
-                        [r["blade_id"] for r in groups[hid][cid]],
-                        post_o[cid],
-                        f"{label}: the latest snapshot for {cid} (anchor "
-                        f"{hid}) must equal the post slot list")
+                # per-op precision (stronger than the old write-level
+                # latest-equals-post check): every expected anchor group
+                # equals the SIMULATED post-op slot list for its chain --
+                # the recorded outcome carries the positions (the
+                # reordered=1 twin copy resolves the unrecorded mid-chain
+                # index)
                 expect_tagged = {}
-                for (ov, t), (_ov, oa, om) in zip(resolved, ops):
-                    if ov not in SNAP_VERBS:
-                        continue
-                    op_expect = {c for c in t
-                                 if c in changed_order and post_o.get(c)}
+                for pos_i, ((ov, t), (_ov, oa, _om)) in enumerate(
+                        zip(resolved, ops)):
+                    if ov in ("blade_insert", "blade_move", "blade_delete"):
+                        op_expect = sim_expect[pos_i]
+                    elif ov in ("chain_split", "chain_merge"):
+                        # as-is: the complete post-verb lists of the
+                        # changed, surviving touched chains (write-level)
+                        op_expect = {c: post_o[c] for c in t
+                                     if c in changed_order and post_o.get(c)}
+                    else:
+                        continue  # no blade-order axis for other verbs
                     if not op_expect:
-                        continue  # order unchanged or ended empty: no rows
-                    hid = self._anchor_hid(rows, ov, oa, om)
+                        continue  # shift gate: no order change or ended empty
+                    hid = self._anchor_hid(rows, ov, oa, _om)
                     self.assertIn(
                         hid, groups,
                         f"{label}: {ov} anchor {hid} has no snapshot rows")
                     self.assertEqual(
-                        set(groups[hid]), op_expect,
+                        set(groups[hid]), set(op_expect),
                         f"{label}: {ov} snapshot chains "
-                        f"{set(groups[hid])} != {op_expect}")
-                    expect_tagged[hid] = op_expect
+                        f"{set(groups[hid])} != {set(op_expect)}")
+                    for cid, exp_list in op_expect.items():
+                        self.assertEqual(
+                            [r["blade_id"] for r in groups[hid][cid]],
+                            exp_list,
+                            f"{label}: {ov} snapshot for {cid} (anchor "
+                            f"{hid}) != the simulated post-op list")
+                    expect_tagged[hid] = set(op_expect)
                 self.assertEqual(
                     set(groups), set(expect_tagged),
                     f"{label}: snapshot groups {set(groups)} != "

@@ -146,13 +146,17 @@ class Delete(QatenaTestCase):
         self.assertEqual(
             sorted(r[1] for r in self.chain_header_family_rows()),
             ["Alpha", "Beta"])
+        # the blade births are stamped (visit 5): their text rides
+        # historical_chain_blades, not the row's value slots
         self.assertEqual(
             self.sidecar_rev_rows(uuid=a),
-            [("blade / insert", a, "text", None, "first line"),
+            [("blade / insert", a, "--->[PHASE 2]", "--->[PHASE 2]",
+              "--->[PHASE 2]"),
              ("reblade / add", a, "source", None, other)])
         self.assertEqual(
             self.sidecar_rev_rows(uuid=b),
-            [("blade / insert", b, "text", None, "second line")])
+            [("blade / insert", b, "--->[PHASE 2]", "--->[PHASE 2]",
+              "--->[PHASE 2]")])
         # exactly one mirror row: the subject header, write_index 1
         refs = self.history_ref_rows(res["write_id"])
         self.assertEqual([(r[2], r[3]) for r in refs], [(1, cid)])

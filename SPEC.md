@@ -49,7 +49,7 @@ the autoexport child process' single small per-export transaction (§3.18).
 
 The timeline is system-minted and lives in TWO files of the vambrace: the sidecar
 `<key>.history.db` (the `history` event rows + the `genesis` birth frames + the
-`historical_blade_order` / `historical_ruling_order` snapshot logs + the Phase 2 family tables (`historical_vambrace_ops` — visit 1; `historical_open_items` — visit 2; `historical_chain_intentions` / `historical_chain_intention_map` / `historical_intention_moves` — visit 3 + its extension; `historical_chain_headers` — visit 4), §3.17) and the main db's `history_refs` —
+`historical_blade_order` / `historical_ruling_order` snapshot logs + the Phase 2 family tables (`historical_vambrace_ops` — visit 1; `historical_open_items` — visit 2; `historical_chain_intentions` / `historical_chain_intention_map` / `historical_intention_moves` — visit 3 + its extension; `historical_chain_headers` — visit 4; `historical_chain_blades` — visit 5), §3.17) and the main db's `history_refs` —
 a 1:1 mirror of the sidecar's event keys, landed in the SAME spanning transaction.
 
 **Three ids.**
@@ -908,6 +908,13 @@ CREATE INDEX IF NOT EXISTS idx_history_uuid  ON history (uuid, field, timestamp)
 -- server writer, per-request spanning tx, designated rollback). Rows mint NO
 -- history_refs row -- the anchor is a pointer, not a claim; the table sits
 -- outside the full-bijection subject set.
+-- SHIFT GATE (visit 5, ruled 2026-12-07 -- Option B honored as written,
+-- "a write that changes no order writes nothing"): the log fires ONLY for
+-- genuine rebuilds -- an existing blade's slot position changed. Tail
+-- appends, tail deletes, and tail landings change no order and write ZERO
+-- rows here. chain_split / chain_merge are untouched (split snapshots
+-- [source, new] on its driver anchor; merge snapshots the survivor only
+-- when blades actually moved).
 CREATE TABLE IF NOT EXISTS historical_blade_order (
   history_id INTEGER NOT NULL,
   write_id   TEXT(36),
@@ -1063,6 +1070,32 @@ CREATE TABLE IF NOT EXISTS historical_chain_headers (
   write_id   TEXT(36) NOT NULL,
   name       TEXT NOT NULL
 );
+-- the blade value-address family table (Phase 2 blade-family visit, ruled
+-- 2026-12-07): mirrors the live `chain_blades` row -- a VALUE ADDRESS
+-- table "just like in the live db" (membership and the text value are
+-- distinct axes; their coexistence here is MIRRORING the live db with
+-- deference to reconstruction needs, not conflation) -- plus the
+-- `reordered` flag. Every claiming blade op's history_id gets exactly ONE
+-- family row (PK 1:1): insert (the new text), edit (the post-text -- the
+-- O1 stale-ref shape included), move (the post-chain + the text + whether
+-- the twin carries this HID's order snapshot), delete (the DYING text --
+-- the row is minted for the reorder flag; the lossless text copy stands in
+-- the blade's own insert/edit rows). `reordered` = 1 iff the twin
+-- (historical_blade_order) carries the post-verb slot list for this HID
+-- (genuine rebuild); replay branches on it -- 0 = naive execution is
+-- safe, 1 = wipe the mid-rebuild target chains/blades and copy from this
+-- HID's twin rows (PENDING 7, recording side only here). chain_split /
+-- chain_merge bypass this table entirely (replay-side: split = full
+-- automatic rewrite, merge = full automatic append). No history_refs
+-- mirror; outside the full-bijection subject set.
+CREATE TABLE IF NOT EXISTS historical_chain_blades (
+  history_id INTEGER PRIMARY KEY REFERENCES history(history_id),
+  write_id   TEXT(36) NOT NULL,
+  chain_id   TEXT(36) NOT NULL,
+  blade_id   TEXT(36) NOT NULL,
+  blade_text TEXT NOT NULL,
+  reordered  INTEGER NOT NULL DEFAULT 0
+);
 ```
 
 All-scalar, no JSON. No `reason` column: the write IS the why — `op` on the row,
@@ -1124,7 +1157,18 @@ orphan-rescue pen birth, minted under ruling detach but op `chain / put`
 per the family-op ruling; uniform treatment — the token IS the family);
 `chain / delete` mints NO family row (the visit-2 precedent) and its
 row carries the stamp — op + uuid only, the forensic name no longer
-riding the row (the name derivable from the last snapshot)). Stamp
+riding the row (the name derivable from the last snapshot)). Visit 5
+(ruled 2026-12-07; BUILT 2026-12-07): `blade / insert`, `blade / edit`,
+`blade / move`, `blade / delete` → `historical_chain_blades` (the live
+chain_blades value-address mirror + the `reordered` flag; EVERY claiming
+row gets exactly one family row — "the blade family uses the blade
+tables"). The twin (historical_blade_order) is SHIFT-GATED as of this
+visit: it fires only on genuine rebuilds (an existing blade's slot
+position changed) — tail appends / tail deletes / tail landings write
+zero order rows (Option B's "a write that changes no order writes
+nothing" honored as written; the complete-post-list-per-verb reading had
+fanned quadratically). chain_split / chain_merge keep their as-is twin
+firing and bypass the blade table entirely. Stamp
 state (all user-worded 2026-12-06): `chain / put`
 AND `chain / delete` carry `[PHASE 2][COMPLETE]` (rows 1-6 + 52 OK'd;
 the cascade functionally verified 15/15; put's earlier hold — the
@@ -1138,7 +1182,10 @@ ride the row's value slots);
 `chain / merge` carries `[PHASE 2][COMPLETE]` — CONFIRMED by the user
 2026-12-07 after the visit's intent pass settled the row set + the
 outgoing re-source ruling (the placeholder field + the fold→survivor
-value still do not ride the row's value slots).
+value still do not ride the row's value slots); the four blade tokens
+(`blade / insert`, `blade / edit`, `blade / move`, `blade / delete`)
+carry `--->[PHASE 2]` — BUILT 2026-12-07, awaiting the user's
+confirmation (the flip lands in a later pass, one event per family).
 
 **The three ids and the one-verb law.** A request mints a UUIDv7 `write_id`
 (§1.5) and — for every row-modifying event it causes — one `history` row plus
@@ -1228,18 +1275,31 @@ modifies no in-scope row mints nothing — a true no-op is not an event.
   `historical_chain_headers` snapshot); the cascade (blades, membership
   rows, outgoing reblades) mints nothing — incoming reblades are
   preserved + reported.
-- **`blade_insert`** — the blade row (`text` NULL→text). The autolink
-  `name-ref` mints mint nothing — replay re-fires the blade write and re-derives
-  them.
-- **`blade_edit`** — the blade row (`text` old→new); a STATE-CHANGING
-  identical-text edit (stale-ref reconciliation only) claims its row with
-  `text` old == new. The autolink mints + stale removals mint nothing.
-- **`blade_move`** — one row: cross-chain = (`chain` src uuid→dst uuid,
-  `op` `blade / move`); a same-chain reposition = the same row with `chain`
-  old == new. A same-chain move to the blade's current position is a TRUE
-  NO-OP: zero rows, zero snapshots, no `updated` bump.
-- **`blade_delete`** — one forensic row (`text` v→NULL); the cascade (outgoing
-  reblades, the order rewrite) mints nothing.
+- **`blade_insert`** — the blade row (STAMPED, visit 5) + its
+  `historical_chain_blades` family row (chain_id, blade_id, the new text,
+  `reordered`); the autolink `name-ref` mints mint nothing — replay re-fires
+  the blade write and re-derives them. The twin fires ONLY for a mid-chain
+  insert (an existing blade's slot shifts); a tail append writes ZERO order
+  rows (the shift gate, ruled 2026-12-07).
+- **`blade_edit`** — the blade row (STAMPED) + the family row (the
+  post-text, `reordered` always 0 — "nothing changes except text value");
+  a STATE-CHANGING identical-text edit (stale-ref reconciliation only)
+  claims its row in the O1 shape AND its family row. The autolink mints +
+  stale removals mint nothing. No order axis: the twin never fires.
+- **`blade_move`** — one row (STAMPED): cross-chain = the travel, `op`
+  `blade / move`; a same-chain reposition = the same row in the O1 shape. A
+  same-chain move to the blade's current position is a TRUE NO-OP: zero
+  rows, zero snapshots, no `updated` bump. The family row carries the
+  DESTINATION chain + the text + `reordered`; the twin fires per side only
+  on a genuine shift (source departure not from the source's tail, or a
+  landing that is not the destination's tail) — a tail→tail move writes
+  ZERO order rows.
+- **`blade_delete`** — one forensic row (STAMPED — op + uuid only; the
+  dying text no longer rides the row) + the family row (the DYING text —
+  minted specifically for the reorder flag; the lossless text copy stands
+  in the blade's own insert/edit rows); `reordered` = 1 iff the blade was
+  NOT at its chain's tail (mid-chain delete: the twin fires; tail delete:
+  ZERO order rows). The cascade (outgoing reblades) mints nothing.
 - **`reblade_add` / `reblade_remove`** — first-class rows: `(src, kind,
   NULL→dst)` / `(src, kind, dst→NULL)`. `reblade_add` is idempotent on
   `(src, dst, kind)` — an existing edge is returned, not re-minted. The reblade

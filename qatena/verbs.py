@@ -387,7 +387,12 @@ def _mint_events(conn, write_id, tx):
         # chain's name on the driver's history_id -- the driver row IS
         # the birth; user ruling 2026-12-07: a standard header, no
         # specialized table); `chain / delete` mints ZERO family rows
-        # (the visit-2 precedent #5 -- structurally: no payload is set).
+        # (the visit-2 precedent #5 -- structurally: no payload is set);
+        # the blade family (visit 5) -- `blade / insert`, `blade /
+        # edit`, `blade / move`, `blade / delete` ->
+        # historical_chain_blades (the live-row mirror: chain_id +
+        # blade_id + blade_text + the reordered flag -- every claiming
+        # row gets exactly one family row, PK 1:1).
         family = tx.families.get(i - 1)
         if family is not None:
             if op in (_op_token("intention", "put"),
@@ -424,6 +429,13 @@ def _mint_events(conn, write_id, tx):
                     "INSERT INTO hist.historical_chain_headers "
                     "(history_id, write_id, name) VALUES (?, ?, ?)",
                     (hid, write_id, *family))
+            elif op in (_op_token("blade_insert"), _op_token("blade_edit"),
+                        _op_token("blade_move"), _op_token("blade_delete")):
+                conn.execute(
+                    "INSERT INTO hist.historical_chain_blades "
+                    "(history_id, write_id, chain_id, blade_id, "
+                    "blade_text, reordered) VALUES (?, ?, ?, ?, ?, ?)",
+                    (hid, write_id, *family))
             else:
                 # NO silent default (user ruling 2026-12-06): a family
                 # payload recorded for an op the dispatch does not route
@@ -443,6 +455,13 @@ def _mint_events(conn, write_id, tx):
     # >=1 row, so this never fires for a recorded snapshot). The rows
     # mint NO history_refs row -- the anchor is a pointer, not a claim;
     # the table sits outside the 1:1 mirror.
+    # SHIFT GATE (visit 5, ruled 2026-12-07): handlers register
+    # snapshots ONLY for genuine rebuilds -- an existing blade's slot
+    # position changed (mid-chain insert, mid-chain delete, an
+    # order-shifting move). Tail appends / tail deletes / tail
+    # landings change no order and register nothing ("a write that
+    # changes no order writes nothing" -- Option B honored as written).
+    # chain_split / chain_merge keep their as-is firing.
     for block in tx.blocks:
         if block["anchor"] >= len(tx.revisions):
             continue
@@ -600,6 +619,22 @@ _PHASE2_STAMPS = {
     # row set (fold = the subject, into = the value) is the complete
     # parameter record, and no chain is born (no header-family payload).
     _OP_TOKENS["chain_merge"]: PHASE2_STAMP_COMPLETE,
+    # the blade family (visit 5, ruled 2026-12-07): insert / edit / move
+    # / delete each claim ONE history row + ONE historical_chain_blades
+    # family row (the live chain_blades value-address mirror + the
+    # reordered flag). The twin (historical_blade_order) fires ONLY on
+    # genuine rebuilds -- the shift gate: an existing blade's slot
+    # position changed. Tail appends / tail deletes / tail landings
+    # change no order and write zero order rows (Option B honored as
+    # written; the complete-post-list-per-verb reading fanned
+    # quadratically). delete's family row carries the DYING text and
+    # exists for the reorder flag (the lossless text copy stands in
+    # the blade's own insert/edit rows). split / merge bypass the
+    # blade table entirely (their twins stay as-is).
+    _OP_TOKENS["blade_insert"]: PHASE2_STAMP_IN_DISCUSSION,
+    _OP_TOKENS["blade_edit"]: PHASE2_STAMP_IN_DISCUSSION,
+    _OP_TOKENS["blade_move"]: PHASE2_STAMP_IN_DISCUSSION,
+    _OP_TOKENS["blade_delete"]: PHASE2_STAMP_IN_DISCUSSION,
 }
 
 
@@ -1369,14 +1404,29 @@ def _h_blade_insert(conn, args, tx):
         "INSERT INTO chain_blades (id, chain_id, text, created, updated) VALUES (?, ?, ?, ?, ?)",
         (bid, cid, text, tx.now, tx.now),
     )
+    # Shift gate (visit 5, ruled 2026-12-07): a mid-chain insert shifts
+    # existing blades (full reorder + twin snapshot); a tail append
+    # (index == count) changes no order -- plain INSERT at pos=count,
+    # ZERO twin rows ("a write that changes no order writes nothing").
+    reordered = index < count
+    idx = len(tx.revisions)
     _rev(tx, bid, "text", None, text)
+    tx.families[idx] = (cid, bid, text, int(reordered))
     ids = [b["id"] for b in ordered]
-    ids.insert(index, bid)
-    _rebuild_order(conn, cid, ids)
+    if reordered:
+        ids.insert(index, bid)
+        _rebuild_order(conn, cid, ids)
+    else:
+        conn.execute(
+            "INSERT INTO blade_order (chain_id, blade_id, pos) VALUES (?, ?, ?)",
+            (cid, bid, count),
+        )
     conn.execute("UPDATE chain_headers SET updated = ? WHERE id = ?", (tx.now, cid))
     _, minted, candidates = _autolink(conn, tx, bid, text)
-    # the touched chain's post-verb slot list (never empty: one added)
-    tx.snapshot_order(conn, [cid])
+    if reordered:
+        # the touched chain's post-verb slot list (mid-chain only; a
+        # tail append changes no order -> writes nothing)
+        tx.snapshot_order(conn, [cid])
     # The host-side `rulings` array (ruled 2026-12-03, §4.2): the
     # ride-alongs FOLLOW the blade's primary row (array order); the
     # default block anchor (the primary) tags the host's slot snapshot.
@@ -1431,6 +1481,7 @@ def _h_blade_edit(conn, args, tx):
         conn.execute(
             "UPDATE chain_blades SET text = ?, updated = ? WHERE id = ?",
             (text, tx.now, bid))
+        idx = len(tx.revisions)
         if text_changed:
             _rev(tx, bid, "text", row["text"], text)   # the primary
         else:
@@ -1440,6 +1491,10 @@ def _h_blade_edit(conn, args, tx):
             # old == new (ruled 2026-12-02; appended directly -- _rev
             # dedups those)
             tx.revisions.append((tx.op, bid, "text", text, text))
+        # family row (visit 5, ruled 2026-12-07): edit ALWAYS mints a
+        # history row + a family row -- "nothing changes except text
+        # value". reordered is always 0 (no order axis in an edit).
+        tx.families[idx] = (cid, bid, text, 0)
         conn.execute(
             "UPDATE chain_headers SET updated = ? WHERE id = ?", (tx.now, cid))
     pos = conn.execute(
@@ -1496,27 +1551,62 @@ def _h_blade_move(conn, args, tx):
             (dst_cid, tx.now, bid),
         )
         # the travel: the blade row's `chain` field claims the move
+        idx = len(tx.revisions)
         _rev(tx, bid, "chain", src_cid, dst_cid, op=_op_token("blade_move"))
         src_ids = [b["id"] for b in _ordered_blades(conn, src_cid)]
         dst_ids = [b["id"] for b in _ordered_blades(conn, dst_cid)]
         conn.execute("UPDATE chain_headers SET updated = ? WHERE id = ?", (tx.now, src_cid))
-        _rebuild_order(conn, src_cid, src_ids)
-        touched = [src_cid, dst_cid]  # both slot lists change (removal + insertion)
+        # Shift gate (visit 5, ruled 2026-12-07), per side: the source
+        # shifts only when the blade departs from NOT its tail (the
+        # remaining blades stay gapless -- a targeted delete); the
+        # destination shifts only when the landing is NOT its tail (a
+        # plain INSERT at pos=index). A tail->tail move changes no
+        # order: zero twin rows, zero rebuilds.
+        src_shift = bid != pre_src[-1]
+        if src_shift:
+            _rebuild_order(conn, src_cid, src_ids)
+        else:
+            conn.execute(
+                "DELETE FROM blade_order WHERE chain_id = ? AND blade_id = ?",
+                (src_cid, bid),
+            )
+        touched = []
+        if src_shift:
+            touched.append(src_cid)
+        dst_shift = index < len(dst_ids)
+        if dst_shift:
+            dst_ids.insert(index, bid)
+            _rebuild_order(conn, dst_cid, dst_ids)
+            touched.append(dst_cid)
+        else:
+            conn.execute(
+                "INSERT INTO blade_order (chain_id, blade_id, pos) VALUES (?, ?, ?)",
+                (dst_cid, bid, index),
+            )
+        conn.execute("UPDATE chain_headers SET updated = ? WHERE id = ?", (tx.now, dst_cid))
+        tx.families[idx] = (dst_cid, bid, row["text"],
+                            int(src_shift or dst_shift))
+        if touched:
+            tx.snapshot_order(conn, touched)
     else:
         # same-chain reposition: no `chain_id` change, but the move still
         # claims the blade row in the O1 shape (the primary field,
         # old == new; appended directly -- _rev dedups those) -- a verb
         # that changes a chain's order always mints >=1 row, so the
         # snapshot's anchor always exists
+        idx = len(tx.revisions)
         tx.revisions.append((_op_token("blade_move"), bid, "chain", src_cid, dst_cid))
+        # a post-J1 same-chain move ALWAYS shifts at least one existing
+        # blade (index != the blade's current position) -- genuine
+        # rebuild, reordered=1 (the shift gate's same-chain leg).
+        tx.families[idx] = (dst_cid, bid, row["text"], 1)
         dst_ids = [b for b in pre_src if b != bid]
-        touched = None  # resolved below: snapshot only on an actual order change
-    dst_ids.insert(index, bid)
-    _rebuild_order(conn, dst_cid, dst_ids)
-    conn.execute("UPDATE chain_headers SET updated = ? WHERE id = ?", (tx.now, dst_cid))
-    if touched is not None:
-        tx.snapshot_order(conn, touched)
-    else:  # same-chain: snapshot only when the slot list actually changed
+        dst_ids.insert(index, bid)
+        _rebuild_order(conn, dst_cid, dst_ids)
+        conn.execute("UPDATE chain_headers SET updated = ? WHERE id = ?", (tx.now, dst_cid))
+        # snapshot only when the slot list actually changed (provably
+        # always true post-J1; the gate stands for parity with the
+        # historical shape)
         post = [r["blade_id"] for r in conn.execute(
             "SELECT blade_id FROM blade_order WHERE chain_id = ? ORDER BY pos",
             (dst_cid,))]
@@ -1541,6 +1631,15 @@ def _h_blade_delete(conn, args, tx):
         raise VerbError("not_found", f"blade {bid} not found")
     cid = row["chain_id"]
     incoming = conn.execute("SELECT * FROM reblades WHERE dst_uuid = ?", (bid,)).fetchall()
+    # Shift gate (visit 5, ruled 2026-12-07): a TAIL delete leaves the
+    # remaining blades gapless (a targeted delete, ZERO twin rows); a
+    # mid-chain delete shifts the tail up (full reorder + twin).
+    pos_row = conn.execute(
+        "SELECT pos FROM blade_order WHERE chain_id = ? AND blade_id = ?",
+        (cid, bid)).fetchone()
+    at_tail = (pos_row is not None
+               and pos_row["pos"] == len(_ordered_blades(conn, cid)) - 1)
+    reordered = not at_tail
     # The ruling cascade (one of the EXACTLY three delete-verb triggers,
     # ruled 2026-12-03): the blade dies as a parent; child rulings left
     # with zero live parents die with it (inherent, unclaimed). Runs
@@ -1548,13 +1647,27 @@ def _h_blade_delete(conn, args, tx):
     killed_rulings = _ruling_cascade(conn, [bid])
     conn.execute("DELETE FROM reblades WHERE src_uuid = ?", (bid,))  # outgoing
     conn.execute("DELETE FROM chain_blades WHERE id = ?", (bid,))
+    idx = len(tx.revisions)
     _rev(tx, bid, "text", row["text"], None)
+    # family row (visit 5, ruled 2026-12-07): delete mints its family row
+    # SPECIFICALLY for the reorder flag; the text slot carries the DYING
+    # text (the lossless copy stands in the blade's own insert/edit rows
+    # -- a blade cannot be deleted without one).
+    tx.families[idx] = (cid, bid, row["text"], int(reordered))
     remaining = [b["id"] for b in _ordered_blades(conn, cid)]
-    _rebuild_order(conn, cid, remaining)
+    if reordered:
+        _rebuild_order(conn, cid, remaining)
+    else:
+        conn.execute(
+            "DELETE FROM blade_order WHERE chain_id = ? AND blade_id = ?",
+            (cid, bid),
+        )
     conn.execute("UPDATE chain_headers SET updated = ? WHERE id = ?", (tx.now, cid))
     tx.deleted.add(bid)
-    # the touched chain's post-verb slot list (may end EMPTY -> zero rows)
-    tx.snapshot_order(conn, [cid])
+    if reordered:
+        # the touched chain's post-verb slot list (mid-chain only; may
+        # end EMPTY -> zero rows)
+        tx.snapshot_order(conn, [cid])
     return {"incoming": [_reblade_dict(r) for r in incoming],
             "killed_rulings": killed_rulings}
 

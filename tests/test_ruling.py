@@ -43,6 +43,11 @@ from helpers import QatenaTestCase, UUID7_RE
 # the row's value slots)
 SPLIT_STAMP = "[PHASE 2][COMPLETE]"
 
+# the blade family's stamp (Phase 2 visit 5: the blade op rows are
+# stamped IN_DISCUSSION; the payload -- chain_id + blade_id +
+# blade_text + reordered -- rides historical_chain_blades)
+BLADE_STAMP = "--->[PHASE 2]"
+
 
 def _rows_for_wid(testcase, wid):
     """A request's sidecar rows as (op, uuid, field, old, new) in
@@ -971,10 +976,18 @@ class HostSideRulings(QatenaTestCase):
         res = self.verb("blade_insert", chain=cid, text="t",
                         rulings=[{"name": "Rule B"}])
         bid, rid = res["blade"]["id"], res["rulings"][0]["id"]
+        # the host primary is stamped (visit 5 -- the payload rides
+        # historical_chain_blades), then the ride-along in array order
         rows = _rows_for_wid(self, res["write_id"])
         self.assertEqual(rows, [
-            ("blade / insert", bid, "text", None, "t"),
+            ("blade / insert", bid, BLADE_STAMP, BLADE_STAMP, BLADE_STAMP),
             ("ruling / put", rid, "name", None, "Rule B")])
+        # the blade's family payload (double anchor): tail append ->
+        # reordered=0
+        fam = self.blade_family_rows()
+        self.assertEqual(len(fam), 1)
+        self.assertEqual(fam[0][1:], (cid, bid, "t", 0))
+        self.assertEqual(self.blade_family_write_ids(), [res["write_id"]])
         self.assertEqual(self.ruling_slots(bid), [rid])
         self.assertNotIn("rulings", self.verb(
             "blade_insert", chain=cid, text="u"))

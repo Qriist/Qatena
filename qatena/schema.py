@@ -321,6 +321,16 @@ SIDECAR_STATEMENTS = [
     # tx, designated rollback). Rows mint NO history_refs row -- the
     # anchor is a pointer, not a claim; the table sits outside the
     # full-bijection subject set.
+    # SHIFT GATE (visit 5, ruled 2026-12-07 -- Option B honored as
+    # written, "A write that changes no order writes nothing"): the
+    # log fires ONLY for genuine rebuilds -- an existing blade's slot
+    # position changed. Tail appends, tail deletes, and tail landings
+    # change no order and write ZERO rows here (the earlier complete-
+    # post-list-per-verb reading fanned quadratically: a 37-blade
+    # append-only chain occupied 703 rows). chain_split / chain_merge
+    # are untouched (split snapshots [src, new] on its driver anchor --
+    # the ONLY record of which blades traveled; merge snapshots the
+    # survivor only when blades actually moved).
     """CREATE TABLE IF NOT EXISTS historical_blade_order (
     history_id INTEGER NOT NULL,
     write_id TEXT (36),
@@ -464,6 +474,36 @@ SIDECAR_STATEMENTS = [
     history_id INTEGER PRIMARY KEY REFERENCES history(history_id),
     write_id   TEXT(36) NOT NULL,
     name       TEXT NOT NULL
+)""",
+    # the blade value-address family table (Phase 2 blade-family visit,
+    # ruled 2026-12-07): mirrors the live `chain_blades` row -- a VALUE
+    # ADDRESS table "just like in the live db" (membership and the text
+    # value are distinct axes; their coexistence here is MIRRORING the
+    # live db with deference to reconstruction needs, not conflation) --
+    # plus the `reordered` flag. Every claiming blade op's history_id
+    # gets exactly ONE family row (PK 1:1): insert (the new text), edit
+    # (the post-text -- the O1 stale-ref shape included; "nothing
+    # changes except text value"), move (the post-chain + the text +
+    # whether the twin carries this HID's order snapshot), delete (the
+    # DYING text -- the row is minted for the reorder flag; the
+    # lossless text copy stands in the blade's own insert/edit rows).
+    # `reordered` = 1 iff the twin (historical_blade_order) carries the
+    # post-verb slot list for this HID (genuine rebuild: mid-chain
+    # insert, mid-chain delete, an order-shifting move); replay branches
+    # on it -- 0 = naive execution is safe, 1 = wipe the mid-rebuild
+    # target chains/blades and copy from this HID's twin rows (PENDING
+    # 7, recording side only here). chain_split / chain_merge bypass
+    # this table entirely (replay-side: split = full automatic rewrite,
+    # merge = full automatic append -- deterministic from the verb).
+    # No history_refs mirror (the family-table precedent); the table
+    # sits outside the full-bijection subject set.
+    """CREATE TABLE IF NOT EXISTS historical_chain_blades (
+    history_id INTEGER PRIMARY KEY REFERENCES history(history_id),
+    write_id   TEXT(36) NOT NULL,
+    chain_id   TEXT(36) NOT NULL,
+    blade_id   TEXT(36) NOT NULL,
+    blade_text TEXT NOT NULL,
+    reordered  INTEGER NOT NULL DEFAULT 0
 )""",
 ]
 

@@ -62,17 +62,17 @@ intended-value consistency fixes on rows 8/9 and the stale row-51 pointer in row
 
 | # | Review State | Verb/Action | history_id Mint Event |
 |---|--------------|-------------|-----------------------|
-| 12 | PENDING | `blade_insert` | `(bid, text, ∅→text)` |
-| 13 | PENDING | `blade_insert` | **none** — the autolinked name-ref mints are DISK-ONLY under the one-verb ruling (2026-12-02): replay re-fires the blade write and re-derives the refs; the blade's `text` row is the request's only history row (the pre-ruling `(bid, name-ref, ∅→dst)` per-ref rows are gone) |
-| 14 | PENDING | `blade_edit` | `(bid, text, old→new)` — a real text change |
-| 60 | PENDING | `blade_edit` | `(bid, text, old→new)` with old == new — the state-changing identical-text edit (stale-ref reconciliation only): the row still claims its O1 (the reconciliation changed it), while the autolink deletions themselves are DISK-ONLY (row 16) |
+| 12 | PENDING | `blade_insert` | STAMPED (visit 5) + family row in `historical_chain_blades` (chain_id, blade_id, the new text, `reordered`); the row's value slots carry the `--->[PHASE 2]` stamp. Twin: FIRES only for a mid-chain insert (the shift gate, ruled 2026-12-07) — a tail append writes ZERO order rows |
+| 13 | PENDING | `blade_insert` | **none** — the autolinked name-ref mints are DISK-ONLY under the one-verb ruling (2026-12-02): replay re-fires the blade write and re-derives the refs; the blade's stamped row is the request's only history row (the pre-ruling `(bid, name-ref, ∅→dst)` per-ref rows are gone) |
+| 14 | PENDING | `blade_edit` | STAMPED (visit 5) + family row in `historical_chain_blades` (the post-text, `reordered` always 0 — no order axis in an edit) — a real text change |
+| 60 | PENDING | `blade_edit` | STAMPED (visit 5) + family row (the post-text, `reordered` 0) with the row's O1 old == new — the state-changing identical-text edit (stale-ref reconciliation only): the row still claims its O1 (the reconciliation changed it), while the autolink deletions themselves are DISK-ONLY (row 16) |
 | 61 | PENDING | `blade_edit` | **none** — the TRUE no-op (identical text, no stale refs): zero events, no `updated` bumps (the aac3ab3 audit gated every `updated` site — a successful write that changes no disk state records nothing); write_id minted-but-unrecorded |
 | 15 | PENDING | `blade_edit` | **none** — autolinked name-ref mints are DISK-ONLY (the one-verb ruling; replay re-fires the blade write) |
 | 16 | PENDING | `blade_edit` | **none** — stale-ref removals in reconciliation are DISK-ONLY (the one-verb ruling; the pre-ruling `(bid, name-ref, dst→∅)` rows are gone) |
-| 17 | PENDING | `blade_move` | **cross-chain travel** `(bid, chain, src-cid→dst-cid)` — the blade row's `chain` field claims the move; BOTH chains' slot lists change → both order snapshots (the travel row is the anchor); the order rows themselves live in `historical_blade_order` (Option B ruling) |
-| 62 | PENDING | `blade_move` | **same-chain reposition** `(bid, chain, cid→cid)` — O1, old == new, appended directly (the `_rev` dedup gate is bypassed on purpose: a verb that changes a chain's order always mints ≥1 row so the snapshot's anchor exists); the order snapshot lands only when the slot list actually changed |
+| 17 | PENDING | `blade_move` | **cross-chain travel** STAMPED (visit 5) + family row (the DESTINATION chain, the text, `reordered`); the twin fires PER SIDE only on a genuine shift (source departure not from the source's tail, or a landing that is not the destination's tail) — a tail→tail move writes ZERO order rows (the shift gate, ruled 2026-12-07; the travel row is the anchor); the order rows live in `historical_blade_order` (Option B ruling) |
+| 62 | PENDING | `blade_move` | **same-chain reposition** STAMPED (visit 5) + family row (`reordered` always 1 post-J1) — O1, old == new, appended directly (the `_rev` dedup gate is bypassed on purpose: a verb that changes a chain's order always mints ≥1 row so the snapshot's anchor exists); the order snapshot lands only when the slot list actually changed (provably always post-J1) |
 | 63 | PENDING | `blade_move` | **none** — the positionally-identical same-chain move (the J1 ruling 2026-12-01): TRUE no-op — the guard returns before any SQL: zero events, no order churn, no `updated` bumps; write_id minted-but-unrecorded |
-| 18 | PENDING | `blade_delete` | `(bid, text, text→∅)` — the J6 forensic |
+| 18 | PENDING | `blade_delete` | STAMPED (visit 5) — op + uuid only (the forensic text no longer rides the row) + family row in `historical_chain_blades` carrying the DYING text (minted specifically for the reorder flag; the lossless text copy stands in the blade's own insert/edit rows); `reordered` = 1 iff the blade was NOT at its chain's tail — a tail delete writes ZERO order rows (the shift gate, ruled 2026-12-07) |
 
 </details>
 

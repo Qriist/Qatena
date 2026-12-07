@@ -4,6 +4,11 @@ from qatena.uuid7 import new_uuid7
 
 from helpers import QatenaTestCase, ISO_RE, UUID_RE, UUID7_RE
 
+# Phase 2 visit 5 (the blade family): the blade op rows carry the
+# IN_DISCUSSION stamp in the value slots; the payload rides
+# historical_chain_blades.
+BLADE_STAMP = "--->[PHASE 2]"
+
 
 def insert(case, chain, text, index=None):
     args = {"chain": chain, "text": text}
@@ -368,9 +373,20 @@ class Batch(QatenaTestCase):
         # zero rows -- so the index runs 1..2)
         for o in res["ops"]:
             self.assertEqual(o["write_id"], res["write_id"])
+        # the edit row is stamped (visit 5): the post-text rides
+        # historical_chain_blades (double anchor)
         self.assertEqual(
             self.sidecar_rev_rows(bid)[-1],
-            ("blade / edit", bid, "text", "first line", "first line edited"))
+            ("blade / edit", bid, BLADE_STAMP, BLADE_STAMP, BLADE_STAMP))
+        edit_row = [r for r in self.sidecar_history_rows()
+                    if r[1] == res["write_id"]
+                    and r[3] == "blade / edit"][0]
+        self.assertEqual(
+            self.blade_family_rows(history_id=edit_row[0]),
+            [(edit_row[0], cid, bid, "first line edited", 0)])
+        self.assertEqual(
+            self.blade_family_write_ids(history_id=edit_row[0]),
+            [res["write_id"]])
         self.assertEqual(
             self.sidecar_rev_rows(cid)[-1],
             ("reblade / remove", cid, "see", tid, None))
@@ -476,8 +492,12 @@ class SystemLogs(QatenaTestCase):
                          [(cid, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]",
                            "[PHASE 2][COMPLETE]")])
         self.assertEqual(per_write[w2], [(cid, "see", None, tid)])
-        self.assertEqual(per_write[w3], [(bid, "text", None, "first line")])
-        self.assertEqual(per_write[w4], [(bid, "text", "first line", "second line")])
+        # the blade rows stamped (visit 5): the texts ride
+        # historical_chain_blades
+        self.assertEqual(per_write[w3],
+                         [(bid, BLADE_STAMP, BLADE_STAMP, BLADE_STAMP)])
+        self.assertEqual(per_write[w4],
+                         [(bid, BLADE_STAMP, BLADE_STAMP, BLADE_STAMP)])
 
     def test_write_ids_are_distinct_and_recorded(self):
         # write_id is a UUIDv7, not a dense integer: the total-order
