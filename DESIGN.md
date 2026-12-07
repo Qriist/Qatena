@@ -321,7 +321,7 @@ The armory verb `vambrace` (multi-vambrace routing, above) hosts **10 actions**:
 **Surface decisions**
 
 - **Delete policy** — deleting a chain or blade cascade-deletes its *outgoing* reblades and *reports* incoming ones (they may still be meaningful).
-- **Merge retargeting** — `chain_merge` retargets reblades aimed at the dissolved chain's header onto the survivor; the dissolved header's UUID stops resolving.
+- **Merge retargeting** — `chain_merge` retargets reblades aimed at the dissolved chain's header onto the survivor AND re-sources the dissolved chain's outgoing reblades onto the survivor (user ruling 2026-12-07: "otherwise it's not actually a merge" — the incoming treatment mirrored outward, clash-dedupe both ways: a pair already present under the survivor keeps it, the remove half only); the dissolved header's UUID stops resolving. (Contrast the delete policy above: a DELETE cascade-deletes outgoing reblades — merge re-sources them.)
 - **Auto-link strictness** — exact name match only mints reblades; near-matches are returned as candidates, never linked silently.
 - **Deflected writes are memory, not an execution queue** — a failed content write parks in the per-vambrace `deflected_writes` cache (readable via `list`, erasable via `deflected_write`); an identical successful write auto-clears its rows in-transaction; `replay` is rejected — re-issuing is a deliberate act (SPEC §3.20)
 
