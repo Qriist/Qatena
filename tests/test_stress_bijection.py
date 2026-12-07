@@ -86,10 +86,11 @@ Per write the test asserts:
       write ZERO rows. For the blade ops the model simulates the working
       slot lists op-by-op and expects each anchor group to equal the
       SIMULATED post-op list (gapless pos); a chain ending a verb empty
-      contributes zero rows. chain_split / chain_merge keep their as-is
-      firing (split: [source, new] on the driver anchor -- the only
-      record of which blades traveled; merge: the survivor when blades
-      moved), expected via the write-level changed-order set. Only
+      contributes zero rows. chain_split keeps its as-is firing ([source,
+      new] on the driver anchor -- the only record of which blades
+      traveled), expected via the write-level changed-order set;
+      chain_merge is TWIN-EXEMPT (user ruling 2026-12-07: the append is
+      intrinsic -- the replay unit is the verb itself). Only
       touched chains change order; no rows for non-snapshot verbs.
       Anchors: the op's first minted row -- for chain_split /
       chain_merge that is the driver row (the ride-along rows, minted
@@ -729,8 +730,9 @@ class StressBijection(unittest.TestCase):
                 # blade's slot position changed. For the blade ops the
                 # model simulates the working slot lists op-by-op (a
                 # batch evolves them): tail appends / tail deletes /
-                # tail landings expect ZERO rows. chain_split /
-                # chain_merge keep their as-is changed_order logic.
+                # tail landings expect ZERO rows. chain_split keeps its
+                # as-is changed_order logic; chain_merge is TWIN-EXEMPT
+                # (user ruling 2026-12-07: the append is intrinsic).
                 work = {c: list(l) for c, l in pre_o.items()}
 
                 def _chain_of(bid):
@@ -815,11 +817,16 @@ class StressBijection(unittest.TestCase):
                         zip(resolved, ops)):
                     if ov in ("blade_insert", "blade_move", "blade_delete"):
                         op_expect = sim_expect[pos_i]
-                    elif ov in ("chain_split", "chain_merge"):
+                    elif ov == "chain_split":
                         # as-is: the complete post-verb lists of the
                         # changed, surviving touched chains (write-level)
                         op_expect = {c: post_o[c] for c in t
                                      if c in changed_order and post_o.get(c)}
+                    elif ov == "chain_merge":
+                        # TWIN-EXEMPT (user ruling 2026-12-07): the append
+                        # is intrinsic -- the replay unit is the verb
+                        # itself; merge writes NO order rows
+                        continue
                     else:
                         continue  # no blade-order axis for other verbs
                     if not op_expect:

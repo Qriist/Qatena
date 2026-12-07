@@ -461,7 +461,10 @@ def _mint_events(conn, write_id, tx):
     # order-shifting move). Tail appends / tail deletes / tail
     # landings change no order and register nothing ("a write that
     # changes no order writes nothing" -- Option B honored as written).
-    # chain_split / chain_merge keep their as-is firing.
+    # chain_split keeps its as-is firing (its twin is the ONLY record of
+    # which blades traveled); chain_merge is EXEMPT (user ruling
+    # 2026-12-07: the append is intrinsic -- the replay unit is the verb,
+    # a full automatic append deterministic from into/fold).
     for block in tx.blocks:
         if block["anchor"] >= len(tx.revisions):
             continue
@@ -630,7 +633,9 @@ _PHASE2_STAMPS = {
     # quadratically). delete's family row carries the DYING text and
     # exists for the reorder flag (the lossless text copy stands in
     # the blade's own insert/edit rows). split / merge bypass the
-    # blade table entirely (their twins stay as-is).
+    # blade table entirely; split's twins stay as-is (the only record
+    # of which blades traveled), merge is TWIN-EXEMPT (user ruling
+    # 2026-12-07: the append is intrinsic -- replay re-fires the verb).
     _OP_TOKENS["blade_insert"]: PHASE2_STAMP_IN_DISCUSSION,
     _OP_TOKENS["blade_edit"]: PHASE2_STAMP_IN_DISCUSSION,
     _OP_TOKENS["blade_move"]: PHASE2_STAMP_IN_DISCUSSION,
@@ -1263,9 +1268,10 @@ def _h_chain_merge(conn, args, tx):
     # travels, the map union (inserts on the survivor, deaths on the
     # fold), the retarget pairs, and the fold's outgoing reblades are all
     # automatic consequences inherent to the verb -- unclaimed, re-derived
-    # when the driver is re-fired on replay; the post-merge order lives in
-    # the historical_blade_order snapshot the driver anchors. The dissolved
-    # header is claimed by the driver (it IS the chain_merge).
+    # when the driver is re-fired on replay; the post-merge order is the
+    # same (a full automatic append -- merge is TWIN-EXEMPT, user ruling
+    # 2026-12-07). The dissolved header is claimed by the driver (it IS
+    # the chain_merge).
     tx.set_anchor()
     _rev(tx, did, "chain_merge", None, vid, op=_op_token("chain_merge"))
     vid_ids = [b["id"] for b in _ordered_blades(conn, vid)]
@@ -1377,10 +1383,13 @@ def _h_chain_merge(conn, args, tx):
     # slots now live under the survivor; the deduped ones' drop)
     conn.execute("DELETE FROM ruling_order WHERE parent_id = ?", (did,))
     tx.deleted.add(did)
-    # the survivor's post-merge slot list (a fold that ended EMPTY changed
-    # no order -> no snapshot; the dissolved chain contributes no rows)
-    if did_ids:
-        tx.snapshot_order(conn, [vid])
+    # MERGE TWIN EXEMPT (user ruling 2026-12-07): merge writes NO
+    # historical_blade_order rows -- the append is intrinsic behavior and
+    # the replay unit is the verb itself (a full automatic append,
+    # deterministic from the recorded into/fold parameters), so the
+    # survivor's post-merge slot list carries nothing replay needs.
+    # (Supersedes the as-is did_ids-conditional snapshot; split's twins
+    # stay -- they are the ONLY record of which blades traveled.)
     return {"survivor": _chain_composite(conn, vid), "retargeted": retargeted}
 
 

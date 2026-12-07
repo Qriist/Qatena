@@ -912,9 +912,13 @@ CREATE INDEX IF NOT EXISTS idx_history_uuid  ON history (uuid, field, timestamp)
 -- "a write that changes no order writes nothing"): the log fires ONLY for
 -- genuine rebuilds -- an existing blade's slot position changed. Tail
 -- appends, tail deletes, and tail landings change no order and write ZERO
--- rows here. chain_split / chain_merge are untouched (split snapshots
--- [source, new] on its driver anchor; merge snapshots the survivor only
--- when blades actually moved).
+-- rows here. chain_split is untouched (it snapshots [source, new] on
+-- its driver anchor -- the only record of which blades traveled).
+-- chain_merge is TWIN-EXEMPT (user ruling 2026-12-07): the append is
+-- intrinsic behavior -- the replay unit is the verb itself, a full
+-- automatic append deterministic from the recorded into/fold
+-- parameters, so merge writes NO rows here (supersedes the as-is
+-- did_ids-conditional survivor snapshot).
 CREATE TABLE IF NOT EXISTS historical_blade_order (
   history_id INTEGER NOT NULL,
   write_id   TEXT(36),
@@ -1167,8 +1171,11 @@ visit: it fires only on genuine rebuilds (an existing blade's slot
 position changed) — tail appends / tail deletes / tail landings write
 zero order rows (Option B's "a write that changes no order writes
 nothing" honored as written; the complete-post-list-per-verb reading had
-fanned quadratically). chain_split / chain_merge keep their as-is twin
-firing and bypass the blade table entirely. Stamp
+fanned quadratically). chain_split keeps its as-is twin firing (its
+twin is the ONLY record of which blades traveled); chain_merge is
+TWIN-EXEMPT (user ruling 2026-12-07: the append is intrinsic -- the
+replay unit is the verb itself, a full automatic append deterministic
+from into/fold); both bypass the blade table entirely. Stamp
 state (all user-worded 2026-12-06): `chain / put`
 AND `chain / delete` carry `[PHASE 2][COMPLETE]` (rows 1-6 + 52 OK'd;
 the cascade functionally verified 15/15; put's earlier hold — the
@@ -1254,8 +1261,12 @@ modifies no in-scope row mints nothing — a true no-op is not an event.
   WITH members mints NO attach rows for the inherited memberships
   (settled at the chain visit, 2026-12-06).
 - **`chain_merge`** — EXACTLY ONE row: the DRIVER `(the fold/dissolving chain,
-  'chain_merge', NULL→the survivor's uuid, op chain / merge)`, minted first and
-  anchored; it claims the dissolved header. UNCLAIMED: the travels, the map
+  'chain_merge', NULL→the survivor's uuid, op chain / merge)`, minted first;
+  it claims the dissolved header. TWIN-EXEMPT (user ruling 2026-12-07): the
+  append is intrinsic behavior — the replay unit is the verb itself, a full
+  automatic append deterministic from the recorded into/fold parameters, so
+  the merge writes NO `historical_blade_order` rows (supersedes the as-is
+  did_ids-conditional survivor snapshot). UNCLAIMED: the travels, the map
   union (inserts under the survivor, deaths under the fold), and the reblade
   moves — incoming links (aimed at the fold) retarget onto the survivor AND
   the fold's OUTGOING reblades are re-sourced onto the survivor (user ruling

@@ -205,17 +205,15 @@ class Merge(QatenaTestCase):
         self.assertEqual(
             [(r[2], r[3]) for r in self.history_ref_rows(res["write_id"])],
             [(1, did)])
-        # the survivor's post-merge slot list, anchored on the merge's
-        # first row (the driver)
+        # MERGE TWIN-EXEMPT (user ruling 2026-12-07): the append is
+        # intrinsic -- the replay unit is the verb itself (a full
+        # automatic append deterministic from into/fold), so the merge
+        # writes NO historical_blade_order rows under its driver (this
+        # supersedes the as-is did_ids-conditional survivor snapshot)
         self.assertEqual(
             self.order_snapshot_rows(
                 history_id=self.history_ref_rows(res["write_id"])[0][0]),
-            [(self.history_ref_rows(res["write_id"])[0][0],
-              res["write_id"], vid, v1, 0),
-             (self.history_ref_rows(res["write_id"])[0][0],
-              res["write_id"], vid, f1, 1),
-             (self.history_ref_rows(res["write_id"])[0][0],
-              res["write_id"], vid, f2, 2)])
+            [])
 
     def test_merge_empty_fold_mints_only_the_driver(self):
         # Ruling 2026-12-01 22:21: the header death IS the chain_merge --

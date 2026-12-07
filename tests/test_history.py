@@ -964,13 +964,15 @@ class ChainMinting(Base):
         # disk-only); its earlier insert row stands stamped (visit 5)
         self.assertEqual([r[:4] for r in self.rows_for(key, b)],
                          [(b, BLADE_STAMP, BLADE_STAMP, BLADE_STAMP)])
-        # the survivor's post-merge slot list, anchored on the merge's
-        # first row (the driver)
+        # MERGE TWIN-EXEMPT (user ruling 2026-12-07): the append is
+        # intrinsic -- the replay unit is the verb itself (a full
+        # automatic append deterministic from into/fold), so the merge
+        # writes NO historical_blade_order rows under its driver (this
+        # supersedes the as-is did_ids-conditional survivor snapshot)
         driver = [r for r in self.rows_for(key, vb)
                   if r[7] == "chain / merge"][0]
         self.assertEqual(
-            self.order_snapshots(key, history_id=driver[4]),
-            [(driver[4], res["write_id"], va, b, 0)])
+            self.order_snapshots(key, history_id=driver[4]), [])
 
     def test_delete_mints_one_stamped_event(self):
         key = self.make()

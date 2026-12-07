@@ -327,10 +327,13 @@ SIDECAR_STATEMENTS = [
     # position changed. Tail appends, tail deletes, and tail landings
     # change no order and write ZERO rows here (the earlier complete-
     # post-list-per-verb reading fanned quadratically: a 37-blade
-    # append-only chain occupied 703 rows). chain_split / chain_merge
-    # are untouched (split snapshots [src, new] on its driver anchor --
-    # the ONLY record of which blades traveled; merge snapshots the
-    # survivor only when blades actually moved).
+    # append-only chain occupied 703 rows). chain_split is untouched
+    # (it snapshots [src, new] on its driver anchor -- the ONLY record
+    # of which blades traveled). chain_merge is TWIN-EXEMPT (user ruling
+    # 2026-12-07): the append is intrinsic behavior -- the replay unit is
+    # the verb itself, a full automatic append deterministic from the
+    # recorded into/fold parameters, so merge writes NO rows here
+    # (supersedes the as-is did_ids-conditional survivor snapshot).
     """CREATE TABLE IF NOT EXISTS historical_blade_order (
     history_id INTEGER NOT NULL,
     write_id TEXT (36),
