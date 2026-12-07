@@ -36,7 +36,8 @@ CHAIN_DELETE_STAMP = "[PHASE 2][COMPLETE]"  # flipped at the user confirmation
 # 2026-12-06 (rows 5/6 OK; cascade verified 15/15)
 SPLIT_STAMP = "[PHASE 2][COMPLETE]"  # flipped at the user confirmation
 # 2026-12-06 (on-disk verification; rows 7/8/9 OK)
-MERGE_STAMP = "--->[PHASE 2]"  # the visit opened 2026-12-06 (pending token)
+MERGE_STAMP = "[PHASE 2][COMPLETE]"  # flipped at the user confirmation
+# 2026-12-07 (the visit's intent pass settled; rows 10/11 OK)
 
 
 class Base(unittest.TestCase):
