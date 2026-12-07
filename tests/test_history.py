@@ -733,10 +733,13 @@ class ChainMinting(Base):
         # phase is INTRINSIC (user ruling 2026-12-06: the split's
         # membership duplication is verb-inherent, like chain_merge's
         # map union -- disk-only, NO attach rows). The new chain's
-        # header birth, the map inserts, the travel, and the traveler
-        # autolinks are disk-only consequences (ruled 2026-12-02: one
-        # verb = one history_id; everything inherent to the split mints
-        # no row).
+        # header birth mints NO history row (unclaimed), but its name
+        # rides the chain-header family table on the driver's
+        # history_id (user ruling 2026-12-07: a standard header, no
+        # specialized table); the map inserts, the travel, and the
+        # traveler autolinks are disk-only consequences (ruled
+        # 2026-12-02: one verb = one history_id; everything inherent to
+        # the split mints no row).
         self.assertEqual([r[:4] for r in self.rows_for(key, sid)],
                          [(sid, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]",
                            "[PHASE 2][COMPLETE]")])
@@ -768,6 +771,16 @@ class ChainMinting(Base):
             self.order_snapshots(key, history_id=driver[4]),
             [(driver[4], res["write_id"], cid, b2, 0),
              (driver[4], res["write_id"], nid, b1, 0)])
+        # the family payload (user ruling 2026-12-07): the new chain's
+        # name rides historical_chain_headers on the DRIVER's
+        # history_id (the double anchor's write_id included) -- a
+        # standard header birth, no specialized table
+        self.assertEqual(
+            self.chain_header_family_rows(key, history_id=driver[4]),
+            [(driver[4], "B")])
+        self.assertEqual(
+            self.chain_header_family_write_ids(key, history_id=driver[4]),
+            [res["write_id"]])
 
     def test_split_mints_no_rows_for_inherited_memberships(self):
         # 2026-12-01 ruling (inheritance + additions) fixed the map

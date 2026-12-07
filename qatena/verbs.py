@@ -383,8 +383,11 @@ def _mint_events(conn, write_id, tx):
         # (the mover + the destination endpoints); the chain family
         # (visit 4) `chain / put` -> historical_chain_headers (the
         # post-put name -- the fresh birth, the rename post-image, the
-        # pen birth); `chain / delete` mints ZERO family rows (the
-        # visit-2 precedent #5 -- structurally: no payload is set).
+        # pen birth); `chain / split` -> the SAME table (the new
+        # chain's name on the driver's history_id -- user ruling
+        # 2026-12-07: the header birth is a standard header, no
+        # specialized table); `chain / delete` mints ZERO family rows
+        # (the visit-2 precedent #5 -- structurally: no payload is set).
         family = tx.families.get(i - 1)
         if family is not None:
             if op in (_op_token("intention", "put"),
@@ -416,7 +419,7 @@ def _mint_events(conn, write_id, tx):
                     "freeform_priority) "
                     "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (hid, write_id, *family))
-            elif op == _op_token("chain_put"):
+            elif op in (_op_token("chain_put"), _op_token("chain_split")):
                 conn.execute(
                     "INSERT INTO hist.historical_chain_headers "
                     "(history_id, write_id, name) VALUES (?, ?, ?)",
@@ -582,17 +585,20 @@ _PHASE2_STAMPS = {
     # verification of the attach-is-intrinsic build; mint-map rows 7/8/9
     # set OK the same pass). The driver rows stamp COMPLETE; the
     # driver's placeholder field + the new chain's uuid remain off the
-    # row's value slots (the Phase 2 revisit of the driver's table shape
-    # stands -- the spin-out is a later increment, the stamp is the
-    # user's confirmation of the token's current surface).
+    # row's value slots. The driver's table shape revisit RESOLVED
+    # 2026-12-07: no specialized table -- the new chain is a standard
+    # header, its name rides historical_chain_headers on the driver's
+    # history_id (user ruling).
     _OP_TOKENS["chain_split"]: PHASE2_STAMP_COMPLETE,
     # chain / merge CONFIRMED by the user 2026-12-07 ("Good to flip
     # `chain_merge`'s op token and the PENDING to OK" -- the visit's
     # intent pass settled the row set + the outgoing re-source ruling;
     # mint-map rows 10/11 OK the same pass). The driver rows stamp
     # COMPLETE; the placeholder field + the fold->survivor value remain
-    # off the row's value slots (the Phase 2 revisit of the driver's
-    # table shape stands as a later increment, shared with split's).
+    # off the row's value slots. The driver's table shape revisit
+    # RESOLVED 2026-12-07 with split's: no specialized table -- merge's
+    # row set (fold = the subject, into = the value) is the complete
+    # parameter record, and no chain is born (no header-family payload).
     _OP_TOKENS["chain_merge"]: PHASE2_STAMP_COMPLETE,
 }
 
@@ -1108,13 +1114,17 @@ def _h_chain_split(conn, args, tx):
             "JOIN chain_intentions s ON s.id = m.intention_id "
             "WHERE m.chain_id = ? ORDER BY s.name COLLATE NOCASE", (sid,))
     ]
-    # Phase 2: the effective chain_put. The header birth is disk-only
-    # (inherent to the split, re-derived on replay). The map phase is
-    # disk-only too -- the split's intention attaches are INTRINSIC
-    # (user ruling 2026-12-06: the membership duplication is
-    # verb-inherent, like chain_merge's map union; NO attach rows,
-    # unclaimed, re-derived on replay by re-firing the verb). The
-    # ride-along entity mints of phase 1 are the write's other rows.
+    # Phase 2: the effective chain_put. The header birth mints NO
+    # history row (unclaimed, inherent to the split) -- but its name
+    # rides the chain-header family table on the driver's history_id
+    # (user ruling 2026-12-07: the new chain is a standard header, so
+    # the name goes in historical_chain_headers on the same
+    # history_id -- no specialized table). The map phase is disk-only
+    # too -- the split's intention attaches are INTRINSIC (user ruling
+    # 2026-12-06: the membership duplication is verb-inherent, like
+    # chain_merge's map union; NO attach rows, unclaimed, re-derived
+    # on replay by re-firing the verb). The ride-along entity mints of
+    # phase 1 are the write's other rows.
     nid = new_uuid7()
     conn.execute(
         "INSERT INTO chain_headers (id, name, created, updated) VALUES (?, ?, ?, ?)",
@@ -1124,10 +1134,15 @@ def _h_chain_split(conn, args, tx):
     # Phase 3: the split proper.
     # 3a: the driver row -- subject = the source ("it is being split
     # from"), new_val = the uuid of phase 2's chain, field = the
-    # placeholder 'chain_split' (the verb repeated; Phase 2 revisits the
-    # table). This row is the historical_blade_order anchor.
+    # placeholder 'chain_split' (the verb repeated). This row is the
+    # historical_blade_order anchor AND carries the new chain's name as
+    # its family payload (historical_chain_headers, on this row's
+    # history_id -- user ruling 2026-12-07: the header birth is a
+    # standard header, no specialized table).
     tx.set_anchor()
+    idx = len(tx.revisions)
     _rev(tx, sid, "chain_split", None, nid, op=_op_token("chain_split"))
+    tx.families[idx] = (name,)
     # 3a2: the ruling disposition rows -- the clone rows (deterministic
     # order: the source's slot list) then the move rows (param order);
     # stay rulings mint nothing. The edges + slots are disk work; the
