@@ -1828,7 +1828,13 @@ class StressBijection(unittest.TestCase):
                 # order) refuses not_empty and NOTHING moves (direct
                 # call: a refusal mints no history row; it lands a
                 # pending deflected_writes row -- the R8 precedent).
-                # The rng's action choices/order are untouched.
+                # NEITHER available (no live ruling of any parentage --
+                # the probe design, ru_detach's sibling, user
+                # 2026-12-08): the step is INERT -- there is nothing to
+                # refuse against, and the old trajectory-dependent
+                # assert ("the battery leaves a ruling") would trip
+                # under seed variation. The rng's action choices/order
+                # are untouched.
                 rr = self._pick_ruling(lambda c: c == 1)
                 if rr is not None:
                     self._write(
@@ -1847,29 +1853,31 @@ class StressBijection(unittest.TestCase):
                             (rr["ruling_id"],)).fetchone()[0], 0)
                 else:
                     rr = self._pick_ruling(lambda c: c >= 2)
-                    self.assertIsNotNone(
-                        rr, "the battery leaves a ruling")
-                    parents = [r["parent_id"] for r in self.main.execute(
-                        "SELECT parent_id FROM ruling_order "
-                        "WHERE ruling_id = ? ORDER BY pos",
-                        (rr["ruling_id"],))]
-                    res, is_err = server._call_routed(
-                        self._tmp, "ruling", {
-                            "action": "delete", "id": rr["ruling_id"],
-                            "force1": True, "vambrace": self._key})
-                    self.assertTrue(is_err, res)
-                    self.assertEqual(
-                        res["error"]["code"], "not_empty", res)
-                    # nothing moved: the ruling stands with its full
-                    # parent list exactly as probed
-                    self.assertTrue(
-                        self._alive("rulings", rr["ruling_id"]))
-                    self.assertEqual(
-                        [r["parent_id"] for r in self.main.execute(
-                            "SELECT parent_id FROM ruling_order "
-                            "WHERE ruling_id = ? ORDER BY pos",
-                            (rr["ruling_id"],))],
-                        parents)
+                    if rr is not None:
+                        parents = [r["parent_id"]
+                                   for r in self.main.execute(
+                                       "SELECT parent_id FROM "
+                                       "ruling_order "
+                                       "WHERE ruling_id = ? ORDER BY pos",
+                                       (rr["ruling_id"],))]
+                        res, is_err = server._call_routed(
+                            self._tmp, "ruling", {
+                                "action": "delete", "id": rr["ruling_id"],
+                                "force1": True, "vambrace": self._key})
+                        self.assertTrue(is_err, res)
+                        self.assertEqual(
+                            res["error"]["code"], "not_empty", res)
+                        # nothing moved: the ruling stands with its full
+                        # parent list exactly as probed
+                        self.assertTrue(
+                            self._alive("rulings", rr["ruling_id"]))
+                        self.assertEqual(
+                            [r["parent_id"] for r in self.main.execute(
+                                "SELECT parent_id FROM ruling_order "
+                                "WHERE ruling_id = ? ORDER BY pos",
+                                (rr["ruling_id"],))],
+                            parents)
+                    # else: inert -- no live ruling to refuse against
 
             elif action == "merge_small":
                 f = self._chain_with(1)
