@@ -27,7 +27,10 @@ never touch the physical disk. ManagedDrive/WinFsp needs NO elevation
 devices -- the ImDisk failure modes this replaces). Every failure path
 (no mdrive / no free letter / failed create / never-ready volume)
 degrades to the default %TEMP% with a visible warning.
-QATENA_STRESS_NORAMDISK=1 skips the RAM disk entirely.
+QATENA_STRESS_NORAMDISK=1 skips the RAM disk entirely. The lifecycle
+sits at the script entry (__main__), top and bottom, wrapping the
+dispatch: it fires exactly once per launcher invocation and never per
+child (children inherit the marker and reuse the parent's disk).
 """
 import concurrent.futures
 import glob
@@ -297,53 +300,65 @@ def _unmount_ramdisk(exe, letter):
 
 
 def main(argv):
-    # the app-lifecycle check sits at the top of the script (user
-    # 2026-12-08): was the ManagedDrive APP already running before we
-    # touch anything?
+    """Pure dispatch -- the RAM disk lifecycle lives at the script
+    entry (__main__), top and bottom, structurally OUTSIDE this: it
+    fires exactly once per launcher invocation and no dispatch path
+    can skip it (user 2026-12-08, after a direct sweep() call bypassed
+    the in-main lifecycle and left 100 children mounting independently)."""
+    if len(argv) > 1 and argv[1] == "--sweep":
+        total = SWEEP_TOTAL
+        if len(argv) > 2:
+            try:
+                total = int(argv[2])
+            except ValueError:
+                print(f"sweep count must be an integer, got: {argv[2]!r}")
+                return 2
+            if total < 1:
+                print("sweep count must be >= 1")
+                return 2
+        return sweep(total=total)
+    seed = argv[1] if len(argv) > 1 else DEFAULT_SEED
+    try:
+        int(seed)
+    except ValueError:
+        print(f"seed must be an integer, got: {seed!r}")
+        return 2
+    os.environ["QATENA_STRESS_SEED"] = seed
+    print(f"stress launcher: seed={seed}")
+    suite = unittest.TestLoader().loadTestsFromName(
+        "tests.test_stress_bijection.StressBijection")
+    result = unittest.TextTestRunner(verbosity=2).run(suite)
+    ok = result.wasSuccessful()
+    print(f"RESULT: {'PASS' if ok else 'FAIL'} (seed {seed})")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    # --- TOP: the RAM disk lifecycle, outside nearly all other
+    # execution (user 2026-12-08). Fires exactly once per launcher
+    # invocation, wrapping the dispatch. A swept child runs this same
+    # entry but inherits the marker: _mount_ramdisk reuses the
+    # parent's disk (no mount, no unmount, no exit on its side).
     app_was_running = _manageddrive_app_running()
     exe, letter, touched = _mount_ramdisk()
+    if letter is not None:
+        # tempfile honors TMPDIR > TEMP > TMP; point all three at the
+        # RAM disk. Children inherit os.environ (subprocess default),
+        # so BOTH modes land their temp dirs on the RAM disk: the
+        # in-process single seed and the swept children.
+        root = f"{letter}:\\"
+        os.environ["TMPDIR"] = root
+        os.environ["TEMP"] = root
+        os.environ["TMP"] = root
+        # the marker: swept children inherit it and REUSE the disk
+        # instead of each creating their own
+        os.environ["QATENA_STRESS_RAMDISK"] = root
+        print(f"ramdisk: {letter}: mounted ({RAMDISK_SIZE_MB} MB), "
+              "TMPDIR/TEMP/TMP redirected")
     try:
-        if letter is not None:
-            # tempfile honors TMPDIR > TEMP > TMP; point all three at the
-            # RAM disk. Children inherit os.environ (subprocess default),
-            # so BOTH modes land their temp dirs on the RAM disk: the
-            # in-process single seed and the swept children.
-            root = f"{letter}:\\"
-            os.environ["TMPDIR"] = root
-            os.environ["TEMP"] = root
-            os.environ["TMP"] = root
-            # the marker: swept children inherit it and REUSE the disk
-            # instead of each creating their own
-            os.environ["QATENA_STRESS_RAMDISK"] = root
-            print(f"ramdisk: {letter}: mounted ({RAMDISK_SIZE_MB} MB), "
-                  "TMPDIR/TEMP/TMP redirected")
-        if len(argv) > 1 and argv[1] == "--sweep":
-            total = SWEEP_TOTAL
-            if len(argv) > 2:
-                try:
-                    total = int(argv[2])
-                except ValueError:
-                    print(f"sweep count must be an integer, got: {argv[2]!r}")
-                    return 2
-                if total < 1:
-                    print("sweep count must be >= 1")
-                    return 2
-            return sweep(total=total)
-        seed = argv[1] if len(argv) > 1 else DEFAULT_SEED
-        try:
-            int(seed)
-        except ValueError:
-            print(f"seed must be an integer, got: {seed!r}")
-            return 2
-        os.environ["QATENA_STRESS_SEED"] = seed
-        print(f"stress launcher: seed={seed}")
-        suite = unittest.TestLoader().loadTestsFromName(
-            "tests.test_stress_bijection.StressBijection")
-        result = unittest.TextTestRunner(verbosity=2).run(suite)
-        ok = result.wasSuccessful()
-        print(f"RESULT: {'PASS' if ok else 'FAIL'} (seed {seed})")
-        return 0 if ok else 1
+        rc = main(sys.argv)
     finally:
+        # --- BOTTOM: teardown, the mirror of the top
         if letter is not None:
             _unmount_ramdisk(exe, letter)
             print(f"ramdisk: {letter}: unmounted")
@@ -353,7 +368,4 @@ def main(argv):
             # startup, is never touched)
             _exit_manageddrive(exe)
             print("ramdisk: ManagedDrive app exited (launcher-started)")
-
-
-if __name__ == "__main__":
-    sys.exit(main(sys.argv))
+    sys.exit(rc)
