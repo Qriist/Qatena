@@ -251,6 +251,7 @@ class StressBijection(unittest.TestCase):
             remaining -= add
         self._lengths = lengths
         pools = self.int_names + self.chain_names
+        self.blade_ids = []
         for c, n in enumerate(lengths):
             for pos in range(n):
                 bid = new_uuid7()
@@ -261,6 +262,7 @@ class StressBijection(unittest.TestCase):
                 conn.execute(
                     "INSERT INTO blade_order (chain_id, blade_id, pos) "
                     "VALUES (?, ?, ?)", (self.chain_ids[c], bid, pos))
+                self.blade_ids.append(bid)
         self.oi_ids, self.oi_names = [], []
         for o in range(N_OI):
             oid = new_uuid7()
@@ -282,6 +284,18 @@ class StressBijection(unittest.TestCase):
                  None, None))
             self.oi_ids.append(oid)
             self.oi_names.append(name)
+        # Deterministic feed-order registries for the entity pickers: the
+        # fixture population in feed order, extended by _write's
+        # created-id capture (_capture_created). The pickers iterate THESE
+        # registries (never uuid-ordered SQL) so the picks are a pure
+        # function of the seed; the DB is consulted only for
+        # boolean/aggregate state (alive? blade count? parent count?).
+        # (UUIDv7 ids share a millisecond prefix under fast minting and
+        # their random tail bits are unseeded, so any ORDER BY on a uuid
+        # column varies run to run.)
+        self.chain_reg = list(self.chain_ids)
+        self.blade_reg = list(self.blade_ids)
+        self.ruling_reg = []  # the fixture mints no rulings
         conn.execute("COMMIT")
 
     # ------------------------------------------------------------------
@@ -293,9 +307,41 @@ class StressBijection(unittest.TestCase):
         res, is_err = server._call_routed(
             self._tmp, verb, dict(args, vambrace=self._key))
         self.assertFalse(is_err, f"{label}: {res}")
+        self._capture_created(verb, args, res)
         post = self._snapshot()
         self._assert_write(label, verb, args, meta, res, pre, post)
         return res
+
+    @staticmethod
+    def _reg_add(reg, eid):
+        # first-seen order wins: a re-addressed existing entity (a rename,
+        # an id-addressed update) does not move in the registry
+        if eid not in reg:
+            reg.append(eid)
+
+    def _capture_created(self, verb, args, res):
+        """Feed the created-entity ids into the registries, in feed order.
+        Response shapes per qatena/verbs.py: chain_put -> {"id", ...,
+        "rulings"?}; chain_split -> {"new": {"id"}}; blade_insert ->
+        {"blade": {"id"}, "rulings"?}; ruling put -> {"id"}; open_item put
+        -> {"rulings"?} (host-side array); batch -> {"ops": [...]} aligned
+        to the op order (recursed in order to preserve feed order). The
+        host-side `rulings` arrays (chain_put / blade_insert / open_item
+        put) each carry [{"id", "name"}] for every upserted entry."""
+        if verb == "batch":
+            for o, sub in zip(args["ops"], res["ops"]):
+                self._capture_created(o["op"], o.get("args") or {}, sub)
+            return
+        if verb == "chain_put":
+            self._reg_add(self.chain_reg, res["id"])
+        elif verb == "chain_split":
+            self._reg_add(self.chain_reg, res["new"]["id"])
+        elif verb == "blade_insert":
+            self._reg_add(self.blade_reg, res["blade"]["id"])
+        elif verb == "ruling" and "id" in res:
+            self._reg_add(self.ruling_reg, res["id"])
+        for r in res.get("rulings") or ():
+            self._reg_add(self.ruling_reg, r["id"])
 
     def _snapshot(self):
         tables = {}
@@ -963,19 +1009,60 @@ class StressBijection(unittest.TestCase):
             "SELECT blade_id FROM blade_order WHERE chain_id = ? ORDER BY pos",
             (cid,))]
 
+    def _alive(self, table, eid):
+        return self.main.execute(
+            f"SELECT 1 FROM {table} WHERE id = ?", (eid,)).fetchone() is not None
+
+    def _chain_counts(self):
+        # aggregate only -- no uuid-ordered selection
+        return {r["chain_id"]: r["c"] for r in self.main.execute(
+            "SELECT chain_id, COUNT(*) c FROM blade_order GROUP BY chain_id")}
+
+    def _first_chain(self, exclude=()):
+        """First LIVE chain in feed order (the registry), skipping the
+        excluded ids. None if the registry holds none."""
+        for cid in self.chain_reg:
+            if cid not in exclude and self._alive("chain_headers", cid):
+                return cid
+        return None
+
+    def _first_blade(self):
+        """First live blade in feed order. None if the registry holds none."""
+        for bid in self.blade_reg:
+            if self._alive("chain_blades", bid):
+                return bid
+        return None
+
+    def _pick_ruling(self, want):
+        """(ruling_id, parent_id) for the first ruling in feed order whose
+        LIVE-parent count satisfies want(count) -- the parent taken is the
+        first by slot order (pos, deterministic). The DB supplies only the
+        boolean/aggregate state; the iteration order is the registry."""
+        counts = {r["ruling_id"]: r["c"] for r in self.main.execute(
+            "SELECT ruling_id, COUNT(*) c FROM ruling_order GROUP BY ruling_id")}
+        for rid in self.ruling_reg:
+            if not self._alive("rulings", rid):
+                continue
+            if want(counts.get(rid, 0)):
+                parents = [r["parent_id"] for r in self.main.execute(
+                    "SELECT parent_id FROM ruling_order "
+                    "WHERE ruling_id = ? ORDER BY pos", (rid,))]
+                return {"ruling_id": rid, "parent_id": parents[0]}
+        return None
+
     def _chain_with(self, n):
-        r = self._q(
-            "SELECT chain_id FROM blade_order GROUP BY chain_id "
-            "HAVING COUNT(*) >= ? ORDER BY chain_id LIMIT 1", (n,))
-        self.assertIsNotNone(r, f"no chain with >= {n} blades")
-        return r["chain_id"]
+        counts = self._chain_counts()
+        for cid in self.chain_reg:
+            if counts.get(cid, 0) >= n and self._alive("chain_headers", cid):
+                return cid
+        self.fail(f"no chain with >= {n} blades")
 
     def _other_chain(self, cid, n=1):
-        for r in self._qa(
-                "SELECT chain_id FROM blade_order GROUP BY chain_id "
-                "HAVING COUNT(*) >= ? ORDER BY chain_id LIMIT 5", (n,)):
-            if r["chain_id"] != cid:
-                return r["chain_id"]
+        counts = self._chain_counts()
+        for c in self.chain_reg:
+            if (c != cid and counts.get(c, 0) >= n
+                    and self._alive("chain_headers", c)):
+                return c
         self.fail(f"no chain distinct from {cid} with >= {n} blades")
 
     def _next_nonce(self):
@@ -1078,10 +1165,17 @@ class StressBijection(unittest.TestCase):
         self._write("S10 intention rename", "intention",
                     {"action": "rename", "name": "Stress Int New",
                      "new_name": "Stress Int Renamed"}, {})
-        m = self._q(
-            "SELECT m.chain_id, i.name FROM chain_intention_map m "
-            "JOIN chain_intentions i ON i.id = m.intention_id "
-            "ORDER BY m.chain_id, i.name LIMIT 1")
+        m = None
+        for cid in self.chain_reg:
+            if not self._alive("chain_headers", cid):
+                continue
+            r = self._q(
+                "SELECT i.name FROM chain_intention_map m "
+                "JOIN chain_intentions i ON i.id = m.intention_id "
+                "WHERE m.chain_id = ? ORDER BY i.name LIMIT 1", (cid,))
+            if r is not None:
+                m = {"name": r["name"], "chain_id": cid}
+                break
         self._write("S11 intention detach (map row death)", "intention",
                     {"action": "detach", "name": m["name"],
                      "chain": m["chain_id"]}, {})
@@ -1096,10 +1190,11 @@ class StressBijection(unittest.TestCase):
             "ORDER BY i.name LIMIT 1")
         self.assertIsNotNone(
             src_i, "the battery leaves a 2+-member intention")
-        movers = [r["chain_id"] for r in self._qa(
-            "SELECT chain_id FROM chain_intention_map "
-            "WHERE intention_id = ? ORDER BY chain_id LIMIT 2",
-            (src_i["id"],))]
+        movers = [cid for cid in self.chain_reg
+                  if self._alive("chain_headers", cid)
+                  and self._q("SELECT 1 FROM chain_intention_map "
+                              "WHERE chain_id = ? AND intention_id = ?",
+                              (cid, src_i["id"]))][:2]
         self.assertEqual(len(movers), 2)
         self._write("S11a intention move (2 chains, fresh destination)",
                     "intention",
@@ -1120,16 +1215,16 @@ class StressBijection(unittest.TestCase):
                     "blade_insert",
                     {"chain": c2, "text": f"{cname} {self._next_nonce()}"},
                     {"touched": [c2]})
-        b14 = self._q(
-            "SELECT id FROM chain_blades ORDER BY created, id LIMIT 1")["id"]
-        target = self._q("SELECT name FROM chain_headers ORDER BY id LIMIT 1")["name"]
+        b14 = self._first_blade()
+        target = self._q("SELECT name FROM chain_headers WHERE id = ?",
+                         (self._first_chain(),))["name"]
         self._write("S14 blade_edit (new text: refs minted, stale died)",
                     "blade_edit",
                     {"id": b14,
                      "text": f"the {target} again {self._next_nonce()}"},
                     {})
-        b15 = self._q(
-            "SELECT id, text FROM chain_blades ORDER BY created, id LIMIT 1")
+        b15 = self._q("SELECT id, text FROM chain_blades WHERE id = ?",
+                      (self._first_blade(),))
         self._write("S15 blade_edit identical text (zero-event)",
                     "blade_edit", {"id": b15["id"], "text": b15["text"]}, {})
         src = self._chain_with(2)
@@ -1150,20 +1245,30 @@ class StressBijection(unittest.TestCase):
                     "(true no-op: zero-event)", "blade_move",
                     {"id": o[1], "to_chain": src, "index": 1},
                     {"same_chain": True, "touched": [src]})
-        one = self._q(
-            "SELECT chain_id FROM blade_order GROUP BY chain_id "
-            "HAVING COUNT(*) = 1 ORDER BY chain_id LIMIT 1")
+        counts = self._chain_counts()
+        one = None
+        for cid in self.chain_reg:
+            if self._alive("chain_headers", cid) and counts.get(cid, 0) == 1:
+                one = cid
+                break
         self.assertIsNotNone(one, "the fixture needs a single-blade chain")
-        src = one["chain_id"]
+        src = one
         bid19 = self._orders(src)[0]
         dst = self._other_chain(src)
         self._write("S19 blade_move cross-chain emptying the source",
                     "blade_move",
                     {"id": bid19, "to_chain": dst, "index": 0},
                     {"touched": [src, dst]})
-        b20 = self._q(
-            "SELECT id, chain_id FROM chain_blades WHERE id NOT IN "
-            "(SELECT src_uuid FROM reblades) ORDER BY created, id LIMIT 1")
+        rb_srcs = {r["src_uuid"] for r in self.main.execute(
+            "SELECT src_uuid FROM reblades")}
+        b20_id = None
+        for bid in self.blade_reg:
+            if bid not in rb_srcs and self._alive("chain_blades", bid):
+                b20_id = bid
+                break
+        self.assertIsNotNone(b20_id, "the fixture needs a reblade-free blade")
+        b20 = self._q("SELECT id, chain_id FROM chain_blades WHERE id = ?",
+                      (b20_id,))
         c20 = self._other_chain(b20["chain_id"])
         self._write("S20a reblade_add (blade -> chain)", "reblade_add",
                     {"src": b20["id"], "dst": c20, "kind": "source",
@@ -1205,25 +1310,32 @@ class StressBijection(unittest.TestCase):
                     "chain_merge", {"into": intoc, "fold": foldc},
                     {"into_id": intoc, "fold_id": foldc,
                      "touched": [intoc, foldc]})
-        efold = self._q(
-            "SELECT id FROM chain_headers "
-            "WHERE id NOT IN (SELECT chain_id FROM blade_order) "
-            "AND id NOT IN (SELECT chain_id FROM chain_intention_map) "
-            "AND id NOT IN (SELECT dst_uuid FROM reblades) "
-            "AND id NOT IN (SELECT src_uuid FROM reblades) "
-            "ORDER BY id LIMIT 1")
+        counts = self._chain_counts()
+        mapped = {r["chain_id"] for r in self.main.execute(
+            "SELECT chain_id FROM chain_intention_map")}
+        rsrc = {r["src_uuid"] for r in self.main.execute(
+            "SELECT src_uuid FROM reblades")}
+        rdst = {r["dst_uuid"] for r in self.main.execute(
+            "SELECT dst_uuid FROM reblades")}
+        efold = None
+        for cid in self.chain_reg:
+            if (self._alive("chain_headers", cid)
+                    and counts.get(cid, 0) == 0
+                    and cid not in mapped and cid not in rsrc
+                    and cid not in rdst):
+                efold = cid
+                break
         self.assertIsNotNone(efold, "the fixture needs a fully empty chain")
         intoc2 = self._other_chain(efold, 0)
         self._write("S24 chain_merge empty fold (driver-only: exactly "
                     "one row)", "chain_merge",
-                    {"into": intoc2, "fold": efold["id"]},
-                    {"into_id": intoc2, "fold_id": efold["id"],
-                     "touched": [intoc2, efold["id"]]})
+                    {"into": intoc2, "fold": efold},
+                    {"into_id": intoc2, "fold_id": efold,
+                     "touched": [intoc2, efold]})
         foldc3 = self._chain_with(1)
         intoc3 = self._other_chain(foldc3)
-        tgt3 = self._q(
-            "SELECT id FROM chain_headers WHERE id NOT IN (?, ?) "
-            "ORDER BY id LIMIT 1", (foldc3, intoc3))["id"]
+        tgt3 = self._first_chain(exclude=(foldc3, intoc3))
+        self.assertIsNotNone(tgt3, "the fixture needs a third chain for S25")
         self._write("S25a reblade_add (outgoing from the fold header)",
                     "reblade_add",
                     {"src": foldc3, "dst": tgt3, "kind": "part-of"}, {})
@@ -1232,11 +1344,16 @@ class StressBijection(unittest.TestCase):
                     {"into": intoc3, "fold": foldc3},
                     {"into_id": intoc3, "fold_id": foldc3,
                      "touched": [intoc3, foldc3]})
-        cdel = self._q(
-            "SELECT h.id FROM chain_headers h "
-            "WHERE h.id IN (SELECT chain_id FROM blade_order) "
-            "AND h.id IN (SELECT chain_id FROM chain_intention_map) "
-            "ORDER BY h.id LIMIT 1")["id"]
+        counts = self._chain_counts()
+        mapped = {r["chain_id"] for r in self.main.execute(
+            "SELECT chain_id FROM chain_intention_map")}
+        cdel = None
+        for cid in self.chain_reg:
+            if (self._alive("chain_headers", cid)
+                    and counts.get(cid, 0) >= 1 and cid in mapped):
+                cdel = cid
+                break
+        self.assertIsNotNone(cdel, "the fixture needs a blade+map chain")
         cbd = self._orders(cdel)[0]
         tgt4 = self._other_chain(cdel)
         self._write("S26a reblade_add (outgoing from a blade of the doomed "
@@ -1273,8 +1390,7 @@ class StressBijection(unittest.TestCase):
                      "state": "shelved"}, {})
         oiid = self._q(
             "SELECT id FROM open_items WHERE name = 'Stress Task One'")["id"]
-        oi_tgt = self._q(
-            "SELECT id FROM chain_headers ORDER BY id LIMIT 1")["id"]
+        oi_tgt = self._first_chain()
         self._write("S29a reblade_add (outgoing from the open item)",
                     "reblade_add",
                     {"src": oiid, "dst": oi_tgt, "kind": "depends-on"}, {})
@@ -1285,9 +1401,8 @@ class StressBijection(unittest.TestCase):
         # -- rulings (the 21st tool, ruled 2026-12-03) --------------------
         rpar1 = self._chain_with(1)
         rpar2 = self._other_chain(rpar1)
-        rpar3 = self._q(
-            "SELECT id FROM chain_headers WHERE id NOT IN (?, ?) "
-            "ORDER BY id LIMIT 1", (rpar1, rpar2))["id"]
+        rpar3 = self._first_chain(exclude=(rpar1, rpar2))
+        self.assertIsNotNone(rpar3, "the fixture needs a third chain for R1")
         self._write("R1 ruling put (fresh, two parents)", "ruling",
                     {"action": "put", "name": "Stress Ruling One",
                      "body": "stress ruling body",
@@ -1550,9 +1665,7 @@ class StressBijection(unittest.TestCase):
                 self._write(f"T{i:02d} random blade_insert", "blade_insert",
                             {"chain": c, "text": txt()}, {"touched": [c]})
             elif action == "edit":
-                b = self._q(
-                    "SELECT id FROM chain_blades ORDER BY created, id LIMIT 1"
-                )["id"]
+                b = self._first_blade()
                 self._write(f"T{i:02d} random blade_edit", "blade_edit",
                             {"id": b, "text": txt()}, {})
             elif action == "move_cross":
@@ -1573,17 +1686,14 @@ class StressBijection(unittest.TestCase):
                              "index": rng.randrange(len(o) - 1)},
                             {"same_chain": True, "touched": [s]})
             elif action == "delete":
-                b = self._q(
-                    "SELECT id, chain_id FROM chain_blades ORDER BY created, "
-                    "id LIMIT 1")
+                b = self._first_blade()
+                bchain = self._q("SELECT chain_id FROM chain_blades "
+                                 "WHERE id = ?", (b,))["chain_id"]
                 self._write(f"T{i:02d} random blade_delete", "blade_delete",
-                            {"id": b["id"]}, {"touched": [b["chain_id"]]})
+                            {"id": b}, {"touched": [bchain]})
             elif action == "reblade_add":
-                s = self._q(
-                    "SELECT id FROM chain_blades ORDER BY created, id LIMIT 1"
-                )["id"]
-                d = self._q(
-                    "SELECT id FROM chain_headers ORDER BY id LIMIT 1")["id"]
+                s = self._first_blade()
+                d = self._first_chain()
                 self._write(f"T{i:02d} random reblade_add", "reblade_add",
                             {"src": s, "dst": d,
                              "kind": rng.choice(
@@ -1599,8 +1709,7 @@ class StressBijection(unittest.TestCase):
                             "reblade_add",
                             {"src": s, "dst": d, "kind": "depends-on"}, {})
             elif action == "chain_put_noop":
-                c = self._q(
-                    "SELECT id FROM chain_headers ORDER BY id LIMIT 1")["id"]
+                c = self._first_chain()
                 self._write(f"T{i:02d} random chain_put no-op", "chain_put",
                             {"id": c}, {"touched": []})
             elif action == "oi_put":
@@ -1620,13 +1729,10 @@ class StressBijection(unittest.TestCase):
                 # a fresh ruling with 1-2 live chain parents (a name
                 # collision would be an update; the per-i nonce keeps it
                 # a mint)
-                p1 = self._q(
-                    "SELECT id FROM chain_headers ORDER BY id LIMIT 1")["id"]
+                p1 = self._first_chain()
                 parents = [p1]
                 if rng.random() < 0.5:
-                    p2 = self._q(
-                        "SELECT id FROM chain_headers WHERE id <> ? "
-                        "ORDER BY id LIMIT 1", (p1,))["id"]
+                    p2 = self._first_chain(exclude=(p1,))
                     parents.append(p2)
                 self._write(f"T{i:02d} random ruling put", "ruling",
                             {"action": "put",
@@ -1640,12 +1746,7 @@ class StressBijection(unittest.TestCase):
                 # detach one parent of a ruling with >= 2 live parents:
                 # the post-verb list is never empty (no rescue) and a
                 # refusal is impossible
-                rr = self._q(
-                    "SELECT ro.ruling_id, ro.parent_id "
-                    "FROM ruling_order ro "
-                    "WHERE ro.ruling_id IN (SELECT ruling_id FROM "
-                    "ruling_order GROUP BY ruling_id HAVING COUNT(*) >= 2) "
-                    "ORDER BY ro.ruling_id, ro.parent_id LIMIT 1")
+                rr = self._pick_ruling(lambda c: c >= 2)
                 self.assertIsNotNone(
                     rr, "the battery leaves a multi-parent ruling")
                 self._write(f"T{i:02d} random ruling detach", "ruling",
@@ -1653,20 +1754,60 @@ class StressBijection(unittest.TestCase):
                              "parents": [rr["parent_id"]]},
                             {"r_touched": [rr["parent_id"]]})
             elif action == "ru_delete":
-                # force1 on a ruling with EXACTLY one live parent (the
-                # sole death gate; a refusal is impossible)
-                rr = self._q(
-                    "SELECT ro.ruling_id, ro.parent_id FROM ruling_order ro "
-                    "WHERE ro.ruling_id IN (SELECT ruling_id FROM "
-                    "ruling_order GROUP BY ruling_id HAVING COUNT(*) = 1) "
-                    "ORDER BY ro.ruling_id LIMIT 1")
-                self.assertIsNotNone(
-                    rr, "the battery leaves a sole-parent ruling")
-                self._write(f"T{i:02d} random ruling delete force1",
-                            "ruling",
-                            {"action": "delete", "id": rr["ruling_id"],
-                             "force1": True},
-                            {"r_touched": [rr["parent_id"]]})
+                # The gate honors whatever the pool offers: probe the
+                # pool, fire force1, verify the outcome matched the
+                # probe -- no state is constructed; the branch is a pure
+                # function of what the random ops left behind. SOLE
+                # parent available -> the SUCCESS branch: the delete
+                # rides _write (full bijection check), then the ruling
+                # and its order rows are gone. NONE available -> the
+                # REFUSAL branch: a multi-parent ruling (first in feed
+                # order) refuses not_empty and NOTHING moves (direct
+                # call: a refusal mints no history row; it lands a
+                # pending deflected_writes row -- the R8 precedent).
+                # The rng's action choices/order are untouched.
+                rr = self._pick_ruling(lambda c: c == 1)
+                if rr is not None:
+                    self._write(
+                        f"T{i:02d} random ruling delete force1 (sole "
+                        f"parent: the gate kills)",
+                        "ruling",
+                        {"action": "delete", "id": rr["ruling_id"],
+                         "force1": True},
+                        {"r_touched": [rr["parent_id"]]})
+                    self.assertFalse(
+                        self._alive("rulings", rr["ruling_id"]))
+                    self.assertEqual(
+                        self.main.execute(
+                            "SELECT COUNT(*) FROM ruling_order "
+                            "WHERE ruling_id = ?",
+                            (rr["ruling_id"],)).fetchone()[0], 0)
+                else:
+                    rr = self._pick_ruling(lambda c: c >= 2)
+                    self.assertIsNotNone(
+                        rr, "the battery leaves a ruling")
+                    parents = [r["parent_id"] for r in self.main.execute(
+                        "SELECT parent_id FROM ruling_order "
+                        "WHERE ruling_id = ? ORDER BY pos",
+                        (rr["ruling_id"],))]
+                    res, is_err = server._call_routed(
+                        self._tmp, "ruling", {
+                            "action": "delete", "id": rr["ruling_id"],
+                            "force1": True, "vambrace": self._key})
+                    self.assertTrue(is_err, res)
+                    self.assertEqual(
+                        res["error"]["code"], "not_empty", res)
+                    # nothing moved: the ruling stands with its full
+                    # parent list exactly as probed
+                    self.assertTrue(
+                        self._alive("rulings", rr["ruling_id"]))
+                    self.assertEqual(
+                        [r["parent_id"] for r in self.main.execute(
+                            "SELECT parent_id FROM ruling_order "
+                            "WHERE ruling_id = ? ORDER BY pos",
+                            (rr["ruling_id"],))],
+                        parents)
+
             elif action == "merge_small":
                 f = self._chain_with(1)
                 v = self._other_chain(f)
