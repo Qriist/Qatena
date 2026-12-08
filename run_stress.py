@@ -187,6 +187,35 @@ def _find_mdrive():
     return shutil.which("mdrive")
 
 
+def _manageddrive_app_running():
+    """True when the ManagedDrive APP process is already running. The
+    check gates the cleanup `mdrive exit`: the launcher must not leave
+    behind an app it auto-launched itself, and must not touch the
+    user's own app session. (The ManagedDriveHelper SERVICE is not the
+    app -- it runs independently and is not what mdrive auto-launches.)
+    On a check failure, assume RUNNING: never exit what we can't
+    verify."""
+    try:
+        p = subprocess.run(
+            ["tasklist", "/fi", "imagename eq ManagedDrive.exe",
+             "/fo", "csv", "/nh"],
+            capture_output=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return True
+    return "ManagedDrive.exe" in (p.stdout or b"").decode(errors="replace")
+
+
+def _exit_manageddrive(exe):
+    """Shut down the app the launcher auto-launched (only called when
+    the app was NOT running at startup AND an mdrive command actually
+    ran -- `mdrive exit` would otherwise auto-launch the app just to
+    close it)."""
+    try:
+        subprocess.run([exe, "exit"], capture_output=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
 def _free_drive_letter():
     """The highest UNCLAIMED letter (Z: downward): a drive is claimed
     when the system bitmask says it exists."""
@@ -199,13 +228,17 @@ def _free_drive_letter():
 
 
 def _mount_ramdisk():
-    """Establish the RAM disk; return (exe, letter), or None to fall
-    back to the default %TEMP% (every failure path degrades: no mdrive
-    / no free letter / a failed create / a never-ready volume). No
-    elevation is involved: mdrive create runs unprivileged (verified)."""
+    """Establish the RAM disk; return (exe, letter, touched). letter
+    None = fell back to the default %TEMP% (every failure path
+    degrades: no mdrive / no free letter / a failed create / a
+    never-ready volume); touched = an mdrive command actually ran (it
+    may have auto-launched the ManagedDrive app -- main()'s cleanup
+    exits the app in that case, but only when the app was NOT running
+    at startup). No elevation is involved: mdrive create runs
+    unprivileged (verified)."""
     if os.environ.get("QATENA_STRESS_NORAMDISK") == "1":
         print("ramdisk: QATENA_STRESS_NORAMDISK=1 -- running on %TEMP%")
-        return None
+        return None, None, False
     inherited = os.environ.get("QATENA_STRESS_RAMDISK")
     if inherited:
         # a swept child of the launcher: the PARENT already created the
@@ -213,16 +246,16 @@ def _mount_ramdisk():
         # reuse it -- do NOT create another and do NOT unmount (the
         # parent owns the lifecycle)
         print(f"ramdisk: reusing the parent's {inherited} (inherited env)")
-        return None
+        return None, None, False
     exe = _find_mdrive()
     if exe is None:
         print("ramdisk: mdrive.exe not found -- running on %TEMP%")
-        return None
+        return None, None, False
     letter = _free_drive_letter()
     if letter is None:
         print("ramdisk: no free drive letter (D:-Z: all claimed) -- "
               "running on %TEMP%")
-        return None
+        return None, None, False
     cmd = [exe, "create", f"{letter}:",
            "--capacity-mb", str(RAMDISK_SIZE_MB),
            "--label", RAMDISK_LABEL]
@@ -230,25 +263,25 @@ def _mount_ramdisk():
         p = subprocess.run(cmd, capture_output=True, timeout=60)
     except subprocess.TimeoutExpired:
         print("ramdisk: create timed out -- running on %TEMP%")
-        return None
+        return exe, None, True
     if p.returncode != 0:
         detail = (p.stderr or p.stdout or b"").decode(errors="replace").strip()
         print(f"ramdisk: create failed rc={p.returncode}: {detail} -- "
               "running on %TEMP%")
-        return None
+        return exe, None, True
     root = f"{letter}:\\"
     deadline = time.time() + RAMDISK_READY_TIMEOUT
     while time.time() < deadline:
         try:
             os.listdir(root)
-            return exe, letter
+            return exe, letter, True
         except OSError:
             time.sleep(0.25)
     print(f"ramdisk: {letter}: never became ready within "
           f"{RAMDISK_READY_TIMEOUT}s -- unmounting, running on %TEMP%")
     subprocess.run([exe, "unmount", f"{letter}:"],
                    capture_output=True, timeout=60)
-    return None
+    return exe, None, True
 
 
 def _unmount_ramdisk(exe, letter):
@@ -264,10 +297,13 @@ def _unmount_ramdisk(exe, letter):
 
 
 def main(argv):
-    ram = _mount_ramdisk()
+    # the app-lifecycle check sits at the top of the script (user
+    # 2026-12-08): was the ManagedDrive APP already running before we
+    # touch anything?
+    app_was_running = _manageddrive_app_running()
+    exe, letter, touched = _mount_ramdisk()
     try:
-        if ram is not None:
-            exe, letter = ram
+        if letter is not None:
             # tempfile honors TMPDIR > TEMP > TMP; point all three at the
             # RAM disk. Children inherit os.environ (subprocess default),
             # so BOTH modes land their temp dirs on the RAM disk: the
@@ -308,9 +344,15 @@ def main(argv):
         print(f"RESULT: {'PASS' if ok else 'FAIL'} (seed {seed})")
         return 0 if ok else 1
     finally:
-        if ram is not None:
-            _unmount_ramdisk(*ram)
-            print(f"ramdisk: {ram[1]}: unmounted")
+        if letter is not None:
+            _unmount_ramdisk(exe, letter)
+            print(f"ramdisk: {letter}: unmounted")
+        if touched and not app_was_running:
+            # our own mdrive command auto-launched the app; shut it
+            # down (the user's own session, had one been running at
+            # startup, is never touched)
+            _exit_manageddrive(exe)
+            print("ramdisk: ManagedDrive app exited (launcher-started)")
 
 
 if __name__ == "__main__":
