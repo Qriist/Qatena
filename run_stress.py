@@ -2,7 +2,9 @@
 """Entry launcher for the stress bijection test: pass a seed, get the result.
 
     python run_stress.py [SEED]          -- one seed, one run
-    python run_stress.py --sweep [N]     -- the seed campaign (default N=10000)
+    python run_stress.py --sweep [N]     -- the seed campaign (default N=100;
+                                           pass 10000 to probe for regressions
+                                           after a family/feature is complete)
 
 Single-seed mode: SEED defaults to 20261201 (mirroring the test module's
 constant) when omitted. The seed travels via QATENA_STRESS_SEED, read at
@@ -44,7 +46,10 @@ import time
 import unittest
 
 DEFAULT_SEED = "20261201"
-SWEEP_TOTAL = 10000                   # the stable seed + 9999 random
+SWEEP_TOTAL = 100                     # the stable seed + 99 random (user
+                                      # ruling 2026-12-08: the general case;
+                                      # 10k fires only as a regression probe
+                                      # after a family/feature is complete)
 WORKERS = 20                          # threads rotated through the pool
 SEED_TIMEOUT = 300                    # s; a normal run is ~7-40s even
                                       # under contention -- a hang is a finding
