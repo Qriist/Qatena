@@ -385,6 +385,19 @@ class StressBijection(unittest.TestCase):
                     for o, m in zip(ops, meta["ops"])]
         return [(verb, args, meta)]
 
+    @staticmethod
+    def _pen_id(tables):
+        # the orphan pen resolves by NAME from the given state: the pen
+        # may have been born in the very write under check (fresh
+        # orphanage) or already stand from an earlier one (the rescue
+        # reuses it -- NO new header mints, so the old new_headers[nh]
+        # index would misresolve or IndexError; sweep seed 862065475's
+        # species)
+        for k, v in tables["chain_headers"].items():
+            if v[1] == "Orphaned Qatena Rulings":
+                return k[0]
+        raise AssertionError("no orphan pen in the state")
+
     def _resolve_touched(self, ops, pre, post):
         """Per-op touched chains (+ ruling touched parents), with the
         split's minted chain (__new__), the orphanage's holding pen
@@ -411,8 +424,11 @@ class StressBijection(unittest.TestCase):
                       for t in rt]
             elif ov == "ruling" and oa.get("action") == "detach" \
                     and "__pen__" in rt:
-                rt = [new_headers[nh] if t == "__pen__" else t for t in rt]
-                nh += 1
+                # name-based (the _pen_id helper): fresh orphanage OR an
+                # already-standing pen; a detach is single-op, so the pen
+                # consumes no __new__ slot
+                rt = [self._pen_id(post) if t == "__pen__" else t
+                      for t in rt]
             elif ov == "blade_insert" and "__host__" in rt:
                 rt = [new_blades[nb] if t == "__host__" else t for t in rt]
                 nb += 1
@@ -1035,11 +1051,14 @@ class StressBijection(unittest.TestCase):
                 return bid
         return None
 
-    def _pick_ruling(self, want):
-        """(ruling_id, parent_id) for the first ruling in feed order whose
-        LIVE-parent count satisfies want(count) -- the parent taken is the
-        first by slot order (pos, deterministic). The DB supplies only the
-        boolean/aggregate state; the iteration order is the registry."""
+    def _pick_ruling(self, want, skip=None):
+        """(ruling_id, parent_id, count, parents) for the first ruling in
+        feed order whose LIVE-parent count satisfies want(count) -- the
+        parent taken is the first by slot order (pos, deterministic).
+        skip(cand) (optional) vetoes a candidate whole (e.g. the pen as a
+        sole parent, whose detach the server refuses). The DB supplies
+        only the boolean/aggregate state; the iteration order is the
+        registry."""
         counts = {r["ruling_id"]: r["c"] for r in self.main.execute(
             "SELECT ruling_id, COUNT(*) c FROM ruling_order GROUP BY ruling_id")}
         for rid in self.ruling_reg:
@@ -1049,7 +1068,11 @@ class StressBijection(unittest.TestCase):
                 parents = [r["parent_id"] for r in self.main.execute(
                     "SELECT parent_id FROM ruling_order "
                     "WHERE ruling_id = ? ORDER BY pos", (rid,))]
-                return {"ruling_id": rid, "parent_id": parents[0]}
+                cand = {"ruling_id": rid, "parent_id": parents[0],
+                        "count": len(parents), "parents": parents}
+                if skip is not None and skip(cand):
+                    continue
+                return cand
         return None
 
     def _chain_with(self, n):
@@ -1745,16 +1768,54 @@ class StressBijection(unittest.TestCase):
                              "parents": parents},
                             {"r_touched": parents})
             elif action == "ru_detach":
-                # detach one parent of a ruling with >= 2 live parents:
-                # the post-verb list is never empty (no rescue) and a
-                # refusal is impossible
+                # Probe design (the ru_delete sibling, user 2026-12-08 --
+                # sweep seed 862065475 tripped the old trajectory-
+                # dependent assert): the pool decides the branch, no
+                # precondition. MULTI available -> detach one parent
+                # (the post-verb list is never empty: no rescue, no
+                # refusal). SOLE-only -> the detach pops the last parent
+                # -> ORPHAN RESCUE: the ruling lands in 'Orphaned Qatena
+                # Rulings' (the pen mints on the first-ever orphanage;
+                # the rescue row + the detach row ride the write). The
+                # pen itself is vetoed as a sole parent (popping it is
+                # REFUSED not_empty -- the R13 species). No live ruling
+                # at all -> the step is inert (nothing to detach). The
+                # rng's action choices/order are untouched.
                 rr = self._pick_ruling(lambda c: c >= 2)
-                self.assertIsNotNone(
-                    rr, "the battery leaves a multi-parent ruling")
-                self._write(f"T{i:02d} random ruling detach", "ruling",
-                            {"action": "detach", "id": rr["ruling_id"],
-                             "parents": [rr["parent_id"]]},
-                            {"r_touched": [rr["parent_id"]]})
+                if rr is None:
+                    pen_row = self._q(
+                        "SELECT id FROM chain_headers "
+                        "WHERE name = 'Orphaned Qatena Rulings'")
+                    rr = self._pick_ruling(
+                        lambda c: c == 1,
+                        skip=(lambda cand: pen_row is not None
+                              and pen_row["id"] in cand["parents"]))
+                if rr is not None:
+                    rescue = rr["count"] == 1
+                    self._write(
+                        f"T{i:02d} random ruling detach "
+                        f"({'rescue: sole parent' if rescue else 'no rescue'})",
+                        "ruling",
+                        {"action": "detach", "id": rr["ruling_id"],
+                         "parents": [rr["parent_id"]]},
+                        {"r_touched": [rr["parent_id"]]
+                         + (["__pen__"] if rescue else [])})
+                    # the popped parent no longer holds the ruling
+                    self.assertEqual(
+                        self.main.execute(
+                            "SELECT COUNT(*) FROM ruling_order "
+                            "WHERE ruling_id = ? AND parent_id = ?",
+                            (rr["ruling_id"], rr["parent_id"])
+                        ).fetchone()[0], 0)
+                    if rescue:
+                        # the ruling stands under the pen
+                        self.assertEqual(
+                            self.main.execute(
+                                "SELECT COUNT(*) FROM ruling_order "
+                                "WHERE ruling_id = ? AND parent_id = "
+                                "(SELECT id FROM chain_headers WHERE "
+                                "name = 'Orphaned Qatena Rulings')",
+                                (rr["ruling_id"],)).fetchone()[0], 1)
             elif action == "ru_delete":
                 # The gate honors whatever the pool offers: probe the
                 # pool, fire force1, verify the outcome matched the

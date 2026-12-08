@@ -33,20 +33,46 @@ WORKERS = 20                          # threads rotated through the pool
 SEED_TIMEOUT = 300                    # s; a normal run is ~7-40s even
                                       # under contention -- a hang is a finding
 FAILURE_FILE = "failed_seeds.json"    # saved alongside this script
+FAIL_LOG_DIR = os.path.join(                    # failed seeds' captured
+    os.path.dirname(os.path.abspath(__file__)),  # output (tracebacks)
+    "scratch", "fail_logs")
 PROGRESS_EVERY = 250
+
+
+def _record_failure(seed, out, err, killed=False):
+    """A failed seed is exactly when the traceback is wanted: the sweep
+    used to discard the child's output (capture_output=True, rc-only),
+    so a transient/environmental failure left no evidence at all. The
+    captured stdout+stderr land in scratch/fail_logs/<seed>.log."""
+    os.makedirs(FAIL_LOG_DIR, exist_ok=True)
+    path = os.path.join(FAIL_LOG_DIR, f"{seed}.log")
+    with open(path, "wb") as f:
+        f.write(out or b"")
+        f.write(b"\n--- stderr ---\n")
+        f.write(err or b"")
+        if killed:
+            f.write(f"\n[killed at {SEED_TIMEOUT}s timeout]\n".encode())
+    return path
 
 
 def _run_one(seed):
     """Launch one seed as a child process; return its exit code.
-    -1 marks a timeout (the child was killed by the pool)."""
+    -1 marks a timeout (the child was killed by the pool). A non-zero
+    rc (or a kill) saves the child's captured output to
+    scratch/fail_logs/<seed>.log -- the failure list comes with the
+    tracebacks attached."""
     here = os.path.dirname(os.path.abspath(__file__))
     try:
-        return subprocess.run(
+        p = subprocess.run(
             [sys.executable, os.path.join(here, "run_stress.py"), str(seed)],
             capture_output=True, cwd=here,
-            timeout=SEED_TIMEOUT).returncode
-    except subprocess.TimeoutExpired:
+            timeout=SEED_TIMEOUT)
+    except subprocess.TimeoutExpired as exc:
+        _record_failure(seed, exc.stdout, exc.stderr, killed=True)
         return -1
+    if p.returncode != 0:
+        _record_failure(seed, p.stdout, p.stderr)
+    return p.returncode
 
 
 def sweep(total=SWEEP_TOTAL, out_path=None):
@@ -88,9 +114,11 @@ def sweep(total=SWEEP_TOTAL, out_path=None):
                 if rc == -1:
                     timeouts += 1
                     print(f"TIMEOUT seed={seed} "
-                          f"(killed at {SEED_TIMEOUT}s)", flush=True)
+                          f"(killed at {SEED_TIMEOUT}s) -- output: "
+                          f"scratch\\fail_logs\\{seed}.log", flush=True)
                 else:
-                    print(f"FAIL seed={seed} (rc={rc})", flush=True)
+                    print(f"FAIL seed={seed} (rc={rc}) -- output: "
+                          f"scratch\\fail_logs\\{seed}.log", flush=True)
             if done % PROGRESS_EVERY == 0 or done == total:
                 el = time.time() - t0
                 eta = el / done * (total - done)
