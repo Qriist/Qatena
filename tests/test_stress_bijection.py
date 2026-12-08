@@ -129,7 +129,9 @@ import unittest
 from qatena import db, server
 from qatena.uuid7 import new_uuid7
 
-SEED = 20261201
+# seed channel: QATENA_STRESS_SEED (set by the run_stress.py launcher);
+# the default keeps the suite's trajectory unchanged when unset.
+SEED = int(os.environ.get("QATENA_STRESS_SEED", "20261201"))
 NOW_NS = 1_767_225_720_000_000_000  # fixed fixture timestamp (2026-01-01T00:02:00Z)
 N_INT, N_CHAIN, N_BLADE, N_OI = 200, 1000, 5000, 50
 
