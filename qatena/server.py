@@ -422,27 +422,13 @@ TOOLS = [
                             },
                             "args": {
                                 "type": "object",
-                                "additionalProperties": True,
                                 "description": "Arguments for this op, with the shape of the standalone verb's input, except the routing key, which is supplied once as this batch's vambrace argument."
-                            },
-                            "name": {"type": "string"},
-                            "id": {"type": "string"},
-                            "src": {"type": "string"},
-                            "dst": {"type": "string"},
-                            "kind": {"type": "string"},
-                            "note": {"type": ["string", "null"]},
-                            "text": {"type": "string"},
-                            "chain": {"type": "string"},
-                            "index": {"type": "integer"},
-                            "blades": {"type": "array", "items": {"type": "string"}},
-                            "source": {"type": "string"},
-                            "into": {"type": "string"},
-                            "fold": {"type": "string"}
+                            }
                         },
                         "required": [
-                            "op"
-                        ],
-                        "description": "Two accepted shapes: the nested one ({op, args: {...}}) or the FLAT one ({op, ...verb args as sibling keys}) -- the flat shape exists because the client-side tool-call serialization drops object-valued fields inside array items regardless of schema (experiments 2026-12-09); flat op items carry all-scalar values and survive."
+                            "op",
+                            "args"
+                        ]
                     }
                 }
             },
