@@ -440,7 +440,7 @@ TOOLS = [
     },
     {
         "name": "reblade_add",
-        "description": "Create an explicit typed link between two UUIDs. kind is the semantic relationship, never the endpoint type (that is implicit in the UUID). Endpoints must resolve in the tracked entity space (the timeline and registers are not endpoints). Idempotent on (src, dst, kind): an existing reblade is returned, not duplicated. kind 'ruled-at' is PROTECTED: ruling parentage lives in the ruling verb family and the structural verbs, so reblade_add / reblade_remove with that kind are rejected (protected_kind) and deflected. Returns the reblade and the minted write id.",
+        "description": "Create-or-update an explicit typed link between two UUIDs. kind is the semantic relationship, never the endpoint type (that is implicit in the UUID). Endpoints must resolve in the tracked entity space (the timeline and registers are not endpoints). Create-or-update: on an existing (src, dst, kind) the note is presence-masked -- omit to leave it unchanged, explicit null clears, a string sets it (an identical re-add is a zero-row no-op); the endpoints and kind are never changed (remove the edge and re-add to change them). kind 'ruled-at' is PROTECTED: ruling parentage lives in the ruling verb family and the structural verbs, so reblade_add / reblade_remove with that kind are rejected (protected_kind) and deflected. Returns the reblade and the minted write id.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -470,7 +470,11 @@ TOOLS = [
                     ]
                 },
                 "note": {
-                    "type": "string"
+                    "type": [
+                        "string",
+                        "null"
+                    ],
+                    "description": "Link note. On a fresh add: recorded as given (omitted = NULL). On an existing (src, dst, kind): presence-masked -- omit to leave unchanged, explicit null clears, a string sets it; a changed note claims one O1-style history row + the family row's post-image (ruled 2026-12-09)."
                 }
                 # NOTE: 'ruled-at' is deliberately ABSENT from this enum (the
                 # reblade closure, ruled 2026-12-03): the public reblade

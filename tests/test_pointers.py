@@ -4,6 +4,8 @@ from qatena.uuid7 import new_uuid7
 
 from helpers import QatenaTestCase, ISO_RE
 
+REBLADE_STAMP = "--->[PHASE 2]"  # visit 6, in-process until confirmed
+
 
 def entities(case):
     cid = case.verb("chain_put", name="The Forge")["id"]
@@ -42,6 +44,60 @@ class Add(QatenaTestCase):
         self.assertEqual(self.log_count(), n)
         self.assertNotIn(r2["write_id"],
                          {r[1] for r in self.history_ref_rows()})
+
+    def test_note_update_cycles_on_the_same_reblade(self):
+        # user ruling 2026-12-09: create-or-UPDATE -- the note is
+        # presence-masked (absent = unchanged, explicit null = clear,
+        # string = set); each note change claims ONE O1-style row +
+        # the family row's post-image; an identical re-add is a true
+        # no-op (zero rows)
+        self.attach_sidecar()
+        cid, bid, tid = entities(self)
+        self.verb("reblade_add", src=cid, dst=tid, kind="see",
+                  note="first")
+        b = self.verb("reblade_add", src=cid, dst=tid, kind="see",
+                      note="second")
+        self.verb("reblade_add", src=cid, dst=tid, kind="see",
+                  note="third")
+        # the response carries the updated reblade; the live row the latest
+        self.assertEqual(b["reblade"]["note"], "second")
+        self.assertEqual(
+            self.reblades(src_uuid=cid, dst_uuid=tid)[0][3], "third")
+        # history: the birth + the two O1 claims, all stamped (visit 6)
+        self.assertEqual(
+            [r for r in self.sidecar_rev_rows(uuid=cid)
+             if r[0] == "reblade / add"],
+            [("reblade / add", cid, REBLADE_STAMP, REBLADE_STAMP,
+              REBLADE_STAMP)] * 3)
+        # the family rows: the post-images (kind, dst, note)
+        hids = [r[0] for r in self.sidecar_history_rows(uuid=cid)
+                if r[3] == "reblade / add"]
+        self.assertEqual(
+            self.reblade_family_rows(),
+            [(h, "see", tid, n) for h, n in
+             zip(hids, ("first", "second", "third"))])
+        # an identical re-add: a true no-op -- zero rows, the note unchanged
+        n0 = self.log_count()
+        d = self.verb("reblade_add", src=cid, dst=tid, kind="see",
+                      note="third")
+        self.assertEqual(self.log_count(), n0)
+        self.assertEqual(d["reblade"]["note"], "third")
+        # explicit null CLEARS the note: one O1 claim + the post-image NULL
+        self.verb("reblade_add", src=cid, dst=tid, kind="see", note=None)
+        self.assertIsNone(
+            self.reblades(src_uuid=cid, dst_uuid=tid)[0][3])
+        hids2 = [r[0] for r in self.sidecar_history_rows(uuid=cid)
+                 if r[3] == "reblade / add"]
+        self.assertEqual(len(hids2), 4)
+        self.assertEqual(
+            self.reblade_family_rows(history_id=hids2[-1]),
+            [(hids2[-1], "see", tid, None)])
+        # an ABSENT note leaves it unchanged: zero rows
+        n1 = self.log_count()
+        self.verb("reblade_add", src=cid, dst=tid, kind="see")
+        self.assertEqual(self.log_count(), n1)
+        self.assertIsNone(
+            self.reblades(src_uuid=cid, dst_uuid=tid)[0][3])
 
     def test_add_unresolvable_src(self):
         cid, bid, tid = entities(self)

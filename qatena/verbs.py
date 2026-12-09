@@ -1746,7 +1746,32 @@ def _h_reblade_add(conn, args, tx):
         "SELECT * FROM reblades WHERE src_uuid = ? AND dst_uuid = ? AND kind = ?",
         (src, dst, kind),
     ).fetchone()
-    if existing is not None:  # idempotent: returned, not duplicated
+    if existing is not None:
+        # put semantics (user ruling 2026-12-09): create-or-UPDATE -- the
+        # note is presence-masked (open_item's shape): absent = unchanged,
+        # explicit null = clear, string = set. The endpoints and kind are
+        # never changed (remove the edge and re-add to change them). A
+        # note change MODIFIES the live row -> the full bijection claims
+        # exactly ONE row: O1 shape (the field = kind, old == new --
+        # appended directly, _rev dedups those) + the family row's
+        # POST-IMAGE (ruled 2026-12-09: the new value is in-hand on the
+        # write -- unlike remove, nothing is cached from the live). An
+        # identical re-add is a true no-op (zero rows, the S27b shape).
+        if "note" in args:
+            new_note = args["note"]
+            if new_note != existing["note"]:
+                conn.execute(
+                    "UPDATE reblades SET note = ? "
+                    "WHERE src_uuid = ? AND dst_uuid = ? AND kind = ?",
+                    (new_note, src, dst, kind))
+                idx = len(tx.revisions)
+                tx.revisions.append((tx.op, src, kind, kind, kind))
+                tx.families[idx] = (kind, dst, new_note)
+                existing = conn.execute(
+                    "SELECT * FROM reblades WHERE src_uuid = ? "
+                    "AND dst_uuid = ? AND kind = ?",
+                    (src, dst, kind),
+                ).fetchone()
         return {"reblade": _reblade_dict(existing)}
     conn.execute(
         "INSERT INTO reblades (src_uuid, dst_uuid, kind, note, created) VALUES (?, ?, ?, ?, ?)",

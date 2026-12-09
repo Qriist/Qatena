@@ -674,10 +674,12 @@ the kind fails the batch — rollback + deflection). Ruling parentage lives in t
 `ruling` verb family and the structural verbs, never the public reblade surface; the
 kind stays in the read enums (§3.15 / §3.16, §3.22).
 
+The verb is CREATE-OR-UPDATE (ruled 2026-12-09): on an existing (src, dst, kind) the note is presence-masked (open_item's shape) -- omit to leave it unchanged, explicit null clears, a string sets it. A changed note claims ONE O1-style history row (field=kind, old==new -- the full bijection: the row was modified) + the family row's POST-IMAGE (the new note is in-hand on the write; unlike remove, nothing is cached from the live). An identical re-add is a true no-op (zero rows, the S27b shape). The endpoints and kind are never changed (remove the edge and re-add to change them).
+
 ```json
 {
   "name": "reblade_add",
-  "description": "Create an explicit typed link between two UUIDs. kind is the semantic relationship, never the endpoint type (that is implicit in the UUID). Endpoints must resolve in the tracked entity space (the timeline and registers are not endpoints). Idempotent on (src, dst, kind): an existing reblade is returned, not duplicated. kind 'ruled-at' is PROTECTED: ruling parentage lives in the ruling verb family and the structural verbs, so reblade_add / reblade_remove with that kind are rejected (protected_kind) and deflected. Returns the reblade and the minted write id.",
+  "description": "Create-or-update an explicit typed link between two UUIDs. kind is the semantic relationship, never the endpoint type (that is implicit in the UUID). Endpoints must resolve in the tracked entity space (the timeline and registers are not endpoints). Create-or-update: on an existing (src, dst, kind) the note is presence-masked -- omit to leave it unchanged, explicit null clears, a string sets it (an identical re-add is a zero-row no-op); the endpoints and kind are never changed (remove the edge and re-add to change them). kind 'ruled-at' is PROTECTED: ruling parentage lives in the ruling verb family and the structural verbs, so reblade_add / reblade_remove with that kind are rejected (protected_kind) and deflected. Returns the reblade and the minted write id.",
   "inputSchema": {
     "type": "object",
     "properties": {
@@ -685,7 +687,7 @@ kind stays in the read enums (§3.15 / §3.16, §3.22).
       "src": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" },
       "dst": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" },
       "kind": { "type": "string", "enum": ["name-ref", "supersedes", "part-of", "source", "see", "conflict", "depends-on"] },
-      "note": { "type": "string" }
+      "note": { "type": ["string", "null"], "description": "Link note. On a fresh add: recorded as given (omitted = NULL). On an existing (src, dst, kind): presence-masked -- omit to leave unchanged, explicit null clears, a string sets it; a changed note claims one O1-style history row + the family row's post-image (ruled 2026-12-09)." }
     },
     "required": ["vambrace", "src", "dst", "kind"]
   }
@@ -1342,8 +1344,14 @@ modifies no in-scope row mints nothing — a true no-op is not an event.
   as given; remove's note is NULL, ruled 2026-12-09 -- replay doesn't care,
   and caching the live note onto an otherwise straightforward delete would
   make it care). `reblade_add` is idempotent on `(src, dst, kind)` — an
-  existing edge is returned, not re-minted (ZERO rows). The cascades
-  (delete/dissolve outgoing sweeps, merge retarget pairs) ride the verb.
+  existing edge is RETURNED with its note untouched -- unless the note
+  itself changed: CREATE-OR-UPDATE (ruled 2026-12-09), a re-add with a
+  DIFFERENT note updates the live row (the note is presence-masked --
+  omit = unchanged, explicit null clears) -> ONE O1-style claim
+  (field=kind, old==new) + the family row's POST-IMAGE (kind, dst, the
+  new note); an identical re-add is a true no-op (ZERO rows). The
+  cascades (delete/dissolve outgoing sweeps, merge retarget pairs) ride
+  the verb.
 - **`open_item` `put`** — one row per MODIFIED `open_items` row. A no-op put mints nothing. Phase 2 visit 2 (ruled + built 2026-12-05, `aadda0b`; confirmed 2026-12-05):
   the put's row is SPUN OUT - the value slots carry the spin-out stamp (now
   `[PHASE 2][COMPLETE]`) and the complete post-put image of the ten
