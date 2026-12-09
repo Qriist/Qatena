@@ -44,7 +44,7 @@ MERGE_STAMP = "[PHASE 2][COMPLETE]"  # flipped at the user confirmation
 # historical_chain_blades, 1:1 with the claiming row (the twin,
 # historical_blade_order, fires ONLY for genuine rebuilds -- tail
 # appends / deletes / landings write zero twin rows).
-BLADE_STAMP = "--->[PHASE 2]"
+BLADE_STAMP = "[PHASE 2][COMPLETE]"
 
 
 class Base(unittest.TestCase):

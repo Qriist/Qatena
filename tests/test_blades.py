@@ -7,7 +7,7 @@ from helpers import QatenaTestCase, UUID_RE
 # IN_DISCUSSION stamp in the history row's value slots; the payload
 # (chain_id + blade_id + blade_text + reordered) rides
 # historical_chain_blades, 1:1 with the claiming row.
-BLADE_STAMP = "--->[PHASE 2]"
+BLADE_STAMP = "[PHASE 2][COMPLETE]"
 
 
 def insert(case, chain, text, index=None):

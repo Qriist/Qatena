@@ -1191,8 +1191,8 @@ ride the row's value slots);
 outgoing re-source ruling (the placeholder field + the fold→survivor
 value still do not ride the row's value slots); the four blade tokens
 (`blade / insert`, `blade / edit`, `blade / move`, `blade / delete`)
-carry `--->[PHASE 2]` — BUILT 2026-12-07, awaiting the user's
-confirmation (the flip lands in a later pass, one event per family).
+carry `[PHASE 2][COMPLETE]` — CONFIRMED by the user 2026-12-09 (the flip
+landed in the confirmation pass, one event per family).
 
 **The three ids and the one-verb law.** A request mints a UUIDv7 `write_id`
 (§1.5) and — for every row-modifying event it causes — one `history` row plus

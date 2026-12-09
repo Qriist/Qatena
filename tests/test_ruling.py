@@ -46,7 +46,7 @@ SPLIT_STAMP = "[PHASE 2][COMPLETE]"
 # the blade family's stamp (Phase 2 visit 5: the blade op rows are
 # stamped IN_DISCUSSION; the payload -- chain_id + blade_id +
 # blade_text + reordered -- rides historical_chain_blades)
-BLADE_STAMP = "--->[PHASE 2]"
+BLADE_STAMP = "[PHASE 2][COMPLETE]"
 
 
 def _rows_for_wid(testcase, wid):

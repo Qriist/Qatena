@@ -150,13 +150,13 @@ class Delete(QatenaTestCase):
         # historical_chain_blades, not the row's value slots
         self.assertEqual(
             self.sidecar_rev_rows(uuid=a),
-            [("blade / insert", a, "--->[PHASE 2]", "--->[PHASE 2]",
-              "--->[PHASE 2]"),
+            [("blade / insert", a, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]",
+              "[PHASE 2][COMPLETE]"),
              ("reblade / add", a, "source", None, other)])
         self.assertEqual(
             self.sidecar_rev_rows(uuid=b),
-            [("blade / insert", b, "--->[PHASE 2]", "--->[PHASE 2]",
-              "--->[PHASE 2]")])
+            [("blade / insert", b, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]",
+              "[PHASE 2][COMPLETE]")])
         # exactly one mirror row: the subject header, write_index 1
         refs = self.history_ref_rows(res["write_id"])
         self.assertEqual([(r[2], r[3]) for r in refs], [(1, cid)])

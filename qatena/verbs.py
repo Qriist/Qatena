@@ -636,10 +636,13 @@ _PHASE2_STAMPS = {
     # blade table entirely; split's twins stay as-is (the only record
     # of which blades traveled), merge is TWIN-EXEMPT (user ruling
     # 2026-12-07: the append is intrinsic -- replay re-fires the verb).
-    _OP_TOKENS["blade_insert"]: PHASE2_STAMP_IN_DISCUSSION,
-    _OP_TOKENS["blade_edit"]: PHASE2_STAMP_IN_DISCUSSION,
-    _OP_TOKENS["blade_move"]: PHASE2_STAMP_IN_DISCUSSION,
-    _OP_TOKENS["blade_delete"]: PHASE2_STAMP_IN_DISCUSSION,
+    # CONFIRMED by the user 2026-12-09 ("we're good to stamp it
+    # complete" -- the family reviewed, nothing further outstanding):
+    # the rows stamp COMPLETE; the payload lives in the family table.
+    _OP_TOKENS["blade_insert"]: PHASE2_STAMP_COMPLETE,
+    _OP_TOKENS["blade_edit"]: PHASE2_STAMP_COMPLETE,
+    _OP_TOKENS["blade_move"]: PHASE2_STAMP_COMPLETE,
+    _OP_TOKENS["blade_delete"]: PHASE2_STAMP_COMPLETE,
 }
 
 

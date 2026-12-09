@@ -7,7 +7,7 @@ from helpers import QatenaTestCase, ISO_RE, UUID_RE, UUID7_RE
 # Phase 2 visit 5 (the blade family): the blade op rows carry the
 # IN_DISCUSSION stamp in the value slots; the payload rides
 # historical_chain_blades.
-BLADE_STAMP = "--->[PHASE 2]"
+BLADE_STAMP = "[PHASE 2][COMPLETE]"
 
 
 def insert(case, chain, text, index=None):
