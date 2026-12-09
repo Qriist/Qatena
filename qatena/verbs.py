@@ -436,6 +436,13 @@ def _mint_events(conn, write_id, tx):
                     "(history_id, write_id, chain_id, blade_id, "
                     "blade_text, reordered) VALUES (?, ?, ?, ?, ?, ?)",
                     (hid, write_id, *family))
+            elif op in (_op_token("reblade_add"),
+                        _op_token("reblade_remove")):
+                conn.execute(
+                    "INSERT INTO hist.historical_reblades "
+                    "(history_id, write_id, kind, dst_uuid, note) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    (hid, write_id, *family))
             else:
                 # NO silent default (user ruling 2026-12-06): a family
                 # payload recorded for an op the dispatch does not route
@@ -643,6 +650,22 @@ _PHASE2_STAMPS = {
     _OP_TOKENS["blade_edit"]: PHASE2_STAMP_COMPLETE,
     _OP_TOKENS["blade_move"]: PHASE2_STAMP_COMPLETE,
     _OP_TOKENS["blade_delete"]: PHASE2_STAMP_COMPLETE,
+    # the reblade family (visit 6, ruled 2026-12-09): the FLOOR shape
+    # for ALL reblades -- the basic family first; rulings IGNORED this
+    # pass (fundamentally reblades with extra rules attached; their own
+    # shape is the ruling visit's business). add / remove each claim
+    # ONE history row + ONE historical_reblades family row (the kind --
+    # the field, moved off the row -- + dst_uuid + the reclaimed note;
+    # remove's note is NULL, ruled 2026-12-09 -- replay doesn't care,
+    # and caching the live note onto an otherwise straightforward
+    # delete would make it care). dst_uuid serves both verbs (born /
+    # dead endpoint -- the edge has no single-uuid identity, so the
+    # family row completes the triple for replay's re-fire; the
+    # anchor's op token tells birth-vs-death). Idempotent duplicate
+    # add claims nothing. ruled-at is protected (the closure) -- it
+    # never reaches this table via the public surface.
+    _OP_TOKENS["reblade_add"]: PHASE2_STAMP_IN_DISCUSSION,
+    _OP_TOKENS["reblade_remove"]: PHASE2_STAMP_IN_DISCUSSION,
 }
 
 
@@ -1729,7 +1752,11 @@ def _h_reblade_add(conn, args, tx):
         "INSERT INTO reblades (src_uuid, dst_uuid, kind, note, created) VALUES (?, ?, ?, ?, ?)",
         (src, dst, kind, note, tx.now),
     )
+    idx = len(tx.revisions)
     _rev(tx, src, kind, None, dst)
+    # the family row (visit 6): kind + dst + the note (the reclaimed
+    # loss); the subject (src) rides the anchor, never repeated
+    tx.families[idx] = (kind, dst, note)
     return {"reblade": _pd(src, dst, kind, note, tx.now)}
 
 
@@ -1757,7 +1784,13 @@ def _h_reblade_remove(conn, args, tx):
         "DELETE FROM reblades WHERE src_uuid = ? AND dst_uuid = ? AND kind = ?",
         (src, dst, kind),
     )
+    idx = len(tx.revisions)
     _rev(tx, src, kind, dst, None)
+    # the family row (visit 6): the dead edge's kind + dst complete the
+    # triple for replay's re-fire; the note is NULL (ruled 2026-12-09 --
+    # replay doesn't care, and caching the live note onto an otherwise
+    # straightforward delete would make it care)
+    tx.families[idx] = (kind, dst, None)
     return {"reblade": _reblade_dict(row)}
 
 

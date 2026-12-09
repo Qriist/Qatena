@@ -985,32 +985,35 @@ class StressBijection(unittest.TestCase):
             # traveler refs, and the merge's retarget pair are disk-only
             # -- only EXPLICIT reblade_add / reblade_remove claim rows,
             # and an idempotent duplicate add claims none.) The row
-            # carries (uuid=src, field=kind, dst in new_val/old_val).
-            add_rows = {(r["uuid"], r["field"], r["new_val"])
-                        for r in rows if r["op"] == "reblade / add"}
-            rem_rows = {(r["uuid"], r["field"], r["old_val"])
-                        for r in rows if r["op"] == "reblade / remove"}
-            exp_add, exp_rem = set(), set()
+            # carried (uuid=src, field=kind, dst in new_val/old_val).
+            # Visit 6 stamped the value slots (the kind + dst + note
+            # ride historical_reblades) -- the row identity is op +
+            # uuid (the src) alone; multiplicity matters, so LISTS.
+            add_rows = sorted(r["uuid"] for r in rows
+                              if r["op"] == "reblade / add")
+            rem_rows = sorted(r["uuid"] for r in rows
+                              if r["op"] == "reblade / remove")
+            exp_add, exp_rem = [], []
             live = set(pre_t["reblades"])  # running: a batched op's
             for ov, oa, _om in ops:        # pre-state is the prior op's post
                 if ov == "reblade_add":
                     t = (oa["src"], oa["dst"], oa["kind"])
                     if t not in live:
-                        exp_add.add((oa["src"], oa["kind"], oa["dst"]))
+                        exp_add.append(oa["src"])
                     # else an idempotent duplicate: zero-event
                     live.add(t)
                 elif ov == "reblade_remove":
                     t = (oa["src"], oa["dst"], oa["kind"])
                     self.assertIn(t, live,
                                   f"{label}: reblade_remove of an absent link")
-                    exp_rem.add((oa["src"], oa["kind"], oa["dst"]))
+                    exp_rem.append(oa["src"])
                     live.discard(t)
-            self.assertEqual(add_rows, exp_add,
+            self.assertEqual(add_rows, sorted(exp_add),
                              f"{label}: reblade_add rows != the explicit "
-                             f"reblade_add ops {add_rows ^ exp_add}")
-            self.assertEqual(rem_rows, exp_rem,
+                             f"reblade_add ops")
+            self.assertEqual(rem_rows, sorted(exp_rem),
                              f"{label}: reblade_remove rows != the explicit "
-                             f"reblade_remove ops {rem_rows ^ exp_rem}")
+                             f"reblade_remove ops")
 
     # ------------------------------------------------------------------
     # pickers (live state, deterministic per seed)

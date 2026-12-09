@@ -508,6 +508,29 @@ SIDECAR_STATEMENTS = [
     blade_text TEXT NOT NULL,
     reordered  INTEGER NOT NULL DEFAULT 0
 )""",
+    # Phase 2 visit 6 (the reblade family, ruled 2026-12-09): the FLOOR
+    # shape for ALL reblades -- the basic family first (rulings have
+    # extra rules attached but are fundamentally reblades; their own
+    # shape is the ruling visit's business -- ruled-at edges IGNORED
+    # this pass). One row per claiming history row (PK 1:1): the kind
+    # IS the field (the 2026-11-29 framework convention) moved off the
+    # row + the non-subject endpoint (the subject = src rides the
+    # anchor, never repeated) + the reclaimed note. dst_uuid serves
+    # BOTH verbs: add = the born endpoint, remove = the dead endpoint
+    # (replay re-fires the delete by the (src, dst, kind) triple --
+    # the edge has no single-uuid identity, so the family row is
+    # load-bearing); the anchor's op token tells replay birth-vs-death.
+    # The remove row's note is NULL (ruled 2026-12-09: replay doesn't
+    # care; caching the live note onto an otherwise straightforward
+    # delete would make it care). No history_refs mirror (the
+    # family-table precedent); idempotent duplicate add claims nothing.
+    """CREATE TABLE IF NOT EXISTS historical_reblades (
+    history_id INTEGER PRIMARY KEY REFERENCES history(history_id),
+    write_id   TEXT(36) NOT NULL,
+    kind       TEXT NOT NULL,
+    dst_uuid   TEXT(36) NOT NULL,
+    note       TEXT
+)""",
 ]
 
 

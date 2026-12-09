@@ -8,6 +8,7 @@ from helpers import QatenaTestCase, ISO_RE, UUID_RE, UUID7_RE
 # IN_DISCUSSION stamp in the value slots; the payload rides
 # historical_chain_blades.
 BLADE_STAMP = "[PHASE 2][COMPLETE]"
+REBLADE_STAMP = "--->[PHASE 2]"  # visit 6, in-process until the user confirms
 
 
 def insert(case, chain, text, index=None):
@@ -385,9 +386,21 @@ class Batch(QatenaTestCase):
         self.assertEqual(
             self.blade_family_write_ids(history_id=edit_row[0]),
             [res["write_id"]])
+        # the remove row is stamped (visit 6): the kind + dst + the
+        # (NULL) note ride historical_reblades
         self.assertEqual(
             self.sidecar_rev_rows(cid)[-1],
-            ("reblade / remove", cid, "see", tid, None))
+            ("reblade / remove", cid, REBLADE_STAMP, REBLADE_STAMP,
+             REBLADE_STAMP))
+        remove_row = [r for r in self.sidecar_history_rows()
+                      if r[1] == res["write_id"]
+                      and r[3] == "reblade / remove"][0]
+        self.assertEqual(
+            self.reblade_family_rows(history_id=remove_row[0]),
+            [(remove_row[0], "see", tid, None)])
+        self.assertEqual(
+            self.reblade_family_write_ids(history_id=remove_row[0]),
+            [res["write_id"]])
         self.assertEqual(
             [(r[2], r[4], r[3]) for r in
              self.sidecar_history_rows() if r[1] == res["write_id"]],
@@ -489,7 +502,11 @@ class SystemLogs(QatenaTestCase):
         self.assertEqual(per_write[w1],
                          [(cid, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]",
                            "[PHASE 2][COMPLETE]")])
-        self.assertEqual(per_write[w2], [(cid, "see", None, tid)])
+        # the reblade row stamped (visit 6): the kind + dst ride
+        # historical_reblades
+        self.assertEqual(per_write[w2],
+                         [(cid, REBLADE_STAMP, REBLADE_STAMP,
+                           REBLADE_STAMP)])
         # the blade rows stamped (visit 5): the texts ride
         # historical_chain_blades
         self.assertEqual(per_write[w3],

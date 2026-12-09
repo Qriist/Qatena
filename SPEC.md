@@ -49,7 +49,7 @@ the autoexport child process' single small per-export transaction (§3.18).
 
 The timeline is system-minted and lives in TWO files of the vambrace: the sidecar
 `<key>.history.db` (the `history` event rows + the `genesis` birth frames + the
-`historical_blade_order` / `historical_ruling_order` snapshot logs + the Phase 2 family tables (`historical_vambrace_ops` — visit 1; `historical_open_items` — visit 2; `historical_chain_intentions` / `historical_chain_intention_map` / `historical_intention_moves` — visit 3 + its extension; `historical_chain_headers` — visit 4; `historical_chain_blades` — visit 5), §3.17) and the main db's `history_refs` —
+`historical_blade_order` / `historical_ruling_order` snapshot logs + the Phase 2 family tables (`historical_vambrace_ops` — visit 1; `historical_open_items` — visit 2; `historical_chain_intentions` / `historical_chain_intention_map` / `historical_intention_moves` — visit 3 + its extension; `historical_chain_headers` — visit 4; `historical_chain_blades` — visit 5; `historical_reblades` — visit 6), §3.17) and the main db's `history_refs` —
 a 1:1 mirror of the sidecar's event keys, landed in the SAME spanning transaction.
 
 **Three ids.**
@@ -1100,6 +1100,24 @@ CREATE TABLE IF NOT EXISTS historical_chain_blades (
   blade_text TEXT NOT NULL,
   reordered  INTEGER NOT NULL DEFAULT 0
 );
+
+-- Phase 2 visit 6 (the reblade family, ruled 2026-12-09): the FLOOR shape
+-- for ALL reblades -- the basic family first (rulings have extra rules
+-- attached but are fundamentally reblades; their own shape is the ruling
+-- visit's business -- ruled-at edges ignored this pass). One row per
+-- claiming history row (PK 1:1): the kind (the field, moved off the row)
+-- + the non-subject endpoint (the subject = src rides the anchor;
+-- dst_uuid serves BOTH verbs -- born / dead endpoint, replay re-fires by
+-- the (src, dst, kind) triple) + the reclaimed note (the remove row's
+-- note is NULL, ruled 2026-12-09 -- replay doesn't care). No
+-- history_refs mirror; outside the full-bijection subject set.
+CREATE TABLE IF NOT EXISTS historical_reblades (
+  history_id INTEGER PRIMARY KEY REFERENCES history(history_id),
+  write_id   TEXT(36) NOT NULL,
+  kind       TEXT NOT NULL,
+  dst_uuid   TEXT(36) NOT NULL,
+  note       TEXT
+);
 ```
 
 All-scalar, no JSON. No `reason` column: the write IS the why — `op` on the row,
@@ -1193,6 +1211,9 @@ value still do not ride the row's value slots); the four blade tokens
 (`blade / insert`, `blade / edit`, `blade / move`, `blade / delete`)
 carry `[PHASE 2][COMPLETE]` — CONFIRMED by the user 2026-12-09 (the flip
 landed in the confirmation pass, one event per family).
+the two reblade tokens (`reblade / add`, `reblade / remove`) carry
+`--->[PHASE 2]` — BUILT 2026-12-09 (visit 6), awaiting the user's
+confirmation (the flip lands in a later pass, one event per family).
 
 **The three ids and the one-verb law.** A request mints a UUIDv7 `write_id`
 (§1.5) and — for every row-modifying event it causes — one `history` row plus
@@ -1311,10 +1332,18 @@ modifies no in-scope row mints nothing — a true no-op is not an event.
   in the blade's own insert/edit rows); `reordered` = 1 iff the blade was
   NOT at its chain's tail (mid-chain delete: the twin fires; tail delete:
   ZERO order rows). The cascade (outgoing reblades) mints nothing.
-- **`reblade_add` / `reblade_remove`** — first-class rows: `(src, kind,
-  NULL→dst)` / `(src, kind, dst→NULL)`. `reblade_add` is idempotent on
-  `(src, dst, kind)` — an existing edge is returned, not re-minted. The reblade
-  NOTE mints nothing (the only reblade datum without a slot — Phase 2 material).
+- **`reblade_add` / `reblade_remove`** — first-class rows, stamped (visit 6,
+  ruled + built 2026-12-09): the row carries op + uuid (the src) only; the
+  family row in `historical_reblades` carries the payload -- the kind (the
+  field, moved off the row), dst_uuid (the non-subject endpoint: add = the
+  born endpoint, remove = the dead endpoint -- replay re-fires by the
+  (src, dst, kind) triple; the edge has no single-uuid identity, so the
+  family row is load-bearing), and the reclaimed note (add carries the note
+  as given; remove's note is NULL, ruled 2026-12-09 -- replay doesn't care,
+  and caching the live note onto an otherwise straightforward delete would
+  make it care). `reblade_add` is idempotent on `(src, dst, kind)` — an
+  existing edge is returned, not re-minted (ZERO rows). The cascades
+  (delete/dissolve outgoing sweeps, merge retarget pairs) ride the verb.
 - **`open_item` `put`** — one row per MODIFIED `open_items` row. A no-op put mints nothing. Phase 2 visit 2 (ruled + built 2026-12-05, `aadda0b`; confirmed 2026-12-05):
   the put's row is SPUN OUT - the value slots carry the spin-out stamp (now
   `[PHASE 2][COMPLETE]`) and the complete post-put image of the ten

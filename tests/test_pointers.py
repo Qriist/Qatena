@@ -101,9 +101,10 @@ class Remove(QatenaTestCase):
 
 
 class TimelineMinting(QatenaTestCase):
-    """reblade events (SPEC 3.17 three-id model): the kind IS the field;
-    the event's uuid is the SRC endpoint and the dst lives in the event's
-    value (NULL <-> dst) -- history_refs carries the subject uuid only,
+    """reblade events (SPEC 3.17 three-id model): the kind IS the field
+    (visit 6 spun the payload out): the event's uuid is the SRC endpoint
+    and its row is stamped -- the kind + dst (+ the note on add) ride
+    historical_reblades; history_refs carries the subject uuid only,
     never both endpoints (the mirror is 1:1)."""
 
     def test_add_mints_the_src_event_with_dst_as_new_val(self):
@@ -116,12 +117,16 @@ class TimelineMinting(QatenaTestCase):
             self.sidecar_rev_rows(),
             [("chain / put", cid, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]",
               "[PHASE 2][COMPLETE]"),
-             ("reblade / add", cid, "see", None, tid)])
+             ("reblade / add", cid, "--->[PHASE 2]", "--->[PHASE 2]", "--->[PHASE 2]")])
         # the 1:1 mirror: the same history_ids in the main db, subject
-        # uuid only (the dst is not a row there -- it is the event's value)
+        # uuid only (the dst rides the family table, not the main db)
         self.assertEqual(
             self.history_ref_rows(),
             [(1, put["write_id"], 1, cid), (2, res["write_id"], 1, cid)])
+        # the family row (visit 6): kind + dst + the note (none given)
+        self.assertEqual(
+            self.reblade_family_rows(history_id=2),
+            [(2, "see", tid, None)])
 
     def test_remove_mints_dst_to_null(self):
         self.attach_sidecar()
@@ -130,17 +135,23 @@ class TimelineMinting(QatenaTestCase):
         tid = self.insert_open_item("anvil")
         add = self.verb("reblade_add", src=cid, dst=tid, kind="see")
         res = self.verb("reblade_remove", src=cid, dst=tid, kind="see")
-        # the chain birth (stamped, visit 4), the add (NULL->tid) then
-        # the remove (tid->NULL), each write carrying its own event with
-        # write_index 1
+        # the chain birth (stamped, visit 4), the add then the remove
+        # (both stamped, visit 6 -- the kind + dst ride the family
+        # table), each write carrying its own event with write_index 1
         self.assertEqual(
             self.sidecar_rev_rows(),
             [("chain / put", cid, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]",
               "[PHASE 2][COMPLETE]"),
-             ("reblade / add", cid, "see", None, tid),
-             ("reblade / remove", cid, "see", tid, None)])
+             ("reblade / add", cid, "--->[PHASE 2]", "--->[PHASE 2]", "--->[PHASE 2]"),
+             ("reblade / remove", cid, "--->[PHASE 2]", "--->[PHASE 2]",
+              "--->[PHASE 2]")])
         self.assertEqual(
             self.history_ref_rows(),
             [(1, put["write_id"], 1, cid),
              (2, add["write_id"], 1, cid),
              (3, res["write_id"], 1, cid)])
+        # the family rows: the add (the born endpoint) then the remove
+        # (the dead endpoint; the note NULL -- ruled 2026-12-09)
+        self.assertEqual(
+            self.reblade_family_rows(),
+            [(2, "see", tid, None), (3, "see", tid, None)])

@@ -584,3 +584,34 @@ class SidecarDdl(unittest.TestCase):
             "SELECT sql FROM sqlite_master WHERE type = 'table' "
             "AND name = 'historical_chain_blades'").fetchone()["sql"]
         self.assertIn("REFERENCES history(history_id)", sql)
+
+    def test_historical_reblades_columns(self):
+        # the reblade family table (Phase 2 visit 6, ruled 2026-12-09):
+        # the FLOOR shape for all reblades -- the kind (the field, moved
+        # off the row) + the non-subject endpoint (the subject = src
+        # rides the anchor) + the reclaimed note; every claiming
+        # reblade history row gets exactly one family row
+        cols = {r["name"]: r["type"] for r in self.conn.execute(
+            "PRAGMA table_info(historical_reblades)")}
+        self.assertEqual(
+            list(cols),
+            ["history_id", "write_id", "kind", "dst_uuid", "note"])
+        self.assertEqual(cols["write_id"], "TEXT(36)")
+        self.assertEqual(cols["dst_uuid"], "TEXT(36)")
+        notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
+            "PRAGMA table_info(historical_reblades)")}
+        self.assertEqual(notnull["write_id"], 1)
+        self.assertEqual(notnull["kind"], 1)
+        self.assertEqual(notnull["dst_uuid"], 1)
+        self.assertEqual(notnull["note"], 0)
+
+    def test_historical_reblades_pk_and_fk(self):
+        # history_id is the PK (1:1 with the claiming history row) and
+        # the DDL carries the FK onto the sidecar's history
+        pk = [r["name"] for r in self.conn.execute(
+            "PRAGMA table_info(historical_reblades)") if r["pk"]]
+        self.assertEqual(pk, ["history_id"])
+        sql = self.conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' "
+            "AND name = 'historical_reblades'").fetchone()["sql"]
+        self.assertIn("REFERENCES history(history_id)", sql)

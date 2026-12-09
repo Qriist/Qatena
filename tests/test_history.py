@@ -45,6 +45,7 @@ MERGE_STAMP = "[PHASE 2][COMPLETE]"  # flipped at the user confirmation
 # historical_blade_order, fires ONLY for genuine rebuilds -- tail
 # appends / deletes / landings write zero twin rows).
 BLADE_STAMP = "[PHASE 2][COMPLETE]"
+REBLADE_STAMP = "--->[PHASE 2]"  # visit 6, in-process until the user confirms
 
 
 class Base(unittest.TestCase):
@@ -210,6 +211,41 @@ class Base(unittest.TestCase):
         conn = db.connect(self.sidecar_path(key))
         try:
             sql = ("SELECT write_id FROM historical_chain_blades "
+                   "WHERE 1=1")
+            args = []
+            if history_id is not None:
+                sql += " AND history_id=?"
+                args.append(history_id)
+            return [r[0] for r in conn.execute(
+                sql + " ORDER BY rowid", args).fetchall()]
+        finally:
+            conn.close()
+
+    def reblade_family_rows(self, key, history_id=None):
+        """The sidecar's historical_reblades rows (the visit-6 reblade
+        family: the FLOOR shape for all reblades -- the basic family
+        first, rulings ignored this pass) as (history_id, kind,
+        dst_uuid, note) in rowid (insertion) order; optionally filtered
+        on the anchor history_id."""
+        conn = db.connect(self.sidecar_path(key))
+        try:
+            sql = ("SELECT history_id, kind, dst_uuid, note FROM "
+                   "historical_reblades WHERE 1=1")
+            args = []
+            if history_id is not None:
+                sql += " AND history_id=?"
+                args.append(history_id)
+            return [tuple(r) for r in conn.execute(
+                sql + " ORDER BY rowid", args).fetchall()]
+        finally:
+            conn.close()
+
+    def reblade_family_write_ids(self, key, history_id=None):
+        """The family rows' write_id column (the double anchor's
+        second half) in rowid (insertion) order."""
+        conn = db.connect(self.sidecar_path(key))
+        try:
+            sql = ("SELECT write_id FROM historical_reblades "
                    "WHERE 1=1")
             args = []
             if history_id is not None:
@@ -1263,8 +1299,10 @@ class NeverMints(Base):
     """SPEC 3.17: failed writes mint nothing (history records what
     LANDED — the rolled-back rows never appear), and the deflected_write
     clear verb is machine bookkeeping (no timeline rows). Reblades are
-    FIRST-CLASS events (kind IS the field; the note stays deferred):
-    add mints (uuid=src, kind, NULL->dst), remove mints (dst->NULL)."""
+    FIRST-CLASS events (kind IS the field; visit 6 spun the payload out):
+    add mints ONE stamped row under the src + ONE historical_reblades
+    family row (kind, dst, the note); remove mints the stamped row +
+    the family row (kind, dst, note NULL -- ruled 2026-12-09)."""
 
     def test_reblade_add_and_remove_mint_the_src_kind_rows(self):
         key = self.make()
@@ -1275,16 +1313,26 @@ class NeverMints(Base):
         after = self.rev_rows(self.sidecar_path(key))
         # the birth frame + the two stamped chain rows (visit 4) +
         # the reblade pair,
-        # in emission order (the note mints nothing; the kind is the
-        # field, the dst the value)
+        # in emission order (the kind + dst + note ride the family
+        # table; the row carries op + uuid only)
         self.assertEqual(
             [r[:4] for r in after],
             [(key, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]",
               "[PHASE 2][COMPLETE]"),
              (a, CHAIN_STAMP, CHAIN_STAMP, CHAIN_STAMP),
              (b, CHAIN_STAMP, CHAIN_STAMP, CHAIN_STAMP),
-             (a, "see", None, b),
-             (a, "see", b, None)])
+             (a, REBLADE_STAMP, REBLADE_STAMP, REBLADE_STAMP),
+             (a, REBLADE_STAMP, REBLADE_STAMP, REBLADE_STAMP)])
+        # the family rows (visit 6): the kind + dst + the note ride
+        # historical_reblades; remove's note is NULL (ruled
+        # 2026-12-09 -- replay doesn't care)
+        add_hid, rem_hid = after[3][4], after[4][4]
+        self.assertEqual(
+            self.reblade_family_rows(key, history_id=add_hid),
+            [(add_hid, "see", b, "n")])
+        self.assertEqual(
+            self.reblade_family_rows(key, history_id=rem_hid),
+            [(rem_hid, "see", b, None)])
 
     def test_failed_batch_mints_no_new_rows(self):
         key = self.make()
@@ -1453,8 +1501,9 @@ class HistoryResponse(Base):
         b = self.w(key, "chain_put", name="B")["id"]
         a = self.w(key, "chain_put", name="A")["id"]
         # reblades are first-class events: the pointer write mints its
-        # own row (src, kind, NULL->dst) under the SRC uuid, so it sits
-        # in the window and joins the trace with its rows
+        # own stamped row under the SRC uuid (the kind + dst ride
+        # historical_reblades), so it sits in the window and joins the
+        # trace with its rows
         self.w(key, "reblade_add", src=a, dst=b, kind="see")
         self.w(key, "chain_put", id=a, name="C")
         payload, is_error = self.r(key, "history", id=a)
@@ -1462,7 +1511,7 @@ class HistoryResponse(Base):
         self.assertEqual(
             [(r["field"], r["old"], r["new"]) for r in payload["history"]],
             [(CHAIN_STAMP, CHAIN_STAMP, CHAIN_STAMP),
-             ("see", None, b),
+             (REBLADE_STAMP, REBLADE_STAMP, REBLADE_STAMP),
              (CHAIN_STAMP, CHAIN_STAMP, CHAIN_STAMP)])
         # a non-empty page -> the trace window is the page's created
         # range: every touching write inside it, newest first
@@ -1858,14 +1907,14 @@ class FamilyDispatch(Base):
         try:
             conn.execute(
                 "ATTACH DATABASE ? AS hist", (self.sidecar_path(key),))
-            # reblade / add is STILL unrouted (the reblade family is
-            # unvisited -- no dispatch branch); the blade family
-            # became ROUTED with visit 5 (historical_chain_blades),
-            # chain / put with visit 4 (historical_chain_headers)
-            tx = verbs._Tx(db.now_ns(), "reblade / add")
+            # ruling / put is STILL unrouted (the ruling family is
+            # unvisited -- no dispatch branch); reblade / add became
+            # ROUTED with visit 6 (historical_reblades), the blade
+            # family with visit 5, chain / put with visit 4
+            tx = verbs._Tx(db.now_ns(), "ruling / put")
             tx.revisions.append(
-                ("reblade / add", "00000000-0000-7000-8000-000000000001",
-                 "see", None, "X"))
+                ("ruling / put", "00000000-0000-7000-8000-000000000001",
+                 "name", None, "X"))
             tx.families[0] = ("fake",)
             verbs._begin(conn)
             try:

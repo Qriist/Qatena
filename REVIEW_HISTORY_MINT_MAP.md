@@ -77,13 +77,13 @@ intended-value consistency fixes on rows 8/9 and the stale row-51 pointer in row
 </details>
 
 <details>
-<summary><strong>reblade</strong> — rows 19–21 · all PENDING (the family walk has not happened)</summary>
+<summary><strong>reblade</strong> - rows 19-21 - all PENDING (visit 6 built 2026-12-09; the states stay PENDING until the user's confirmation)</summary>
 
 | # | Review State | Verb/Action | history_id Mint Event |
 |---|--------------|-------------|-----------------------|
-| 19 | PENDING | `reblade_add` | `(src, kind, ∅→dst)` — the kind *is* the field (explicit reblades keep first-class rows under the one-verb ruling; the protected `ruled-at` kind is rejected + deflected `protected_kind` and drops from the enum) |
+| 19 | PENDING | `reblade_add` | Visit 6 (ruled + built 2026-12-09): STAMPED `--->[PHASE 2]` x3 (op + uuid = the src only) + family row in `historical_reblades` (kind -- the field moved off the row --, dst_uuid, the reclaimed note). Idempotent duplicate add = ZERO rows (row 20). The protected `ruled-at` kind is rejected + deflected `protected_kind` (row 68) |
 | 20 | PENDING | `reblade_add` | **zero-event** — a duplicate add returns early (idempotent; rowcount 0 claims nothing — the S27b shape) |
-| 21 | PENDING | `reblade_remove` | `(src, kind, dst→∅)` — explicit removals mint; cascaded removals (delete/dissolve verbs, merge retarget) ride on the verb and mint nothing (row 6) |
+| 21 | PENDING | `reblade_remove` | Visit 6: STAMPED x3 + family row in `historical_reblades` (kind, dst_uuid = the dead endpoint -- replay re-fires by the (src, dst, kind) triple; note NULL, ruled 2026-12-09 -- replay doesn't care). Explicit removals mint; cascaded removals (delete/dissolve verbs, merge retarget) ride on the verb and mint nothing (row 6) |
 
 </details>
 

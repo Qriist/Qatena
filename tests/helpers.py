@@ -429,6 +429,45 @@ class QatenaTestCase(unittest.TestCase):
         sql += " ORDER BY rowid"
         return [r[0] for r in self.conn.execute(sql, args).fetchall()]
 
+    def reblade_family_rows(self, history_id=None):
+        """The sidecar's historical_reblades rows as
+        (history_id, kind, dst_uuid, note) in rowid (insertion) order --
+        the Phase 2 visit 6 family rows (ruled 2026-12-09: the FLOOR
+        shape for all reblades -- the basic family first, rulings
+        ignored this pass), 1:1 with the claiming main row via the
+        history_id PK. The subject (src) rides the anchor, never
+        repeated; dst_uuid serves both verbs (born / dead endpoint).
+        The double anchor's second half (the request's write_id) is a
+        regular column, read via reblade_family_write_ids. Row-level
+        lookups filter on the anchor (ruled 2026-12-05). Empty when
+        attach_sidecar was never called."""
+        if getattr(self, "_sidecar", None) is None:
+            return []
+        sql = ("SELECT history_id, kind, dst_uuid, note FROM "
+               "hist.historical_reblades WHERE 1=1")
+        args = []
+        if history_id is not None:
+            sql += " AND history_id=?"
+            args.append(history_id)
+        sql += " ORDER BY rowid"
+        return [tuple(r) for r in
+                self.conn.execute(sql, args).fetchall()]
+
+    def reblade_family_write_ids(self, history_id=None):
+        """The family rows' write_id column (the double anchor's second
+        half, ruled 2026-12-05) in rowid (insertion) order -- each must
+        equal the request that minted its anchor main row."""
+        if getattr(self, "_sidecar", None) is None:
+            return []
+        sql = ("SELECT write_id FROM hist.historical_reblades "
+               "WHERE 1=1")
+        args = []
+        if history_id is not None:
+            sql += " AND history_id=?"
+            args.append(history_id)
+        sql += " ORDER BY rowid"
+        return [r[0] for r in self.conn.execute(sql, args).fetchall()]
+
     def reblades(self, **where):
         sql, args = "SELECT src_uuid, dst_uuid, kind, note, created FROM reblades WHERE 1=1", []
         for col in ("src_uuid", "dst_uuid", "kind"):
