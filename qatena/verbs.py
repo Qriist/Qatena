@@ -1838,7 +1838,15 @@ def _h_batch(conn, args, tx):
             raise VerbError("not_found", f"op {i}: unknown op {name!r}")
         oargs = op.get("args")
         if oargs is None:
-            oargs = {}
+            # FLAT op items (experiment 3, 2026-12-09): when no nested
+            # "args" object is present, the op's remaining keys ARE the
+            # args -- the client-side tool-call serialization drops
+            # object-valued fields inside array items regardless of
+            # schema (additionalProperties/properties experiments both
+            # failed), so the flat shape (all scalars) is the interface-
+            # reachable form. Additive: the nested shape (raw-wire
+            # callers, the battery) is unaffected.
+            oargs = {k: v for k, v in op.items() if k != "op"}
         if not isinstance(oargs, dict):
             raise VerbError("validation_failed", f"op {i}: args must be an object")
         saved_op = tx.op
