@@ -8,7 +8,7 @@ from helpers import QatenaTestCase, ISO_RE, UUID_RE, UUID7_RE
 # IN_DISCUSSION stamp in the value slots; the payload rides
 # historical_chain_blades.
 BLADE_STAMP = "[PHASE 2][COMPLETE]"
-REBLADE_STAMP = "--->[PHASE 2]"  # visit 6, in-process until the user confirms
+REBLADE_STAMP = "[PHASE 2][COMPLETE]"  # flipped at the user confirmation 2026-12-10
 
 
 def insert(case, chain, text, index=None):

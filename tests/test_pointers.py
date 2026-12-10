@@ -4,7 +4,7 @@ from qatena.uuid7 import new_uuid7
 
 from helpers import QatenaTestCase, ISO_RE
 
-REBLADE_STAMP = "--->[PHASE 2]"  # visit 6, in-process until confirmed
+REBLADE_STAMP = "[PHASE 2][COMPLETE]"  # flipped at the user confirmation 2026-12-10
 
 
 def entities(case):
@@ -173,7 +173,7 @@ class TimelineMinting(QatenaTestCase):
             self.sidecar_rev_rows(),
             [("chain / put", cid, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]",
               "[PHASE 2][COMPLETE]"),
-             ("reblade / put", cid, "--->[PHASE 2]", "--->[PHASE 2]", "--->[PHASE 2]")])
+             ("reblade / put", cid, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]")])
         # the 1:1 mirror: the same history_ids in the main db, subject
         # uuid only (the dst rides the family table, not the main db)
         self.assertEqual(
@@ -198,9 +198,9 @@ class TimelineMinting(QatenaTestCase):
             self.sidecar_rev_rows(),
             [("chain / put", cid, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]",
               "[PHASE 2][COMPLETE]"),
-             ("reblade / put", cid, "--->[PHASE 2]", "--->[PHASE 2]", "--->[PHASE 2]"),
-             ("reblade / delete", cid, "--->[PHASE 2]", "--->[PHASE 2]",
-              "--->[PHASE 2]")])
+             ("reblade / put", cid, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]"),
+             ("reblade / delete", cid, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]",
+              "[PHASE 2][COMPLETE]")])
         self.assertEqual(
             self.history_ref_rows(),
             [(1, put["write_id"], 1, cid),

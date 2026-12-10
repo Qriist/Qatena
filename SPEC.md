@@ -1218,8 +1218,8 @@ value still do not ride the row's value slots); the four blade tokens
 carry `[PHASE 2][COMPLETE]` — CONFIRMED by the user 2026-12-09 (the flip
 landed in the confirmation pass, one event per family).
 the two reblade tokens (`reblade / put`, `reblade / delete`) carry
-`--->[PHASE 2]` — BUILT 2026-12-09 (visit 6), awaiting the user's
-confirmation (the flip lands in a later pass, one event per family).
+`[PHASE 2][COMPLETE]` — CONFIRMED by the user 2026-12-10 (the flip
+landed in the confirmation pass, one event per family).
 
 **The three ids and the one-verb law.** A request mints a UUIDv7 `write_id`
 (§1.5) and — for every row-modifying event it causes — one `history` row plus

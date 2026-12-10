@@ -45,7 +45,7 @@ MERGE_STAMP = "[PHASE 2][COMPLETE]"  # flipped at the user confirmation
 # historical_blade_order, fires ONLY for genuine rebuilds -- tail
 # appends / deletes / landings write zero twin rows).
 BLADE_STAMP = "[PHASE 2][COMPLETE]"
-REBLADE_STAMP = "--->[PHASE 2]"  # visit 6, in-process until the user confirms
+REBLADE_STAMP = "[PHASE 2][COMPLETE]"  # flipped at the user confirmation 2026-12-10
 
 
 class Base(unittest.TestCase):

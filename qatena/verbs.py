@@ -663,9 +663,12 @@ _PHASE2_STAMPS = {
     # family row completes the triple for replay's re-fire; the
     # anchor's op token tells birth-vs-death). Idempotent duplicate
     # add claims nothing. ruled-at is protected (the closure) -- it
-    # never reaches this table via the public surface.
-    _OP_TOKENS["reblade_put"]: PHASE2_STAMP_IN_DISCUSSION,
-    _OP_TOKENS["reblade_delete"]: PHASE2_STAMP_IN_DISCUSSION,
+    # never reaches this table via the public surface. CONFIRMED by the
+    # user 2026-12-10 ("you can flip the reblade stamp to complete" --
+    # the on-disk review + the rename to put/delete landed first); the
+    # rows stamp COMPLETE; the payload lives in the family table.
+    _OP_TOKENS["reblade_put"]: PHASE2_STAMP_COMPLETE,
+    _OP_TOKENS["reblade_delete"]: PHASE2_STAMP_COMPLETE,
 }
 
 

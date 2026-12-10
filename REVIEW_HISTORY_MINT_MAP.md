@@ -77,13 +77,13 @@ intended-value consistency fixes on rows 8/9 and the stale row-51 pointer in row
 </details>
 
 <details>
-<summary><strong>reblade</strong> - rows 19-21 - all PENDING (visit 6 built 2026-12-09; the states stay PENDING until the user's confirmation)</summary>
+<summary><strong>reblade</strong> - rows 19-21 + 69 - all OK (visit 6 built 2026-12-09; CONFIRMED 2026-12-10; the rename to put/delete rides the confirmation)</summary>
 
 | # | Review State | Verb/Action | history_id Mint Event |
 |---|--------------|-------------|-----------------------|
-| 19 | PENDING | `reblade_put` | Visit 6 (ruled + built 2026-12-09): STAMPED `--->[PHASE 2]` x3 (op + uuid = the src only) + family row in `historical_reblades` (kind -- the field moved off the row --, dst_uuid, the reclaimed note). Idempotent duplicate add = ZERO rows (row 20). The protected `ruled-at` kind is rejected + deflected `protected_kind` (row 68) |
-| 20 | PENDING | `reblade_put` | **zero-event** — a duplicate add returns early (idempotent; rowcount 0 claims nothing — the S27b shape) |
-| 21 | PENDING | `reblade_delete` | Visit 6: STAMPED x3 + family row in `historical_reblades` (kind, dst_uuid = the dead endpoint -- replay re-fires by the (src, dst, kind) triple; note NULL, ruled 2026-12-09 -- replay doesn't care). Explicit removals mint; cascaded removals (delete/dissolve verbs, merge retarget) ride on the verb and mint nothing (row 6) |
+| 19 | OK | `reblade_put` | Visit 6 (ruled + built 2026-12-09): STAMPED `[PHASE 2][COMPLETE]` x3 (op + uuid = the src only; CONFIRMED 2026-12-10) + family row in `historical_reblades` (kind -- the field moved off the row --, dst_uuid, the reclaimed note). Idempotent duplicate add = ZERO rows (row 20). The protected `ruled-at` kind is rejected + deflected `protected_kind` (row 68) |
+| 20 | OK | `reblade_put` | **zero-event** — a duplicate add returns early (idempotent; rowcount 0 claims nothing — the S27b shape) |
+| 21 | OK | `reblade_delete` | Visit 6: STAMPED x3 + family row in `historical_reblades` (kind, dst_uuid = the dead endpoint -- replay re-fires by the (src, dst, kind) triple; note NULL, ruled 2026-12-09 -- replay doesn't care). Explicit removals mint; cascaded removals (delete/dissolve verbs, merge retarget) ride on the verb and mint nothing (row 6) |
 
 </details>
 
@@ -100,7 +100,7 @@ intended-value consistency fixes on rows 8/9 and the stale row-51 pointer in row
 | 58 | PENDING | rulings riding on host verbs | **host-side `rulings` array** (chain_put / blade_insert / open_item put ONLY; entries by NAME = rulings created): each fresh entry = one `ruling / put` ride-along FOLLOWING the host's primary row (emission-order principle: a reference is never emitted before its referent exists) + a disk-only edge + slot |
 | 67 | PENDING | rulings riding on `chain_split` | the split's ruling params: clone (default) = `(r, ruled-at, ∅→new-chain)` rows in slot order; move = `(r, ruled-at, src→dst)` rows in param order; stay = zero rows; the split's driver anchors BOTH order snapshots; a split NEVER cascade-kills a ruling |
 | 68 | PENDING | `ruled-at` kind protection | the kind is PROTECTED on the public reblade surface: `reblade_put` / `reblade_delete` with kind `ruled-at` are rejected + deflected `protected_kind` (ruling parentage lives in the ruling verb family and the structural verbs); the kind drops from `reblade_put`'s enum but stays in `reblades_of` / `follow` |
-| 69 | PENDING | `reblade_put` (update) | Create-or-update (ruled + built 2026-12-09): a re-add on an existing triple with a DIFFERENT note updates the live row -> ONE O1-style claim (field=kind, old==new -- the value slots carry the stamp) + the family row's POST-IMAGE (kind, dst, the new note -- the new value is in-hand on the write, ruled 2026-12-09). The note is presence-masked (omit = unchanged, explicit null clears -- open_item's shape); an identical re-add is a true no-op (zero rows, row 20's shape); an ABSENT note leaves the row untouched |
+| 69 | OK | `reblade_put` (update) | Create-or-update (ruled + built 2026-12-09): a re-add on an existing triple with a DIFFERENT note updates the live row -> ONE O1-style claim (field=kind, old==new -- the value slots carry the stamp) + the family row's POST-IMAGE (kind, dst, the new note -- the new value is in-hand on the write, ruled 2026-12-09). The note is presence-masked (omit = unchanged, explicit null clears -- open_item's shape); an identical re-add is a true no-op (zero rows, row 20's shape); an ABSENT note leaves the row untouched |
 
 </details>
 

@@ -138,7 +138,7 @@ class Delete(QatenaTestCase):
             self.sidecar_rev_rows(uuid=cid),
             [("chain / put", cid, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]",
               "[PHASE 2][COMPLETE]"),
-             ("reblade / put", cid, "--->[PHASE 2]", "--->[PHASE 2]", "--->[PHASE 2]"),
+             ("reblade / put", cid, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]"),
              ("chain / delete", cid, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]",
               "[PHASE 2][COMPLETE]")])
         # the births' names ride the family table; the delete adds none
@@ -152,7 +152,7 @@ class Delete(QatenaTestCase):
             self.sidecar_rev_rows(uuid=a),
             [("blade / insert", a, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]",
               "[PHASE 2][COMPLETE]"),
-             ("reblade / put", a, "--->[PHASE 2]", "--->[PHASE 2]", "--->[PHASE 2]")])
+             ("reblade / put", a, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]")])
         self.assertEqual(
             self.sidecar_rev_rows(uuid=b),
             [("blade / insert", b, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]",
