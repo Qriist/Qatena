@@ -116,10 +116,10 @@ class Delete(QatenaTestCase):
         other = self.verb("chain_put", name="Beta")["id"]
         a = self.verb("blade_insert", chain=cid, text="first line")["blade"]["id"]
         b = self.verb("blade_insert", chain=cid, text="second line")["blade"]["id"]
-        self.verb("reblade_add", src=a, dst=other, kind="source")   # outgoing from a blade
-        self.verb("reblade_add", src=cid, dst=b, kind="part-of")    # outgoing from header
+        self.verb("reblade_put", src=a, dst=other, kind="source")   # outgoing from a blade
+        self.verb("reblade_put", src=cid, dst=b, kind="part-of")    # outgoing from header
         tid = self.insert_open_item("anvil")
-        self.verb("reblade_add", src=tid, dst=cid, kind="see")      # incoming: preserved
+        self.verb("reblade_put", src=tid, dst=cid, kind="see")      # incoming: preserved
         res = self.verb("chain_delete", id=cid)
         self.assertEqual(len(res["incoming"]), 1)
         self.assertEqual(self.pkeys(), {(tid, cid, "see")})
@@ -138,7 +138,7 @@ class Delete(QatenaTestCase):
             self.sidecar_rev_rows(uuid=cid),
             [("chain / put", cid, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]",
               "[PHASE 2][COMPLETE]"),
-             ("reblade / add", cid, "--->[PHASE 2]", "--->[PHASE 2]", "--->[PHASE 2]"),
+             ("reblade / put", cid, "--->[PHASE 2]", "--->[PHASE 2]", "--->[PHASE 2]"),
              ("chain / delete", cid, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]",
               "[PHASE 2][COMPLETE]")])
         # the births' names ride the family table; the delete adds none
@@ -152,7 +152,7 @@ class Delete(QatenaTestCase):
             self.sidecar_rev_rows(uuid=a),
             [("blade / insert", a, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]",
               "[PHASE 2][COMPLETE]"),
-             ("reblade / add", a, "--->[PHASE 2]", "--->[PHASE 2]", "--->[PHASE 2]")])
+             ("reblade / put", a, "--->[PHASE 2]", "--->[PHASE 2]", "--->[PHASE 2]")])
         self.assertEqual(
             self.sidecar_rev_rows(uuid=b),
             [("blade / insert", b, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]",

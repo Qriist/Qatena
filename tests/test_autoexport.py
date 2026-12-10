@@ -257,7 +257,7 @@ class AutoexportTests(QatenaTestCase):
             self.assertFalse(e, p)
 
         with self.subTest("reblade inside the stack (excluded in 'none' mode)"):
-            p, e = self._write("reblade_add", src=cid, dst=bid, kind="see")
+            p, e = self._write("reblade_put", src=cid, dst=bid, kind="see")
             self.assertFalse(e, p)
 
         self.assertEqual(self._read(out), file_before)
@@ -454,7 +454,7 @@ class AutoexportTests(QatenaTestCase):
         self.assertEqual(s1, s2)
         self.assertEqual(len(s1), 64)  # sha256 hex
 
-        self.verb("reblade_add", src=cid, dst=bid, kind="see")  # excluded in 'none'
+        self.verb("reblade_put", src=cid, dst=bid, kind="see")  # excluded in 'none'
         self.assertEqual(sig(), s1)
 
         self.verb("blade_edit", id=bid, text="changed")
@@ -463,7 +463,7 @@ class AutoexportTests(QatenaTestCase):
         with self.subTest("the same reblades ARE signed in 'out' mode"):
             o1 = autoexport.stack_signature(
                 autoexport.compute_stack(self.conn, cid, "out"))
-            self.verb("reblade_add", src=cid, dst=bid, kind="supersedes")
+            self.verb("reblade_put", src=cid, dst=bid, kind="supersedes")
             o2 = autoexport.stack_signature(
                 autoexport.compute_stack(self.conn, cid, "out"))
             self.assertNotEqual(o1, o2)
@@ -536,9 +536,9 @@ class AutoexportTests(QatenaTestCase):
         i1 = self._blade_id(inside, "i one")
         i2 = self._blade_id(inside, "i two")
         o1 = self._blade_id(outside, "o one")
-        self.verb("reblade_add", src=inside, dst=o1, kind="see")
-        self.verb("reblade_add", src=o1, dst=inside, kind="source")
-        self.verb("reblade_add", src=i1, dst=i2, kind="part-of")
+        self.verb("reblade_put", src=inside, dst=o1, kind="see")
+        self.verb("reblade_put", src=o1, dst=inside, kind="source")
+        self.verb("reblade_put", src=i1, dst=i2, kind="part-of")
 
         def rows(path):
             doc = json.loads(self._read(path))
@@ -588,34 +588,34 @@ class AutoexportTests(QatenaTestCase):
         with self.subTest("none: reblade write touching E does not re-export"):
             out = fresh("none", "a")
             before = self._read(out)
-            self._write("reblade_add", src=inside, dst=o1, kind="see")
+            self._write("reblade_put", src=inside, dst=o1, kind="see")
             self.assertEqual(self._read(out), before)
         with self.subTest("out: own outbound reblade write re-exports"):
             out = fresh("out", "b")
             before = self._read(out)
-            self._write("reblade_add", src=inside, dst=o1, kind="supersedes")
+            self._write("reblade_put", src=inside, dst=o1, kind="supersedes")
             self.assertNotEqual(self._read(out), before)
         with self.subTest("out: external inbound reblade write does not re-export"):
             out = fresh("out", "c")
             before = self._read(out)
-            self._write("reblade_add", src=o1, dst=inside, kind="source")
+            self._write("reblade_put", src=o1, dst=inside, kind="source")
             self.assertEqual(self._read(out), before)
         with self.subTest("in: external inbound reblade write re-exports"):
             out = fresh("in", "d")
             before = self._read(out)
-            self._write("reblade_add", src=o1, dst=inside, kind="part-of")
+            self._write("reblade_put", src=o1, dst=inside, kind="part-of")
             self.assertNotEqual(self._read(out), before)
         with self.subTest("both: either direction re-exports"):
             out = fresh("both", "e")
             before = self._read(out)
-            self._write("reblade_add", src=o1, dst=inside, kind="see")
+            self._write("reblade_put", src=o1, dst=inside, kind="see")
             self.assertNotEqual(self._read(out), before)
 
     def test_reregister_mode_change_reexports(self):
         inside = self._make_chain("Inside", ("i one",))
         outside = self._make_chain("Outside", ("o one",))
         o1 = self._blade_id(outside, "o one")
-        self.verb("reblade_add", src=inside, dst=o1, kind="see")
+        self.verb("reblade_put", src=inside, dst=o1, kind="see")
         out = os.path.join(self._tmp, "mode.json")
         p, e = self._register(inside, out, reblade_fidelity="none")
         self.assertFalse(e, p)

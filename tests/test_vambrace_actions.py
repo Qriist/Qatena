@@ -1332,7 +1332,7 @@ class Acquire(Base):
         chain = self.routed(key, "chain_put", name="A",
                             intentions=[{"name": "I1"}])[0]["id"]
         self.routed(key, "blade_insert", chain=chain, text="b1")
-        self.routed(key, "reblade_add", src=chain, dst=chain, kind="see",
+        self.routed(key, "reblade_put", src=chain, dst=chain, kind="see",
                     note="n")
         self.routed(key, "open_item", action="put", name="oi1",
                     state="open", text="t")

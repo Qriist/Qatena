@@ -390,7 +390,7 @@ TOOLS = [
     },
     {
         "name": "batch",
-        "description": "Execute a list of write ops (chain_put, chain_delete, chain_split, chain_merge, blade_insert, blade_edit, blade_move, blade_delete, reblade_add, reblade_remove) atomically: one transaction, all-or-nothing, applied in order. Later ops observe earlier ops' effects, including auto-linking. Returns per-op results (with minted/candidates where applicable) and the single minted write id. Any op failure rolls back the whole batch.",
+        "description": "Execute a list of write ops (chain_put, chain_delete, chain_split, chain_merge, blade_insert, blade_edit, blade_move, blade_delete, reblade_put, reblade_delete) atomically: one transaction, all-or-nothing, applied in order. Later ops observe earlier ops' effects, including auto-linking. Returns per-op results (with minted/candidates where applicable) and the single minted write id. Any op failure rolls back the whole batch.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -417,8 +417,8 @@ TOOLS = [
                                     "blade_edit",
                                     "blade_move",
                                     "blade_delete",
-                                    "reblade_add",
-                                    "reblade_remove"
+                                    "reblade_put",
+                                    "reblade_delete"
                                 ]
                             },
                             "args_chain_put": {
@@ -668,7 +668,7 @@ TOOLS = [
                                     }
                                 }
                             },
-                            "args_reblade_add": {
+                            "args_reblade_put": {
                                 "type": "object",
                                 "properties": {
                                     "src": {
@@ -700,7 +700,7 @@ TOOLS = [
                                     }
                                 }
                             },
-                            "args_reblade_remove": {
+                            "args_reblade_delete": {
                                 "type": "object",
                                 "properties": {
                                     "src": {
@@ -739,8 +739,8 @@ TOOLS = [
         }
     },
     {
-        "name": "reblade_add",
-        "description": "Create-or-update an explicit typed link between two UUIDs. kind is the semantic relationship, never the endpoint type (that is implicit in the UUID). Endpoints must resolve in the tracked entity space (the timeline and registers are not endpoints). Create-or-update: on an existing (src, dst, kind) the note is presence-masked -- omit to leave it unchanged, explicit null clears, a string sets it (an identical re-add is a zero-row no-op); the endpoints and kind are never changed (remove the edge and re-add to change them). kind 'ruled-at' is PROTECTED: ruling parentage lives in the ruling verb family and the structural verbs, so reblade_add / reblade_remove with that kind are rejected (protected_kind) and deflected. Returns the reblade and the minted write id.",
+        "name": "reblade_put",
+        "description": "Create-or-update an explicit typed link between two UUIDs. kind is the semantic relationship, never the endpoint type (that is implicit in the UUID). Endpoints must resolve in the tracked entity space (the timeline and registers are not endpoints). Create-or-update: on an existing (src, dst, kind) the note is presence-masked -- omit to leave it unchanged, explicit null clears, a string sets it (an identical re-add is a zero-row no-op); the endpoints and kind are never changed (remove the edge and re-add to change them). kind 'ruled-at' is PROTECTED: ruling parentage lives in the ruling verb family and the structural verbs, so reblade_put / reblade_delete with that kind are rejected (protected_kind) and deflected. Returns the reblade and the minted write id.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -789,7 +789,7 @@ TOOLS = [
         }
     },
     {
-        "name": "reblade_remove",
+        "name": "reblade_delete",
         "description": "Remove the reblade identified by (src, dst, kind). Errors with not_found if absent. Returns the removed reblade and the minted write id.",
         "inputSchema": {
             "type": "object",
@@ -1036,7 +1036,7 @@ TOOLS = [
     },
     {
         "name": "ruling",
-        "description": "The write surface for the ruling space. A ruling sits under one or more parents (chains / blades / open items) via `ruled-at` edges, ordered per parent (the fourth ordering axis). Actions: put (upsert by name; parents = UUID array -- REQUIRED on a fresh mint, optional on an update (a found ruling already has a parent), deduped, each a chain / blade / open item; fresh = one primary row, a row-changing update (a content column OR a gained parent) = one O1 row, a no-op = zero rows; parent edges are disk-only and mint nothing), move (the 1:1 parentage transfer: requires EXACTLY one live parent, one row, old -> new; a move onto the current parent is a true no-op; the batch remove-then-add footgun is gone with the reblade closure), detach (pops the listed parents WITHOUT destroying the ruling; one row per detached parent, param order; a detach that would leave ZERO live parents is ORPHAN-RESCUED in the same transaction into the server-constant chain 'Orphaned Qatena Rulings' (the pen is born only on the first-ever orphanage; the response carries the orphaned marker); popping the pen as the SOLE live parent is REFUSED not_empty - with exactly one parent, ruling delete force1 is the verb that finishes the job), delete (default REJECTS not_empty returning ALL live parent UUIDs; force1 succeeds iff EXACTLY one live parent, minting exactly one forensic row - the sole death gate). Rulings are never autolink targets, and kind 'ruled-at' is protected on the public reblade surface (reblade_add / reblade_remove with it are rejected protected_kind and deflected). A parent that ends a verb empty contributes no ordering rows. Returns the ruling record, its post-verb live parents, and the minted write id.",
+        "description": "The write surface for the ruling space. A ruling sits under one or more parents (chains / blades / open items) via `ruled-at` edges, ordered per parent (the fourth ordering axis). Actions: put (upsert by name; parents = UUID array -- REQUIRED on a fresh mint, optional on an update (a found ruling already has a parent), deduped, each a chain / blade / open item; fresh = one primary row, a row-changing update (a content column OR a gained parent) = one O1 row, a no-op = zero rows; parent edges are disk-only and mint nothing), move (the 1:1 parentage transfer: requires EXACTLY one live parent, one row, old -> new; a move onto the current parent is a true no-op; the batch remove-then-add footgun is gone with the reblade closure), detach (pops the listed parents WITHOUT destroying the ruling; one row per detached parent, param order; a detach that would leave ZERO live parents is ORPHAN-RESCUED in the same transaction into the server-constant chain 'Orphaned Qatena Rulings' (the pen is born only on the first-ever orphanage; the response carries the orphaned marker); popping the pen as the SOLE live parent is REFUSED not_empty - with exactly one parent, ruling delete force1 is the verb that finishes the job), delete (default REJECTS not_empty returning ALL live parent UUIDs; force1 succeeds iff EXACTLY one live parent, minting exactly one forensic row - the sole death gate). Rulings are never autolink targets, and kind 'ruled-at' is protected on the public reblade surface (reblade_put / reblade_delete with it are rejected protected_kind and deflected). A parent that ends a verb empty contributes no ordering rows. Returns the ruling record, its post-verb live parents, and the minted write id.",
         "inputSchema": {
             "type": "object",
             "properties": {

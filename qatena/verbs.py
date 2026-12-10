@@ -436,8 +436,8 @@ def _mint_events(conn, write_id, tx):
                     "(history_id, write_id, chain_id, blade_id, "
                     "blade_text, reordered) VALUES (?, ?, ?, ?, ?, ?)",
                     (hid, write_id, *family))
-            elif op in (_op_token("reblade_add"),
-                        _op_token("reblade_remove")):
+            elif op in (_op_token("reblade_put"),
+                        _op_token("reblade_delete")):
                 conn.execute(
                     "INSERT INTO hist.historical_reblades "
                     "(history_id, write_id, kind, dst_uuid, note) "
@@ -538,8 +538,8 @@ _OP_TOKENS = {
     "blade_edit": "blade / edit",
     "blade_move": "blade / move",
     "blade_delete": "blade / delete",
-    "reblade_add": "reblade / add",
-    "reblade_remove": "reblade / remove",
+    "reblade_put": "reblade / put",
+    "reblade_delete": "reblade / delete",
 }
 _OP_CLASSES = {  # action verbs: class + " / " + the request's action
     "open_item": "open_item",
@@ -664,8 +664,8 @@ _PHASE2_STAMPS = {
     # anchor's op token tells birth-vs-death). Idempotent duplicate
     # add claims nothing. ruled-at is protected (the closure) -- it
     # never reaches this table via the public surface.
-    _OP_TOKENS["reblade_add"]: PHASE2_STAMP_IN_DISCUSSION,
-    _OP_TOKENS["reblade_remove"]: PHASE2_STAMP_IN_DISCUSSION,
+    _OP_TOKENS["reblade_put"]: PHASE2_STAMP_IN_DISCUSSION,
+    _OP_TOKENS["reblade_delete"]: PHASE2_STAMP_IN_DISCUSSION,
 }
 
 
@@ -963,7 +963,7 @@ def _autolink(conn, tx, src_blade_id, text):
     # NO history rows for the minted refs (ruled 2026-12-02, one verb =
     # one history_id): the autolink is an automatic consequence inherent
     # to the carrying blade verb -- replay re-fires the verb and the
-    # autolink re-derives. Explicit reblade_add keeps its first-class row.
+    # autolink re-derives. Explicit reblade_put keeps its first-class row.
     return {h["id"] for h in exact}, minted, candidates
 
 
@@ -1715,7 +1715,7 @@ def _check_kind(conn, kind):
         raise VerbError("validation_failed", f"unknown reblade kind {kind!r} (known: {known})")
 
 
-def _h_reblade_add(conn, args, tx):
+def _h_reblade_put(conn, args, tx):
     src, dst = args.get("src"), args.get("dst")
     kind, note = args.get("kind"), args.get("note")
     # The reblade closure (ruled 2026-12-03): ruled-at edges live in the
@@ -1785,10 +1785,10 @@ def _h_reblade_add(conn, args, tx):
     return {"reblade": _pd(src, dst, kind, note, tx.now)}
 
 
-def _h_reblade_remove(conn, args, tx):
+def _h_reblade_delete(conn, args, tx):
     src, dst, kind = args.get("src"), args.get("dst"), args.get("kind")
     # The reblade closure (ruled 2026-12-03): the public surface never touches
-    # ruled-at edges -- reject + deflect (protected_kind), as on reblade_add.
+    # ruled-at edges -- reject + deflect (protected_kind), as on reblade_put.
     if kind == RULED_AT:
         raise VerbError(
             "protected_kind",
@@ -1822,7 +1822,7 @@ def _h_reblade_remove(conn, args, tx):
 _BATCH_OPS = (
     "chain_put", "chain_delete", "chain_split", "chain_merge",
     "blade_insert", "blade_edit", "blade_move", "blade_delete",
-    "reblade_add", "reblade_remove",
+    "reblade_put", "reblade_delete",
 )
 
 
@@ -3960,8 +3960,8 @@ _WRITE_DISPATCH = {
     "blade_edit": _h_blade_edit,
     "blade_move": _h_blade_move,
     "blade_delete": _h_blade_delete,
-    "reblade_add": _h_reblade_add,
-    "reblade_remove": _h_reblade_remove,
+    "reblade_put": _h_reblade_put,
+    "reblade_delete": _h_reblade_delete,
     "batch": _h_batch,
     "open_item": _h_open_item,
     "intention": _h_intention,

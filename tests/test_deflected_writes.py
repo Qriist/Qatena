@@ -96,10 +96,10 @@ class SingleVerbDeflection(DeflectedTestCase):
         row = self._deflect("blade_insert", {"chain": "C1", "text": "b", "index": 1})
         self.assertEqual(json.loads(row["args"]), {"chain": "C1", "index": 1, "text": "b"})
 
-    def test_reblade_add_unresolvable_dst(self):
+    def test_reblade_put_unresolvable_dst(self):
         chain = self._mk_chain("C1")
         dst = new_uuid7()
-        row = self._deflect("reblade_add", {"src": chain["id"], "dst": dst, "kind": "see"})
+        row = self._deflect("reblade_put", {"src": chain["id"], "dst": dst, "kind": "see"})
         self.assertEqual(json.loads(row["args"]),
                          {"dst": dst, "kind": "see", "src": chain["id"]})
 
@@ -242,7 +242,7 @@ class AutoClear(DeflectedTestCase):
         self.assertEqual(canon_args(a), canon_args(b))
         chain = self._mk_chain("C1")
         tid = new_uuid7()
-        self.route("reblade_add", src=chain["id"], dst=tid, kind="see")  # fails: unresolvable
+        self.route("reblade_put", src=chain["id"], dst=tid, kind="see")  # fails: unresolvable
         self.assertEqual(len(self.rows(state="pending")), 1)
         now = db.now_ns()
         self.conn.execute(
@@ -250,7 +250,7 @@ class AutoClear(DeflectedTestCase):
             "VALUES (?, ?, ?, ?, ?, ?)",
             (tid, "An item", "open", None, now, now))
         self.conn.commit()
-        self.route("reblade_add", kind="see", dst=tid, src=chain["id"])  # succeeds; key order differs
+        self.route("reblade_put", kind="see", dst=tid, src=chain["id"])  # succeeds; key order differs
         self.assertEqual(len(self.rows(state="pending")), 0)
         self.assertEqual(len(self.rows(state="cleared")), 1)
 
@@ -317,7 +317,7 @@ class AutoClear(DeflectedTestCase):
     def test_idempotent_success_write_clears_and_stays(self):
         chain = self._mk_chain("C1")
         tid = new_uuid7()  # pre-minted: an open item will be inserted under this id
-        self.route("reblade_add", src=chain["id"], dst=tid, kind="see")  # fails: unresolvable
+        self.route("reblade_put", src=chain["id"], dst=tid, kind="see")  # fails: unresolvable
         self.assertEqual(len(self.rows(state="pending")), 1)
         # make the endpoint resolve (direct SQL, like the open_item/ruling fixtures)
         now = db.now_ns()
@@ -327,13 +327,13 @@ class AutoClear(DeflectedTestCase):
             (tid, "An item", "open", None, now, now))
         self.conn.commit()
         # identical re-issue now succeeds and pays off the row
-        p1, e1 = self.route("reblade_add", src=chain["id"], dst=tid, kind="see")
+        p1, e1 = self.route("reblade_put", src=chain["id"], dst=tid, kind="see")
         self.assertFalse(e1, p1)
         row = self.rows()[0]
         self.assertEqual(row["state"], "cleared")
         # the idempotent no-op re-issue (reblade already exists) must not
         # append a row, un-clear, or mint a deflection
-        p2, e2 = self.route("reblade_add", src=chain["id"], dst=tid, kind="see")
+        p2, e2 = self.route("reblade_put", src=chain["id"], dst=tid, kind="see")
         self.assertFalse(e2, p2)
         self.assertEqual(p2["reblade"]["src"], chain["id"])
         self.assertEqual(len(self.rows()), 1)

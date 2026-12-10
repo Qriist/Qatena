@@ -24,7 +24,7 @@ from helpers import REPO_ROOT, UUID7_RE
 ROUTED_TOOLS = {
     "chain_put", "chain_delete", "chain_split", "chain_merge",
     "blade_insert", "blade_edit", "blade_move", "blade_delete",
-    "batch", "reblade_add", "reblade_remove", "open_item",
+    "batch", "reblade_put", "reblade_delete", "open_item",
     "intention", "ruling", "deflected_write",
     "get", "search", "list", "reblades_of", "follow", "history",
 }

@@ -280,8 +280,8 @@ class RebladesOf(QatenaTestCase):
     def test_in_out_both_with_resolved_endpoint_names(self):
         cid = self.verb("chain_put", name="The Forge")["id"]
         tid = self.insert_open_item("anvil")
-        self.verb("reblade_add", src=cid, dst=tid, kind="source", note="prov")
-        self.verb("reblade_add", src=tid, dst=cid, kind="see")
+        self.verb("reblade_put", src=cid, dst=tid, kind="source", note="prov")
+        self.verb("reblade_put", src=tid, dst=cid, kind="see")
         out = self.verb("reblades_of", id=cid, direction="out")["edges"]
         self.assertEqual(len(out), 1)
         e = out[0]
@@ -299,8 +299,8 @@ class RebladesOf(QatenaTestCase):
     def test_kind_filter(self):
         cid = self.verb("chain_put", name="The Forge")["id"]
         tid = self.insert_open_item("anvil")
-        self.verb("reblade_add", src=cid, dst=tid, kind="source")
-        self.verb("reblade_add", src=cid, dst=tid, kind="see")
+        self.verb("reblade_put", src=cid, dst=tid, kind="source")
+        self.verb("reblade_put", src=cid, dst=tid, kind="see")
         edges = self.verb("reblades_of", id=cid, kind="see")["edges"]
         self.assertEqual(len(edges), 1)
         self.assertEqual(edges[0]["kind"], "see")
@@ -309,7 +309,7 @@ class RebladesOf(QatenaTestCase):
         cid = self.verb("chain_put", name="The Forge")["id"]
         bid = insert(self, cid, "first line")["blade"]["id"]
         tid = self.insert_open_item("anvil")
-        self.verb("reblade_add", src=tid, dst=bid, kind="source")
+        self.verb("reblade_put", src=tid, dst=bid, kind="source")
         e = self.verb("reblades_of", id=bid, direction="in")["edges"][0]
         self.assertEqual((e["dst_space"], e["dst_name"]), ("blade", "The Forge"))
 
@@ -326,8 +326,8 @@ class Follow(QatenaTestCase):
         a = self.verb("chain_put", name="A1")["id"]
         b = self.verb("chain_put", name="B2")["id"]
         c = self.verb("chain_put", name="C3")["id"]
-        self.verb("reblade_add", src=a, dst=b, kind="see")
-        self.verb("reblade_add", src=b, dst=c, kind="source")
+        self.verb("reblade_put", src=a, dst=b, kind="see")
+        self.verb("reblade_put", src=b, dst=c, kind="source")
         return a, b, c
 
     def test_out_respects_max_hops(self):
@@ -358,8 +358,8 @@ class Follow(QatenaTestCase):
     def test_cycle_pruned(self):
         a = self.verb("chain_put", name="Loop A")["id"]
         b = self.verb("chain_put", name="Loop B")["id"]
-        self.verb("reblade_add", src=a, dst=b, kind="see")
-        self.verb("reblade_add", src=b, dst=a, kind="see")
+        self.verb("reblade_put", src=a, dst=b, kind="see")
+        self.verb("reblade_put", src=b, dst=a, kind="see")
         res = self.verb("follow", **{"from": a, "direction": "out", "max_hops": 5})
         self.assertEqual([n["uuid"] for n in res["nodes"]], [a, b])  # a not revisited
 
@@ -367,8 +367,8 @@ class Follow(QatenaTestCase):
         a = self.verb("chain_put", name="A1")["id"]
         b = self.verb("chain_put", name="B2")["id"]
         c = self.verb("chain_put", name="C3")["id"]
-        self.verb("reblade_add", src=a, dst=b, kind="source")
-        self.verb("reblade_add", src=a, dst=c, kind="see")
+        self.verb("reblade_put", src=a, dst=b, kind="source")
+        self.verb("reblade_put", src=a, dst=c, kind="see")
         res = self.verb("follow", **{"from": a, "kinds": ["see"], "max_hops": 2})
         self.assertEqual({n["uuid"] for n in res["nodes"]}, {a, c})
 
@@ -386,7 +386,7 @@ class Follow(QatenaTestCase):
         b1 = insert(self, a, "first line")["blade"]["id"]
         b2 = insert(self, a, "second line")["blade"]["id"]
         d = self.verb("chain_put", name="D4")["id"]
-        self.verb("reblade_add", src=d, dst=a, kind="part-of")
+        self.verb("reblade_put", src=d, dst=a, kind="part-of")
         res = self.verb("follow", **{"from": d, "expand_chains": True, "max_hops": 1})
         node_a = [n for n in res["nodes"] if n["uuid"] == a][0]
         self.assertEqual(node_a["blades"], [b1, b2])

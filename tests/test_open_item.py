@@ -245,7 +245,7 @@ class Delete(QatenaTestCase):
     def _item_with_incoming(self):
         oid = self.verb("open_item", action="put", name="Alpha")["id"]
         cid = self.verb("chain_put", name="Forge")["id"]
-        self.verb("reblade_add", src=cid, dst=oid, kind="see")  # incoming
+        self.verb("reblade_put", src=cid, dst=oid, kind="see")  # incoming
         return oid, cid
 
     def test_delete_by_id_reports_incoming(self):
@@ -268,7 +268,7 @@ class Delete(QatenaTestCase):
     def test_delete_removes_outgoing_keeps_incoming(self):
         oid, cid = self._item_with_incoming()
         other = self.verb("chain_put", name="Voyager")["id"]
-        self.verb("reblade_add", src=oid, dst=other, kind="source")  # outgoing
+        self.verb("reblade_put", src=oid, dst=other, kind="source")  # outgoing
         self.verb("open_item", action="delete", id=oid)
         self.assertEqual(self.pkeys(), {(cid, oid, "see")})
 

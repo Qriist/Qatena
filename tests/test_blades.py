@@ -153,7 +153,7 @@ class Move(QatenaTestCase):
         a = insert(self, c1, "first line")["blade"]["id"]
         m = insert(self, c1, "second line")["blade"]["id"]
         b = insert(self, c2, "third line")["blade"]["id"]
-        self.verb("reblade_add", src=a, dst=b, kind="see")
+        self.verb("reblade_put", src=a, dst=b, kind="see")
         before = self.pkeys()
         res = self.verb("blade_move", id=m, to_chain=c2, index=0)
         self.assertEqual(res["blade"]["chain_id"], c2)
@@ -189,8 +189,8 @@ class Delete(QatenaTestCase):
         b = insert(self, cid, "second line")["blade"]["id"]
         c = insert(self, cid, "third line")["blade"]["id"]
         tid = self.insert_open_item("anvil")
-        self.verb("reblade_add", src=a, dst=b, kind="see")       # outgoing from a
-        self.verb("reblade_add", src=tid, dst=a, kind="source")  # incoming to a
+        self.verb("reblade_put", src=a, dst=b, kind="see")       # outgoing from a
+        self.verb("reblade_put", src=tid, dst=a, kind="source")  # incoming to a
         n = self.log_count()
         res = self.verb("blade_delete", id=a)
         self.assertIn("write_id", res)
@@ -281,7 +281,7 @@ class AutoLink(QatenaTestCase):
         # the insert mints its ONE row (stamped, visit 5 -- the text
         # rides historical_chain_blades); the autolinked
         # name-ref is a disk-only consequence (ruled 2026-12-02, one
-        # user-requestable verb = one history_id; explicit reblade_add is
+        # user-requestable verb = one history_id; explicit reblade_put is
         # the first-class path)
         self.assertEqual(
             self.sidecar_rev_rows(uuid=bid),

@@ -81,9 +81,9 @@ intended-value consistency fixes on rows 8/9 and the stale row-51 pointer in row
 
 | # | Review State | Verb/Action | history_id Mint Event |
 |---|--------------|-------------|-----------------------|
-| 19 | PENDING | `reblade_add` | Visit 6 (ruled + built 2026-12-09): STAMPED `--->[PHASE 2]` x3 (op + uuid = the src only) + family row in `historical_reblades` (kind -- the field moved off the row --, dst_uuid, the reclaimed note). Idempotent duplicate add = ZERO rows (row 20). The protected `ruled-at` kind is rejected + deflected `protected_kind` (row 68) |
-| 20 | PENDING | `reblade_add` | **zero-event** — a duplicate add returns early (idempotent; rowcount 0 claims nothing — the S27b shape) |
-| 21 | PENDING | `reblade_remove` | Visit 6: STAMPED x3 + family row in `historical_reblades` (kind, dst_uuid = the dead endpoint -- replay re-fires by the (src, dst, kind) triple; note NULL, ruled 2026-12-09 -- replay doesn't care). Explicit removals mint; cascaded removals (delete/dissolve verbs, merge retarget) ride on the verb and mint nothing (row 6) |
+| 19 | PENDING | `reblade_put` | Visit 6 (ruled + built 2026-12-09): STAMPED `--->[PHASE 2]` x3 (op + uuid = the src only) + family row in `historical_reblades` (kind -- the field moved off the row --, dst_uuid, the reclaimed note). Idempotent duplicate add = ZERO rows (row 20). The protected `ruled-at` kind is rejected + deflected `protected_kind` (row 68) |
+| 20 | PENDING | `reblade_put` | **zero-event** — a duplicate add returns early (idempotent; rowcount 0 claims nothing — the S27b shape) |
+| 21 | PENDING | `reblade_delete` | Visit 6: STAMPED x3 + family row in `historical_reblades` (kind, dst_uuid = the dead endpoint -- replay re-fires by the (src, dst, kind) triple; note NULL, ruled 2026-12-09 -- replay doesn't care). Explicit removals mint; cascaded removals (delete/dissolve verbs, merge retarget) ride on the verb and mint nothing (row 6) |
 
 </details>
 
@@ -99,8 +99,8 @@ intended-value consistency fixes on rows 8/9 and the stale row-51 pointer in row
 | 57 | PENDING | `ruling` delete | default REJECTS `not_empty` (returns ALL live parent UUIDs, mints nothing); `force1` succeeds iff EXACTLY one live parent → exactly one forensic row `(rid, name, name→∅)` — the sole death gate; a ruling's zero-live-parents death from a delete verb's cascade (chain_delete incl. its blades, blade_delete, open_item delete) is inherent / unclaimed / re-derived — killed rulings reported (uuid + name) at those three sites (rows 6/18/27) |
 | 58 | PENDING | rulings riding on host verbs | **host-side `rulings` array** (chain_put / blade_insert / open_item put ONLY; entries by NAME = rulings created): each fresh entry = one `ruling / put` ride-along FOLLOWING the host's primary row (emission-order principle: a reference is never emitted before its referent exists) + a disk-only edge + slot |
 | 67 | PENDING | rulings riding on `chain_split` | the split's ruling params: clone (default) = `(r, ruled-at, ∅→new-chain)` rows in slot order; move = `(r, ruled-at, src→dst)` rows in param order; stay = zero rows; the split's driver anchors BOTH order snapshots; a split NEVER cascade-kills a ruling |
-| 68 | PENDING | `ruled-at` kind protection | the kind is PROTECTED on the public reblade surface: `reblade_add` / `reblade_remove` with kind `ruled-at` are rejected + deflected `protected_kind` (ruling parentage lives in the ruling verb family and the structural verbs); the kind drops from `reblade_add`'s enum but stays in `reblades_of` / `follow` |
-| 69 | PENDING | `reblade_add` (update) | Create-or-update (ruled + built 2026-12-09): a re-add on an existing triple with a DIFFERENT note updates the live row -> ONE O1-style claim (field=kind, old==new -- the value slots carry the stamp) + the family row's POST-IMAGE (kind, dst, the new note -- the new value is in-hand on the write, ruled 2026-12-09). The note is presence-masked (omit = unchanged, explicit null clears -- open_item's shape); an identical re-add is a true no-op (zero rows, row 20's shape); an ABSENT note leaves the row untouched |
+| 68 | PENDING | `ruled-at` kind protection | the kind is PROTECTED on the public reblade surface: `reblade_put` / `reblade_delete` with kind `ruled-at` are rejected + deflected `protected_kind` (ruling parentage lives in the ruling verb family and the structural verbs); the kind drops from `reblade_put`'s enum but stays in `reblades_of` / `follow` |
+| 69 | PENDING | `reblade_put` (update) | Create-or-update (ruled + built 2026-12-09): a re-add on an existing triple with a DIFFERENT note updates the live row -> ONE O1-style claim (field=kind, old==new -- the value slots carry the stamp) + the family row's POST-IMAGE (kind, dst, the new note -- the new value is in-hand on the write, ruled 2026-12-09). The note is presence-masked (omit = unchanged, explicit null clears -- open_item's shape); an identical re-add is a true no-op (zero rows, row 20's shape); an ABSENT note leaves the row untouched |
 
 </details>
 
@@ -178,7 +178,7 @@ old system's intended values, not the interim stamps).
 
 *Current behavior:* positionally-identical same-chain `blade_move` (the J1
 true no-op — cross-chain travel claims the `chain` row and a same-chain
-different-position move claims its O1, 2026-12-01) · duplicate `reblade_add` ·
+different-position move claims its O1, 2026-12-01) · duplicate `reblade_put` ·
 no-op `open_item`/`chain_put`/`intention` put or identical-text `blade_edit` (a refining-only intention put
 claims its O1 row — the full-bijection ruling, 2026-12-01; only the true
 no-op lands here) · `intention` move to == from (the J1 shape, response
@@ -226,12 +226,12 @@ deflection-cache insert on a failed write.
 
 1. **Cascade reblade deletion mints no events** — `chain_delete`, `blade_delete`,
    `open_item` delete, merge dedupe, and merge *retarget* all remove/rewrite reblade rows
-   silently, while explicit `reblade_add`/`remove`/autolink do mint. Asymmetric.
+   silently, while explicit `reblade_put`/`remove`/autolink do mint. Asymmetric.
    **RESOLVED BY RULING (2026-12-01 18:11 + one-verb 2026-12-02): the asymmetry is by
    design** — cascades ride on the verb: verb-inherent consequences are
    modified-but-unclaimed and re-derived on replay by re-firing the verb (rewinds cut at
    write_id boundaries); only DISCRETE user-requestable actions mint (explicit
-   reblade_add/remove; the deliberate detach/attach/move verbs). Rows 6/21/57.
+   reblade_put/remove; the deliberate detach/attach/move verbs). Rows 6/21/57.
 2. **`intention` delete has no forensic row**, unlike `chain_delete` (name→∅),
    `blade_delete` (text→∅), `open_item` delete (all columns→∅).
    **RESOLVED (2026-12-01 fix; the step-27 violator of the full-bijection ruling):**

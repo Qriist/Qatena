@@ -1304,12 +1304,12 @@ class NeverMints(Base):
     family row (kind, dst, the note); remove mints the stamped row +
     the family row (kind, dst, note NULL -- ruled 2026-12-09)."""
 
-    def test_reblade_add_and_remove_mint_the_src_kind_rows(self):
+    def test_reblade_put_and_remove_mint_the_src_kind_rows(self):
         key = self.make()
         a = self.w(key, "chain_put", name="A")["id"]
         b = self.w(key, "chain_put", name="B")["id"]
-        self.w(key, "reblade_add", src=a, dst=b, kind="see", note="n")
-        self.w(key, "reblade_remove", src=a, dst=b, kind="see")
+        self.w(key, "reblade_put", src=a, dst=b, kind="see", note="n")
+        self.w(key, "reblade_delete", src=a, dst=b, kind="see")
         after = self.rev_rows(self.sidecar_path(key))
         # the birth frame + the two stamped chain rows (visit 4) +
         # the reblade pair,
@@ -1504,7 +1504,7 @@ class HistoryResponse(Base):
         # own stamped row under the SRC uuid (the kind + dst ride
         # historical_reblades), so it sits in the window and joins the
         # trace with its rows
-        self.w(key, "reblade_add", src=a, dst=b, kind="see")
+        self.w(key, "reblade_put", src=a, dst=b, kind="see")
         self.w(key, "chain_put", id=a, name="C")
         payload, is_error = self.r(key, "history", id=a)
         self.assertFalse(is_error, repr(payload))
@@ -1517,7 +1517,7 @@ class HistoryResponse(Base):
         # range: every touching write inside it, newest first
         self.assertEqual(
             [t["ops"] for t in payload["trace"]],
-            [["chain / put"], ["reblade / add"], ["chain / put"]])
+            [["chain / put"], ["reblade / put"], ["chain / put"]])
         for row in payload["trace"]:
             self.assertEqual(sorted(row),
                              ["created", "ops", "rows", "write_id"])
@@ -1772,7 +1772,7 @@ class ReadSurface(Base):
         key = self.make()
         a = self.w(key, "chain_put", name="A")["id"]
         b = self.w(key, "chain_put", name="B")["id"]
-        self.w(key, "reblade_add", src=a, dst=b, kind="see")
+        self.w(key, "reblade_put", src=a, dst=b, kind="see")
         payload, is_error = self.r(key, "reblades_of", id=a, count=True)
         self.assertFalse(is_error, repr(payload))
         self.assertEqual(payload, {"count": 1, "total": 1})
@@ -1908,7 +1908,7 @@ class FamilyDispatch(Base):
             conn.execute(
                 "ATTACH DATABASE ? AS hist", (self.sidecar_path(key),))
             # ruling / put is STILL unrouted (the ruling family is
-            # unvisited -- no dispatch branch); reblade / add became
+            # unvisited -- no dispatch branch); reblade / put became
             # ROUTED with visit 6 (historical_reblades), the blade
             # family with visit 5, chain / put with visit 4
             tx = verbs._Tx(db.now_ns(), "ruling / put")

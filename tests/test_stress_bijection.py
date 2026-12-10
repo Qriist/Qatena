@@ -107,7 +107,7 @@ Per write the test asserts:
       rows. The snapshot rows mint NO history rows and NO history_refs
       mirror (they are a sibling append-only log, outside the bijection
       subject set).
-  (d) the reblade event rows == the EXPLICIT reblade_add / reblade_remove
+  (d) the reblade event rows == the EXPLICIT reblade_put / reblade_delete
       ops of the write (an idempotent duplicate add claims nothing; the
       autolink name-refs, the split's traveler refs, and the merge's
       retarget pair are disk-only). The ruled-at kind is NEVER explicit
@@ -983,37 +983,37 @@ class StressBijection(unittest.TestCase):
             # -- (d) the reblade rows == the explicit reblade ops --------
             # (ruled 2026-12-02: the autolink name-refs, the split's
             # traveler refs, and the merge's retarget pair are disk-only
-            # -- only EXPLICIT reblade_add / reblade_remove claim rows,
+            # -- only EXPLICIT reblade_put / reblade_delete claim rows,
             # and an idempotent duplicate add claims none.) The row
             # carried (uuid=src, field=kind, dst in new_val/old_val).
             # Visit 6 stamped the value slots (the kind + dst + note
             # ride historical_reblades) -- the row identity is op +
             # uuid (the src) alone; multiplicity matters, so LISTS.
             add_rows = sorted(r["uuid"] for r in rows
-                              if r["op"] == "reblade / add")
+                              if r["op"] == "reblade / put")
             rem_rows = sorted(r["uuid"] for r in rows
-                              if r["op"] == "reblade / remove")
+                              if r["op"] == "reblade / delete")
             exp_add, exp_rem = [], []
             live = set(pre_t["reblades"])  # running: a batched op's
             for ov, oa, _om in ops:        # pre-state is the prior op's post
-                if ov == "reblade_add":
+                if ov == "reblade_put":
                     t = (oa["src"], oa["dst"], oa["kind"])
                     if t not in live:
                         exp_add.append(oa["src"])
                     # else an idempotent duplicate: zero-event
                     live.add(t)
-                elif ov == "reblade_remove":
+                elif ov == "reblade_delete":
                     t = (oa["src"], oa["dst"], oa["kind"])
                     self.assertIn(t, live,
-                                  f"{label}: reblade_remove of an absent link")
+                                  f"{label}: reblade_delete of an absent link")
                     exp_rem.append(oa["src"])
                     live.discard(t)
             self.assertEqual(add_rows, sorted(exp_add),
-                             f"{label}: reblade_add rows != the explicit "
-                             f"reblade_add ops")
+                             f"{label}: reblade_put rows != the explicit "
+                             f"reblade_put ops")
             self.assertEqual(rem_rows, sorted(exp_rem),
-                             f"{label}: reblade_remove rows != the explicit "
-                             f"reblade_remove ops")
+                             f"{label}: reblade_delete rows != the explicit "
+                             f"reblade_delete ops")
 
     # ------------------------------------------------------------------
     # pickers (live state, deterministic per seed)
@@ -1099,7 +1099,7 @@ class StressBijection(unittest.TestCase):
     def _live_reblade(self):
         """A reblade whose BOTH endpoints still resolve (deletes preserve
         incoming reblades -- the dangling ones are legal rows, just not
-        valid reblade_add targets)."""
+        valid reblade_put targets)."""
         r = self._q(
             "SELECT r.src_uuid, r.dst_uuid, r.kind FROM reblades r "
             "WHERE (EXISTS (SELECT 1 FROM chain_headers h WHERE h.id = r.dst_uuid) "
@@ -1298,7 +1298,7 @@ class StressBijection(unittest.TestCase):
         b20 = self._q("SELECT id, chain_id FROM chain_blades WHERE id = ?",
                       (b20_id,))
         c20 = self._other_chain(b20["chain_id"])
-        self._write("S20a reblade_add (blade -> chain)", "reblade_add",
+        self._write("S20a reblade_put (blade -> chain)", "reblade_put",
                     {"src": b20["id"], "dst": c20, "kind": "source",
                      "note": "stress"}, {})
         self._write("S20b blade_delete (outgoing reblade dies)",
@@ -1331,8 +1331,8 @@ class StressBijection(unittest.TestCase):
         foldc = self._chain_with(2)
         intoc = self._other_chain(foldc)
         fsrc = self._orders(self._other_chain(foldc))[0]
-        self._write("S23a reblade_add (incoming to the fold chain)",
-                    "reblade_add", {"src": fsrc, "dst": foldc, "kind": "see"},
+        self._write("S23a reblade_put (incoming to the fold chain)",
+                    "reblade_put", {"src": fsrc, "dst": foldc, "kind": "see"},
                     {})
         self._write("S23 chain_merge (travels + retarget pair)",
                     "chain_merge", {"into": intoc, "fold": foldc},
@@ -1364,8 +1364,8 @@ class StressBijection(unittest.TestCase):
         intoc3 = self._other_chain(foldc3)
         tgt3 = self._first_chain(exclude=(foldc3, intoc3))
         self.assertIsNotNone(tgt3, "the fixture needs a third chain for S25")
-        self._write("S25a reblade_add (outgoing from the fold header)",
-                    "reblade_add",
+        self._write("S25a reblade_put (outgoing from the fold header)",
+                    "reblade_put",
                     {"src": foldc3, "dst": tgt3, "kind": "part-of"}, {})
         self._write("S25 chain_merge (fold outgoing reblade: subsumed "
                     "cascade, no rows)", "chain_merge",
@@ -1384,8 +1384,8 @@ class StressBijection(unittest.TestCase):
         self.assertIsNotNone(cdel, "the fixture needs a blade+map chain")
         cbd = self._orders(cdel)[0]
         tgt4 = self._other_chain(cdel)
-        self._write("S26a reblade_add (outgoing from a blade of the doomed "
-                    "chain)", "reblade_add",
+        self._write("S26a reblade_put (outgoing from a blade of the doomed "
+                    "chain)", "reblade_put",
                     {"src": cbd, "dst": tgt4, "kind": "conflict"}, {})
         self._write("S26 chain_delete (header + blades + map + outgoing "
                     "reblades)", "chain_delete", {"id": cdel},
@@ -1396,11 +1396,11 @@ class StressBijection(unittest.TestCase):
         rbc = self._chain_with(1)
         rb_src = self._orders(rbc)[0]
         rb_dst = self._other_chain(rbc)
-        self._write("S27a reblade_add (fresh)", "reblade_add",
+        self._write("S27a reblade_put (fresh)", "reblade_put",
                     {"src": rb_src, "dst": rb_dst, "kind": "see"}, {})
-        self._write("S27b reblade_add duplicate (zero-event)", "reblade_add",
+        self._write("S27b reblade_put duplicate (zero-event)", "reblade_put",
                     {"src": rb_src, "dst": rb_dst, "kind": "see"}, {})
-        self._write("S27c reblade_remove", "reblade_remove",
+        self._write("S27c reblade_delete", "reblade_delete",
                     {"src": rb_src, "dst": rb_dst, "kind": "see"}, {})
 
         # -- open items -----------------------------------------------------
@@ -1419,8 +1419,8 @@ class StressBijection(unittest.TestCase):
         oiid = self._q(
             "SELECT id FROM open_items WHERE name = 'Stress Task One'")["id"]
         oi_tgt = self._first_chain()
-        self._write("S29a reblade_add (outgoing from the open item)",
-                    "reblade_add",
+        self._write("S29a reblade_put (outgoing from the open item)",
+                    "reblade_put",
                     {"src": oiid, "dst": oi_tgt, "kind": "depends-on"}, {})
         self._write("S29 open_item delete (outgoing reblade dies)",
                     "open_item", {"action": "delete", "name": "Stress Task One"},
@@ -1489,12 +1489,12 @@ class StressBijection(unittest.TestCase):
             self.assertTrue(is_err, res)
             self.assertEqual(res["error"]["code"], "not_empty")
             self.assertIn(rpar1, res["error"]["message"])
-            res, is_err = server._call_routed(self._tmp, "reblade_add", {
+            res, is_err = server._call_routed(self._tmp, "reblade_put", {
                 "src": rpar3, "dst": r4, "kind": "ruled-at",
                 "vambrace": self._key})
             self.assertTrue(is_err, res)
             self.assertEqual(res["error"]["code"], "protected_kind")
-            res, is_err = server._call_routed(self._tmp, "reblade_remove", {
+            res, is_err = server._call_routed(self._tmp, "reblade_delete", {
                 "src": pen, "dst": r4, "kind": "ruled-at",
                 "vambrace": self._key})
             self.assertTrue(is_err, res)
@@ -1504,7 +1504,7 @@ class StressBijection(unittest.TestCase):
                 "ORDER BY id DESC LIMIT 5")
             self.assertEqual(
                 [r["op"] for r in rows],
-                ["reblade_remove", "reblade_add", "ruling", "ruling",
+                ["reblade_delete", "reblade_put", "ruling", "ruling",
                  "ruling"])
             self.assertTrue(all(r["group_id"] is None for r in rows))
             self.assertTrue(all(r["state"] == "pending" for r in rows))
@@ -1616,17 +1616,17 @@ class StressBijection(unittest.TestCase):
         bc = self._chain_with(3)
         o = self._orders(bc)
         bc3 = self._other_chain(bc)
-        self._write("S30a reblade_add (fresh; the batch's op3 removes it)",
-                    "reblade_add",
+        self._write("S30a reblade_put (fresh; the batch's op3 removes it)",
+                    "reblade_put",
                     {"src": o[0], "dst": bc3, "kind": "part-of"}, {})
-        self._write("S30 batch (insert + same-chain move + reblade_remove)",
+        self._write("S30 batch (insert + same-chain move + reblade_delete)",
                     "batch",
                     {"ops": [
                         {"op": "blade_insert",
                          "args": {"chain": bc, "text": txt()}},
                         {"op": "blade_move",
                          "args": {"id": o[0], "to_chain": bc, "index": 2}},
-                        {"op": "reblade_remove",
+                        {"op": "reblade_delete",
                          "args": {"src": o[0], "dst": bc3,
                                   "kind": "part-of"}},
                     ]},
@@ -1686,7 +1686,7 @@ class StressBijection(unittest.TestCase):
         for i in range(30):
             action = rng.choice([
                 "insert", "edit", "move_cross", "move_same", "delete",
-                "reblade_add", "reblade_dup", "chain_put_noop", "oi_put",
+                "reblade_put", "reblade_dup", "chain_put_noop", "oi_put",
                 "merge_small", "ru_put", "ru_detach", "ru_delete"])
             if action == "insert":
                 c = self._chain_with(0)
@@ -1719,10 +1719,10 @@ class StressBijection(unittest.TestCase):
                                  "WHERE id = ?", (b,))["chain_id"]
                 self._write(f"T{i:02d} random blade_delete", "blade_delete",
                             {"id": b}, {"touched": [bchain]})
-            elif action == "reblade_add":
+            elif action == "reblade_put":
                 s = self._first_blade()
                 d = self._first_chain()
-                self._write(f"T{i:02d} random reblade_add", "reblade_add",
+                self._write(f"T{i:02d} random reblade_put", "reblade_put",
                             {"src": s, "dst": d,
                              "kind": rng.choice(
                                  ["source", "see", "part-of"])}, {})
@@ -1730,11 +1730,11 @@ class StressBijection(unittest.TestCase):
                 rbc = self._chain_with(1)
                 s = self._orders(rbc)[0]
                 d = self._other_chain(rbc)
-                self._write(f"T{i:02d} random reblade_add (fresh)",
-                            "reblade_add",
+                self._write(f"T{i:02d} random reblade_put (fresh)",
+                            "reblade_put",
                             {"src": s, "dst": d, "kind": "depends-on"}, {})
-                self._write(f"T{i:02d} random reblade_add duplicate",
-                            "reblade_add",
+                self._write(f"T{i:02d} random reblade_put duplicate",
+                            "reblade_put",
                             {"src": s, "dst": d, "kind": "depends-on"}, {})
             elif action == "chain_put_noop":
                 c = self._first_chain()

@@ -515,9 +515,9 @@ class RulingDelete(QatenaTestCase):
                         parents=[c1])["id"]
         # an incoming non-ruled-at edge (preserved + reported) and an
         # outgoing one (dies with the ruling)
-        kept = self.verb("reblade_add", src=c1, dst=rid, kind="see",
+        kept = self.verb("reblade_put", src=c1, dst=rid, kind="see",
                          note="n")["reblade"]
-        self.verb("reblade_add", src=rid, dst=c1, kind="source")
+        self.verb("reblade_put", src=rid, dst=c1, kind="source")
         before = self.log_count()
         res = self.verb("ruling", action="delete", id=rid, force1=True)
         self.assertEqual(self.log_count(), before + 1)
@@ -649,10 +649,10 @@ class CascadeKilled(QatenaTestCase):
         c2 = self._chain("Survivor")
         rid = self.verb("ruling", action="put", name="Doomed Rule",
                         parents=[c1])["id"]
-        self.verb("reblade_add", src=rid, dst=c1, kind="see")        # outgoing: dies
+        self.verb("reblade_put", src=rid, dst=c1, kind="see")        # outgoing: dies
         # the incoming edge comes from a NON-DYING entity (a blade of the
         # dying chain would die with it, and its outgoing edges too)
-        self.verb("reblade_add", src=c2, dst=rid, kind="conflict")   # incoming: preserved
+        self.verb("reblade_put", src=c2, dst=rid, kind="conflict")   # incoming: preserved
         res = self.verb("chain_delete", id=c1)
         self.assertEqual(res["killed_rulings"],
                          [{"id": rid, "name": "Doomed Rule"}])
@@ -719,17 +719,17 @@ class RebladeClosure(QatenaTestCase):
     def _chain(self, name):
         return self.verb("chain_put", name=name)["id"]
 
-    def test_reblade_add_ruled_at_rejected(self):
+    def test_reblade_put_ruled_at_rejected(self):
         c1, c2 = self._chain("A"), self._chain("B")
         rid = self.verb("ruling", action="put", name="Rule",
                         parents=[c1])["id"]
-        e = self.expect_error("protected_kind", "reblade_add",
+        e = self.expect_error("protected_kind", "reblade_put",
                               src=c2, dst=rid, kind="ruled-at")
         self.assertIn("protected", e.message)
         self.assertEqual(
             self.reblades(src_uuid=c2, dst_uuid=rid, kind="ruled-at"), [])
 
-    def test_reblade_remove_ruled_at_rejected(self):
+    def test_reblade_delete_ruled_at_rejected(self):
         c1 = self._chain("A")
         rid = self.verb("ruling", action="put", name="Rule",
                         parents=[c1])["id"]
@@ -738,7 +738,7 @@ class RebladeClosure(QatenaTestCase):
         self.assertEqual(
             self.pkeys(src_uuid=c1, dst_uuid=rid, kind="ruled-at"),
             {(c1, rid, "ruled-at")})
-        self.expect_error("protected_kind", "reblade_remove",
+        self.expect_error("protected_kind", "reblade_delete",
                           src=c1, dst=rid, kind="ruled-at")
         self.assertEqual(self.ruling_parents(rid), [c1])
 
@@ -746,7 +746,7 @@ class RebladeClosure(QatenaTestCase):
         c1 = self._chain("A")
         rid = self.verb("ruling", action="put", name="Rule",
                         parents=[c1])["id"]
-        res = self.verb("reblade_add", src=c1, dst=rid, kind="see",
+        res = self.verb("reblade_put", src=c1, dst=rid, kind="see",
                         note="n")
         self.assertEqual(res["reblade"]["kind"], "see")
 
@@ -1112,7 +1112,7 @@ class ServerPath(QatenaTestCase):
         c1, c2 = self._mk_chain("Alpha"), self._mk_chain("Beta")
         rid = self._mk_ruling("Rule", [c1])["id"]
         res, is_err = self.route("batch", ops=[
-            {"op": "reblade_add",
+            {"op": "reblade_put",
              "args": {"src": c2, "dst": rid, "kind": "ruled-at"}},
             {"op": "chain_put", "args": {"name": "Never Lands"}},
         ])
@@ -1126,7 +1126,7 @@ class ServerPath(QatenaTestCase):
         # NULL on the sibling
         rows = self._deflected_rows()
         self.assertEqual([r["op"] for r in rows],
-                         ["reblade_add", "chain_put"])
+                         ["reblade_put", "chain_put"])
         self.assertEqual(rows[0]["group_id"], rows[1]["group_id"])
         self.assertIsNotNone(rows[0]["group_id"])
         self.assertIn("protected_kind", rows[0]["error"])

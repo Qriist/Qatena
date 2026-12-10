@@ -365,9 +365,9 @@ open) applies it to whatever db files are present — no separate migration code
 - **iso** — `string`, ISO-8601 UTC with milliseconds (`2026-11-27T06:31:00.123Z`)
 - **kind enum** — `["name-ref", "supersedes", "part-of", "source", "see", "conflict",
   "depends-on", "ruled-at"]`. The `ruled-at` kind (ruling parentage, direction
-  parent → ruling) is read-surface only: `reblade_add` / `reblade_remove` with it
+  parent → ruling) is read-surface only: `reblade_put` / `reblade_delete` with it
   are rejected `protected_kind` and deflected (§3.22); it is dropped from
-  `reblade_add`'s schema enum and kept in the read enums (§3.15 / §3.16).
+  `reblade_put`'s schema enum and kept in the read enums (§3.15 / §3.16).
 - **entity spaces** — `chain | intention | blade | open_item | ruling | log`
 - **vambrace** — `string`, the routing key: the UUIDv7 returned by `vambrace`
   (`action: "equip"`, §3.18); pattern
@@ -640,12 +640,12 @@ by the death — one of the three cascade sites (§3.17 / §3.22).
 
 ### 3.9 `batch`
 
-**Per-op argument keys (`args_<verb>` scheme -- user ruling 2026-12-10, permanent):** each op item carries its arguments under a dedicated key named after the verb -- `args_chain_put`, ..., `args_reblade_add`, `args_reblade_remove` -- with that verb's fields explicitly declared in the schema (mirroring the standalone verb's inputSchema, minus the routing key). `required` is `["op"]` -- static JSON Schema cannot enforce "the key matches the op value", so the handler validates. The scheme exists because the MCP client's tool-call serialization drops object-valued fields inside array items unless the schema declares them: under the bare nested `args` shape, every batch call arrived with each op's arguments EMPTIED through the agent interface (the raw-wire path was unaffected); the per-op declared keys transfer intact (validated at 150 ops across all 10 verbs through the interface). **TWO-PLACE DISCIPLINE: the batch schema and the standalone tool schemas are TWO PLACES -- any tool-surface change updates BOTH** (the args_<verb> blocks mirror the standalone inputSchemas, so a field change in one place is a change in the other). The handler reads `args_<verb>` and still accepts the nested `args` shape as a fallback for wire callers.
+**Per-op argument keys (`args_<verb>` scheme -- user ruling 2026-12-10, permanent):** each op item carries its arguments under a dedicated key named after the verb -- `args_chain_put`, ..., `args_reblade_put`, `args_reblade_delete` -- with that verb's fields explicitly declared in the schema (mirroring the standalone verb's inputSchema, minus the routing key). `required` is `["op"]` -- static JSON Schema cannot enforce "the key matches the op value", so the handler validates. The scheme exists because the MCP client's tool-call serialization drops object-valued fields inside array items unless the schema declares them: under the bare nested `args` shape, every batch call arrived with each op's arguments EMPTIED through the agent interface (the raw-wire path was unaffected); the per-op declared keys transfer intact (validated at 150 ops across all 10 verbs through the interface). **TWO-PLACE DISCIPLINE: the batch schema and the standalone tool schemas are TWO PLACES -- any tool-surface change updates BOTH** (the args_<verb> blocks mirror the standalone inputSchemas, so a field change in one place is a change in the other). The handler reads `args_<verb>` and still accepts the nested `args` shape as a fallback for wire callers.
 
 ```json
 {
   "name": "batch",
-  "description": "Execute a list of write ops (chain_put, chain_delete, chain_split, chain_merge, blade_insert, blade_edit, blade_move, blade_delete, reblade_add, reblade_remove) atomically: one transaction, all-or-nothing, applied in order. Later ops observe earlier ops' effects, including auto-linking. Returns per-op results (with minted/candidates where applicable) and the single minted write id. Any op failure rolls back the whole batch.",
+  "description": "Execute a list of write ops (chain_put, chain_delete, chain_split, chain_merge, blade_insert, blade_edit, blade_move, blade_delete, reblade_put, reblade_delete) atomically: one transaction, all-or-nothing, applied in order. Later ops observe earlier ops' effects, including auto-linking. Returns per-op results (with minted/candidates where applicable) and the single minted write id. Any op failure rolls back the whole batch.",
   "inputSchema": {
     "type": "object",
     "properties": {
@@ -656,10 +656,10 @@ by the death — one of the three cascade sites (§3.17 / §3.22).
         "items": {
           "type": "object",
           "properties": {
-            "op": { "type": "string", "enum": ["chain_put", "chain_delete", "chain_split", "chain_merge", "blade_insert", "blade_edit", "blade_move", "blade_delete", "reblade_add", "reblade_remove"] },
+            "op": { "type": "string", "enum": ["chain_put", "chain_delete", "chain_split", "chain_merge", "blade_insert", "blade_edit", "blade_move", "blade_delete", "reblade_put", "reblade_delete"] },
             "args_chain_put": { "type": "object", "properties": { "id": {"type": "string", "pattern": "uuid"}, "name": {"type": "string", "minLength": 1}, "intentions": {"type": "array", "items": {"type": "object", "properties": {"name": {"type": "string"}, "no_autolink": {"type": "integer"}}}}, "rulings": {"type": "array", "items": {"type": "object", "properties": {"name": {"type": "string"}, "state": {"type": "string"}, "body": {"type": "string"}}}} } },
             "...ONE args_<verb> BLOCK PER BATCH VERB, each mirroring that verb's standalone inputSchema properties (minus vambrace); the full declarations live in the server's tool definition": "...",
-            "args_reblade_add": { "type": "object", "properties": { "src": {"type": "string", "pattern": "uuid"}, "dst": {"type": "string", "pattern": "uuid"}, "kind": {"type": "string", "enum": ["name-ref", "supersedes", "part-of", "source", "see", "conflict", "depends-on"]}, "note": {"type": ["string", "null"]} } }
+            "args_reblade_put": { "type": "object", "properties": { "src": {"type": "string", "pattern": "uuid"}, "dst": {"type": "string", "pattern": "uuid"}, "kind": {"type": "string", "enum": ["name-ref", "supersedes", "part-of", "source", "see", "conflict", "depends-on"]}, "note": {"type": ["string", "null"]} } }
           },
           "required": ["op"]
         }
@@ -670,10 +670,10 @@ by the death — one of the three cascade sites (§3.17 / §3.22).
 }
 ```
 
-### 3.10 `reblade_add`
+### 3.10 `reblade_put`
 
-The reblade closure: kind `ruled-at` is PROTECTED on this surface — `reblade_add` /
-`reblade_remove` with it are rejected `protected_kind` and deflected (a `batch` op of
+The reblade closure: kind `ruled-at` is PROTECTED on this surface — `reblade_put` /
+`reblade_delete` with it are rejected `protected_kind` and deflected (a `batch` op of
 the kind fails the batch — rollback + deflection). Ruling parentage lives in the
 `ruling` verb family and the structural verbs, never the public reblade surface; the
 kind stays in the read enums (§3.15 / §3.16, §3.22).
@@ -682,8 +682,8 @@ The verb is CREATE-OR-UPDATE (ruled 2026-12-09): on an existing (src, dst, kind)
 
 ```json
 {
-  "name": "reblade_add",
-  "description": "Create-or-update an explicit typed link between two UUIDs. kind is the semantic relationship, never the endpoint type (that is implicit in the UUID). Endpoints must resolve in the tracked entity space (the timeline and registers are not endpoints). Create-or-update: on an existing (src, dst, kind) the note is presence-masked -- omit to leave it unchanged, explicit null clears, a string sets it (an identical re-add is a zero-row no-op); the endpoints and kind are never changed (remove the edge and re-add to change them). kind 'ruled-at' is PROTECTED: ruling parentage lives in the ruling verb family and the structural verbs, so reblade_add / reblade_remove with that kind are rejected (protected_kind) and deflected. Returns the reblade and the minted write id.",
+  "name": "reblade_put",
+  "description": "Create-or-update an explicit typed link between two UUIDs. kind is the semantic relationship, never the endpoint type (that is implicit in the UUID). Endpoints must resolve in the tracked entity space (the timeline and registers are not endpoints). Create-or-update: on an existing (src, dst, kind) the note is presence-masked -- omit to leave it unchanged, explicit null clears, a string sets it (an identical re-add is a zero-row no-op); the endpoints and kind are never changed (remove the edge and re-add to change them). kind 'ruled-at' is PROTECTED: ruling parentage lives in the ruling verb family and the structural verbs, so reblade_put / reblade_delete with that kind are rejected (protected_kind) and deflected. Returns the reblade and the minted write id.",
   "inputSchema": {
     "type": "object",
     "properties": {
@@ -698,11 +698,11 @@ The verb is CREATE-OR-UPDATE (ruled 2026-12-09): on an existing (src, dst, kind)
 }
 ```
 
-### 3.11 `reblade_remove`
+### 3.11 `reblade_delete`
 
 ```json
 {
-  "name": "reblade_remove",
+  "name": "reblade_delete",
   "description": "Remove the reblade identified by (src, dst, kind). Errors with not_found if absent. Returns the removed reblade and the minted write id.",
   "inputSchema": {
     "type": "object",
@@ -1217,7 +1217,7 @@ value still do not ride the row's value slots); the four blade tokens
 (`blade / insert`, `blade / edit`, `blade / move`, `blade / delete`)
 carry `[PHASE 2][COMPLETE]` — CONFIRMED by the user 2026-12-09 (the flip
 landed in the confirmation pass, one event per family).
-the two reblade tokens (`reblade / add`, `reblade / remove`) carry
+the two reblade tokens (`reblade / put`, `reblade / delete`) carry
 `--->[PHASE 2]` — BUILT 2026-12-09 (visit 6), awaiting the user's
 confirmation (the flip lands in a later pass, one event per family).
 
@@ -1338,7 +1338,7 @@ modifies no in-scope row mints nothing — a true no-op is not an event.
   in the blade's own insert/edit rows); `reordered` = 1 iff the blade was
   NOT at its chain's tail (mid-chain delete: the twin fires; tail delete:
   ZERO order rows). The cascade (outgoing reblades) mints nothing.
-- **`reblade_add` / `reblade_remove`** — first-class rows, stamped (visit 6,
+- **`reblade_put` / `reblade_delete`** — first-class rows, stamped (visit 6,
   ruled + built 2026-12-09): the row carries op + uuid (the src) only; the
   family row in `historical_reblades` carries the payload -- the kind (the
   field, moved off the row), dst_uuid (the non-subject endpoint: add = the
@@ -1347,7 +1347,7 @@ modifies no in-scope row mints nothing — a true no-op is not an event.
   family row is load-bearing), and the reclaimed note (add carries the note
   as given; remove's note is NULL, ruled 2026-12-09 -- replay doesn't care,
   and caching the live note onto an otherwise straightforward delete would
-  make it care). `reblade_add` is idempotent on `(src, dst, kind)` — an
+  make it care). `reblade_put` is idempotent on `(src, dst, kind)` — an
   existing edge is RETURNED with its note untouched -- unless the note
   itself changed: CREATE-OR-UPDATE (ruled 2026-12-09), a re-add with a
   DIFFERENT note updates the live row (the note is presence-masked --
@@ -1683,7 +1683,7 @@ into the export: every export is bounded and non-recursive by construction.
 - `both` — rows with either endpoint in E
 
 Each row appears exactly once, sorted by `(src, dst, kind, note)`. Because the layer is
-signed, `reblade_add` / `reblade_remove` re-export exactly the registers whose mode includes
+signed, `reblade_put` / `reblade_delete` re-export exactly the registers whose mode includes
 the row's direction: an outside → inside write never re-exports an `out` register; an inside
 → outside write never re-exports an `in` one. Renaming an external endpoint re-exports
 nothing (no endpoint name is carried). Liveness caveat: the file carries reblade identifiers,
@@ -1950,7 +1950,7 @@ these values beyond the advertised insert-level protections.
 ### 3.20 `deflected_write`
 
 The failed content-write cache. Any tool-level failure of any content-write verb — the
-14 in the write dispatch: `chain_put` … `reblade_remove`, `batch`, `open_item`
+14 in the write dispatch: `chain_put` … `reblade_delete`, `batch`, `open_item`
 (both actions), `intention`, `ruling` (`deflected_write` itself is never deflected) —
 parks the failed call in the vambrace's `deflected_writes` table (§2),
 so a failed write's intent survives to the next session. Never cached: the `vambrace`
@@ -1979,7 +1979,7 @@ satisfying write's own transaction** (one UPDATE before COMMIT; a `batch` = one 
 per op, so siblings clear one-at-a-time or together). The row is a claim; an identical
 successful write pays it off. A re-issue with *changed* args (rename, reword, reordered
 list) does not match — the row stays `pending`; that is the gap `clear` exists for. An
-idempotent no-op success (a found `open_item` put, an existing `reblade_add`) also clears —
+idempotent no-op success (a found `open_item` put, an existing `reblade_put`) also clears —
 the intent is satisfied. Failure again appends a **new** `pending` row (attempts are
 visible); when it finally lands, all matching rows clear at once. No extra timeline rows — the
 satisfying write's own rows already record the op.
@@ -2169,11 +2169,11 @@ plain value validated against the `ruling_states` register (default `active` on
 mint); `force1` is the sole death gate.
 
 **The reblade closure.** Ruling parentage lives in the `ruling` verb family and the
-structural verbs, never the public reblade surface: `reblade_add` / `reblade_remove`
+structural verbs, never the public reblade surface: `reblade_put` / `reblade_delete`
 with kind `ruled-at` are rejected `protected_kind` and deflected (the guard sits at
 the public dispatch, so a `batch` op of the kind fails the batch — rollback +
 deflection; the ruling handlers' internal edge path is unaffected). The kind is
-dropped from `reblade_add`'s schema enum and kept in the read enums (§3.15 /
+dropped from `reblade_put`'s schema enum and kept in the read enums (§3.15 /
 §3.16). Every `ruled-at` edge operation thus has a closed account: the four actions
 below + the split's clone / move rows + the merge's relink.
 
@@ -2259,7 +2259,7 @@ by name, host side; the `ruling` put's `parents` are parent ENTITIES, by UUID.)
 ```json
 {
   "name": "ruling",
-  "description": "The write surface for the ruling space. A ruling sits under one or more parents (chains / blades / open items) via `ruled-at` edges, ordered per parent (the fourth ordering axis). Actions: put (upsert by name; parents = UUID array -- REQUIRED on a fresh mint, optional on an update (a found ruling already has a parent), deduped, each a chain / blade / open item; fresh = one primary row, a row-changing update (a content column OR a gained parent) = one O1 row, a no-op = zero rows; parent edges are disk-only and mint nothing), move (the 1:1 parentage transfer: requires EXACTLY one live parent, one row, old -> new; a move onto the current parent is a true no-op; the batch remove-then-add footgun is gone with the reblade closure), detach (pops the listed parents WITHOUT destroying the ruling; one row per detached parent, param order; a detach that would leave ZERO live parents is ORPHAN-RESCUED in the same transaction into the server-constant chain 'Orphaned Qatena Rulings' (the pen is born only on the first-ever orphanage; the response carries the orphaned marker); popping the pen as the SOLE live parent is REFUSED not_empty - with exactly one parent, ruling delete force1 is the verb that finishes the job), delete (default REJECTS not_empty returning ALL live parent UUIDs; force1 succeeds iff EXACTLY one live parent, minting exactly one forensic row - the sole death gate). Rulings are never autolink targets, and kind 'ruled-at' is protected on the public reblade surface (reblade_add / reblade_remove with it are rejected protected_kind and deflected). A parent that ends a verb empty contributes no ordering rows. Returns the ruling record, its post-verb live parents, and the minted write id.",
+  "description": "The write surface for the ruling space. A ruling sits under one or more parents (chains / blades / open items) via `ruled-at` edges, ordered per parent (the fourth ordering axis). Actions: put (upsert by name; parents = UUID array -- REQUIRED on a fresh mint, optional on an update (a found ruling already has a parent), deduped, each a chain / blade / open item; fresh = one primary row, a row-changing update (a content column OR a gained parent) = one O1 row, a no-op = zero rows; parent edges are disk-only and mint nothing), move (the 1:1 parentage transfer: requires EXACTLY one live parent, one row, old -> new; a move onto the current parent is a true no-op; the batch remove-then-add footgun is gone with the reblade closure), detach (pops the listed parents WITHOUT destroying the ruling; one row per detached parent, param order; a detach that would leave ZERO live parents is ORPHAN-RESCUED in the same transaction into the server-constant chain 'Orphaned Qatena Rulings' (the pen is born only on the first-ever orphanage; the response carries the orphaned marker); popping the pen as the SOLE live parent is REFUSED not_empty - with exactly one parent, ruling delete force1 is the verb that finishes the job), delete (default REJECTS not_empty returning ALL live parent UUIDs; force1 succeeds iff EXACTLY one live parent, minting exactly one forensic row - the sole death gate). Rulings are never autolink targets, and kind 'ruled-at' is protected on the public reblade surface (reblade_put / reblade_delete with it are rejected protected_kind and deflected). A parent that ends a verb empty contributes no ordering rows. Returns the ruling record, its post-verb live parents, and the minted write id.",
   "inputSchema": {
     "type": "object",
     "properties": {
@@ -2286,8 +2286,8 @@ by name, host side; the `ruling` put's `parents` are parent ENTITIES, by UUID.)
 ## 5. Open items
 
 1. **UUID storage → `BLOB(16)`** — DEFERRED (ruled 2026-12-02): storage stays `TEXT(36)` until the features get properly fixed up — text verifies cleanly in a regular db viewer; binary blobs would not render well. Storage-only change; the tool surface is unaffected either way. Not a scheduled finalizing step.
-2. **Agent-authored entries — RESOLVED (2026-11-28)**: settled as the strata/context-view model. Entryless chains are the registered-name layer: reblade endpoints with globally unique names (one surface string = one referent; strata are memberships, not separate referents). Stratum intentions are seeded context views: seeding is SERVER DEFAULT behavior, not a request parameter — the original `seed` parameter (a per-vambrace list of intention names, no hard-coded set) is REMOVED (2026-11-30); `equip` will mint the backbone strata as a server constant, each with `no_autolink=1`, excluding it from the autolink alias registry entirely (the exact-mint and the candidate suggestion are both silenced). The constant-set minting is the open follow-up (the default term list is provisional until built); `equip` currently mints no stratum rows. Ad-hoc working sets are plain intentions minted lazily on first filing. Autolink stays flat and wide: an exact name match mints a name-ref reblade automatically inside blade_insert/blade_edit; candidates are returned but never linked; every non-name-ref kind requires an explicit reblade_add. Known boundary: cross-stratum homonyms (the same string carrying a different referent per stratum) are not representable under global name uniqueness; the named future option is stratum-scoped matching (recorded, not built). v1's timeline is system-minted only.
+2. **Agent-authored entries — RESOLVED (2026-11-28)**: settled as the strata/context-view model. Entryless chains are the registered-name layer: reblade endpoints with globally unique names (one surface string = one referent; strata are memberships, not separate referents). Stratum intentions are seeded context views: seeding is SERVER DEFAULT behavior, not a request parameter — the original `seed` parameter (a per-vambrace list of intention names, no hard-coded set) is REMOVED (2026-11-30); `equip` will mint the backbone strata as a server constant, each with `no_autolink=1`, excluding it from the autolink alias registry entirely (the exact-mint and the candidate suggestion are both silenced). The constant-set minting is the open follow-up (the default term list is provisional until built); `equip` currently mints no stratum rows. Ad-hoc working sets are plain intentions minted lazily on first filing. Autolink stays flat and wide: an exact name match mints a name-ref reblade automatically inside blade_insert/blade_edit; candidates are returned but never linked; every non-name-ref kind requires an explicit reblade_put. Known boundary: cross-stratum homonyms (the same string carrying a different referent per stratum) are not representable under global name uniqueness; the named future option is stratum-scoped matching (recorded, not built). v1's timeline is system-minted only.
 3. **FTS5 for `search`** — only if LIKE-probe latency ever matters at this scale; if built, as a vambrace toggle (index tables in each `<key>.db`, maintained by the write verbs).
-4. **`terms` entity disposition** — RESOLVED: the space is dropped (DDL, autolink union, space enums, mythos eight → seven spaces — the later proper-logs build dropped `logs` from mythos: seven → six); a concept is a messy multi-fact closure the agent needs whole, or it invents from statistically likely priors, and that shape is a chain's (facet per blade, relations as reblades, `follow` traverses the closure, name-ref autolink targets the chain by name). Replacement, three layers: **chains** crystallise one idea; **intentions** are context views — seeded permanent strata (chosen per-vambrace at equip) plus ad-hoc working sets minted on first filing, the many-to-many membership with chains *being* the strata mechanism; **reblades** connect. A name with no body of its own is an **entryless chain** (`chain_put` with a name only) — registered name and reblade endpoint; the shallow registry view is `list(space="chain", filter={"intention": <stratum>})`. Matching: names are globally unique (one string = one referent), the alias union is flat and wide, exact matches mint name-refs automatically inside `blade_insert` / `blade_edit`, candidates are returned never linked, every non-name-ref kind is an explicit `reblade_add`; a cross-stratum homonym (one string, different referents) is the recorded boundary — stratum-scoped matching is the future option, not built.
+4. **`terms` entity disposition** — RESOLVED: the space is dropped (DDL, autolink union, space enums, mythos eight → seven spaces — the later proper-logs build dropped `logs` from mythos: seven → six); a concept is a messy multi-fact closure the agent needs whole, or it invents from statistically likely priors, and that shape is a chain's (facet per blade, relations as reblades, `follow` traverses the closure, name-ref autolink targets the chain by name). Replacement, three layers: **chains** crystallise one idea; **intentions** are context views — seeded permanent strata (chosen per-vambrace at equip) plus ad-hoc working sets minted on first filing, the many-to-many membership with chains *being* the strata mechanism; **reblades** connect. A name with no body of its own is an **entryless chain** (`chain_put` with a name only) — registered name and reblade endpoint; the shallow registry view is `list(space="chain", filter={"intention": <stratum>})`. Matching: names are globally unique (one string = one referent), the alias union is flat and wide, exact matches mint name-refs automatically inside `blade_insert` / `blade_edit`, candidates are returned never linked, every non-name-ref kind is an explicit `reblade_put`; a cross-stratum homonym (one string, different referents) is the recorded boundary — stratum-scoped matching is the future option, not built.
 5. **Verb terminology: `furnish` → `supply`, `autoexport` → `resupply`** — DECIDED 2026-11-28, not started: the one-shot export action `furnish` and the autoexport registration surface (table + register/deregister actions) are renamed to `supply` / `resupply` across the project (tool schemas, server, docs, tests, gitignored harness).
 6. **Rulings: own space vs intention-space** — RESOLVED (2026-12-04, built 2026-12-04): OWN SPACE via the `ruling` tool (the 22nd tool, §3.22) — the write surface for the `rulings` entity space (per-ruling parentage under chains / blades / open items via the `ruled-at` kind, per-parent `ruling_order`, the orphan rescue, the reblade closure, the three-site cascade). The intention-fold alternative (a "rulings" intention with states as blades under a seeded ruling-state chain) is out.

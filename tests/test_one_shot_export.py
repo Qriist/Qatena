@@ -186,9 +186,9 @@ class OneShotExportTests(QatenaTestCase):
         i1 = self._blade_id(inside, "i one")
         i2 = self._blade_id(inside, "i two")
         o1 = self._blade_id(outside, "o one")
-        self.verb("reblade_add", src=inside, dst=o1, kind="see")
-        self.verb("reblade_add", src=o1, dst=inside, kind="source")
-        self.verb("reblade_add", src=i1, dst=i2, kind="part-of")
+        self.verb("reblade_put", src=inside, dst=o1, kind="see")
+        self.verb("reblade_put", src=o1, dst=inside, kind="source")
+        self.verb("reblade_put", src=i1, dst=i2, kind="part-of")
 
         def rows(path):
             doc = json.loads(self._read(path))

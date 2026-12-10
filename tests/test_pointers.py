@@ -17,7 +17,7 @@ def entities(case):
 class Add(QatenaTestCase):
     def test_add_resolves_endpoints_and_persists(self):
         cid, bid, tid = entities(self)
-        res = self.verb("reblade_add", src=bid, dst=cid, kind="part-of", note="n")
+        res = self.verb("reblade_put", src=bid, dst=cid, kind="part-of", note="n")
         p = res["reblade"]
         self.assertEqual((p["src"], p["dst"], p["kind"], p["note"]),
                          (bid, cid, "part-of", "n"))
@@ -25,16 +25,16 @@ class Add(QatenaTestCase):
         self.assertIn("write_id", res)
         self.assertIn((bid, cid, "part-of"), self.pkeys())
         # endpoints are polymorphic: chain -> open item also resolves server-side
-        res2 = self.verb("reblade_add", src=cid, dst=tid, kind="source")
+        res2 = self.verb("reblade_put", src=cid, dst=tid, kind="source")
         self.assertIn((cid, tid, "source"), self.pkeys())
         self.assertIsNone(res2["reblade"]["note"])
 
     def test_add_idempotent_on_src_dst_kind(self):
         self.attach_sidecar()
         cid, bid, tid = entities(self)
-        r1 = self.verb("reblade_add", src=bid, dst=cid, kind="see")
+        r1 = self.verb("reblade_put", src=bid, dst=cid, kind="see")
         n = self.log_count()
-        r2 = self.verb("reblade_add", src=bid, dst=cid, kind="see")
+        r2 = self.verb("reblade_put", src=bid, dst=cid, kind="see")
         self.assertEqual(r1["reblade"], r2["reblade"])  # returned, not duplicated
         self.assertEqual(len(self.reblades(src_uuid=bid)), 1)
         # the repeat mints its own write_id but stores no event rows: the
@@ -53,11 +53,11 @@ class Add(QatenaTestCase):
         # no-op (zero rows)
         self.attach_sidecar()
         cid, bid, tid = entities(self)
-        self.verb("reblade_add", src=cid, dst=tid, kind="see",
+        self.verb("reblade_put", src=cid, dst=tid, kind="see",
                   note="first")
-        b = self.verb("reblade_add", src=cid, dst=tid, kind="see",
+        b = self.verb("reblade_put", src=cid, dst=tid, kind="see",
                       note="second")
-        self.verb("reblade_add", src=cid, dst=tid, kind="see",
+        self.verb("reblade_put", src=cid, dst=tid, kind="see",
                   note="third")
         # the response carries the updated reblade; the live row the latest
         self.assertEqual(b["reblade"]["note"], "second")
@@ -66,54 +66,54 @@ class Add(QatenaTestCase):
         # history: the birth + the two O1 claims, all stamped (visit 6)
         self.assertEqual(
             [r for r in self.sidecar_rev_rows(uuid=cid)
-             if r[0] == "reblade / add"],
-            [("reblade / add", cid, REBLADE_STAMP, REBLADE_STAMP,
+             if r[0] == "reblade / put"],
+            [("reblade / put", cid, REBLADE_STAMP, REBLADE_STAMP,
               REBLADE_STAMP)] * 3)
         # the family rows: the post-images (kind, dst, note)
         hids = [r[0] for r in self.sidecar_history_rows(uuid=cid)
-                if r[3] == "reblade / add"]
+                if r[3] == "reblade / put"]
         self.assertEqual(
             self.reblade_family_rows(),
             [(h, "see", tid, n) for h, n in
              zip(hids, ("first", "second", "third"))])
         # an identical re-add: a true no-op -- zero rows, the note unchanged
         n0 = self.log_count()
-        d = self.verb("reblade_add", src=cid, dst=tid, kind="see",
+        d = self.verb("reblade_put", src=cid, dst=tid, kind="see",
                       note="third")
         self.assertEqual(self.log_count(), n0)
         self.assertEqual(d["reblade"]["note"], "third")
         # explicit null CLEARS the note: one O1 claim + the post-image NULL
-        self.verb("reblade_add", src=cid, dst=tid, kind="see", note=None)
+        self.verb("reblade_put", src=cid, dst=tid, kind="see", note=None)
         self.assertIsNone(
             self.reblades(src_uuid=cid, dst_uuid=tid)[0][3])
         hids2 = [r[0] for r in self.sidecar_history_rows(uuid=cid)
-                 if r[3] == "reblade / add"]
+                 if r[3] == "reblade / put"]
         self.assertEqual(len(hids2), 4)
         self.assertEqual(
             self.reblade_family_rows(history_id=hids2[-1]),
             [(hids2[-1], "see", tid, None)])
         # an ABSENT note leaves it unchanged: zero rows
         n1 = self.log_count()
-        self.verb("reblade_add", src=cid, dst=tid, kind="see")
+        self.verb("reblade_put", src=cid, dst=tid, kind="see")
         self.assertEqual(self.log_count(), n1)
         self.assertIsNone(
             self.reblades(src_uuid=cid, dst_uuid=tid)[0][3])
 
     def test_add_unresolvable_src(self):
         cid, bid, tid = entities(self)
-        self.expect_error("unresolvable_endpoint", "reblade_add",
+        self.expect_error("unresolvable_endpoint", "reblade_put",
                           src=new_uuid7(), dst=cid, kind="see")
 
     def test_add_unresolvable_dst_fresh_uuid7(self):
         # write ids are UUIDv7, not entity ids: a fresh never-registered
         # uuid7 is the cleanest unresolvable endpoint (SPEC 1.7)
         cid, bid, tid = entities(self)
-        self.expect_error("unresolvable_endpoint", "reblade_add",
+        self.expect_error("unresolvable_endpoint", "reblade_put",
                           src=cid, dst=new_uuid7(), kind="see")
 
     def test_add_unknown_kind_validation_failed(self):
         cid, bid, tid = entities(self)
-        self.expect_error("validation_failed", "reblade_add",
+        self.expect_error("validation_failed", "reblade_put",
                           src=cid, dst=tid, kind="loves")
 
     def test_add_conflict_and_depends_on_kinds(self):
@@ -121,38 +121,38 @@ class Add(QatenaTestCase):
         # agent driving the system; the register rows make the server-side
         # validation follow without a code change
         cid, bid, tid = entities(self)
-        res = self.verb("reblade_add", src=bid, dst=cid, kind="conflict")
+        res = self.verb("reblade_put", src=bid, dst=cid, kind="conflict")
         self.assertEqual((res["reblade"]["src"], res["reblade"]["dst"],
                           res["reblade"]["kind"]), (bid, cid, "conflict"))
-        self.verb("reblade_add", src=bid, dst=cid, kind="depends-on")
+        self.verb("reblade_put", src=bid, dst=cid, kind="depends-on")
         self.assertEqual(self.pkeys(),
                          {(bid, cid, "conflict"), (bid, cid, "depends-on")})
 
     def test_add_missing_endpoint_validation_failed(self):
         cid, bid, tid = entities(self)
-        self.expect_error("validation_failed", "reblade_add", src=cid, kind="see")
-        self.expect_error("validation_failed", "reblade_add", dst=tid, kind="see")
+        self.expect_error("validation_failed", "reblade_put", src=cid, kind="see")
+        self.expect_error("validation_failed", "reblade_put", dst=tid, kind="see")
 
 
 class Remove(QatenaTestCase):
     def test_remove_then_not_found_other_kind_untouched(self):
         cid, bid, tid = entities(self)
-        self.verb("reblade_add", src=bid, dst=cid, kind="see", note="keep")
-        self.verb("reblade_add", src=bid, dst=cid, kind="part-of")
-        res = self.verb("reblade_remove", src=bid, dst=cid, kind="see")
+        self.verb("reblade_put", src=bid, dst=cid, kind="see", note="keep")
+        self.verb("reblade_put", src=bid, dst=cid, kind="part-of")
+        res = self.verb("reblade_delete", src=bid, dst=cid, kind="see")
         p = res["reblade"]
         self.assertEqual((p["src"], p["dst"], p["kind"], p["note"]),
                          (bid, cid, "see", "keep"))
         self.assertIn("write_id", res)
         self.assertEqual(self.pkeys(), {(bid, cid, "part-of")})
-        self.expect_error("not_found", "reblade_remove",
+        self.expect_error("not_found", "reblade_delete",
                           src=bid, dst=cid, kind="see")
         # the other kind on the same pair survived
         self.assertEqual(self.pkeys(), {(bid, cid, "part-of")})
 
     def test_remove_absent_reblade_not_found(self):
         cid, bid, tid = entities(self)
-        self.expect_error("not_found", "reblade_remove",
+        self.expect_error("not_found", "reblade_delete",
                           src=cid, dst=new_uuid7(), kind="see")
 
 
@@ -168,12 +168,12 @@ class TimelineMinting(QatenaTestCase):
         put = self.verb("chain_put", name="The Forge")
         cid = put["id"]
         tid = self.insert_open_item("anvil")
-        res = self.verb("reblade_add", src=cid, dst=tid, kind="see")
+        res = self.verb("reblade_put", src=cid, dst=tid, kind="see")
         self.assertEqual(
             self.sidecar_rev_rows(),
             [("chain / put", cid, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]",
               "[PHASE 2][COMPLETE]"),
-             ("reblade / add", cid, "--->[PHASE 2]", "--->[PHASE 2]", "--->[PHASE 2]")])
+             ("reblade / put", cid, "--->[PHASE 2]", "--->[PHASE 2]", "--->[PHASE 2]")])
         # the 1:1 mirror: the same history_ids in the main db, subject
         # uuid only (the dst rides the family table, not the main db)
         self.assertEqual(
@@ -189,8 +189,8 @@ class TimelineMinting(QatenaTestCase):
         put = self.verb("chain_put", name="The Forge")
         cid = put["id"]
         tid = self.insert_open_item("anvil")
-        add = self.verb("reblade_add", src=cid, dst=tid, kind="see")
-        res = self.verb("reblade_remove", src=cid, dst=tid, kind="see")
+        add = self.verb("reblade_put", src=cid, dst=tid, kind="see")
+        res = self.verb("reblade_delete", src=cid, dst=tid, kind="see")
         # the chain birth (stamped, visit 4), the add then the remove
         # (both stamped, visit 6 -- the kind + dst ride the family
         # table), each write carrying its own event with write_index 1
@@ -198,8 +198,8 @@ class TimelineMinting(QatenaTestCase):
             self.sidecar_rev_rows(),
             [("chain / put", cid, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]",
               "[PHASE 2][COMPLETE]"),
-             ("reblade / add", cid, "--->[PHASE 2]", "--->[PHASE 2]", "--->[PHASE 2]"),
-             ("reblade / remove", cid, "--->[PHASE 2]", "--->[PHASE 2]",
+             ("reblade / put", cid, "--->[PHASE 2]", "--->[PHASE 2]", "--->[PHASE 2]"),
+             ("reblade / delete", cid, "--->[PHASE 2]", "--->[PHASE 2]",
               "--->[PHASE 2]")])
         self.assertEqual(
             self.history_ref_rows(),
