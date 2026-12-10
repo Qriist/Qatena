@@ -1836,7 +1836,17 @@ def _h_batch(conn, args, tx):
         name = op.get("op") if isinstance(op, dict) else None
         if name not in _BATCH_OPS:
             raise VerbError("not_found", f"op {i}: unknown op {name!r}")
-        oargs = op.get("args")
+        # Per-op args keys (user ruling 2026-12-10, PERMANENT):
+        # args_<verb> is the interface-reachable shape (the MCP client
+        # serializes the fields it can see declared in the schema; the
+        # bare nested `args` shape arrives EMPTIED through the agent
+        # tool-call path); the nested `args` shape is still accepted as
+        # a fallback (wire callers / battery). TWO-PLACE DISCIPLINE: any
+        # tool-surface change updates the standalone schema AND the
+        # batch args_<verb> schema together.
+        oargs = op.get("args_" + name)
+        if oargs is None:
+            oargs = op.get("args")
         if oargs is None:
             oargs = {}
         if not isinstance(oargs, dict):

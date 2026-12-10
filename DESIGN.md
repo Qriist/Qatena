@@ -274,7 +274,7 @@ The armory verb `vambrace` (multi-vambrace routing, above) hosts **10 actions**:
 - `blade_edit` — replace text by UUID; reconciles that blade's `name-ref` reblades
 - `blade_move` — within or across chains; gapless `blade_order` re-established in the same transaction
 - `blade_delete`
-- `batch` — a list of any of the above, one transaction, all-or-nothing
+- `batch` — a list of any of the above, one transaction, all-or-nothing; each op item carries its arguments under a per-verb DECLARED key (`args_<verb>` -- the MCP client's tool-call serialization drops object-valued fields inside array items unless the schema declares them; TWO-PLACE DISCIPLINE with the standalone schemas, user ruling 2026-12-10)
 
 **Reblade writes**
 - `reblade_add` — explicit src/dst UUID + `kind` + optional note

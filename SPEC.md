@@ -640,6 +640,8 @@ by the death — one of the three cascade sites (§3.17 / §3.22).
 
 ### 3.9 `batch`
 
+**Per-op argument keys (`args_<verb>` scheme -- user ruling 2026-12-10, permanent):** each op item carries its arguments under a dedicated key named after the verb -- `args_chain_put`, ..., `args_reblade_add`, `args_reblade_remove` -- with that verb's fields explicitly declared in the schema (mirroring the standalone verb's inputSchema, minus the routing key). `required` is `["op"]` -- static JSON Schema cannot enforce "the key matches the op value", so the handler validates. The scheme exists because the MCP client's tool-call serialization drops object-valued fields inside array items unless the schema declares them: under the bare nested `args` shape, every batch call arrived with each op's arguments EMPTIED through the agent interface (the raw-wire path was unaffected); the per-op declared keys transfer intact (validated at 150 ops across all 10 verbs through the interface). **TWO-PLACE DISCIPLINE: the batch schema and the standalone tool schemas are TWO PLACES -- any tool-surface change updates BOTH** (the args_<verb> blocks mirror the standalone inputSchemas, so a field change in one place is a change in the other). The handler reads `args_<verb>` and still accepts the nested `args` shape as a fallback for wire callers.
+
 ```json
 {
   "name": "batch",
@@ -655,9 +657,11 @@ by the death — one of the three cascade sites (§3.17 / §3.22).
           "type": "object",
           "properties": {
             "op": { "type": "string", "enum": ["chain_put", "chain_delete", "chain_split", "chain_merge", "blade_insert", "blade_edit", "blade_move", "blade_delete", "reblade_add", "reblade_remove"] },
-            "args": { "type": "object", "description": "Arguments for this op, with the shape of the standalone verb's input, except the routing key, which is supplied once as this batch's vambrace argument." }
+            "args_chain_put": { "type": "object", "properties": { "id": {"type": "string", "pattern": "uuid"}, "name": {"type": "string", "minLength": 1}, "intentions": {"type": "array", "items": {"type": "object", "properties": {"name": {"type": "string"}, "no_autolink": {"type": "integer"}}}}, "rulings": {"type": "array", "items": {"type": "object", "properties": {"name": {"type": "string"}, "state": {"type": "string"}, "body": {"type": "string"}}}} } },
+            "...ONE args_<verb> BLOCK PER BATCH VERB, each mirroring that verb's standalone inputSchema properties (minus vambrace); the full declarations live in the server's tool definition": "...",
+            "args_reblade_add": { "type": "object", "properties": { "src": {"type": "string", "pattern": "uuid"}, "dst": {"type": "string", "pattern": "uuid"}, "kind": {"type": "string", "enum": ["name-ref", "supersedes", "part-of", "source", "see", "conflict", "depends-on"]}, "note": {"type": ["string", "null"]} } }
           },
-          "required": ["op", "args"]
+          "required": ["op"]
         }
       }
     },

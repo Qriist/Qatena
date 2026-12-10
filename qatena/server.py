@@ -404,6 +404,7 @@ TOOLS = [
                     "minItems": 1,
                     "items": {
                         "type": "object",
+                        "description": "EXPERIMENT (user 2026-12-09, UNCOMMITTED): per-op args keys -- each op's arguments live under args_<verb> with that verb's fields explicitly declared, so the client always has an exact declaration to reconstruct from. The handler still accepts the nested `args` shape (wire callers / the battery).",
                         "properties": {
                             "op": {
                                 "type": "string",
@@ -420,14 +421,313 @@ TOOLS = [
                                     "reblade_remove"
                                 ]
                             },
-                            "args": {
+                            "args_chain_put": {
                                 "type": "object",
-                                "description": "Arguments for this op, with the shape of the standalone verb's input, except the routing key, which is supplied once as this batch's vambrace argument."
+                                "properties": {
+                                    "id": {
+                                        "type": "string",
+                                        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+                                        "description": "Chain uuid. Takes precedence over name."
+                                    },
+                                    "name": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "description": "Chain name (alias). Unique within the chain space, case-insensitive."
+                                    },
+                                    "intentions": {
+                                        "type": "array",
+                                        "items": {
+                                        "type": "object",
+                                        "properties": {
+                                            "name": {
+                                                "type": "string",
+                                                "minLength": 1
+                                            },
+                                            "no_autolink": {
+                                                "type": "integer",
+                                                "enum": [
+                                                    0,
+                                                    1
+                                                ],
+                                                "description": "Presence-masked; default 0 on mint. 1 = excluded from the autolink alias registry entirely."
+                                            }
+                                        },
+                                        "required": [
+                                            "name"
+                                        ]
+                                    },
+                                        "description": "If present, merges membership add-only."
+                                    },
+                                    "rulings": {
+                                        "type": "array",
+                                        "items": {
+                                        "type": "object",
+                                        "properties": {
+                                            "name": {
+                                                "type": "string",
+                                                "minLength": 1,
+                                                "description": "Ruling name (creation key; upsert key for existing rulings)."
+                                            },
+                                            "state": {
+                                                "type": "string",
+                                                "enum": [
+                                                    "active",
+                                                    "retracted",
+                                                    "corrected",
+                                                    "final"
+                                                ],
+                                                "description": "Ruling state; default active on a fresh mint; validated against the ruling_states register."
+                                            },
+                                            "body": {
+                                                "type": "string",
+                                                "description": "Ruling body."
+                                            }
+                                        },
+                                        "required": [
+                                            "name"
+                                        ]
+                                    },
+                                        "description": "Rulings created/updated by NAME, riding this write."
+                                    }
+                                }
+                            },
+                            "args_chain_delete": {
+                                "type": "object",
+                                "properties": {
+                                    "id": {
+                                        "type": "string",
+                                        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                                    },
+                                    "name": {
+                                        "type": "string",
+                                        "minLength": 1
+                                    }
+                                }
+                            },
+                            "args_chain_split": {
+                                "type": "object",
+                                "properties": {
+                                    "source": {
+                                        "type": "string",
+                                        "description": "Source chain id or name."
+                                    },
+                                    "blades": {
+                                        "type": "array",
+                                        "items": {
+                                            "type": "string"
+                                        },
+                                        "minItems": 1,
+                                        "description": "Blade UUIDs to move, in the order they should appear in the new chain."
+                                    },
+                                    "name": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "description": "Name for the new chain."
+                                    },
+                                    "intentions": {
+                                        "type": "array",
+                                        "items": {
+                                        "type": "object",
+                                        "properties": {
+                                            "name": {
+                                                "type": "string",
+                                                "minLength": 1
+                                            },
+                                            "no_autolink": {
+                                                "type": "integer",
+                                                "enum": [
+                                                    0,
+                                                    1
+                                                ],
+                                                "description": "Presence-masked; default 0 on mint. 1 = excluded from the autolink alias registry entirely."
+                                            }
+                                        },
+                                        "required": [
+                                            "name"
+                                        ]
+                                    },
+                                        "description": "Optional initial intention membership for the new chain."
+                                    },
+                                    "move_rulings": {
+                                        "type": "array",
+                                        "items": {
+                                            "type": "string"
+                                        },
+                                        "description": "Ruling UUIDs to transfer from the source to the new chain."
+                                    },
+                                    "stay_rulings": {
+                                        "type": "array",
+                                        "items": {
+                                            "type": "string"
+                                        },
+                                        "description": "Ruling UUIDs that stay under the source chain only."
+                                    }
+                                }
+                            },
+                            "args_chain_merge": {
+                                "type": "object",
+                                "properties": {
+                                    "into": {
+                                        "type": "string",
+                                        "description": "Surviving chain id or name."
+                                    },
+                                    "fold": {
+                                        "type": "string",
+                                        "description": "Chain to dissolve (id or name)."
+                                    }
+                                }
+                            },
+                            "args_blade_insert": {
+                                "type": "object",
+                                "properties": {
+                                    "chain": {
+                                        "type": "string",
+                                        "description": "Target chain id or name."
+                                    },
+                                    "text": {
+                                        "type": "string",
+                                        "minLength": 1
+                                    },
+                                    "index": {
+                                        "type": "integer",
+                                        "minimum": 0,
+                                        "description": "0-based position; omitted = append."
+                                    },
+                                    "rulings": {
+                                        "type": "array",
+                                        "items": {
+                                        "type": "object",
+                                        "properties": {
+                                            "name": {
+                                                "type": "string",
+                                                "minLength": 1,
+                                                "description": "Ruling name (creation key; upsert key for existing rulings)."
+                                            },
+                                            "state": {
+                                                "type": "string",
+                                                "enum": [
+                                                    "active",
+                                                    "retracted",
+                                                    "corrected",
+                                                    "final"
+                                                ],
+                                                "description": "Ruling state; default active on a fresh mint; validated against the ruling_states register."
+                                            },
+                                            "body": {
+                                                "type": "string",
+                                                "description": "Ruling body."
+                                            }
+                                        },
+                                        "required": [
+                                            "name"
+                                        ]
+                                    },
+                                        "description": "Rulings created/updated by NAME, riding this write."
+                                    }
+                                }
+                            },
+                            "args_blade_edit": {
+                                "type": "object",
+                                "properties": {
+                                    "id": {
+                                        "type": "string",
+                                        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+                                        "description": "Blade UUID."
+                                    },
+                                    "text": {
+                                        "type": "string",
+                                        "minLength": 1
+                                    }
+                                }
+                            },
+                            "args_blade_move": {
+                                "type": "object",
+                                "properties": {
+                                    "id": {
+                                        "type": "string",
+                                        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+                                        "description": "Blade UUID."
+                                    },
+                                    "to_chain": {
+                                        "type": "string",
+                                        "description": "Destination chain id or name; omitted = same chain."
+                                    },
+                                    "index": {
+                                        "type": "integer",
+                                        "minimum": 0,
+                                        "description": "0-based destination position, measured after removal; omitted = end."
+                                    }
+                                }
+                            },
+                            "args_blade_delete": {
+                                "type": "object",
+                                "properties": {
+                                    "id": {
+                                        "type": "string",
+                                        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                                    }
+                                }
+                            },
+                            "args_reblade_add": {
+                                "type": "object",
+                                "properties": {
+                                    "src": {
+                                        "type": "string",
+                                        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                                    },
+                                    "dst": {
+                                        "type": "string",
+                                        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                                    },
+                                    "kind": {
+                                        "type": "string",
+                                        "enum": [
+                                            "name-ref",
+                                            "supersedes",
+                                            "part-of",
+                                            "source",
+                                            "see",
+                                            "conflict",
+                                            "depends-on"
+                                        ]
+                                    },
+                                    "note": {
+                                        "type": [
+                                            "string",
+                                            "null"
+                                        ],
+                                        "description": "Link note. On a fresh add: recorded as given (omitted = NULL). On an existing (src, dst, kind): presence-masked -- omit to leave unchanged, explicit null clears, a string sets it."
+                                    }
+                                }
+                            },
+                            "args_reblade_remove": {
+                                "type": "object",
+                                "properties": {
+                                    "src": {
+                                        "type": "string",
+                                        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                                    },
+                                    "dst": {
+                                        "type": "string",
+                                        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                                    },
+                                    "kind": {
+                                        "type": "string",
+                                        "enum": [
+                                            "name-ref",
+                                            "supersedes",
+                                            "part-of",
+                                            "source",
+                                            "see",
+                                            "conflict",
+                                            "depends-on"
+                                        ]
+                                    }
+                                }
                             }
                         },
                         "required": [
-                            "op",
-                            "args"
+                            "op"
                         ]
                     }
                 }
