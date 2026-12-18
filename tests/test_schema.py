@@ -646,3 +646,36 @@ class SidecarDdl(unittest.TestCase):
             "SELECT sql FROM sqlite_master WHERE type = 'table' "
             "AND name = 'historical_rulings'").fetchone()["sql"]
         self.assertIn("REFERENCES history(history_id)", sql)
+
+    def test_historical_chain_merges_columns(self):
+        # the merge family table (field sweep gap-fix, ruled 2026-12-18,
+        # option A): ONE payload column per merge -- the survivor's
+        # uuid (the `chain_merge.into` parameter, whose pre-stamp
+        # value-slot carrier died with the 2026-12-07 COMPLETE flip:
+        # the driver is stamped, the merge is twin-exempt, the
+        # ruling-order twin fires only on a relink change). The subject
+        # (the fold) rides the anchor row's uuid -- never repeated.
+        # The ROW SET is unchanged (the driver remains the merge's ONLY
+        # history row); one family row per merge via the history_id PK.
+        cols = {r["name"]: r["type"] for r in self.conn.execute(
+            "PRAGMA table_info(historical_chain_merges)")}
+        self.assertEqual(
+            list(cols),
+            ["history_id", "write_id", "into_uuid"])
+        self.assertEqual(cols["write_id"], "TEXT(36)")
+        self.assertEqual(cols["into_uuid"], "TEXT(36)")
+        notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
+            "PRAGMA table_info(historical_chain_merges)")}
+        self.assertEqual(notnull["write_id"], 1)
+        self.assertEqual(notnull["into_uuid"], 1)
+
+    def test_historical_chain_merges_pk_and_fk(self):
+        # history_id is the PK (1:1 with the claiming driver row) and
+        # the DDL carries the FK onto the sidecar's history
+        pk = [r["name"] for r in self.conn.execute(
+            "PRAGMA table_info(historical_chain_merges)") if r["pk"]]
+        self.assertEqual(pk, ["history_id"])
+        sql = self.conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' "
+            "AND name = 'historical_chain_merges'").fetchone()["sql"]
+        self.assertIn("REFERENCES history(history_id)", sql)

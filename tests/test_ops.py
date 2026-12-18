@@ -215,6 +215,17 @@ class Merge(QatenaTestCase):
             self.order_snapshot_rows(
                 history_id=self.history_ref_rows(res["write_id"])[0][0]),
             [])
+        # the field sweep's gap-fix (user ruling 2026-12-18): the
+        # driver's family row carries the survivor's uuid -- the merge's
+        # `into` parameter, whose pre-stamp value-slot carrier died with
+        # the 2026-12-07 COMPLETE flip; the row SET is unchanged (the
+        # driver remains the merge's ONLY history row)
+        self.assertEqual(
+            [tuple(r) for r in self.conn.execute(
+                "SELECT history_id, write_id, into_uuid "
+                "FROM hist.historical_chain_merges").fetchall()],
+            [(self.history_ref_rows(res["write_id"])[0][0],
+              res["write_id"], vid)])
 
     def test_merge_empty_fold_mints_only_the_driver(self):
         # Ruling 2026-12-01 22:21: the header death IS the chain_merge --
@@ -243,6 +254,16 @@ class Merge(QatenaTestCase):
         self.assertEqual(self.order_snapshot_rows(), [])
         # the fold header is gone from the main db
         self.expect_error("not_found", "get", id=did)
+        # the family row mints EVEN for an empty fold -- the sweep's
+        # failing scenario was exactly this shape (a fold with no
+        # position-changing rulings: the conditional ruling-order twin
+        # stays silent); the carrier is the family row, not the twin
+        self.assertEqual(
+            [tuple(r) for r in self.conn.execute(
+                "SELECT history_id, write_id, into_uuid "
+                "FROM hist.historical_chain_merges").fetchall()],
+            [(self.history_ref_rows(res["write_id"])[0][0],
+              res["write_id"], vid)])
 
     def test_merge_dedupe_when_target_reblade_exists(self):
         vid = self.verb("chain_put", name="Main")["id"]

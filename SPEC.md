@@ -49,7 +49,7 @@ the autoexport child process' single small per-export transaction (§3.18).
 
 The timeline is system-minted and lives in TWO files of the vambrace: the sidecar
 `<key>.history.db` (the `history` event rows + the `genesis` birth frames + the
-`historical_blade_order` / `historical_ruling_order` snapshot logs + the Phase 2 family tables (`historical_vambrace_ops` — visit 1; `historical_open_items` — visit 2; `historical_chain_intentions` / `historical_chain_intention_map` / `historical_intention_moves` — visit 3 + its extension; `historical_chain_headers` — visit 4; `historical_chain_blades` — visit 5; `historical_reblades` — visit 6; `historical_rulings` — visit 7), §3.17) and the main db's `history_refs` —
+`historical_blade_order` / `historical_ruling_order` snapshot logs + the Phase 2 family tables (`historical_vambrace_ops` — visit 1; `historical_open_items` — visit 2; `historical_chain_intentions` / `historical_chain_intention_map` / `historical_intention_moves` — visit 3 + its extension; `historical_chain_headers` — visit 4; `historical_chain_blades` — visit 5; `historical_reblades` — visit 6; `historical_rulings` — visit 7; `historical_chain_merges` — field-sweep gap-fix, 2026-12-18), §3.17) and the main db's `history_refs` —
 a 1:1 mirror of the sidecar's event keys, landed in the SAME spanning transaction.
 
 **Three ids.**
@@ -926,7 +926,10 @@ CREATE INDEX IF NOT EXISTS idx_history_uuid  ON history (uuid, field, timestamp)
 -- intrinsic behavior -- the replay unit is the verb itself, a full
 -- automatic append deterministic from the recorded into/fold
 -- parameters, so merge writes NO rows here (supersedes the as-is
--- did_ids-conditional survivor snapshot).
+-- did_ids-conditional survivor snapshot). The `into` parameter itself
+-- has ridden `historical_chain_merges` since the 2026-12-18 sweep
+-- fix (user ruling 2026-12-18 -- the value-slot carrier died with the
+-- 2026-12-07 COMPLETE flip; the twin's exemption is untouched).
 CREATE TABLE IF NOT EXISTS historical_blade_order (
   history_id INTEGER NOT NULL,
   write_id   TEXT(36),
@@ -1162,6 +1165,29 @@ CREATE TABLE IF NOT EXISTS historical_rulings (
   state      TEXT    NOT NULL,
   body       TEXT
 );
+
+-- The field sweep (2026-12-18, scratch/HISTORY_FIELD_SWEEP.md -- gitignored)
+-- found the ONE fourth-bucket gap: `chain_merge.into` (the survivor's
+-- uuid). The driver row's value slot carried it pre-stamp (the
+-- 2026-12-01 ruling: fold->into slots into the old/new form), but the
+-- 2026-12-07 COMPLETE flip overwrote the slots, the merge mints no
+-- other carrier (TWIN-EXEMPT; the ruling-order twin fires only when
+-- the relink changes the survivor's list), and replay needs `into` to
+-- re-fire the verb. The fix (user ruling 2026-12-18, option A): a
+-- one-payload family row per merge -- the survivor's uuid. The row
+-- SET is unchanged (the driver remains the merge's ONLY history row);
+-- the controlled-fanning alternative (extra historical_blade_order
+-- rows for the appended positions) was rejected: a bunch of extra
+-- rows/columns when there is only one actual target. Split stays
+-- twin-DEPENDENT (the as-is firing is unconditional -- blades[] is
+-- required -- so its new-chain uuid rides the twin; noted, not
+-- changed). No history_refs mirror; outside the full-bijection
+-- subject set.
+CREATE TABLE IF NOT EXISTS historical_chain_merges (
+  history_id INTEGER PRIMARY KEY REFERENCES history(history_id),
+  write_id   TEXT(36) NOT NULL,
+  into_uuid  TEXT(36) NOT NULL
+);
 ```
 
 All-scalar, no JSON. No `reason` column: the write IS the why — `op` on the row,
@@ -1355,7 +1381,14 @@ modifies no in-scope row mints nothing — a true no-op is not an event.
   append is intrinsic behavior — the replay unit is the verb itself, a full
   automatic append deterministic from the recorded into/fold parameters, so
   the merge writes NO `historical_blade_order` rows (supersedes the as-is
-  did_ids-conditional survivor snapshot). UNCLAIMED: the travels, the map
+  did_ids-conditional survivor snapshot). The driver's `into` parameter rides
+  a ONE-PAYLOAD FAMILY row in `historical_chain_merges` (`into_uuid` = the
+  survivor's uuid, user ruling 2026-12-18): the field sweep
+  (scratch/HISTORY_FIELD_SWEEP.md) found the pre-stamp value-slot carrier for
+  `into` had died with the 2026-12-07 COMPLETE flip and no unconditional
+  carrier remained (twin-exempt + the conditional ruling-order twin), while
+  replay still needs `into` to re-fire the verb — the row SET is unchanged,
+  the driver remains the merge's ONLY history row. UNCLAIMED: the travels, the map
   union (inserts under the survivor, deaths under the fold), and the reblade
   moves — incoming links (aimed at the fold) retarget onto the survivor AND
   the fold's OUTGOING reblades are re-sourced onto the survivor (user ruling

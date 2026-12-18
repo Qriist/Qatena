@@ -170,6 +170,26 @@ class Base(unittest.TestCase):
         finally:
             conn.close()
 
+    def merge_family_rows(self, key, history_id=None):
+        """The sidecar's historical_chain_merges rows (the field-sweep
+        gap-fix family, ruled 2026-12-18 option A) as
+        (history_id, write_id, into_uuid) in rowid (insertion) order;
+        optionally filtered on the anchor history_id. The subject (the
+        fold) rides the anchor row's uuid -- the table carries the
+        NON-subject payload (the survivor's uuid) only."""
+        conn = db.connect(self.sidecar_path(key))
+        try:
+            sql = ("SELECT history_id, write_id, into_uuid "
+                   "FROM historical_chain_merges WHERE 1=1")
+            args = []
+            if history_id is not None:
+                sql += " AND history_id=?"
+                args.append(history_id)
+            return [tuple(r) for r in conn.execute(
+                sql + " ORDER BY rowid", args).fetchall()]
+        finally:
+            conn.close()
+
     def chain_header_family_write_ids(self, key, history_id=None):
         """The family rows' write_id column (the double anchor's
         second half) in rowid (insertion) order."""
@@ -1009,6 +1029,21 @@ class ChainMinting(Base):
                   if r[7] == "chain / merge"][0]
         self.assertEqual(
             self.order_snapshots(key, history_id=driver[4]), [])
+        # FAMILY PAYLOAD (field-sweep gap-fix, user ruling 2026-12-18,
+        # option A): the driver remains the merge's ONLY history row,
+        # but the `into` parameter (the survivor's uuid -- the
+        # pre-stamp value-slot carrier died with the COMPLETE flip;
+        # the merge is twin-exempt; the ruling-order twin fires only
+        # on a relink change) rides historical_chain_merges, keyed on
+        # the driver's history_id and double-anchored on the request's
+        # write_id. The subject (the fold) rides the anchor row's uuid
+        # -- never repeated. No history_refs mirror (family-table
+        # precedent: outside the full-bijection subject set).
+        self.assertEqual(
+            self.merge_family_rows(key, history_id=driver[4]),
+            [(driver[4], res["write_id"], va)])
+        # exactly ONE family row for the whole vambrace's single merge
+        self.assertEqual(len(self.merge_family_rows(key)), 1)
 
     def test_delete_mints_one_stamped_event(self):
         key = self.make()

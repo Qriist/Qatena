@@ -565,6 +565,27 @@ SIDECAR_STATEMENTS = [
     state      TEXT    NOT NULL,
     body       TEXT
 )""",
+    # The field sweep (2026-12-18, scratch/HISTORY_FIELD_SWEEP.md) found
+    # the ONE fourth-bucket gap: `chain_merge.into` (the survivor's
+    # uuid). The driver row's value slot carried it pre-stamp (the
+    # 2026-12-01 ruling: fold->into slots into the old/new form), but
+    # the 2026-12-07 COMPLETE flip overwrote the slots, the merge mints
+    # no other carrier (twin-exempt; the ruling-order twin fires only
+    # when the relink changes the survivor's list), and replay needs
+    # `into` to re-fire the verb. The fix (user ruling 2026-12-18,
+    # option A): a one-payload family row per merge -- the survivor's
+    # uuid. The row SET is unchanged (the driver remains the merge's
+    # ONLY history row); the controlled-fanning alternative (extra
+    # historical_blade_order rows for the appended positions) was
+    # rejected: a bunch of extra rows/columns when there is only one
+    # actual target. Split stays twin-dependent (the as-is firing is
+    # unconditional -- blades[] is required -- so its new-chain uuid
+    # rides the twin; noted, not changed).
+    """CREATE TABLE IF NOT EXISTS historical_chain_merges (
+    history_id INTEGER PRIMARY KEY REFERENCES history(history_id),
+    write_id   TEXT(36) NOT NULL,
+    into_uuid  TEXT(36) NOT NULL
+)""",
 ]
 
 

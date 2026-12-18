@@ -443,6 +443,18 @@ def _mint_events(conn, write_id, tx):
                     "INSERT INTO hist.historical_chain_headers "
                     "(history_id, write_id, name) VALUES (?, ?, ?)",
                     (hid, write_id, *family))
+            elif op == _op_token("chain_merge"):
+                # the field sweep's gap-fix (2026-12-18): the driver's
+                # family row carries the survivor's uuid -- the merge's
+                # `into` parameter, whose pre-stamp value-slot carrier
+                # died with the 2026-12-07 COMPLETE flip. The row set
+                # is unchanged (the driver remains the ONLY history
+                # row); replay re-fires the verb with `into` recovered.
+                conn.execute(
+                    "INSERT INTO hist.historical_chain_merges "
+                    "(history_id, write_id, into_uuid) "
+                    "VALUES (?, ?, ?)",
+                    (hid, write_id, *family))
             elif op in (_op_token("blade_insert"), _op_token("blade_edit"),
                         _op_token("blade_move"), _op_token("blade_delete")):
                 conn.execute(
@@ -1375,7 +1387,17 @@ def _h_chain_merge(conn, args, tx):
     # 2026-12-07). The dissolved header is claimed by the driver (it IS
     # the chain_merge).
     tx.set_anchor()
+    idx = len(tx.revisions)
     _rev(tx, did, "chain_merge", None, vid, op=_op_token("chain_merge"))
+    # The field sweep's gap-fix (user ruling 2026-12-18, option A): the
+    # driver's family row carries the survivor's uuid -- the merge's
+    # `into` parameter, whose pre-stamp value-slot carrier died with
+    # the 2026-12-07 COMPLETE flip (the driver is stamped; the merge is
+    # twin-exempt; the ruling-order twin fires only on a relink change).
+    # The ROW SET is unchanged -- the driver remains the merge's ONLY
+    # history row; the family payload rides historical_chain_merges so
+    # replay can re-fire the verb with `into` recovered.
+    tx.families[idx] = (vid,)
     vid_ids = [b["id"] for b in _ordered_blades(conn, vid)]
     did_ids = [b["id"] for b in _ordered_blades(conn, did)]
     for bid in did_ids:  # appended in the dissolved chain's order
