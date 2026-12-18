@@ -387,7 +387,7 @@ class Batch(QatenaTestCase):
         ])
         self.assertEqual(len(res["ops"]), 3)
         # one write_id per request: every per-op result carries it, and
-        # the batch's events share it with write_index 1..N in dispatch
+        # the batch's events share it with write_ordinal 1..N in dispatch
         # order (each op carrying its own family op; the positionally-
         # identical same-chain move is a TRUE NO-OP -- 2026-12-01 ruling:
         # zero rows -- so the index runs 1..2)
@@ -452,7 +452,7 @@ class Batch(QatenaTestCase):
             self.assertEqual(o["write_id"], res["write_id"])
         self.assertEqual(res["ops"][0]["blade"]["pos"], 0)
         self.assertEqual(res["ops"][1]["blade"]["pos"], 1)
-        # only the real move's O1 row mints (write_index 1); the no-op
+        # only the real move's O1 row mints (write_ordinal 1); the no-op
         # move mints nothing
         self.assertEqual(
             [(r[2], r[4], r[3]) for r in
@@ -489,7 +489,7 @@ class SystemLogs(QatenaTestCase):
     request, one event row per content change, the 1:1 mirror in the
     main db's history_refs. The old per-write ref roles
     (created/modified/deleted/referenced) are gone -- the event rows
-    (uuid, field, old, new) ARE the record."""
+    (subject_uuid, field, old, new) ARE the record."""
 
     def setUp(self):
         super().setUp()
@@ -507,8 +507,9 @@ class SystemLogs(QatenaTestCase):
 
     def test_write_event_sets_in_strict_emission_order(self):
         # the timeline is the per-write event sets in emission order
-        # (the request's first history_id): the old per-write ref role
-        # sets are restated as (uuid, field, old, new) event sets
+        # (the request's first history_ordinal): the old per-write ref
+        # role sets are restated as (subject_uuid, field, old, new)
+        # event sets
         tid = self.insert_open_item("anvil")
         cid = self.verb("chain_put", name="Alpha")["id"]
         self.verb("reblade_put", src=cid, dst=tid, kind="see")
@@ -572,7 +573,7 @@ class SystemLogs(QatenaTestCase):
     def test_log_record_shape(self):
         # the write-timeline record: {write_id, ops, created, events}
         # (SPEC 3.17 "Timeline access"), ordered by the request's first
-        # history_id (emission order); a bare conn (no sidecar) has an
+        # history_ordinal (emission order); a bare conn (no sidecar) has an
         # EMPTY space (the mirror must stay 1:1)
         cid = self.verb("chain_put", name="The Forge")["id"]
         res = self.verb("list", space="log", filter={"uuid": cid})

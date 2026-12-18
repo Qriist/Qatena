@@ -10,7 +10,7 @@ Structural rules implemented here (SPEC 1):
   * one transaction per write verb: BEGIN IMMEDIATE ... COMMIT, ROLLBACK on
     any failure (SPEC 1.4)
   * system-minted ids on every write: one write_id (UUIDv7) per request +
-    one history_id / write_index per event (the sidecar history rows + the
+    one history_ordinal / write_ordinal per event (the sidecar history rows + the
     main 1:1 history_refs mirror when the sidecar is attached), same
     spanning transaction (SPEC 1.5)
   * auto-linking on blade text writes, incl. reconciliation on blade_edit
@@ -316,7 +316,7 @@ class _Tx:
 
 
 def next_history_id(conn):
-    """The next dense global history_id (SPEC 3.17, three-id model),
+    """The next dense global history_ordinal (SPEC 3.17, three-id model),
     minted in-tx: MAX+1 over the UNION of the sidecar's history and the
     main's history_refs. Steady state: the mirror is 1:1 (one spanning
     tx per event), so the two MAXes agree. A sidecar lost and recreated
@@ -327,17 +327,17 @@ def next_history_id(conn):
     Callers gate on _hist_attached: a bare conn mints no timeline rows."""
     return conn.execute(
         "SELECT COALESCE(MAX(hid), 0) + 1 FROM ("
-        "SELECT MAX(history_id) AS hid FROM hist.history "
-        "UNION SELECT MAX(history_id) FROM history_refs)"
+        "SELECT MAX(history_ordinal) AS hid FROM hist.history "
+        "UNION SELECT MAX(history_ordinal) FROM history_refs)"
     ).fetchone()[0]
 
 
 def _mint_events(conn, write_id, tx):
     """Mint the request's events (SPEC 3.17, three-id model). Inside the
-    request's spanning tx: per event, a dense global history_id (minted
+    request's spanning tx: per event, a dense global history_ordinal (minted
     in-tx as next_history_id, then +1 per subsequent event), the event's
-    1-based write_index, and the one write_id -- a row in the sidecar
-    history and its 1:1 mirror in the main history_refs (same history_id,
+    1-based write_ordinal, and the one write_id -- a row in the sidecar
+    history and its 1:1 mirror in the main history_refs (same history_ordinal,
     subject uuid only), in the same tx so the two files never fall out of
     sync. A zero-event request mints nothing (the write_id is
     minted-but-unrecorded, never clawed back). A bare unit-level conn has
@@ -360,13 +360,13 @@ def _mint_events(conn, write_id, tx):
         if stamp is not None:
             field, old, new = stamp, stamp, stamp
         conn.execute(
-            "INSERT INTO hist.history (history_id, write_id, write_index, "
-            "op, uuid, field, old_val, new_val, timestamp) "
+            "INSERT INTO hist.history (history_ordinal, write_id, write_ordinal, "
+            "op, subject_uuid, field, old_val, new_val, timestamp) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (hid, write_id, i, op, uuid, field, old, new, tx.now))
         conn.execute(
-            "INSERT INTO history_refs (history_id, write_id, write_index, "
-            "uuid) VALUES (?, ?, ?, ?)",
+            "INSERT INTO history_refs (history_ordinal, write_id, write_ordinal, "
+            "subject_uuid) VALUES (?, ?, ?, ?)",
             (hid, write_id, i, uuid))
         # family row (the spun-out op's wide snapshot), anchored on this
         # revision's minted history_id + the request's write_id (the
@@ -2609,13 +2609,13 @@ def _h_list(conn, args):
             # the request's first history_id, its emission coordinate
             cands = (
                 "SELECT r.write_id AS write_id, MAX(r.timestamp) AS created, "
-                "MIN(r.history_id) AS first "
+                "MIN(r.history_ordinal) AS first "
                 "FROM hist.history r GROUP BY r.write_id"
             )
         else:
             cands = (
                 "SELECT r.write_id AS write_id, NULL AS created, "
-                "MIN(r.history_id) AS first "
+                "MIN(r.history_ordinal) AS first "
                 "FROM history_refs r GROUP BY r.write_id"
             )
         select = "SELECT * FROM (" + cands + ") l WHERE "
@@ -2624,7 +2624,7 @@ def _h_list(conn, args):
         if "uuid" in filt:
             where_parts.append(
                 "EXISTS (SELECT 1 FROM history_refs hr "
-                "WHERE hr.write_id = l.write_id AND hr.uuid = ?)")
+                "WHERE hr.write_id = l.write_id AND hr.subject_uuid = ?)")
             params.append(filt["uuid"])
         if "since" in filt:
             where_parts.append("l.created >= ?")
@@ -2647,17 +2647,17 @@ def _h_list(conn, args):
                         "created": ns_to_iso(e["created"]),
                     }
                     for e in conn.execute(
-                        "SELECT uuid, field, op, old_val, new_val, "
+                        "SELECT subject_uuid AS uuid, field, op, old_val, new_val, "
                         "timestamp AS created "
                         "FROM hist.history WHERE write_id = ? "
-                        "ORDER BY history_id", (wid,))
+                        "ORDER BY history_ordinal", (wid,))
                 ]
             else:
                 events = [
                     {"uuid": x["uuid"]}
                     for x in conn.execute(
-                        "SELECT uuid FROM history_refs WHERE write_id = ? "
-                        "ORDER BY history_id", (wid,))
+                        "SELECT subject_uuid AS uuid FROM history_refs WHERE write_id = ? "
+                        "ORDER BY history_ordinal", (wid,))
                 ]
             ops = []
             for e in events:
@@ -2837,7 +2837,7 @@ def _h_history(conn, args):
     dissolved entities, and never counted by count / total. history =
     the limit-governed page of event rows (default 20), newest first;
     each row is self-describing (field, old, new, op, write_id,
-    write_index, history_id, created) -- a plain WHERE h.uuid = ? query:
+    write_index, history_id, created) -- a plain WHERE h.subject_uuid = ? query:
     no join, no body. trace = every request touching the UUID via
     history_refs, each deepened with that request's event rows (the
     field deltas across every uuid the request touched) -- the write is
@@ -2876,10 +2876,10 @@ def _h_history(conn, args):
             return []
         sql = (
             "SELECT r.field AS field, r.old_val AS old, r.new_val AS new, "
-            "r.op AS op, r.write_id AS write_id, r.write_index AS write_index, "
-            "r.history_id AS history_id, r.timestamp AS created "
+            "r.op AS op, r.write_id AS write_id, r.write_ordinal AS write_index, "
+            "r.history_ordinal AS history_id, r.timestamp AS created "
             "FROM hist.history r "
-            "WHERE r.uuid = ? ORDER BY r.timestamp DESC, r.history_id DESC")
+            "WHERE r.subject_uuid = ? ORDER BY r.timestamp DESC, r.history_ordinal DESC")
         ps = [uid]
         if limit is not None:
             sql += " LIMIT ?"
@@ -2897,7 +2897,7 @@ def _h_history(conn, args):
         ops = []
         for r in conn.execute(
                 "SELECT op FROM hist.history WHERE write_id = ? "
-                "ORDER BY history_id", (write_id,)):
+                "ORDER BY history_ordinal", (write_id,)):
             if r["op"] not in ops:
                 ops.append(r["op"])
         return ops, row["created"]
@@ -2914,9 +2914,9 @@ def _h_history(conn, args):
                 "created": ns_to_iso(r["created"]),
             }
             for r in conn.execute(
-                "SELECT uuid, field, op, old_val, new_val, "
+                "SELECT subject_uuid AS uuid, field, op, old_val, new_val, "
                 "timestamp AS created "
-                "FROM hist.history WHERE write_id = ? ORDER BY history_id",
+                "FROM hist.history WHERE write_id = ? ORDER BY history_ordinal",
                 (write_id,))
         ]
 
@@ -2929,8 +2929,8 @@ def _h_history(conn, args):
         cand = [
             (r["write_id"], r["first"])
             for r in conn.execute(
-                "SELECT write_id, MIN(history_id) AS first "
-                "FROM history_refs WHERE uuid = ? GROUP BY write_id",
+                "SELECT write_id, MIN(history_ordinal) AS first "
+                "FROM history_refs WHERE subject_uuid = ? GROUP BY write_id",
                 (uid,))
         ]
         metas = {wid: _write_meta(wid) for wid, _ in cand}
@@ -2998,7 +2998,7 @@ def _h_history(conn, args):
         total = (
             conn.execute(
                 "SELECT COUNT(*) c FROM hist.history r "
-                "WHERE r.uuid = ?",
+                "WHERE r.subject_uuid = ?",
                 (uid,)).fetchone()["c"]
             if attached else 0)
         return len(rows), total

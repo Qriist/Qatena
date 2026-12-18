@@ -111,7 +111,7 @@ class AutoexportTests(QatenaTestCase):
         # register / deregister mint NO timeline event, ruled
         # 2026-12-04); a sig-gated re-export mints nothing
         return self.conn.execute(
-            "SELECT COUNT(*) c FROM history_refs WHERE uuid = ?",
+            "SELECT COUNT(*) c FROM history_refs WHERE subject_uuid = ?",
             (root,)).fetchone()["c"]
 
     def _register_row(self, root, emit_path):

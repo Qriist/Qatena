@@ -315,7 +315,7 @@ class Timeline(QatenaTestCase):
             [(1, res["write_id"], 1, res["id"])])
         # the family row: the complete post-put image (name + the
         # effective state default; the rest NULL), anchored on the main
-        # row's history_id, double-anchored on the request's write_id
+        # row's history_ordinal, double-anchored on the request's write_id
         self.assertEqual(
             self.open_item_family_rows(1),
             [(1, "Alpha", "open", None, None, None,
@@ -359,7 +359,7 @@ class Timeline(QatenaTestCase):
             [(2, res["write_id"], 1, oid)])
         # the family row: the complete post-put image (the changed
         # columns plus the name, which stayed put), anchored on the
-        # main row's history_id
+        # main row's history_ordinal
         self.assertEqual(
             self.open_item_family_rows(2),
             [(2, "Alpha", "shelved", "body", 3, None, None,

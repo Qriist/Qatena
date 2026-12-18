@@ -158,10 +158,10 @@ class Remove(QatenaTestCase):
 
 class TimelineMinting(QatenaTestCase):
     """reblade events (SPEC 3.17 three-id model): the kind IS the field
-    (visit 6 spun the payload out): the event's uuid is the SRC endpoint
-    and its row is stamped -- the kind + dst (+ the note on add) ride
-    historical_reblades; history_refs carries the subject uuid only,
-    never both endpoints (the mirror is 1:1)."""
+    (visit 6 spun the payload out): the event's subject is the SRC
+    endpoint and its row is stamped -- the kind + dst (+ the note on
+    add) ride historical_reblades; history_refs carries the subject
+    uuid only, never both endpoints (the mirror is 1:1)."""
 
     def test_add_mints_the_src_event_with_dst_as_new_val(self):
         self.attach_sidecar()
@@ -174,8 +174,8 @@ class TimelineMinting(QatenaTestCase):
             [("chain / put", cid, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]",
               "[PHASE 2][COMPLETE]"),
              ("reblade / put", cid, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]")])
-        # the 1:1 mirror: the same history_ids in the main db, subject
-        # uuid only (the dst rides the family table, not the main db)
+        # the 1:1 mirror: the same history_ordinals in the main db,
+        # subject uuid only (the dst rides the family table, not the main db)
         self.assertEqual(
             self.history_ref_rows(),
             [(1, put["write_id"], 1, cid), (2, res["write_id"], 1, cid)])
@@ -193,7 +193,7 @@ class TimelineMinting(QatenaTestCase):
         res = self.verb("reblade_delete", src=cid, dst=tid, kind="see")
         # the chain birth (stamped, visit 4), the add then the remove
         # (both stamped, visit 6 -- the kind + dst ride the family
-        # table), each write carrying its own event with write_index 1
+        # table), each write carrying its own event with write_ordinal 1
         self.assertEqual(
             self.sidecar_rev_rows(),
             [("chain / put", cid, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]",

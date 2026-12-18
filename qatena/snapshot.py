@@ -712,7 +712,7 @@ def import_mythos(vambrace_path, key, payload, source_path, saga=None):
                     "ON CONFLICT(k) DO UPDATE SET v = excluded.v",
                     (saga,))
             # m. the birth frame (SPEC 3.17, three-id model): a fresh db
-            # has no imported events, so the first history_id mints at 1
+            # has no imported events, so the first history_ordinal mints at 1
             # (MAX+1 over the sidecar history, before the inserts). One
             # write_id for the request; the birth event under the NEW key
             # (Phase 2 visit 1: the value slots carry the spin-out stamp;
@@ -731,14 +731,14 @@ def import_mythos(vambrace_path, key, payload, source_path, saga=None):
             # exported key) -- stamped.
             stamp = _phase2_stamp(op)
             conn.execute(
-                "INSERT INTO hist.history (history_id, write_id, "
-                "write_index, op, uuid, field, old_val, new_val, timestamp) "
+                "INSERT INTO hist.history (history_ordinal, write_id, "
+                "write_ordinal, op, subject_uuid, field, old_val, new_val, timestamp) "
                 "VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?)",
                 (hid, write_id, op, key, stamp, stamp, stamp,
                  db.now_ns()))
             conn.execute(
-                "INSERT INTO history_refs (history_id, write_id, "
-                "write_index, uuid) VALUES (?, ?, 1, ?)",
+                "INSERT INTO history_refs (history_ordinal, write_id, "
+                "write_ordinal, subject_uuid) VALUES (?, ?, 1, ?)",
                 (hid, write_id, key))
             conn.execute(
                 "INSERT INTO hist.genesis (kind, detail, history_id, created) "

@@ -79,9 +79,10 @@ Per write the test asserts:
       ruling: zero rows, no snapshot). `updated` / `created` are machine
       columns (excluded); blade_order is outside the subject set
       (claimed by the snapshot instead).
-  (b) every history row's uuid is a live (pre or post) entity; the
-      write_index sequence is 1..N; the history_id run is dense; and the
-      main history_refs mirror matches the sidecar row-for-row.
+  (b) every history row's subject_uuid is a live (pre or post) entity;
+      the write_ordinal sequence is 1..N; the history_ordinal run is
+      dense; and the main history_refs mirror matches the sidecar
+      row-for-row.
   (c) historical_blade_order: SHIFT-GATED (visit 5, ruled 2026-12-07) --
       the twin fires ONLY for genuine rebuilds (an existing blade's slot
       position changed): tail appends / tail deletes / tail landings
@@ -448,8 +449,9 @@ class StressBijection(unittest.TestCase):
 
     def _hist_rows(self, wid):
         return [dict(r) for r in self.hist.execute(
-            "SELECT history_id, write_index, op, uuid, field, old_val, new_val "
-            "FROM history WHERE write_id = ? ORDER BY history_id", (wid,))]
+            "SELECT history_ordinal, write_ordinal, op, subject_uuid, "
+            "field, old_val, new_val "
+            "FROM history WHERE write_id = ? ORDER BY history_ordinal", (wid,))]
 
     def _hbo_rows(self, wid):
         return [dict(r) for r in self.hist.execute(
@@ -476,34 +478,34 @@ class StressBijection(unittest.TestCase):
             op_tok = f"ruling / {oa.get('action')}"
             for r in rows:  # emission order: the first of the op's own
                 if r["op"] == op_tok and (  # family token is its anchor
-                        "id" not in oa or r["uuid"] == oa["id"]):
-                    return r["history_id"]
+                        "id" not in oa or r["subject_uuid"] == oa["id"]):
+                    return r["history_ordinal"]
         for r in rows:  # emission order: the first match is the op's
             # (visit 5: the blade tokens' value slots carry the stamp
             # -- COMPLETE since the 2026-12-09 confirmation; the
             # field/new_val identity matchers degenerated, the OP
-            # column + uuid stand)
+            # column + subject_uuid stand)
             if ov == "blade_insert" and r["op"] == "blade / insert":
-                return r["history_id"]
+                return r["history_ordinal"]
             if ov == "blade_move" and r["op"] == "blade / move" \
-                    and r["uuid"] == oa["id"]:
-                return r["history_id"]
+                    and r["subject_uuid"] == oa["id"]:
+                return r["history_ordinal"]
             if ov == "blade_delete" and r["op"] == "blade / delete" \
-                    and r["uuid"] == oa["id"]:
-                return r["history_id"]
+                    and r["subject_uuid"] == oa["id"]:
+                return r["history_ordinal"]
             if ov == "chain_split" and r["op"] == "chain / split" \
                     and r["field"] == "[PHASE 2][COMPLETE]":  # Phase 2: the split driver's value slots carry the COMPLETE stamp (confirmed by the user 2026-12-06; the placeholder field no longer rides the row)
-                return r["history_id"]
+                return r["history_ordinal"]
             if ov == "chain_merge" and r["op"] == "chain / merge" \
                     and r["field"] == "[PHASE 2][COMPLETE]":  # Phase 2: the merge driver's value slots carry the COMPLETE stamp (confirmed by the user 2026-12-07; the placeholder field + the fold->survivor value no longer ride the row)
-                return r["history_id"]
+                return r["history_ordinal"]
             if ov == "chain_put" and r["op"] == "chain / put" \
                     and r["field"] == "[PHASE 2][COMPLETE]":  # Phase 2 visit 4: the put's value slots carry the spin-out stamp (confirmed 2026-12-06)
-                return r["history_id"]
+                return r["history_ordinal"]
             if ov == "open_item" and oa.get("action") == "put" \
                     and r["op"] == "open_item / put" \
                     and r["field"] == "[PHASE 2][COMPLETE]":  # Phase 2 visit 2: the put's value slots carry the spin-out stamp (confirmed)
-                return r["history_id"]
+                return r["history_ordinal"]
         if ov in ("chain_put", "blade_insert", "open_item"):
             # a no-op host: the default anchor position is the first
             # ruling ride-along the block mints (visit 7: the ruling
@@ -512,7 +514,7 @@ class StressBijection(unittest.TestCase):
             # matcher degenerated; the OP column stands)
             for r in rows:
                 if r["op"] == "ruling / put":
-                    return r["history_id"]
+                    return r["history_ordinal"]
         self.fail(f"anchor row for {ov} not found among the write's rows")
 
     def _assert_write(self, label, verb, args, meta, res, pre, post):
@@ -559,7 +561,7 @@ class StressBijection(unittest.TestCase):
             # a cascade kill (inherent, unclaimed, re-derived) -- and the
             # killed ruling's outgoing reblades ride with it (the
             # ruled-at ones above already accounted).
-            deleted_rulings = {r["uuid"] for r in rows
+            deleted_rulings = {r["subject_uuid"] for r in rows
                                if r["op"] == "ruling / delete"}
             for k in list(removed["rulings"]):
                 rid = k[0]
@@ -742,16 +744,16 @@ class StressBijection(unittest.TestCase):
             # move's O1 row). Visit 7 stamped the ruling tokens: the
             # old `field == "ruled-at"` edge-row discriminator
             # degenerated -- the clone / rescue edge rows are picked up
-            # by the uuid clause instead (their ruling row is
+            # by the subject_uuid clause instead (their ruling row is
             # UNMODIFIED on disk: parentage lives in the excluded
             # ruling_order + the disk-only edges).
             extra += sum(
                 1 for r in rows
                 if r["op"] in ("ruling / move", "ruling / detach")
-                or (r["op"] == "ruling / put" and r["uuid"]
+                or (r["op"] == "ruling / put" and r["subject_uuid"]
                     not in {k[0] for k in added["rulings"]}
-                    and r["uuid"] not in {k[0] for k
-                                         in changed["rulings"]}))
+                    and r["subject_uuid"] not in {k[0] for k
+                                                  in changed["rulings"]}))
             # an intention move row claims NO row modification of its own
             # (the source entity row is unmodified; the map changes are
             # the unclaimed exclusions above) -- the same ruled-extra
@@ -769,23 +771,24 @@ class StressBijection(unittest.TestCase):
                 for key in set(pre_t[table]) | set(post_t[table]):
                     pks.update(key)  # pk components: the entity uuids
             for r in rows:
-                self.assertIn(r["uuid"], pks,
+                self.assertIn(r["subject_uuid"], pks,
                               f"{label}: {r} names a dead or foreign uuid")
-            self.assertEqual([r["write_index"] for r in rows],
+            self.assertEqual([r["write_ordinal"] for r in rows],
                              list(range(1, len(rows) + 1)),
-                              f"{label}: write_index must run 1..N")
+                              f"{label}: write_ordinal must run 1..N")
             if rows:
-                first = rows[0]["history_id"]
+                first = rows[0]["history_ordinal"]
                 self.assertEqual(
-                    [r["history_id"] for r in rows],
+                    [r["history_ordinal"] for r in rows],
                     list(range(first, first + len(rows))),
-                    f"{label}: history_id must be a dense run")
+                    f"{label}: history_ordinal must be a dense run")
             mirror = self.main.execute(
-                "SELECT history_id, uuid FROM history_refs WHERE write_id = ? "
-                "ORDER BY history_id", (wid,)).fetchall()
+                "SELECT history_ordinal, subject_uuid FROM history_refs "
+                "WHERE write_id = ? "
+                "ORDER BY history_ordinal", (wid,)).fetchall()
             self.assertEqual(
-                [(r["history_id"], r["uuid"]) for r in mirror],
-                [(r["history_id"], r["uuid"]) for r in rows],
+                [(r["history_ordinal"], r["subject_uuid"]) for r in mirror],
+                [(r["history_ordinal"], r["subject_uuid"]) for r in rows],
                 f"{label}: the 1:1 mirror must match the sidecar row-for-row")
 
             # -- (c) the historical_blade_order snapshots ----------------
@@ -1001,10 +1004,10 @@ class StressBijection(unittest.TestCase):
             # carried (uuid=src, field=kind, dst in new_val/old_val).
             # Visit 6 stamped the value slots (the kind + dst + note
             # ride historical_reblades) -- the row identity is op +
-            # uuid (the src) alone; multiplicity matters, so LISTS.
-            add_rows = sorted(r["uuid"] for r in rows
+            # subject_uuid (the src) alone; multiplicity matters, so LISTS.
+            add_rows = sorted(r["subject_uuid"] for r in rows
                               if r["op"] == "reblade / put")
-            rem_rows = sorted(r["uuid"] for r in rows
+            rem_rows = sorted(r["subject_uuid"] for r in rows
                               if r["op"] == "reblade / delete")
             exp_add, exp_rem = [], []
             live = set(pre_t["reblades"])  # running: a batched op's

@@ -111,13 +111,13 @@ class Base(unittest.TestCase):
                             key + ".history.db")
 
     def rev_rows(self, key):
-        """All sidecar event rows (uuid, field, old, new, write_id, op)
-        in history_id (emission) order."""
+        """All sidecar event rows (subject_uuid, field, old, new,
+        write_id, op) in history_ordinal (emission) order."""
         sconn = db.connect(self.sidecar_path(key))
         try:
             return [tuple(r) for r in sconn.execute(
-                "SELECT uuid, field, old_val, new_val, write_id, op "
-                "FROM history ORDER BY history_id")]
+                "SELECT subject_uuid, field, old_val, new_val, write_id, op "
+                "FROM history ORDER BY history_ordinal")]
         finally:
             sconn.close()
 
@@ -127,8 +127,8 @@ class Base(unittest.TestCase):
         zero-event request records none)."""
         conn = db.connect(self._dbpath(key))
         try:
-            return [r["uuid"] for r in conn.execute(
-                "SELECT uuid FROM history_refs WHERE write_id = ?",
+            return [r["subject_uuid"] for r in conn.execute(
+                "SELECT subject_uuid FROM history_refs WHERE write_id = ?",
                 (write_id,))]
         finally:
             conn.close()
@@ -299,13 +299,13 @@ class Saga(Base):
     def test_case_change_counts_as_a_change(self):
         # a case change IS a change (the set-identical test pins the
         # no-event side) -- the row it mints is verified by its own
-        # history_id (ruled 2026-12-05: row-level sidecar lookups
-        # anchor on history_id, never write_id; the dense sequence
-        # makes the pre-call max the new row's id).
+        # history_ordinal (ruled 2026-12-05: row-level sidecar lookups
+        # anchor on the event ordinal, never write_id; the dense
+        # sequence makes the pre-call max the new row's id).
         key = self.make(saga="The Forge")
         sconn = db.connect(self.sidecar_path(key))
         pre = sconn.execute(
-            "SELECT COALESCE(MAX(history_id), 0) FROM history"
+            "SELECT COALESCE(MAX(history_ordinal), 0) FROM history"
         ).fetchone()[0]
         sconn.close()
         payload, is_error = self.call({"action": "saga", "vambrace": key,
@@ -317,11 +317,12 @@ class Saga(Base):
             total = sconn.execute(
                 "SELECT COUNT(*) FROM history").fetchone()[0]
             row = sconn.execute(
-                "SELECT uuid, field, old_val, new_val, op FROM history "
-                "WHERE history_id = ?", (pre + 1,)).fetchone()
+                "SELECT subject_uuid, field, old_val, new_val, op FROM "
+                "history "
+                "WHERE history_ordinal = ?", (pre + 1,)).fetchone()
         finally:
             sconn.close()
-        # exactly ONE row minted, at the next dense history_id; the
+        # exactly ONE row minted, at the next dense history_ordinal; the
         # value slots carry the Phase 2 visit 1 stamp (the value rides
         # in historical_vambrace_ops)
         self.assertEqual(total, pre + 1)
@@ -1614,9 +1615,10 @@ class Acquire(Base):
             # birth event under the new key + its 1:1 history_refs
             # mirror (the source's timeline is not imported)
             self.assertEqual(
-                [(r["history_id"], r["write_index"], r["uuid"])
+                [(r["history_ordinal"], r["write_ordinal"],
+                  r["subject_uuid"])
                  for r in conn.execute(
-                    "SELECT history_id, write_index, uuid "
+                    "SELECT history_ordinal, write_ordinal, subject_uuid "
                     "FROM history_refs")],
                 [(1, 1, key2)])
             self.assertEqual(
@@ -1626,17 +1628,20 @@ class Acquire(Base):
         finally:
             conn.close()
         # the birth frame rides the import tx: the sidecar's birth
-        # event (op 'vambrace / acquire', history_id 1; Phase 2 visit 1:
-        # the value slots carry the spin-out stamp) + the genesis row
-        # (detail = the source path), both pointing at the birth event
+        # event (op 'vambrace / acquire', history_ordinal 1; Phase 2
+        # visit 1: the value slots carry the spin-out stamp) + the
+        # genesis row (detail = the source path), both pointing at the
+        # birth event
         sconn = db.connect(os.path.join(self.armory, key2 + ".history.db"))
         try:
             rev = sconn.execute(
-                "SELECT history_id, write_id, write_index, op, uuid, "
-                "field, old_val, new_val FROM history ORDER BY history_id"
+                "SELECT history_ordinal, write_id, write_ordinal, op, "
+                "subject_uuid, "
+                "field, old_val, new_val FROM history ORDER BY history_ordinal"
             ).fetchall()
             self.assertEqual(
-                [(r["history_id"], r["write_index"], r["op"], r["uuid"],
+                [(r["history_ordinal"], r["write_ordinal"], r["op"],
+                  r["subject_uuid"],
                   r["field"], r["old_val"], r["new_val"]) for r in rev],
                 [(1, 1, "vambrace / acquire", key2, "[PHASE 2][COMPLETE]",
                   "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]")])

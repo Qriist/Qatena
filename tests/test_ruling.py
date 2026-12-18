@@ -80,36 +80,38 @@ RULING_STAMP = "[PHASE 2][COMPLETE]"
 
 
 def _rows_for_wid(testcase, wid):
-    """A request's sidecar rows as (op, uuid, field, old, new) in
-    emission order."""
+    """A request's sidecar rows as (op, subject_uuid, field, old, new)
+    in emission order."""
     return [tuple(r[3:8]) for r in testcase.sidecar_history_rows()
             if r[1] == wid]
 
 
 def _anchor(testcase, pre, uuid, field, op):
-    """The history_id of the FIRST row of (uuid, field, op) minted after
-    the pre-call capture ``pre`` (ruled 2026-12-05: row-level sidecar
-    lookups anchor on history_id, never write_id -- the dense sequence
-    makes the pre-call max the lower bound). The anchor is a per-call
-    row: a uuid can carry the same (field, op) row in several calls."""
+    """The history_ordinal of the FIRST row of (subject_uuid, field, op)
+    minted after the pre-call capture ``pre`` (ruled 2026-12-05:
+    row-level sidecar lookups anchor on the event ordinal, never
+    write_id -- the dense sequence makes the pre-call max the lower
+    bound). The anchor is a per-call row: a subject can carry the same
+    (field, op) row in several calls."""
     for r in testcase.sidecar_history_rows():
         if r[0] > pre and r[4] == uuid and r[5] == field and r[3] == op:
             return r[0]
-    testcase.fail(f"no ({op}, {field}) row for {uuid} after history_id {pre}")
+    testcase.fail(f"no ({op}, {field}) row for {uuid} after "
+                  f"history_ordinal {pre}")
 
 
 def _hids_for_op(testcase, wid, op):
-    """The history_id(s) of a request's row(s) carrying the given op
-    token, in emission order -- the anchors for the family-row lookups
-    (the row-level anchor discipline, ruled 2026-12-05: family rows are
-    read via their claiming row's history_id)."""
+    """The history_ordinal(s) of a request's row(s) carrying the given
+    op token, in emission order -- the anchors for the family-row
+    lookups (the row-level anchor discipline, ruled 2026-12-05: family
+    rows are read via their claiming row's ordinal)."""
     return [r[0] for r in testcase.sidecar_history_rows()
             if r[1] == wid and r[3] == op]
 
 
 def _ruled_at_family(testcase, hids):
     """The historical_reblades family rows anchored on the given
-    history_ids (F5 UNIFIED, visit 7): [(hid, kind, dst_uuid, note)]
+    history_ordinals (F5 UNIFIED, visit 7): [(hid, kind, dst_uuid, note)]
     per anchor, in the hids' order."""
     rows = []
     for hid in hids:
@@ -121,7 +123,7 @@ def _ruled_at_family(testcase, hids):
 
 def _ruling_family(testcase, hids):
     """The historical_rulings family rows anchored on the given
-    history_ids (visit 7 wide snapshot): [(hid, name, state, body)]
+    history_ordinals (visit 7 wide snapshot): [(hid, name, state, body)]
     per anchor, in the hids' order."""
     rows = []
     for hid in hids:
@@ -504,7 +506,7 @@ class RulingDetach(QatenaTestCase):
         self.assertEqual(self.reblade_family_write_ids(rescue_hid), [wid])
         self.assertEqual(self.reblade_family_write_ids(detach_hid), [wid])
         # the family payload: (name, no_autolink=1) anchored on the
-        # birth row's history_id, double-anchored on the write_id (the
+        # birth row's history_ordinal, double-anchored on the write_id (the
         # row's value slots carry the stamp -- the anchor matches on it)
         anchor = _anchor(self, pre, pen, INTENTION_STAMP, "intention / put")
         self.assertEqual(

@@ -156,9 +156,9 @@ class ImportBirth(Base):
             # layer), so the imported db's mirror holds the acquire
             # birth write alone
             self.assertEqual(
-                [(r["history_id"], r["write_index"], r["uuid"])
+                [(r["history_ordinal"], r["write_ordinal"], r["subject_uuid"])
                  for r in conn.execute(
-                    "SELECT history_id, write_index, uuid "
+                    "SELECT history_ordinal, write_ordinal, subject_uuid "
                     "FROM history_refs")],
                 [(1, 1, new_key)])
             self.assertEqual(
@@ -170,11 +170,13 @@ class ImportBirth(Base):
         sconn = db.connect(db.sidecar_path(dst))
         try:
             rev = sconn.execute(
-                "SELECT history_id, write_id, write_index, op, uuid, field, "
-                "old_val, new_val FROM history ORDER BY history_id"
+                "SELECT history_ordinal, write_id, write_ordinal, op, "
+                "subject_uuid, field, "
+                "old_val, new_val FROM history ORDER BY history_ordinal"
             ).fetchall()
             self.assertEqual(
-                [(r["history_id"], r["write_index"], r["op"], r["uuid"],
+                [(r["history_ordinal"], r["write_ordinal"], r["op"],
+                  r["subject_uuid"],
                   r["field"], r["old_val"], r["new_val"]) for r in rev],
                 [(1, 1, "vambrace / acquire", new_key, "[PHASE 2][COMPLETE]",
                   "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]")])

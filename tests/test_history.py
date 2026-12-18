@@ -6,8 +6,8 @@ routed open so event rows and the writes they record land or roll back
 in ONE spanning BEGIN IMMEDIATE..COMMIT, and travels as a unit through
 the waylay / recover / dismantle lifecycle pair (state IS file
 location). The armory scan stays structurally blind to it. The event
-minting map of SPEC 3.17 — which writes mint which (uuid, field,
-old, new) rows, and what never mints. The {genesis, history, trace}
+minting map of SPEC 3.17 — which writes mint which (subject_uuid,
+field, old, new) rows, and what never mints. The {genesis, history, trace}
 response shape / read-surface keys build on this file.
 Unit level: server._call_vambrace + server._call_routed + server
 sidecar helpers + qatena.armory against a temp armory dir."""
@@ -104,14 +104,17 @@ class Base(unittest.TestCase):
 
     def rev_rows(self, path):
         """All event rows of a sidecar's `history` table, as
-        (uuid, field, old_val, new_val, history_id, write_id,
-        write_index, op, timestamp) in history_id (emission) order."""
+        (subject_uuid, field, old_val, new_val, history_ordinal,
+        write_id, write_ordinal, op, timestamp) in history_ordinal
+        (emission) order. Tuple POSITIONS are stable across the
+        stage-1 column rename."""
         conn = db.connect(path)
         try:
             return [tuple(r) for r in conn.execute(
-                "SELECT uuid, field, old_val, new_val, history_id, "
-                "write_id, write_index, op, timestamp "
-                "FROM history ORDER BY history_id")]
+                "SELECT subject_uuid, field, old_val, new_val, "
+                "history_ordinal, "
+                "write_id, write_ordinal, op, timestamp "
+                "FROM history ORDER BY history_ordinal")]
         finally:
             conn.close()
 
@@ -310,16 +313,16 @@ class Birth(Base):
         self.assertEqual(history_id, 1)  # the birth event
         self.assertIsInstance(created, int)
         self.assertGreater(created, 0)
-        # the birth write: the self-key mirror row (history_id 1) + the
-        # birth event row (op 'vambrace / equip'; Phase 2 visit 1: the
-        # value slots carry the spin-out stamp, the payload rides in
+        # the birth write: the self-key mirror row (history_ordinal 1)
+        # + the birth event row (op 'vambrace / equip'; Phase 2 visit 1:
+        # the value slots carry the spin-out stamp, the payload rides in
         # historical_vambrace_ops)
         conn = db.connect(self.live_path(key))
         try:
             ref = conn.execute(
-                "SELECT write_id, uuid FROM history_refs "
-                "WHERE history_id = 1").fetchone()
-            self.assertEqual(ref["uuid"], key)
+                "SELECT write_id, subject_uuid FROM history_refs "
+                "WHERE history_ordinal = 1").fetchone()
+            self.assertEqual(ref["subject_uuid"], key)
         finally:
             conn.close()
         birth = self.rev_rows(self.sidecar_path(key))
@@ -348,7 +351,7 @@ class Birth(Base):
                 "('table', 'index')")}
             self.assertIn("genesis", names)
             self.assertIn("history", names)
-            self.assertIn("idx_history_uuid", names)
+            self.assertIn("idx_history_subject_uuid", names)
             self.assertIn("idx_history_write", names)
             self.assertNotIn("revisions", names)
         finally:
@@ -366,7 +369,8 @@ class Birth(Base):
         # the write mints its event row into the fresh sidecar; the
         # lost sidecar broke the 1:1 mirror (a declared consequence of
         # the loss itself), but the dense sequence continues from the
-        # MAIN axis: the birth event held history_id 1, so this row is 2
+        # MAIN axis: the birth event held history_ordinal 1, so this
+        # row is 2
         rows = self.rev_rows(self.sidecar_path(key))
         self.assertEqual(
             [r[:4] for r in rows],
@@ -375,7 +379,7 @@ class Birth(Base):
         self.assertEqual(
             [r[1] for r in self.chain_header_family_rows(key)], ["A"])
         self.assertEqual([r[4] for r in rows], [2])
-        self.assertEqual([r[6] for r in rows], [1])  # write_index 1
+        self.assertEqual([r[6] for r in rows], [1])  # write_ordinal 1
         # the write itself still landed
         conn = db.connect(self.live_path(key))
         try:
@@ -402,11 +406,13 @@ class Span(Base):
         conn.execute("BEGIN IMMEDIATE")
         wid, uuid = new_uuid7(), new_uuid7()
         conn.execute(
-            "INSERT INTO history_refs (history_id, write_id, write_index, "
-            "uuid) VALUES (2, ?, 1, ?)", (wid, uuid))
+            "INSERT INTO history_refs (history_ordinal, write_id, "
+            "write_ordinal, "
+            "subject_uuid) VALUES (2, ?, 1, ?)", (wid, uuid))
         conn.execute(
-            "INSERT INTO hist.history (history_id, write_id, write_index, "
-            "op, uuid, field, old_val, new_val, timestamp) "
+            "INSERT INTO hist.history (history_ordinal, write_id, "
+            "write_ordinal, "
+            "op, subject_uuid, field, old_val, new_val, timestamp) "
             "VALUES (2, ?, 1, ?, ?, 'text', NULL, 'x', ?)",
             (wid, "span_test", uuid, db.now_ns()))
         return conn
@@ -466,13 +472,14 @@ class AcquireGenesis(Base):
         self.assertEqual(detail, emit)   # the mythos source path
         self.assertIsInstance(created, int)
         # the source's timeline is not imported: the birth event is
-        # history_id 1, self-key mirror row
+        # history_ordinal 1, self-key mirror row
         self.assertEqual(history_id, 1)
         conn = db.connect(self.live_path(key))
         try:
             self.assertEqual(
-                [r["uuid"] for r in conn.execute(
-                    "SELECT uuid FROM history_refs WHERE history_id = 1")],
+                [r["subject_uuid"] for r in conn.execute(
+                    "SELECT subject_uuid FROM history_refs "
+                    "WHERE history_ordinal = 1")],
                 [key])
         finally:
             conn.close()
@@ -874,7 +881,7 @@ class ChainMinting(Base):
         # map union -- disk-only, NO attach rows). The new chain's
         # header birth mints NO history row (unclaimed), but its name
         # rides the chain-header family table on the driver's
-        # history_id (user ruling 2026-12-07: a standard header, no
+        # history_ordinal (user ruling 2026-12-07: a standard header, no
         # specialized table); the map inserts, the travel, and the
         # traveler autolinks are disk-only consequences (ruled
         # 2026-12-02: one verb = one history_id; everything inherent to
@@ -918,7 +925,7 @@ class ChainMinting(Base):
              (driver[4], res["write_id"], nid, b1, 0)])
         # the family payload (user ruling 2026-12-07): the new chain's
         # name rides historical_chain_headers on the DRIVER's
-        # history_id (the double anchor's write_id included) -- a
+        # history_ordinal (the double anchor's write_id included) -- a
         # standard header birth, no specialized table
         self.assertEqual(
             self.chain_header_family_rows(key, history_id=driver[4]),
@@ -1035,7 +1042,7 @@ class ChainMinting(Base):
         # pre-stamp value-slot carrier died with the COMPLETE flip;
         # the merge is twin-exempt; the ruling-order twin fires only
         # on a relink change) rides historical_chain_merges, keyed on
-        # the driver's history_id and double-anchored on the request's
+        # the driver's history_ordinal and double-anchored on the request's
         # write_id. The subject (the fold) rides the anchor row's uuid
         # -- never repeated. No history_refs mirror (family-table
         # precedent: outside the full-bijection subject set).
@@ -1128,7 +1135,7 @@ class IntentionMoveMinting(Base):
              if r[7] == "intention / move"],
             [(sid, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]")])
         # the family row: the mover + the destination, double-anchored
-        # on the claiming row's history_id + the request's write_id
+        # on the claiming row's history_ordinal + the request's write_id
         move_row = [r for r in self.rows_for(key, sid)
                     if r[7] == "intention / move"][0]
         self.assertEqual(
@@ -1155,8 +1162,8 @@ class IntentionMoveMinting(Base):
                 and r[7] == "intention / move"]
         self.assertEqual(len(put), 1)
         self.assertEqual(len(move), 1)
-        # emission order: the put ride-along (LOWER history_id) precedes
-        # the move row; the write spans both (write_index 1, 2)
+        # emission order: the put ride-along (LOWER history_ordinal)
+        # precedes the move row; the write spans both (write_ordinal 1, 2)
         self.assertEqual(put[0][7], "intention / put")
         self.assertLess(put[0][4], move[0][4])
         refs = [r for r in rows if r[5] == res["write_id"]]
@@ -1223,7 +1230,7 @@ class OpenItemMinting(Base):
     the spin-out stamp -- the payload lives in the sidecar's
     historical_open_items, one row per claiming put (the complete
     post-put image of the row's ten content columns, 1:1 with the
-    main row's history_id); a no-op put: nothing; a
+    main row's history_ordinal); a no-op put: nothing; a
     delete: one STAMPED row (the delete token joins the
     family's stamping lifecycle, ruled 2026-12-05; no family
     rows). The full 2^10 optional-field
@@ -1451,7 +1458,7 @@ class BatchMinting(Base):
             (cid, CHAIN_STAMP, CHAIN_STAMP, CHAIN_STAMP),
         ]))
         # every row of the batch carries the batch's one write_id, with
-        # write_index 1..3 in dispatch order, and each op's own recorded
+        # write_ordinal 1..3 in dispatch order, and each op's own recorded
         # token as the event's op (not the literal "batch")
         self.assertTrue(all(r[5] == write_id for r in rows))
         self.assertEqual(sorted(r[6] for r in rows), [1, 2, 3])
@@ -1578,7 +1585,8 @@ class HistoryResponse(Base):
         conn = db.connect(self.live_path(key))
         try:
             conn.execute("INSERT INTO history_refs "
-                         "(history_id, write_id, write_index, uuid) "
+                         "(history_ordinal, write_id, write_ordinal, "
+                         "subject_uuid) "
                          "VALUES (9999, ?, 1, ?)", (ghost, ghost))
         finally:
             conn.close()
@@ -1662,7 +1670,7 @@ class HistoryResponse(Base):
     def test_rows_are_plain_where_no_orphan_exclusion(self):
         # orphan exclusion died with the logs join (the spanning tx over
         # both files makes a crash-zombie structurally impossible): the
-        # page is a plain WHERE r.uuid = ? — a hand-inserted row with an
+        # page is a plain WHERE r.subject_uuid = ? — a hand-inserted row with an
         # unresolvable write_id is still shown
         key = self.make()
         cid = self.w(key, "chain_put", name="A")["id"]
@@ -1670,8 +1678,9 @@ class HistoryResponse(Base):
         conn = db.connect(self.sidecar_path(key))
         try:
             conn.execute(
-                "INSERT INTO history (history_id, write_id, write_index, "
-                "op, uuid, field, old_val, new_val, timestamp) "
+                "INSERT INTO history (history_ordinal, write_id, "
+                "write_ordinal, "
+                "op, subject_uuid, field, old_val, new_val, timestamp) "
                 "VALUES (999999, ?, 1, 'chain / put', ?, 'name', 'B', "
                 "'ORPHAN', ?)",
                 (new_uuid7(), cid, db.now_ns()))

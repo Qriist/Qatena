@@ -7,12 +7,14 @@ invariants (blade_order gaplessness, timeline counts) — never to drive
 behavior under test.
 
 Timeline helpers (SPEC 3.17, three-id model): the main db carries the
-1:1 event mirror `history_refs(history_id, write_id, write_index, uuid)`
-(subject uuid only, no op/created); the event detail (op, field, old/new)
-lives in the sidecar `<key>.history.db` table `history`. write_id is a
-UUIDv7 minted once per write request; write_index is the event's 1-based
-ordinal within the request; history_id is the dense per-event PK shared
-1:1 by both files.
+1:1 event mirror `history_refs(history_ordinal, write_id, write_ordinal,
+subject_uuid)` (subject uuid only, no op/created); the event detail
+(op, field, old/new) lives in the sidecar `<key>.history.db` table
+`history`. write_id is a UUIDv7 minted once per write request;
+write_ordinal is the event's 1-based ordinal within the request;
+history_ordinal is the dense per-event PK shared 1:1 by both files.
+(Tool RESPONSE keys keep the pre-rename names -- write_index /
+history_id / uuid -- via SQL aliases; only the column names changed.)
 """
 import os
 import re
@@ -85,41 +87,43 @@ class QatenaTestCase(unittest.TestCase):
         self._sidecar = sidecar
 
     def sidecar_rev_rows(self, uuid=None):
-        """The sidecar's event rows as (op, uuid, field, old, new) in
-        history_id (emission) order -- empty when attach_sidecar was
-        never called (the bare-conn degradation)."""
+        """The sidecar's event rows as (op, subject, field, old, new) in
+        history_ordinal (emission) order -- empty when attach_sidecar
+        was never called (the bare-conn degradation)."""
         rows = self.sidecar_history_rows(uuid)
         return [(r[3], r[4], r[5], r[6], r[7]) for r in rows]
 
     def sidecar_history_rows(self, uuid=None):
         """The sidecar's event rows as full tuples
-        (history_id, write_id, write_index, op, uuid, field, old_val,
-        new_val, timestamp) in history_id (emission) order -- empty when
-        attach_sidecar was never called."""
+        (history_ordinal, write_id, write_ordinal, op, subject_uuid,
+        field, old_val, new_val, timestamp) in history_ordinal
+        (emission) order -- empty when attach_sidecar was never called.
+        Tuple POSITIONS are stable across the stage-1 column rename."""
         if getattr(self, "_sidecar", None) is None:
             return []
-        sql = ("SELECT history_id, write_id, write_index, op, uuid, field, "
+        sql = ("SELECT history_ordinal, write_id, write_ordinal, op, "
+               "subject_uuid, field, "
                "old_val, new_val, timestamp FROM hist.history")
         if uuid is not None:
-            sql += " WHERE uuid = ?"
+            sql += " WHERE subject_uuid = ?"
         rows = self.conn.execute(
-            sql + " ORDER BY history_id",
+            sql + " ORDER BY history_ordinal",
             (uuid,) if uuid is not None else ()).fetchall()
         return [tuple(r) for r in rows]
 
     def history_ref_rows(self, write_id=None):
-        """The main db's 1:1 mirror as (history_id, write_id, write_index,
-        uuid) in history_id order. The mirror carries the subject uuid
-        only (no op, no created) -- the event detail lives in the
-        sidecar's history. write_id is the request's UUIDv7; a
-        zero-event request mints but records no row."""
+        """The main db's 1:1 mirror as (history_ordinal, write_id,
+        write_ordinal, subject_uuid) in history_ordinal order. The mirror
+        carries the subject uuid only (no op, no created) -- the event
+        detail lives in the sidecar's history. write_id is the request's
+        UUIDv7; a zero-event request mints but records no row."""
         sql, args = (
-            "SELECT history_id, write_id, write_index, uuid "
+            "SELECT history_ordinal, write_id, write_ordinal, subject_uuid "
             "FROM history_refs", ())
         if write_id is not None:
             sql, args = sql + " WHERE write_id=?", (write_id,)
         return [tuple(r) for r in
-                self.conn.execute(sql + " ORDER BY history_id", args)]
+                self.conn.execute(sql + " ORDER BY history_ordinal", args)]
 
     def order_snapshot_rows(self, history_id=None, write_id=None, chain_id=None):
         """The sidecar's historical_blade_order rows as
@@ -181,15 +185,16 @@ class QatenaTestCase(unittest.TestCase):
         ).fetchone()["c"]
 
     def max_history_id(self):
-        """The current max history_id over the sidecar (0 when empty):
-        the dense sequence makes it the row count, the pre-call capture
-        for post-call row lookups (ruled 2026-12-05: row-level sidecar
-        lookups anchor on history_id, never write_id). 0 on a bare conn
-        (no attach_sidecar) -- the same degradation as the row helpers."""
+        """The current max history_ordinal over the sidecar (0 when
+        empty): the dense sequence makes it the row count, the pre-call
+        capture for post-call row lookups (ruled 2026-12-05: row-level
+        sidecar lookups anchor on the event ordinal, never write_id).
+        0 on a bare conn (no attach_sidecar) -- the same degradation as
+        the row helpers."""
         if getattr(self, "_sidecar", None) is None:
             return 0
         return self.conn.execute(
-            "SELECT COALESCE(MAX(history_id), 0) FROM hist.history"
+            "SELECT COALESCE(MAX(history_ordinal), 0) FROM hist.history"
         ).fetchone()[0]
 
     def open_item_family_rows(self, history_id=None):

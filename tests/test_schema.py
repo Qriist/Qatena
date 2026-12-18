@@ -30,14 +30,15 @@ class Bootstrap(QatenaTestCase):
         cols = {r["name"]: r["type"] for r in self.conn.execute(
             "PRAGMA table_info(history_refs)")}
         self.assertEqual(
-            list(cols), ["history_id", "write_id", "write_index", "uuid"])
+            list(cols),
+            ["history_ordinal", "write_id", "write_ordinal", "subject_uuid"])
         self.assertEqual(cols["write_id"], "TEXT(36)")
-        self.assertEqual(cols["write_index"], "INTEGER")
+        self.assertEqual(cols["write_ordinal"], "INTEGER")
         notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
             "PRAGMA table_info(history_refs)")}
         self.assertEqual(notnull["write_id"], 1)
-        self.assertEqual(notnull["write_index"], 1)
-        self.assertEqual(notnull["uuid"], 1)
+        self.assertEqual(notnull["write_ordinal"], 1)
+        self.assertEqual(notnull["subject_uuid"], 1)
         self.assertEqual(
             self.conn.execute("SELECT COUNT(*) c FROM chain_headers").fetchone()["c"], 0)
 
@@ -281,8 +282,9 @@ class OpenItemBodyOptional(QatenaTestCase):
 
 class SidecarDdl(unittest.TestCase):
     """The per-vambrace history sidecar DDL (SPEC 3.17, three-id model):
-    the `history` event table (history_id + write_id + write_index per
-    event, no `id`/`log_id` anywhere) and the genesis kind CHECK
+    the `history` event table (history_ordinal + write_id +
+    write_ordinal per event, no `id`/`log_id` anywhere) and the genesis
+    kind CHECK
     accepting the three birth kinds (the regenesis row itself is minted
     only by the deferred rewind)."""
 
@@ -300,26 +302,27 @@ class SidecarDdl(unittest.TestCase):
             "PRAGMA table_info(history)")}
         self.assertEqual(
             list(cols),
-            ["history_id", "write_id", "write_index", "op", "uuid",
+            ["history_ordinal", "write_id", "write_ordinal", "op",
+             "subject_uuid",
              "field", "old_val", "new_val", "timestamp"])
         self.assertEqual(cols["write_id"], "TEXT(36)")
-        self.assertEqual(cols["write_index"], "INTEGER")
+        self.assertEqual(cols["write_ordinal"], "INTEGER")
         self.assertEqual(cols["op"], "TEXT")
         self.assertNotIn("id", cols)
         self.assertNotIn("log_id", cols)
         notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
             "PRAGMA table_info(history)")}
         self.assertEqual(notnull["write_id"], 1)
-        self.assertEqual(notnull["write_index"], 1)
+        self.assertEqual(notnull["write_ordinal"], 1)
         self.assertEqual(notnull["op"], 1)
-        self.assertEqual(notnull["uuid"], 1)
+        self.assertEqual(notnull["subject_uuid"], 1)
         self.assertEqual(notnull["field"], 1)
         self.assertEqual(notnull["timestamp"], 1)
 
     def test_history_indexes_kept(self):
         names = {r["name"] for r in self.conn.execute(
             "SELECT name FROM sqlite_master WHERE type = 'index'")}
-        self.assertIn("idx_history_uuid", names)
+        self.assertIn("idx_history_subject_uuid", names)
         self.assertIn("idx_history_write", names)
         # the event table is the ONLY revision-shaped table: the retired
         # names are gone from the sidecar too
@@ -476,7 +479,7 @@ class SidecarDdl(unittest.TestCase):
         sql = self.conn.execute(
             "SELECT sql FROM sqlite_master WHERE type = 'table' "
             "AND name = 'historical_vambrace_ops'").fetchone()["sql"]
-        self.assertIn("REFERENCES history(history_id)", sql)
+        self.assertIn("REFERENCES history(history_ordinal)", sql)
 
     def test_historical_chain_intentions_columns(self):
         # the intention-entity family table (Phase 2 visit 3, ruled
@@ -502,7 +505,7 @@ class SidecarDdl(unittest.TestCase):
         sql = self.conn.execute(
             "SELECT sql FROM sqlite_master WHERE type = 'table' "
             "AND name = 'historical_chain_intentions'").fetchone()["sql"]
-        self.assertIn("REFERENCES history(history_id)", sql)
+        self.assertIn("REFERENCES history(history_ordinal)", sql)
 
     def test_historical_chain_intention_map_columns(self):
         # the membership-event family table (Phase 2 visit 3, the detach
@@ -526,7 +529,7 @@ class SidecarDdl(unittest.TestCase):
         sql = self.conn.execute(
             "SELECT sql FROM sqlite_master WHERE type = 'table' "
             "AND name = 'historical_chain_intention_map'").fetchone()["sql"]
-        self.assertIn("REFERENCES history(history_id)", sql)
+        self.assertIn("REFERENCES history(history_ordinal)", sql)
 
     def test_historical_chain_headers_columns(self):
         # the chain-header family table (Phase 2 visit 4, ruled
@@ -550,7 +553,7 @@ class SidecarDdl(unittest.TestCase):
         sql = self.conn.execute(
             "SELECT sql FROM sqlite_master WHERE type = 'table' "
             "AND name = 'historical_chain_headers'").fetchone()["sql"]
-        self.assertIn("REFERENCES history(history_id)", sql)
+        self.assertIn("REFERENCES history(history_ordinal)", sql)
 
     def test_historical_chain_blades_columns(self):
         # the blade family table (Phase 2 visit 5, ruled 2026-12-07):
@@ -583,7 +586,7 @@ class SidecarDdl(unittest.TestCase):
         sql = self.conn.execute(
             "SELECT sql FROM sqlite_master WHERE type = 'table' "
             "AND name = 'historical_chain_blades'").fetchone()["sql"]
-        self.assertIn("REFERENCES history(history_id)", sql)
+        self.assertIn("REFERENCES history(history_ordinal)", sql)
 
     def test_historical_reblades_columns(self):
         # the reblade family table (Phase 2 visit 6, ruled 2026-12-09):
@@ -614,7 +617,7 @@ class SidecarDdl(unittest.TestCase):
         sql = self.conn.execute(
             "SELECT sql FROM sqlite_master WHERE type = 'table' "
             "AND name = 'historical_reblades'").fetchone()["sql"]
-        self.assertIn("REFERENCES history(history_id)", sql)
+        self.assertIn("REFERENCES history(history_ordinal)", sql)
 
     def test_historical_rulings_columns(self):
         # the ruling family table (Phase 2 visit 7, ruled 2026-12-18):
@@ -645,7 +648,7 @@ class SidecarDdl(unittest.TestCase):
         sql = self.conn.execute(
             "SELECT sql FROM sqlite_master WHERE type = 'table' "
             "AND name = 'historical_rulings'").fetchone()["sql"]
-        self.assertIn("REFERENCES history(history_id)", sql)
+        self.assertIn("REFERENCES history(history_ordinal)", sql)
 
     def test_historical_chain_merges_columns(self):
         # the merge family table (field sweep gap-fix, ruled 2026-12-18,
@@ -678,4 +681,4 @@ class SidecarDdl(unittest.TestCase):
         sql = self.conn.execute(
             "SELECT sql FROM sqlite_master WHERE type = 'table' "
             "AND name = 'historical_chain_merges'").fetchone()["sql"]
-        self.assertIn("REFERENCES history(history_id)", sql)
+        self.assertIn("REFERENCES history(history_ordinal)", sql)

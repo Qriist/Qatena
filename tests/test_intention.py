@@ -57,7 +57,7 @@ class Put(QatenaTestCase):
             [("intention / put", res["id"], "[PHASE 2][COMPLETE]",
               "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]")])
         # the family row: the post-mint image, anchored on the main
-        # row's history_id, double-anchored on the request's write_id
+        # row's history_ordinal, double-anchored on the request's write_id
         self.assertEqual(self.intention_family_rows(1),
                          [(1, "Vault", 0)])
         self.assertEqual(self.intention_family_write_ids(1),
@@ -403,7 +403,7 @@ class Move(QatenaTestCase):
                          [(hid, res["write_id"], cid, mid)])
         self.assertEqual(self.intention_moves_write_ids(hid),
                          [res["write_id"]])
-        # one row, write_index 1, under the request's write_id
+        # one row, write_ordinal 1, under the request's write_id
         refs = self.history_ref_rows(res["write_id"])
         self.assertEqual([r[2] for r in refs], [1])
         self.assertEqual([r[3] for r in refs], [sid])
@@ -432,7 +432,7 @@ class Move(QatenaTestCase):
         self.assertEqual(self.conn.execute(
             "SELECT COUNT(*) FROM chain_intention_map "
             "WHERE intention_id = ?", (sid,)).fetchone()[0], 0)
-        # N move rows under ONE write_id, write_index spanning 1..N
+        # N move rows under ONE write_id, write_ordinal spanning 1..N
         refs = self.history_ref_rows(res["write_id"])
         self.assertEqual([r[2] for r in refs], [1, 2, 3])
         self.assertEqual([r[3] for r in refs], [sid, sid, sid])
@@ -454,8 +454,8 @@ class Move(QatenaTestCase):
         self.assertEqual(res["moved"], 1)
         self.assertEqual(self.section_names(cid), ["Fresh"])
         fid = sid_of(self, "Fresh")  # the mint landed
-        # emission order: the put ride-along (LOWER history_id) precedes
-        # the move row -- a reference is never emitted before its
+        # emission order: the put ride-along (LOWER history_ordinal)
+        # precedes the move row -- a reference is never emitted before its
         # referent exists
         put_hid, move_hid = pre + 1, pre + 2
         rows = self.sidecar_history_rows()
@@ -895,8 +895,8 @@ class EntityRows(QatenaTestCase):
                                     "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]",
                                     "[PHASE 2][COMPLETE]")])
         # the family snapshots: the two mints (the ride-alongs lead --
-        # history_id 1, 2; the first write's header row is 3; the two
-        # attach rows are 4, 5) + the O1 post-image (6)
+        # history_ordinal 1, 2; the first write's header row is 3; the
+        # two attach rows are 4, 5) + the O1 post-image (6)
         self.assertEqual(self.intention_family_rows(),
                          [(1, "vault", 0), (2, "depot", 1),
                           (6, "vault", 1)])

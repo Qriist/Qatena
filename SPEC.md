@@ -16,7 +16,7 @@ the autoexport child process' single small per-export transaction (§3.18).
 - Stored as `TEXT(36)` for v1. The `BLOB(16)` conversion (storage-only; the tool surface keeps
   36-char strings either way) is **deferred** until the features get properly fixed up
   (ruled 2026-12-02) — text verifies cleanly in a regular db viewer; binary blobs would not.
-- The only non-UUID ID: the sidecar timeline's dense `history_id` (per event, global emission
+- The only non-UUID ID: the sidecar timeline's dense `history_ordinal` (per event, global emission
   order). `write_id` is a UUIDv7 minted per request (§1.5). Timeline rows are never reblade
   endpoints.
 
@@ -58,9 +58,9 @@ a 1:1 mirror of the sidecar's event keys, landed in the SAME spanning transactio
   request; every event of the request shares it). Indexed, not unique; it is the
   request's time coordinate — rewind cuts (deferred) land on `write_id`
   boundaries.
-- **`write_index`** — the event's 1-based ordinal within its request; it spans the
+- **`write_ordinal`** — the event's 1-based ordinal within its request; it spans the
   request's batched ops in emission order.
-- **`history_id`** — a dense, strictly-increasing integer, one per row-modifying
+- **`history_ordinal`** — a dense, strictly-increasing integer, one per row-modifying
   event. It is the PRIMARY KEY of the sidecar `history` and of the main
   `history_refs` — the SAME set in both files, never out of sync — and its order is
   the global emission order (which keeps `write_id`s in intended order, even within
@@ -71,13 +71,13 @@ verb's own row) plus the RIDE-ALONGS — the request's parameters that
 independently describe a discrete, unrelated action (`saga` on `equip`,
 `intentions` on `chain_put` / `chain_split`, the host-side `rulings` array on
 `chain_put` / `blade_insert` / `open_item` `put`), each in its own family `op` under its
-own entity's `uuid`. EVERYTHING INHERENT to the verb mints no row: it is
+own entity as its `subject_uuid`. EVERYTHING INHERENT to the verb mints no row: it is
 re-derived when the recorded verb is re-fired on replay (§3.17 mint map). A
 request that modifies no in-scope row mints no row — a true no-op is not an event;
 its `write_id` is minted but unrecorded.
 
 **`history_refs`** (main db) — one row per `history` event:
-`(history_id, write_id, write_index, uuid)` — `uuid` is the SUBJECT entity. It is
+`(history_ordinal, write_id, write_ordinal, subject_uuid)` — `subject_uuid` is the SUBJECT entity. It is
 a 1:1 mirror of join keys, not a fan-out: cross-entity effects live in the entity
 tables and in the event's `new_val`. Append-only and permanent — a request's refs
 outlive every entity they name; a rewind rewrites entity tables only, never refs.
@@ -256,17 +256,17 @@ is the source of truth; the armory ledger is a display cache (§3.18).
 -- No `logs` table: the timeline lives in the sidecar `<key>.history.db`
 -- (`history` + `genesis` + the two order snapshot logs, §3.17). The main db
 -- carries the live projection plus the 1:1 event mirror below: the SAME
--- history_id set as the sidecar's history table, never out of sync (one
+-- history_ordinal set as the sidecar's history table, never out of sync (one
 -- spanning transaction over both files). No UNIQUE constraint: the server
 -- is the sole writer.
 CREATE TABLE IF NOT EXISTS history_refs (
-  history_id  INTEGER PRIMARY KEY,          -- dense per-event id, global emission order
+  history_ordinal INTEGER PRIMARY KEY,      -- dense per-event ordinal, global emission order
   write_id    TEXT(36) NOT NULL,            -- the request's UUIDv7; indexed, NOT unique
-  write_index INTEGER NOT NULL,             -- the event's 1-based ordinal within its request
-  uuid        TEXT(36) NOT NULL             -- the SUBJECT entity; deliberately NOT a foreign key
+  write_ordinal INTEGER NOT NULL,           -- the event's 1-based ordinal within its request
+  subject_uuid TEXT(36) NOT NULL            -- the SUBJECT entity; deliberately NOT a foreign key
 );
 CREATE INDEX IF NOT EXISTS idx_history_refs_write ON history_refs (write_id);
-CREATE INDEX IF NOT EXISTS idx_history_refs_uuid  ON history_refs (uuid, write_id);
+CREATE INDEX IF NOT EXISTS idx_history_refs_subject_uuid ON history_refs (subject_uuid, write_id);
 
 CREATE TABLE open_item_states (
   name TEXT NOT NULL PRIMARY KEY
@@ -334,8 +334,8 @@ CREATE TABLE autoexport_registers (
 ```
 
 **Indexing notes.** The UNIQUE alias columns give implicit indexes. Beyond PKs, only two
-explicit indexes exist (`idx_csm_intention`, `idx_reblades_dst`, `idx_history_refs_uuid`,
-`idx_blades_chain`; the sidecar's `idx_history_uuid` / `idx_history_write` live in §3.17); all tables are personal-project scale — no
+explicit indexes exist (`idx_csm_intention`, `idx_reblades_dst`, `idx_history_refs_subject_uuid`,
+`idx_blades_chain`; the sidecar's `idx_history_subject_uuid` / `idx_history_write` live in §3.17); all tables are personal-project scale — no
 speculative indexes. `search` is LIKE-probe based in v1 (FTS5 is a later optimization, §5).
 
 ### Deflected writes (failed content-write cache)
@@ -877,8 +877,10 @@ The sidecar is created **eagerly at birth**: `equip` and `acquire` seed it with 
 (`equip` | `acquire` | `regenesis`) · `detail` (acquire = the mythos source path;
 equip = null) · `history_id` (the birth event — 1 on a fresh lineage; the rows
 are the truth, this is the index) · `created`. It references the birth event by
-`history_id` only — the birth frame and the `history` table share one file, so
-no `write_id` is needed here. `genesis` is an **append-only birth-frame index** —
+`history_id` only (the genesis column keeps its name; the `history` table's
+key was renamed `history_ordinal` in the 2026-12-18 Stage 1 naming pass) — the
+birth frame and the `history` table share one file, so no `write_id` is needed
+here. `genesis` is an **append-only birth-frame index** —
 one row per lineage birth: today `equip` and `acquire`; `regenesis` (the
 deferred rewind) appends its own row without touching the earlier ones. If the sidecar is missing at a routed open, it is created and its
 schema bootstrapped **at open** with NO genesis row — the response's `genesis` is
@@ -894,11 +896,11 @@ CREATE TABLE IF NOT EXISTS genesis (
 );
 
 CREATE TABLE IF NOT EXISTS history (
-  history_id  INTEGER PRIMARY KEY,  -- dense per-event id, append-only, global emission order
+  history_ordinal INTEGER PRIMARY KEY, -- dense per-event ordinal, append-only, global emission order
   write_id    TEXT(36) NOT NULL,    -- the request's UUIDv7; every event of the request shares it
-  write_index INTEGER NOT NULL,     -- the event's 1-based ordinal within its request
+  write_ordinal INTEGER NOT NULL,   -- the event's 1-based ordinal within its request
   op          TEXT NOT NULL,        -- the verb's recorded class / action token (a batch's op, per op)
-  uuid        TEXT(36) NOT NULL,    -- the SUBJECT entity the field belongs to
+  subject_uuid TEXT(36) NOT NULL,   -- the SUBJECT entity the field belongs to
   field       TEXT NOT NULL,        -- the content field name ('intention' for membership, kind for reblades)
   old_val     TEXT,                 -- NULL = absent before
   new_val     TEXT,                 -- NULL = absent after
@@ -907,11 +909,11 @@ CREATE TABLE IF NOT EXISTS history (
                                      -- is not unique to this table)
 );
 CREATE INDEX IF NOT EXISTS idx_history_write ON history (write_id);
-CREATE INDEX IF NOT EXISTS idx_history_uuid  ON history (uuid, field, timestamp);
+CREATE INDEX IF NOT EXISTS idx_history_subject_uuid ON history (subject_uuid, field, timestamp);
 
 -- the blade-order snapshot log: a strictly append-only copy of the post-verb slot
 -- lists of every chain whose order a successful verb changes, tagged with the
--- verb's ANCHOR history_id (the verb's first minted history row) + the request's
+-- verb's ANCHOR history_ordinal (the verb's first minted history row) + the request's
 -- write_id. No PK / index / constraint ceremony: a log, not a database (single
 -- server writer, per-request spanning tx, designated rollback). Rows mint NO
 -- history_refs row -- the anchor is a pointer, not a claim; the table sits
@@ -940,7 +942,7 @@ CREATE TABLE IF NOT EXISTS historical_blade_order (
 -- the ruling-order twin of the blade-order log (the fourth ordering axis, ruled
 -- 2026-12-03): the same parity invariants verbatim -- strictly append-only, the
 -- complete post-verb slot list of every parent whose ruling list a successful verb
--- changes, every row tagged with the verb's ANCHOR history_id (the verb's first OWN
+-- changes, every row tagged with the verb's ANCHOR history_ordinal (the verb's first OWN
 -- minted row: put = the primary, move = the move row, detach = the first detach row,
 -- split/merge = the driver; the ride-alongs anchor nothing) + the request's
 -- write_id. No PK / index / constraint ceremony; the rows mint NO history rows and
@@ -956,7 +958,7 @@ CREATE TABLE IF NOT EXISTS historical_ruling_order (
 -- the vambrace-ops family table (Phase 2 visit 1, ruled 2026-12-05): one
 -- row per claiming history row of the vambrace ops (equip / acquire /
 -- the saga rows; regenesis when the deferred rewind lands), PK + FK onto
--- history(history_id) -- 1:1 with the claiming rows. WIDE, new-value-only
+-- history(history_ordinal) -- 1:1 with the claiming rows. WIDE, new-value-only
 -- columns; the op tells replay which column to read: source_uuid = the
 -- vambrace's own uuid on equip, the SOURCE vambrace's uuid on acquire,
 -- the write_id on regenesis; saga = the value on the saga rows (the
@@ -964,7 +966,7 @@ CREATE TABLE IF NOT EXISTS historical_ruling_order (
 -- No history_refs mirror -- outside the full-bijection subject set (the
 -- order-twin precedent).
 CREATE TABLE IF NOT EXISTS historical_vambrace_ops (
-  history_id INTEGER PRIMARY KEY REFERENCES history(history_id),
+  history_id INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
   source_uuid TEXT,
   saga       TEXT
 );
@@ -975,7 +977,7 @@ CREATE TABLE IF NOT EXISTS historical_vambrace_ops (
 -- columns mirror the live table's content columns exactly; id / created /
 -- updated excluded (the anchor row carries the uuid and created; updated
 -- is a machine-timestamp sidekick, never an independent claim).
--- history_id = the claiming row's PK, 1:1; write_id = the request's
+-- history_id = the claiming row's history_ordinal, 1:1; write_id = the request's
 -- UUIDv7 as a regular column (the double anchor, ruled 2026-12-05 - the
 -- pair catches a whole payload). open_item / delete mints ZERO rows
 -- here (replay walks the main history as the source of truth; the
@@ -1013,13 +1015,13 @@ CREATE TABLE IF NOT EXISTS historical_open_items (
 -- user ruling 2026-12-18). `intention / delete` mints ZERO rows
 -- here (the visit-2 precedent - replay re-fires delete by uuid off the
 -- anchor; the forensic name no longer rides the row); rename / detach
--- join at their own visits. history_id = the claiming row's PK, 1:1
+-- join at their own visits. history_id = the claiming row's history_ordinal, 1:1
 -- (REFERENCES per the ruling-#5 anchor mechanic); write_id = the
 -- request's UUIDv7 as a regular column (the double anchor). No history
 -- rows and no history_refs mirror -- the anchor is a pointer, not a
 -- claim; the table sits outside the full-bijection subject set.
 CREATE TABLE IF NOT EXISTS historical_chain_intentions (
-  history_id INTEGER PRIMARY KEY REFERENCES history(history_id),
+  history_id INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
   write_id   TEXT(36) NOT NULL,
   name       TEXT NOT NULL,
   no_autolink INTEGER NOT NULL DEFAULT 0
@@ -1033,13 +1035,13 @@ CREATE TABLE IF NOT EXISTS historical_chain_intentions (
 -- row per membership event -- each NEWLY inserted chain_put/split
 -- map-ADD row mints its `intention / attach` ride-along UNDER THE
 -- INTENTION (the hook, ruled + BUILT 2026-12-06; an already-mapped
--- membership mints nothing -- the no-op check). history_id = the claiming row's PK,
+-- membership mints nothing -- the no-op check). history_id = the claiming row's history_ordinal,
 -- 1:1 (REFERENCES per the ruling-#5 anchor mechanic); write_id = the
 -- request's UUIDv7 as a regular column (the double anchor). No history
 -- rows and no history_refs mirror -- the anchor is a pointer, not a
 -- claim; the table sits outside the full-bijection subject set.
 CREATE TABLE IF NOT EXISTS historical_chain_intention_map (
-  history_id INTEGER PRIMARY KEY REFERENCES history(history_id),
+  history_id INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
   write_id   TEXT(36) NOT NULL,
   chain_id   TEXT(36) NOT NULL
 );
@@ -1050,11 +1052,11 @@ CREATE TABLE IF NOT EXISTS historical_chain_intention_map (
 -- JOIN walk"), so the table carries chain_id (the mover) +
 -- to_intention_id (the destination) and never the source. One row
 -- per moved chain (a batch move = N rows, one per chain, under ONE
--- write_id with write_index spanning them). No history rows and no
+-- write_id with write_ordinal spanning them). No history rows and no
 -- history_refs mirror (the anchor is a pointer, not a claim); the
 -- table sits outside the full-bijection subject set.
 CREATE TABLE IF NOT EXISTS historical_intention_moves (
-  history_id      INTEGER PRIMARY KEY REFERENCES history(history_id),
+  history_id      INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
   write_id        TEXT(36) NOT NULL,
   chain_id        TEXT(36) NOT NULL,
   to_intention_id TEXT(36) NOT NULL
@@ -1071,20 +1073,20 @@ CREATE TABLE IF NOT EXISTS historical_intention_moves (
 -- is an intention now, riding historical_chain_intentions.) The
 -- `chain / split` driver row IS the new chain's birth (the new uuid rides
 -- its value slot) and ALSO carries that name here, anchored on the
--- driver's history_id (user ruling 2026-12-07 -- a standard header, no
+-- driver's history_ordinal (user ruling 2026-12-07 -- a standard header, no
 -- specialized table).
 -- `name` is NOT NULL -- a chain always has a name (birth requires it,
 -- rename always sets it, no clear path); id / created / updated excluded
 -- (the anchor row carries the uuid and created). `chain / delete` mints
 -- ZERO rows here (the visit-2 precedent #5: the forensic row carries the
 -- stamp -- op + uuid only; the name no longer rides the row; replay
--- re-fires the delete by uuid). history_id = the claiming row's PK, 1:1
+-- re-fires the delete by uuid). history_id = the claiming row's history_ordinal, 1:1
 -- (REFERENCES per the ruling-#5 anchor mechanic); write_id = the
 -- request's UUIDv7 as a regular column (the double anchor). No history
 -- rows and no history_refs mirror -- the anchor is a pointer, not a
 -- claim; the table sits outside the full-bijection subject set.
 CREATE TABLE IF NOT EXISTS historical_chain_headers (
-  history_id INTEGER PRIMARY KEY REFERENCES history(history_id),
+  history_id INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
   write_id   TEXT(36) NOT NULL,
   name       TEXT NOT NULL
 );
@@ -1093,7 +1095,7 @@ CREATE TABLE IF NOT EXISTS historical_chain_headers (
 -- table "just like in the live db" (membership and the text value are
 -- distinct axes; their coexistence here is MIRRORING the live db with
 -- deference to reconstruction needs, not conflation) -- plus the
--- `reordered` flag. Every claiming blade op's history_id gets exactly ONE
+-- `reordered` flag. Every claiming blade op's history_ordinal gets exactly ONE
 -- family row (PK 1:1): insert (the new text), edit (the post-text -- the
 -- O1 stale-ref shape included), move (the post-chain + the text + whether
 -- the twin carries this HID's order snapshot), delete (the DYING text --
@@ -1107,7 +1109,7 @@ CREATE TABLE IF NOT EXISTS historical_chain_headers (
 -- automatic rewrite, merge = full automatic append). No history_refs
 -- mirror; outside the full-bijection subject set.
 CREATE TABLE IF NOT EXISTS historical_chain_blades (
-  history_id INTEGER PRIMARY KEY REFERENCES history(history_id),
+  history_id INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
   write_id   TEXT(36) NOT NULL,
   chain_id   TEXT(36) NOT NULL,
   blade_id   TEXT(36) NOT NULL,
@@ -1135,7 +1137,7 @@ CREATE TABLE IF NOT EXISTS historical_chain_blades (
 -- note is NULL, ruled 2026-12-09 -- replay doesn't care). No
 -- history_refs mirror; outside the full-bijection subject set.
 CREATE TABLE IF NOT EXISTS historical_reblades (
-  history_id INTEGER PRIMARY KEY REFERENCES history(history_id),
+  history_id INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
   write_id   TEXT(36) NOT NULL,
   kind       TEXT NOT NULL,
   dst_uuid   TEXT(36) NOT NULL,
@@ -1159,7 +1161,7 @@ CREATE TABLE IF NOT EXISTS historical_reblades (
 -- independent claim). Rows mint NO history rows and NO history_refs
 -- mirror; outside the full-bijection subject set.
 CREATE TABLE IF NOT EXISTS historical_rulings (
-  history_id INTEGER PRIMARY KEY REFERENCES history(history_id),
+  history_id INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
   write_id   TEXT(36) NOT NULL,
   name       TEXT    NOT NULL,
   state      TEXT    NOT NULL,
@@ -1184,7 +1186,7 @@ CREATE TABLE IF NOT EXISTS historical_rulings (
 -- changed). No history_refs mirror; outside the full-bijection
 -- subject set.
 CREATE TABLE IF NOT EXISTS historical_chain_merges (
-  history_id INTEGER PRIMARY KEY REFERENCES history(history_id),
+  history_id INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
   write_id   TEXT(36) NOT NULL,
   into_uuid  TEXT(36) NOT NULL
 );
@@ -1211,7 +1213,7 @@ vambrace ops (`vambrace / equip`, `vambrace / acquire`, `vambrace / saga`) →
 `aadda0b`; CONFIRMED by the user 2026-12-05): `open_item / put` →
 `historical_open_items` (the wide SNAPSHOT shape: the complete post-put
 image of the item's ten content columns - a clear records NULL; the
-double anchor: the claiming row's `history_id` PK + the request's
+double anchor: the claiming row's `history_ordinal` (the family `history_id` PK) + the request's
 `write_id` as a regular column); `open_item / delete` mints NO family
 row (replay walks the main `history` as the source of truth), and its
 single row carries the family stamp (ruled 2026-12-05: a family's
@@ -1310,14 +1312,14 @@ every family visited; every op token COMPLETE.
 
 **The three ids and the one-verb law.** A request mints a UUIDv7 `write_id`
 (§1.5) and — for every row-modifying event it causes — one `history` row plus
-its `history_refs` mirror. The row's `write_index` is its 1-based ordinal within
-the request; its `history_id` is the dense global emission sequence. **One
-user-requestable verb = one `history_id`:** a request's rows are the PRIMARY
+its `history_refs` mirror. The row's `write_ordinal` is its 1-based ordinal within
+the request; its `history_ordinal` is the dense global emission sequence. **One
+user-requestable verb = one `history_ordinal`:** a request's rows are the PRIMARY
 (the requested verb's own row) plus the RIDE-ALONGS — the request's parameters
 that independently describe a discrete, unrelated action (`saga` on `equip`,
 `intentions` on `chain_put` / `chain_split`, the host-side `rulings` array on
 `chain_put` / `blade_insert` / `open_item` `put`), each ride-along in its own family
-`op` under its own entity's `uuid`. EVERYTHING INHERENT to the verb mints NO row
+`op` under its own entity as its `subject_uuid`. EVERYTHING INHERENT to the verb mints NO row
 — replay re-fires the recorded verb and re-derives the consequence (the full
 bijection closes: the unclaimed set IS the re-derived set). A request that
 modifies no in-scope row mints nothing — a true no-op is not an event.
@@ -1353,7 +1355,7 @@ modifies no in-scope row mints nothing — a true no-op is not an event.
   anchors the `historical_blade_order` AND the `historical_ruling_order` snapshots
   below); the driver row IS the new chain's BIRTH (the new uuid rides its
   value slot) and carries the new chain's NAME as its family payload — it
-  rides `historical_chain_headers` anchored on the driver's history_id (user
+  rides `historical_chain_headers` anchored on the driver's history_ordinal (user
   ruling 2026-12-07 — a standard header, no specialized table) — plus the
   RIDE-ALONG mints for the fresh SUPPLIED intentions only
   (inherited strata already exist from write time) and the ruling disposition rows:
@@ -1370,7 +1372,7 @@ modifies no in-scope row mints nothing — a true no-op is not an event.
   UNCLAIMED (verb-inherent, re-derived on replay): the map rows, the
   travels (the moved blades' `chain_id`), and the travelers' new name-refs.
   The header birth is NOT unclaimed — the driver row IS the birth (its NAME
-  rides `historical_chain_headers` anchored on the driver's history_id). A
+  rides `historical_chain_headers` anchored on the driver's history_ordinal). A
   plain
   split (no fresh intentions, no rulings) = 1 row; a split of a chain
   WITH members mints NO attach rows for the inherited memberships
@@ -1455,7 +1457,7 @@ modifies no in-scope row mints nothing — a true no-op is not an event.
   the put's row is SPUN OUT - the value slots carry the spin-out stamp (now
   `[PHASE 2][COMPLETE]`) and the complete post-put image of the ten
   content columns rides 1:1 in `historical_open_items` (the double anchor:
-  the claiming row's `history_id` PK + the request's `write_id` as a regular
+  the claiming row's `history_ordinal` (the family `history_id` PK) + the request's `write_id` as a regular
   column).
   **`open_item` `delete`** — one
   row, STAMPED like the put's (ruled 2026-12-05: a family's delete
@@ -1475,7 +1477,7 @@ modifies no in-scope row mints nothing — a true no-op is not an event.
   visit-3 stamp; the two NON-subject endpoints — the mover + the
   destination — ride `historical_intention_moves`); `chain` = a single
   chain id-or-name OR an array (a batch of N chains = N rows under ONE
-  `write_id`, `write_index` spanning them — the one-verb ruling's
+  `write_id`, `write_ordinal` spanning them — the one-verb ruling's
   exception: the parameters describe discrete per-chain actions); a
   fresh `to_intention` NAME spawns an `intention / put` ride-along
   emitted BEFORE the move rows; `to` == `from` is a true no-op
@@ -1488,7 +1490,7 @@ modifies no in-scope row mints nothing — a true no-op is not an event.
   cascade trigger set stays EXACTLY the three delete verbs).
 - **`equip`** — the birth frame: the birth event `(key, op vambrace / equip)`
   + the saga event `(key, op vambrace / saga)` ONLY when a saga is supplied —
-  one `write_id`, per-event `write_index`; one genesis row. Phase 2 visit 1
+  one `write_id`, per-event `write_ordinal`; one genesis row. Phase 2 visit 1
   (ruled 2026-12-05): both rows are SPUN OUT — the value slots carry the
   spin-out stamp and the payload rides 1:1 in `historical_vambrace_ops`
   (the equip row: `source_uuid` = the own key; the saga row: `saga` = the
@@ -1536,7 +1538,7 @@ modifies no in-scope row mints nothing — a true no-op is not an event.
   order). UNCLAIMED: the `ruled-at` parent edges (disk-only), the cascade-killed
   ruling deaths (the three delete verbs), and the `chain_merge`'s ruling relink.
   **Subject model** (user ruling 2026-12-18): the history row's subject (the
-  `uuid` column + the `history_refs` mirror) is ALWAYS THE RULING for every
+  `subject_uuid` column + the `history_refs` mirror) is ALWAYS THE RULING for every
   ruling-verb row — content AND edge alike; the edge's own live subject is the
   PARENT (src; direction parent→ruling). Phase 2 visit 7 (ruled + BUILT
   2026-12-18): all four tokens' rows carry the `[PHASE 2][COMPLETE]` stamp
@@ -1569,7 +1571,7 @@ modifies no in-scope row mints nothing — a true no-op is not an event.
 **`historical_blade_order` — the order's post-verb truth.** Any successful
 verb whose POST-STATE changes a chain's order writes the touched chain's
 complete post-verb slot list into the sidecar — every row tagged with that
-verb's ANCHOR `history_id` (the verb's FIRST minted `history` row: the
+verb's ANCHOR `history_ordinal` (the verb's FIRST minted `history` row: the
 split/merge driver; the ride-alongs mint before it but anchor nothing) + the
 request's `write_id` — in the same spanning transaction. The main db's
 per-chain DELETE + re-INSERT becomes an INSERT-only copy in the sidecar;
@@ -1577,9 +1579,9 @@ sidecar rows are never deleted (append-only across writes). A write that
 changes no order writes nothing; a chain that ends a verb empty contributes
 zero rows (its last list stays readable at its last anchor, and the emptying is
 visible in the main `history`). The consumer rule: for every request W and
-chain C, the (W, C) group with the MAXIMUM anchor `history_id` equals C's
+chain C, the (W, C) group with the MAXIMUM anchor `history_ordinal` equals C's
 actual post-write slot list, and every group is gapless — max-anchor is safe
-because the anchor is the first row the VERB mints, `history_id` is dense in
+because the anchor is the first row the VERB mints, `history_ordinal` is dense in
 emission order, and earlier groups within W are the intermediate post-op
 states of a batch's earlier ops. Direct lookup: `SELECT … FROM
 historical_blade_order WHERE chain_id = C AND write_id = W ORDER BY pos`.
@@ -1588,7 +1590,7 @@ historical_blade_order WHERE chain_id = C AND write_id = W ORDER BY pos`.
 ordering axis's twin of the blade-order log, parity invariants verbatim: any
 successful verb whose POST-STATE changes a parent's ruling list writes the touched
 parent's complete post-verb slot list into the sidecar — every row tagged with that
-verb's ANCHOR `history_id` (put = the primary row; move = the move row; detach =
+verb's ANCHOR `history_ordinal` (put = the primary row; move = the move row; detach =
 the first detach row, which also carries the orphan rescue's pen snapshot;
 split/merge = the driver — the ride-alongs anchor nothing) + the request's
 `write_id` — in the same spanning transaction. Strictly append-only across writes;
@@ -1644,6 +1646,8 @@ stands on this.
   request's `history` rows (the field deltas across every uuid the request
   touched). Same time window as the history page when history rows exist; else
   default 20, as before.
+
+**Response keys vs storage columns.** The API contract is KEPT: the `history` verb still renders the `write_index` / `history_id` keys and the genesis frames' `history_id`, `list`'s log space still renders and filters on the entity's `uuid` key (the `uuid` filter key stays) — the Stage 1 naming pass (user directive 2026-12-18) renamed only the `history` / `history_refs` STORAGE columns (`history_ordinal` / `write_ordinal` / `subject_uuid`); the SQL reads through aliases (e.g. `r.write_ordinal AS write_index`), so the response shapes are unchanged.
 
 No live state in the response: current state is `get`'s single plane, and this
 shape carries no `include_live`.
@@ -2235,7 +2239,7 @@ family row (replay re-fires delete by uuid off the anchor).
   2026-12-06), the two NON-subject endpoints
   riding `historical_intention_moves` (`chain_id` = the mover, `to_intention_id` = the
   destination; NO `history_refs` mirror — outside the full-bijection subject set). A batch
-  of N chains = N move rows under ONE `write_id`, `write_index` spanning them (the one-verb
+  of N chains = N move rows under ONE `write_id`, `write_ordinal` spanning them (the one-verb
   ruling's exception — the parameters describe discrete per-chain actions); atomic
   pass-or-fail. The core principle: a deliberate, discrete entity-relationship action mints
   its own row; an inherent consequence of an aggregate operation doesn't — `chain_merge`'s
