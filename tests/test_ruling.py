@@ -33,7 +33,8 @@ back + deflections). The host-side `rulings` array lives on chain_put /
 blade_insert / open_item put (ride-alongs FOLLOW the host's primary).
 
 Phase 2 visit 7 (ruled 2026-12-18): the four ruling tokens stamp
-'--->[PHASE 2]' in all three value columns; the `ruling / put` CONTENT
+'[PHASE 2][COMPLETE]' in all three value columns (confirmed by the
+user 2026-12-18); the `ruling / put` CONTENT
 rows (field 'name') ride the wide-snapshot `historical_rulings`
 (name / state / body -- the open_item precedent); the ruled-at EDGE
 payloads (split clones + the rescue parent-gains + move + detach) ride
@@ -59,8 +60,8 @@ from helpers import QatenaTestCase, UUID7_RE
 SPLIT_STAMP = "[PHASE 2][COMPLETE]"
 
 # the blade family's stamp (Phase 2 visit 5: the blade op rows are
-# stamped IN_DISCUSSION; the payload -- chain_id + blade_id +
-# blade_text + reordered -- rides historical_chain_blades)
+# stamped COMPLETE -- confirmed 2026-12-09; the payload -- chain_id +
+# blade_id + blade_text + reordered -- rides historical_chain_blades)
 BLADE_STAMP = "[PHASE 2][COMPLETE]"
 
 # the intention family's stamp (COMPLETE -- confirmed 2026-12-06; the
@@ -70,11 +71,12 @@ BLADE_STAMP = "[PHASE 2][COMPLETE]"
 INTENTION_STAMP = "[PHASE 2][COMPLETE]"
 
 # the ruling family's stamp (Phase 2 visit 7, ruled 2026-12-18: the four
-# ruling tokens stamp IN_DISCUSSION until the user's confirmation -- the
+# ruling tokens stamp COMPLETE -- flipped at the user confirmation
+# 2026-12-18 ("that looks good to me. You can stamp them") -- the
 # content payloads ride historical_rulings, the ruled-at edge payloads
 # ride historical_reblades (F5 UNIFIED); the value-slot identity
 # matchers DEGENERATE under the stamp -- pins match on the OP column)
-RULING_STAMP = "--->[PHASE 2]"
+RULING_STAMP = "[PHASE 2][COMPLETE]"
 
 
 def _rows_for_wid(testcase, wid):

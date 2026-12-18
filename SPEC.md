@@ -656,6 +656,7 @@ by the death — one of the three cascade sites (§3.17 / §3.22).
         "minItems": 1,
         "items": {
           "type": "object",
+          "description": "PERMANENT (user ruling 2026-12-10): per-op args keys -- each op's arguments live under args_<verb> with that verb's fields explicitly declared, so the client always has an exact declaration to reconstruct from. The handler still accepts the nested `args` shape (wire callers / the battery).",
           "properties": {
             "op": { "type": "string", "enum": ["chain_put", "chain_delete", "chain_split", "chain_merge", "blade_insert", "blade_edit", "blade_move", "blade_delete", "reblade_put", "reblade_delete"] },
             "args_chain_put": { "type": "object", "properties": { "id": {"type": "string", "pattern": "uuid"}, "name": {"type": "string", "minLength": 1}, "intentions": {"type": "array", "items": {"type": "object", "properties": {"name": {"type": "string"}, "no_autolink": {"type": "integer"}}}}, "rulings": {"type": "array", "items": {"type": "object", "properties": {"name": {"type": "string"}, "state": {"type": "string"}, "body": {"type": "string"}}}} } },
@@ -1276,8 +1277,10 @@ rows (the visit-2 precedent — replay re-fires by uuid); the pen birth
 rides the intention family (the carrier build, op `intention / put`);
 the `ruling_order` twin is LOCKED, unchanged. The four ruling tokens
 (`ruling / put`, `ruling / move`, `ruling / detach`, `ruling / delete`)
-carry `--->[PHASE 2]` — IN_DISCUSSION until the user's confirmation
-word flips them (the visit-1..6 precedent).
+carry `[PHASE 2][COMPLETE]` — CONFIRMED by the user 2026-12-18 after the
+on-disk review of the emitted stable pair (the flip landed in the
+confirmation pass, one event per family). THE FAMILY WALK IS COMPLETE —
+every family visited; every op token COMPLETE.
 
 **The three ids and the one-verb law.** A request mints a UUIDv7 `write_id`
 (§1.5) and — for every row-modifying event it causes — one `history` row plus
@@ -1503,8 +1506,8 @@ modifies no in-scope row mints nothing — a true no-op is not an event.
   `uuid` column + the `history_refs` mirror) is ALWAYS THE RULING for every
   ruling-verb row — content AND edge alike; the edge's own live subject is the
   PARENT (src; direction parent→ruling). Phase 2 visit 7 (ruled + BUILT
-  2026-12-18): all four tokens' rows carry the `--->[PHASE 2]` stamp (in-process
-  until the user's confirmation word); the `ruling / put` CONTENT rows' payload
+  2026-12-18): all four tokens' rows carry the `[PHASE 2][COMPLETE]` stamp
+  (CONFIRMED by the user 2026-12-18); the `ruling / put` CONTENT rows' payload
   rides 1:1 in `historical_rulings` (the WIDE SNAPSHOT: name / state / body —
   the complete post-put image, fed by the fresh mint + the O1 update + the
   host-side ride-along fresh/O1 rows; id/created/updated excluded — the anchor

@@ -479,9 +479,10 @@ class StressBijection(unittest.TestCase):
                         "id" not in oa or r["uuid"] == oa["id"]):
                     return r["history_id"]
         for r in rows:  # emission order: the first match is the op's
-            # (visit 5: the blade tokens' value slots carry the
-            # IN_DISCUSSION stamp -- the field/new_val identity
-            # matchers degenerated; the OP column + uuid stand)
+            # (visit 5: the blade tokens' value slots carry the stamp
+            # -- COMPLETE since the 2026-12-09 confirmation; the
+            # field/new_val identity matchers degenerated, the OP
+            # column + uuid stand)
             if ov == "blade_insert" and r["op"] == "blade / insert":
                 return r["history_id"]
             if ov == "blade_move" and r["op"] == "blade / move" \
@@ -506,9 +507,9 @@ class StressBijection(unittest.TestCase):
         if ov in ("chain_put", "blade_insert", "open_item"):
             # a no-op host: the default anchor position is the first
             # ruling ride-along the block mints (visit 7: the ruling
-            # tokens' value slots carry the IN_DISCUSSION stamp -- the
-            # field=='name' identity matcher degenerated; the OP column
-            # stands)
+            # tokens' value slots carry the stamp -- COMPLETE since
+            # the 2026-12-18 confirmation; the field=='name' identity
+            # matcher degenerated; the OP column stands)
             for r in rows:
                 if r["op"] == "ruling / put":
                     return r["history_id"]

@@ -723,12 +723,15 @@ _PHASE2_STAMPS = {
     # mints ZERO family rows (the visit-2 precedent #5 -- replay
     # re-fires by uuid; the forensic name no longer rides the row).
     # The pen birth rides the intention family (op `intention / put`
-    # -- the carrier migration 2026-12-18). IN_DISCUSSION until the
-    # user's confirmation word (the visit-1..6 precedent).
-    "ruling / put": PHASE2_STAMP_IN_DISCUSSION,
-    "ruling / move": PHASE2_STAMP_IN_DISCUSSION,
-    "ruling / detach": PHASE2_STAMP_IN_DISCUSSION,
-    "ruling / delete": PHASE2_STAMP_IN_DISCUSSION,
+    # -- the carrier migration 2026-12-18). CONFIRMED by the user
+    # 2026-12-18 ("that looks good to me. You can stamp them" -- the
+    # on-disk review of the emitted stable pair); the rows stamp
+    # COMPLETE; the payloads live in the family tables. THE FAMILY
+    # WALK IS COMPLETE -- every family visited.
+    "ruling / put": PHASE2_STAMP_COMPLETE,
+    "ruling / move": PHASE2_STAMP_COMPLETE,
+    "ruling / detach": PHASE2_STAMP_COMPLETE,
+    "ruling / delete": PHASE2_STAMP_COMPLETE,
 }
 
 

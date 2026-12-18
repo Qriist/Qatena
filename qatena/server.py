@@ -404,7 +404,7 @@ TOOLS = [
                     "minItems": 1,
                     "items": {
                         "type": "object",
-                        "description": "EXPERIMENT (user 2026-12-09, UNCOMMITTED): per-op args keys -- each op's arguments live under args_<verb> with that verb's fields explicitly declared, so the client always has an exact declaration to reconstruct from. The handler still accepts the nested `args` shape (wire callers / the battery).",
+                        "description": "PERMANENT (user ruling 2026-12-10): per-op args keys -- each op's arguments live under args_<verb> with that verb's fields explicitly declared, so the client always has an exact declaration to reconstruct from. The handler still accepts the nested `args` shape (wire callers / the battery).",
                         "properties": {
                             "op": {
                                 "type": "string",
