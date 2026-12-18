@@ -1907,14 +1907,18 @@ class FamilyDispatch(Base):
         try:
             conn.execute(
                 "ATTACH DATABASE ? AS hist", (self.sidecar_path(key),))
-            # ruling / put is STILL unrouted (the ruling family is
-            # unvisited -- no dispatch branch); reblade / put became
-            # ROUTED with visit 6 (historical_reblades), the blade
-            # family with visit 5, chain / put with visit 4
-            tx = verbs._Tx(db.now_ns(), "ruling / put")
+            # ruling / put became ROUTED with visit 7 (the content rows
+            # ride historical_rulings, the edge rows historical_reblades);
+            # reblade / put became ROUTED with visit 6, the blade family
+            # with visit 5, chain / put with visit 4. The sample rotates
+            # to `ruling / delete` -- the next token in the same family
+            # that BY DESIGN never routes a family payload (visit-2
+            # precedent #5: the delete mints ZERO family rows, so any
+            # payload recorded for it is unroutable)
+            tx = verbs._Tx(db.now_ns(), "ruling / delete")
             tx.revisions.append(
-                ("ruling / put", "00000000-0000-7000-8000-000000000001",
-                 "name", None, "X"))
+                ("ruling / delete", "00000000-0000-7000-8000-000000000001",
+                 "name", "X", None))
             tx.families[0] = ("fake",)
             verbs._begin(conn)
             try:

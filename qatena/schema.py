@@ -516,8 +516,14 @@ SIDECAR_STATEMENTS = [
     # Phase 2 visit 6 (the reblade family, ruled 2026-12-09): the FLOOR
     # shape for ALL reblades -- the basic family first (rulings have
     # extra rules attached but are fundamentally reblades; their own
-    # shape is the ruling visit's business -- ruled-at edges IGNORED
-    # this pass). One row per claiming history row (PK 1:1): the kind
+    # shape was the ruling visit's business -- visit 7, ruled
+    # 2026-12-18, F5 UNIFIED: the ruled-at parentage rows ride THIS
+    # table with kind='ruled-at', dst_uuid = the PARENT endpoint (the
+    # subject = the ruling rides the anchor), note NULL -- except
+    # `ruling / move` rows, where the OLD parent's uuid rides note
+    # (ruled 2026-12-18: the uniform move shape; the transfer's only
+    # datum unrecoverable from the live table after the fact)).
+    # One row per claiming history row (PK 1:1): the kind
     # IS the field (the 2026-11-29 framework convention) moved off the
     # row + the non-subject endpoint (the subject = src rides the
     # anchor, never repeated) + the reclaimed note. dst_uuid serves
@@ -535,6 +541,29 @@ SIDECAR_STATEMENTS = [
     kind       TEXT NOT NULL,
     dst_uuid   TEXT(36) NOT NULL,
     note       TEXT
+)""",
+    # Phase 2 visit 7 (the ruling family, ruled 2026-12-18): the WIDE
+    # SNAPSHOT (the open_item precedent) of a ruling's content surface
+    # -- name / state / body, the COMPLETE POST-PUT image as it stands
+    # AFTER the put. Fed by `ruling / put` ONLY (the content rows --
+    # the fresh mint + the O1 refining row); move / detach change no
+    # content column (their payloads ride historical_reblades as
+    # ruled-at edge rows -- F5 UNIFIED); delete mints ZERO family rows
+    # (the visit-2 precedent #5 -- replay re-fires the delete by uuid
+    # off the anchor; the forensic name no longer rides the row). The
+    # pen birth rides the intention family (op `intention / put`,
+    # historical_chain_intentions -- the carrier migration 2026-12-18).
+    # id / created / updated excluded (the anchor row carries the uuid
+    # + created; updated is the machine-timestamp sidekick, never an
+    # independent claim). REFERENCES per the ruling-#5 anchor mechanic.
+    # Rows mint NO history rows and NO history_refs mirror; the table
+    # sits outside the full-bijection subject set.
+    """CREATE TABLE IF NOT EXISTS historical_rulings (
+    history_id INTEGER PRIMARY KEY REFERENCES history(history_id),
+    write_id   TEXT(36) NOT NULL,
+    name       TEXT    NOT NULL,
+    state      TEXT    NOT NULL,
+    body       TEXT
 )""",
 ]
 

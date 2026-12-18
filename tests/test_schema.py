@@ -615,3 +615,34 @@ class SidecarDdl(unittest.TestCase):
             "SELECT sql FROM sqlite_master WHERE type = 'table' "
             "AND name = 'historical_reblades'").fetchone()["sql"]
         self.assertIn("REFERENCES history(history_id)", sql)
+
+    def test_historical_rulings_columns(self):
+        # the ruling family table (Phase 2 visit 7, ruled 2026-12-18):
+        # the WIDE SNAPSHOT (the open_item precedent) of the ruling's
+        # content surface -- fed by `ruling / put` CONTENT rows ONLY
+        # (the ruled-at edge payloads ride historical_reblades, F5
+        # UNIFIED); every claiming content history row gets exactly
+        # one family row
+        cols = {r["name"]: r["type"] for r in self.conn.execute(
+            "PRAGMA table_info(historical_rulings)")}
+        self.assertEqual(
+            list(cols),
+            ["history_id", "write_id", "name", "state", "body"])
+        self.assertEqual(cols["write_id"], "TEXT(36)")
+        notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
+            "PRAGMA table_info(historical_rulings)")}
+        self.assertEqual(notnull["write_id"], 1)
+        self.assertEqual(notnull["name"], 1)
+        self.assertEqual(notnull["state"], 1)
+        self.assertEqual(notnull["body"], 0)
+
+    def test_historical_rulings_pk_and_fk(self):
+        # history_id is the PK (1:1 with the claiming history row) and
+        # the DDL carries the FK onto the sidecar's history
+        pk = [r["name"] for r in self.conn.execute(
+            "PRAGMA table_info(historical_rulings)") if r["pk"]]
+        self.assertEqual(pk, ["history_id"])
+        sql = self.conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' "
+            "AND name = 'historical_rulings'").fetchone()["sql"]
+        self.assertIn("REFERENCES history(history_id)", sql)

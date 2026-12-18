@@ -49,7 +49,7 @@ the autoexport child process' single small per-export transaction (§3.18).
 
 The timeline is system-minted and lives in TWO files of the vambrace: the sidecar
 `<key>.history.db` (the `history` event rows + the `genesis` birth frames + the
-`historical_blade_order` / `historical_ruling_order` snapshot logs + the Phase 2 family tables (`historical_vambrace_ops` — visit 1; `historical_open_items` — visit 2; `historical_chain_intentions` / `historical_chain_intention_map` / `historical_intention_moves` — visit 3 + its extension; `historical_chain_headers` — visit 4; `historical_chain_blades` — visit 5; `historical_reblades` — visit 6), §3.17) and the main db's `history_refs` —
+`historical_blade_order` / `historical_ruling_order` snapshot logs + the Phase 2 family tables (`historical_vambrace_ops` — visit 1; `historical_open_items` — visit 2; `historical_chain_intentions` / `historical_chain_intention_map` / `historical_intention_moves` — visit 3 + its extension; `historical_chain_headers` — visit 4; `historical_chain_blades` — visit 5; `historical_reblades` — visit 6; `historical_rulings` — visit 7), §3.17) and the main db's `history_refs` —
 a 1:1 mirror of the sidecar's event keys, landed in the SAME spanning transaction.
 
 **Three ids.**
@@ -1113,8 +1113,17 @@ CREATE TABLE IF NOT EXISTS historical_chain_blades (
 
 -- Phase 2 visit 6 (the reblade family, ruled 2026-12-09): the FLOOR shape
 -- for ALL reblades -- the basic family first (rulings have extra rules
--- attached but are fundamentally reblades; their own shape is the ruling
--- visit's business -- ruled-at edges ignored this pass). One row per
+-- attached but are fundamentally reblades; their own shape was the ruling
+-- visit's business -- visit 7, ruled 2026-12-18, F5 UNIFIED: the ruled-at
+-- parentage payloads ride THIS table with kind='ruled-at', dst_uuid = the
+-- PARENT endpoint, note NULL -- except a `ruling / move` row, whose note
+-- carries the OLD parent's uuid (the transfer's only datum unrecoverable
+-- from the live table after the fact; the old edge's death is
+-- verb-inherent, re-derived on re-fire). Subject model (user ruling
+-- 2026-12-18): the HID subject of a ruling-verb row is ALWAYS THE RULING
+-- -- so for ruled-at rows dst_uuid holds the edge's src-side endpoint;
+-- the column reads as "the endpoint that is not the HID subject"
+-- (deliberate, not an inversion). One row per
 -- claiming history row (PK 1:1): the kind (the field, moved off the row)
 -- + the non-subject endpoint (the subject = src rides the anchor;
 -- dst_uuid serves BOTH verbs -- born / dead endpoint, replay re-fires by
@@ -1127,6 +1136,30 @@ CREATE TABLE IF NOT EXISTS historical_reblades (
   kind       TEXT NOT NULL,
   dst_uuid   TEXT(36) NOT NULL,
   note       TEXT
+);
+
+-- Phase 2 visit 7 (the ruling family, ruled 2026-12-18): the WIDE
+-- SNAPSHOT (the open_item precedent) of a ruling's content surface --
+-- name / state / body, the COMPLETE POST-PUT image as it stands AFTER
+-- the put. Fed by `ruling / put` CONTENT rows ONLY (field 'name' -- the
+-- fresh mint + the O1 row-changing update + the host-side
+-- (chain_put / blade_insert / open_item put) ride-along fresh/O1 rows);
+-- move / detach change no content column (their payloads ride
+-- historical_reblades as ruled-at edge rows -- F5 UNIFIED); delete
+-- mints ZERO family rows (the visit-2 precedent -- replay re-fires the
+-- delete by uuid off the anchor; the forensic name no longer rides the
+-- row). The pen birth rides the intention family (op `intention / put`,
+-- historical_chain_intentions -- the carrier migration 2026-12-18).
+-- id / created / updated excluded (the anchor row carries the uuid +
+-- created; updated is the machine-timestamp sidekick, never an
+-- independent claim). Rows mint NO history rows and NO history_refs
+-- mirror; outside the full-bijection subject set.
+CREATE TABLE IF NOT EXISTS historical_rulings (
+  history_id INTEGER PRIMARY KEY REFERENCES history(history_id),
+  write_id   TEXT(36) NOT NULL,
+  name       TEXT    NOT NULL,
+  state      TEXT    NOT NULL,
+  body       TEXT
 );
 ```
 
@@ -1226,7 +1259,25 @@ carry `[PHASE 2][COMPLETE]` — CONFIRMED by the user 2026-12-09 (the flip
 landed in the confirmation pass, one event per family).
 the two reblade tokens (`reblade / put`, `reblade / delete`) carry
 `[PHASE 2][COMPLETE]` — CONFIRMED by the user 2026-12-10 (the flip
-landed in the confirmation pass, one event per family).
+landed in the confirmation pass, one event per family). Visit 7
+(ruled 2026-12-18; BUILT 2026-12-18, the ruling family — the LAST):
+`ruling / put` CONTENT rows → `historical_rulings` (the wide SNAPSHOT:
+name / state / body — the open_item precedent); the ruled-at EDGE
+payloads (`ruling / put` edge rows — the split clones + the rescue
+parent-gains — plus `ruling / move` + `ruling / detach`) →
+`historical_reblades` (F5 UNIFIED, the visit's open question 9
+RESOLVED: one edge-lifecycle table, the kind as the discriminator;
+dst_uuid = the parent endpoint — the HID subject is ALWAYS the ruling,
+user ruling 2026-12-18, so the column reads as "the endpoint that is
+not the HID subject"; note NULL, except a `ruling / move` row's note =
+the OLD parent's uuid — the transfer's only datum unrecoverable from
+the live table after the fact); `ruling / delete` mints ZERO family
+rows (the visit-2 precedent — replay re-fires by uuid); the pen birth
+rides the intention family (the carrier build, op `intention / put`);
+the `ruling_order` twin is LOCKED, unchanged. The four ruling tokens
+(`ruling / put`, `ruling / move`, `ruling / detach`, `ruling / delete`)
+carry `--->[PHASE 2]` — IN_DISCUSSION until the user's confirmation
+word flips them (the visit-1..6 precedent).
 
 **The three ids and the one-verb law.** A request mints a UUIDv7 `write_id`
 (§1.5) and — for every row-modifying event it causes — one `history` row plus
@@ -1448,6 +1499,24 @@ modifies no in-scope row mints nothing — a true no-op is not an event.
   rides as `ruling / put` ride-alongs FOLLOWING the host's primary row (array
   order). UNCLAIMED: the `ruled-at` parent edges (disk-only), the cascade-killed
   ruling deaths (the three delete verbs), and the `chain_merge`'s ruling relink.
+  **Subject model** (user ruling 2026-12-18): the history row's subject (the
+  `uuid` column + the `history_refs` mirror) is ALWAYS THE RULING for every
+  ruling-verb row — content AND edge alike; the edge's own live subject is the
+  PARENT (src; direction parent→ruling). Phase 2 visit 7 (ruled + BUILT
+  2026-12-18): all four tokens' rows carry the `--->[PHASE 2]` stamp (in-process
+  until the user's confirmation word); the `ruling / put` CONTENT rows' payload
+  rides 1:1 in `historical_rulings` (the WIDE SNAPSHOT: name / state / body —
+  the complete post-put image, fed by the fresh mint + the O1 update + the
+  host-side ride-along fresh/O1 rows; id/created/updated excluded — the anchor
+  row carries uuid + timestamp); the ruled-at EDGE payloads (`ruling / put`
+  edge rows — the split clones + the rescue parent-gains — plus `ruling / move`
+  + `ruling / detach`) ride in `historical_reblades` (F5 UNIFIED:
+  kind='ruled-at', dst_uuid = the parent endpoint — "the endpoint that is not
+  the HID subject"; note NULL, except a `ruling / move` row's note = the OLD
+  parent's uuid — the transfer's only unrecoverable datum, the old edge's death
+  being verb-inherent / unclaimed / re-derived on re-fire); `ruling / delete`
+  mints ZERO family rows (the visit-2 precedent — the stamped forensic row
+  carries op + uuid only, replay re-fires by uuid).
 - **Nothing mints** — the machine columns (`created` / `updated`, ids), the
   live `blade_order` / `ruling_order` tables (their post-verb truth is the
   `historical_blade_order` / `historical_ruling_order` copies, not event rows), the

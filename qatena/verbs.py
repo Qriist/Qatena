@@ -348,6 +348,9 @@ def _mint_events(conn, write_id, tx):
     first = next_history_id(conn)
     for i, (op, uuid, field, old, new) in enumerate(tx.revisions, 1):
         hid = first + i - 1
+        raw_field = field  # the real field pre-stamp (the ruling / put
+                           # content-vs-edge routing -- the stamping
+                           # overwrites the value slots below)
         # Phase 2 spin-out stamps (visit 2 on): the stamped ops' value
         # slots carry the stamp INSTEAD of the payload (the payload
         # lives in the op's family table). Visit 1's ops (equip /
@@ -392,7 +395,18 @@ def _mint_events(conn, write_id, tx):
         # edit`, `blade / move`, `blade / delete` ->
         # historical_chain_blades (the live-row mirror: chain_id +
         # blade_id + blade_text + the reordered flag -- every claiming
-        # row gets exactly one family row, PK 1:1).
+        # row gets exactly one family row, PK 1:1); the ruling family
+        # (visit 7) -- `ruling / put` CONTENT rows (field 'name') ->
+        # historical_rulings (name / state / body -- the wide
+        # snapshot); `ruling / put` EDGE rows (field 'ruled-at' -- the
+        # split clones + the rescue parent-gains) AND `ruling / move`
+        # / `ruling / detach` -> historical_reblades (F5 UNIFIED:
+        # kind='ruled-at', dst_uuid = the parent endpoint; the note
+        # carries the OLD parent on `ruling / move` rows (ruled
+        # 2026-12-18 -- the uniform move shape), NULL elsewhere);
+        # `ruling / delete` mints ZERO family rows (the visit-2
+        # precedent #5). The pen birth rides the intention family
+        # (op `intention / put`).
         family = tx.families.get(i - 1)
         if family is not None:
             if op in (_op_token("intention", "put"),
@@ -438,6 +452,32 @@ def _mint_events(conn, write_id, tx):
                     (hid, write_id, *family))
             elif op in (_op_token("reblade_put"),
                         _op_token("reblade_delete")):
+                conn.execute(
+                    "INSERT INTO hist.historical_reblades "
+                    "(history_id, write_id, kind, dst_uuid, note) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    (hid, write_id, *family))
+            elif op == _op_token("ruling", "put"):
+                # visit 7: the CONTENT rows (field 'name' -- the wide
+                # snapshot) ride historical_rulings; the EDGE rows
+                # (field 'ruled-at' -- the split clones + the rescue
+                # parent-gains) ride historical_reblades (F5 UNIFIED).
+                if raw_field == "name":
+                    conn.execute(
+                        "INSERT INTO hist.historical_rulings "
+                        "(history_id, write_id, name, state, body) "
+                        "VALUES (?, ?, ?, ?, ?)",
+                        (hid, write_id, *family))
+                else:
+                    conn.execute(
+                        "INSERT INTO hist.historical_reblades "
+                        "(history_id, write_id, kind, dst_uuid, note) "
+                        "VALUES (?, ?, ?, ?, ?)",
+                        (hid, write_id, *family))
+            elif op in (_op_token("ruling", "move"),
+                        _op_token("ruling", "detach")):
+                # visit 7: the edge payloads ride the SAME unified
+                # table (F5 UNIFIED)
                 conn.execute(
                     "INSERT INTO hist.historical_reblades "
                     "(history_id, write_id, kind, dst_uuid, note) "
@@ -669,6 +709,26 @@ _PHASE2_STAMPS = {
     # rows stamp COMPLETE; the payload lives in the family table.
     _OP_TOKENS["reblade_put"]: PHASE2_STAMP_COMPLETE,
     _OP_TOKENS["reblade_delete"]: PHASE2_STAMP_COMPLETE,
+    # the ruling family (visit 7, ruled 2026-12-18): the LAST family.
+    # put's content payload rides historical_rulings (the WIDE
+    # SNAPSHOT: name / state / body -- the open_item precedent); the
+    # ruled-at EDGE payloads ride historical_reblades (F5 UNIFIED:
+    # kind='ruled-at', dst_uuid = the PARENT endpoint -- the subject
+    # principle holds, the anchor uuid = the ruling; direction from
+    # the op token: put = born (the split clones + the rescue
+    # parent-gains), detach = dead, move = the new-value parent with
+    # the OLD parent riding note (ruled 2026-12-18 -- the uniform
+    # ruling / move shape, standalone AND split dispositions; ruled-at
+    # notes are never user-facing otherwise). delete
+    # mints ZERO family rows (the visit-2 precedent #5 -- replay
+    # re-fires by uuid; the forensic name no longer rides the row).
+    # The pen birth rides the intention family (op `intention / put`
+    # -- the carrier migration 2026-12-18). IN_DISCUSSION until the
+    # user's confirmation word (the visit-1..6 precedent).
+    "ruling / put": PHASE2_STAMP_IN_DISCUSSION,
+    "ruling / move": PHASE2_STAMP_IN_DISCUSSION,
+    "ruling / detach": PHASE2_STAMP_IN_DISCUSSION,
+    "ruling / delete": PHASE2_STAMP_IN_DISCUSSION,
 }
 
 
@@ -1223,11 +1283,19 @@ def _h_chain_split(conn, args, tx):
     # `ruling / put`; the transfer = `ruling / move` -- they do not join
     # the unclaimed set). The driver above anchors BOTH order snapshots.
     for r in clones:
+        idx = len(tx.revisions)
         _rev(tx, r, RULED_AT, None, nid, op=_op_token("ruling", "put"))
+        tx.families[idx] = (RULED_AT, nid, None)  # F5 unified: parent
         _ruled_at_edge(conn, nid, r, tx.now)
         _rebuild_ruling_order(conn, nid, _parent_list(conn, nid) + [r])
     for r in move_rulings:
+        idx = len(tx.revisions)
         _rev(tx, r, RULED_AT, sid, nid, op=_op_token("ruling", "move"))
+        # Uniform ruling / move shape (user ruling 2026-12-18): the new
+        # parent rides dst_uuid, the OLD parent (the source chain here)
+        # rides note -- one row shape per op token, no call-site
+        # exceptions (Phase 3 normalizes note into the same lookup pool).
+        tx.families[idx] = (RULED_AT, nid, sid)
         conn.execute(
             "DELETE FROM reblades WHERE src_uuid = ? AND dst_uuid = ? AND kind = ?",
             (sid, r, RULED_AT))
@@ -3602,7 +3670,10 @@ def _host_rulings(conn, tx, host_id, entries):
                 "VALUES (?, ?, ?, ?, ?, ?)",
                 (rid, name, state or "active", body, tx.now, tx.now))
             # the ride-along: a first appearance is a change (array order)
+            idx = len(tx.revisions)
             _rev(tx, rid, "name", None, name, op=_op_token("ruling", "put"))
+            tx.families[idx] = _ruling_family_row(conn.execute(
+                "SELECT * FROM rulings WHERE id = ?", (rid,)).fetchone())
             final_name = name
         else:
             rid, final_name = row["id"], row["name"]
@@ -3618,9 +3689,12 @@ def _host_rulings(conn, tx, host_id, entries):
                     [v for _, v in changed] + [tx.now, rid])
                 # the modified row claims its ONE O1 row (the identity
                 # field, old == new -- the refining values mint no rows)
+                idx = len(tx.revisions)
                 tx.revisions.append(
                     (_op_token("ruling", "put"), rid, "name",
                      row["name"], row["name"]))
+                tx.families[idx] = _ruling_family_row(conn.execute(
+                    "SELECT * FROM rulings WHERE id = ?", (rid,)).fetchone())
         # the host edge + slot: disk-only; a FRESH edge touches the host
         if _ruled_at_edge(conn, host_id, rid, tx.now):
             _rebuild_ruling_order(
@@ -3659,6 +3733,21 @@ def _find_ruling(conn, args):
             raise VerbError("not_found", f"ruling {n!r} not found")
         return row
     raise VerbError("not_found", "ruling requires id or name")
+
+
+def _ruling_family_row(row):
+    """The historical_rulings payload for a put that claims this
+    ruling's row (ruled 2026-12-18, wide snapshot -- the open_item
+    precedent): the COMPLETE POST-PUT image of the row's content
+    columns (name / state / body) as they stand AFTER the put, whether
+    or not this put touched them -- the recorded datum is the state
+    after the verb, not the delta. A clear records NULL. id / created
+    / updated are not recorded (the anchor row carries the uuid +
+    created; updated is the machine-timestamp sidekick). Replay re-
+    fires the put with the snapshot's columns supplied; the live
+    verb's presence-masked diffing absorbs the unchanged columns and
+    reproduces exactly the changed ones."""
+    return (row["name"], row["state"], row["body"])
 
 
 def _h_ruling(conn, args, tx):
@@ -3747,6 +3836,7 @@ def _h_ruling_put(conn, args, tx):
             "INSERT INTO rulings (id, name, state, body, created, updated) "
             "VALUES (?, ?, ?, ?, ?, ?)",
             (rid, name, final_state, body, tx.now, tx.now))
+        fresh_idx = len(tx.revisions)
         _rev(tx, rid, "name", None, name)
         created, row_changed = True, False
     else:
@@ -3775,7 +3865,9 @@ def _h_ruling_put(conn, args, tx):
             _rebuild_ruling_order(
                 conn, p, _parent_list(conn, p) + [rid])
             fresh_parents.append(p)
+    o1_idx = None
     if not created and (row_changed or fresh_parents):
+        o1_idx = len(tx.revisions)
         tx.revisions.append(
             (tx.op, rid, "name", row["name"], row["name"]))
     if fresh_parents:
@@ -3783,6 +3875,12 @@ def _h_ruling_put(conn, args, tx):
 
     fresh = conn.execute(
         "SELECT * FROM rulings WHERE id = ?", (rid,)).fetchone()
+    # visit 7: the content row's family payload -- the complete
+    # post-put image (wide snapshot), on the fresh row or the O1
+    if created:
+        tx.families[fresh_idx] = _ruling_family_row(fresh)
+    elif o1_idx is not None:
+        tx.families[o1_idx] = _ruling_family_row(fresh)
     out = _bare(fresh)
     if i is None:
         out["created"] = created
@@ -3829,7 +3927,15 @@ def _h_ruling_move(conn, args, tx):
         conn, old_parent, [x for x in _parent_list(conn, old_parent) if x != rid])
     _rebuild_ruling_order(
         conn, to_parent, _parent_list(conn, to_parent) + [rid])
+    idx = len(tx.revisions)
     _rev(tx, rid, RULED_AT, old_parent, to_parent)
+    # The move row's subject is the ruling; the family row carries the new
+    # parent in dst_uuid and the OLD parent's uuid in note (user ruling
+    # 2026-12-18: ruled-at rows never use note otherwise; the transfer is
+    # verb-aware, so the old parent's edge death is verb-inherent -- this
+    # note is the transfer's only lossless datum, unrecoverable from the
+    # live table after the fact).
+    tx.families[idx] = (RULED_AT, to_parent, old_parent)
     # both parents (the emptied one contributes nothing), anchored by
     # the move row
     tx.snapshot_ruling_order(conn, [old_parent, to_parent])
@@ -3907,8 +4013,10 @@ def _h_ruling_detach(conn, args, tx):
             # edge + the pen's slot. An already-live pen gains nothing --
             # its edge + slot stand, and re-minting them would be a false
             # claim (and a UNIQUE violation in ruling_order).
+            idx = len(tx.revisions)
             _rev(tx, rid, RULED_AT, None, orphaned_id,
                  op=_op_token("ruling", "put"))
+            tx.families[idx] = (RULED_AT, orphaned_id, None)  # F5 unified
             _ruled_at_edge(conn, orphaned_id, rid, tx.now)
             _rebuild_ruling_order(
                 conn, orphaned_id, _parent_list(conn, orphaned_id) + [rid])
@@ -3921,7 +4029,9 @@ def _h_ruling_detach(conn, args, tx):
         detached = [p for p in detached if p != orphaned_id]
     tx.set_anchor()  # the anchor = the first detach row
     for p in detached:
+        idx = len(tx.revisions)
         _rev(tx, rid, RULED_AT, p, None, op=_op_token("ruling", "detach"))
+        tx.families[idx] = (RULED_AT, p, None)  # the dead parent
     for p in detached:
         conn.execute(
             "DELETE FROM reblades WHERE src_uuid = ? AND dst_uuid = ? AND kind = ?",
@@ -3975,6 +4085,9 @@ def _h_ruling_delete(conn, args, tx):
     conn.execute("DELETE FROM reblades WHERE src_uuid = ?", (rid,))
     conn.execute("DELETE FROM rulings WHERE id = ?", (rid,))
     tx.deleted.add(rid)
+    # visit 7: ZERO family rows (the visit-2 precedent #5) -- the
+    # stamped forensic row carries op + uuid only; replay re-fires the
+    # delete by uuid off the anchor.
     _rev(tx, rid, "name", rname, None)
     _rebuild_ruling_order(
         conn, sole, [x for x in _parent_list(conn, sole) if x != rid])

@@ -505,9 +505,12 @@ class StressBijection(unittest.TestCase):
                 return r["history_id"]
         if ov in ("chain_put", "blade_insert", "open_item"):
             # a no-op host: the default anchor position is the first
-            # ruling ride-along the block mints
+            # ruling ride-along the block mints (visit 7: the ruling
+            # tokens' value slots carry the IN_DISCUSSION stamp -- the
+            # field=='name' identity matcher degenerated; the OP column
+            # stands)
             for r in rows:
-                if r["op"] == "ruling / put" and r["field"] == "name":
+                if r["op"] == "ruling / put":
                     return r["history_id"]
         self.fail(f"anchor row for {ov} not found among the write's rows")
 
@@ -735,11 +738,15 @@ class StressBijection(unittest.TestCase):
             # (the rulings row is unmodified on disk -- parentage lives
             # in the excluded ruling_order -- the O1 row is the
             # snapshot's anchor: the same category as the same-chain
-            # move's O1 row).
+            # move's O1 row). Visit 7 stamped the ruling tokens: the
+            # old `field == "ruled-at"` edge-row discriminator
+            # degenerated -- the clone / rescue edge rows are picked up
+            # by the uuid clause instead (their ruling row is
+            # UNMODIFIED on disk: parentage lives in the excluded
+            # ruling_order + the disk-only edges).
             extra += sum(
                 1 for r in rows
                 if r["op"] in ("ruling / move", "ruling / detach")
-                or (r["op"] == "ruling / put" and r["field"] == "ruled-at")
                 or (r["op"] == "ruling / put" and r["uuid"]
                     not in {k[0] for k in added["rulings"]}
                     and r["uuid"] not in {k[0] for k
