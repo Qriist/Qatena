@@ -67,8 +67,10 @@ Per write the test asserts:
       the ruled extras (the mirror of the split driver): a ruling move
       (edge pair unclaimed, the rulings row unmodified), a ruling detach
       (one row per detached parent, the rulings row unmodified), the
-      orphan-rescue row (the fresh pen's header IS claimed 1:1 by its own
-      chain / put row), and the split's clone/move disposition rows.
+      orphan-rescue row (the fresh pen's intention row IS claimed 1:1 by
+      its own intention / put row -- the pen is a chain_intentions row
+      since user ruling 2026-12-18), and the split's clone/move
+      disposition rows.
       All are re-derived when the recorded verb is re-fired on replay
       (rewinds cut at write_id boundaries). The one other claimed extra:
       a same-chain blade_move to a DIFFERENT position claims the blade
@@ -388,12 +390,14 @@ class StressBijection(unittest.TestCase):
     @staticmethod
     def _pen_id(tables):
         # the orphan pen resolves by NAME from the given state: the pen
-        # may have been born in the very write under check (fresh
-        # orphanage) or already stand from an earlier one (the rescue
-        # reuses it -- NO new header mints, so the old new_headers[nh]
-        # index would misresolve or IndexError; sweep seed 862065475's
-        # species)
-        for k, v in tables["chain_headers"].items():
+        # is an INTENTION row (user ruling 2026-12-18), so it resolves
+        # from chain_intentions -- the captured value tuple is
+        # (id, name, no_autolink), v[1] = the name. The pen may have
+        # been born in the very write under check (fresh orphanage) or
+        # already stand from an earlier one (the rescue reuses it -- NO
+        # new intention row mints, so the old new_headers[nh] index
+        # would misresolve or IndexError; sweep seed 862065475's species)
+        for k, v in tables["chain_intentions"].items():
             if v[1] == "Orphaned Qatena Rulings":
                 return k[0]
         raise AssertionError("no orphan pen in the state")
@@ -724,8 +728,9 @@ class StressBijection(unittest.TestCase):
             # modification of their own: a ruling move (the edge pair is
             # unclaimed, the rulings row unmodified), a ruling detach
             # (one row per detached parent), the orphan-rescue row (the
-            # fresh pen's header is claimed 1:1 by its own chain / put
-            # row), the split's clone/move disposition rows, and a
+            # fresh pen's intention row is claimed 1:1 by its own
+            # intention / put row -- user ruling 2026-12-18), the
+            # split's clone/move disposition rows, and a
             # ruling put that gains a parent WITHOUT a content change
             # (the rulings row is unmodified on disk -- parentage lives
             # in the excluded ruling_order -- the O1 row is the
@@ -1468,7 +1473,7 @@ class StressBijection(unittest.TestCase):
                     {"action": "detach", "id": r4, "parents": [r4p2]},
                     {"r_touched": [r4p2, "__pen__"]})
         pen = self._q(
-            "SELECT id FROM chain_headers "
+            "SELECT id FROM chain_intentions "
             "WHERE name = 'Orphaned Qatena Rulings'")["id"]
         # the guard refusals + the reblade closure: all deflected
         with self.subTest("R8 the ruling guard refusals + the reblade "
@@ -1787,7 +1792,7 @@ class StressBijection(unittest.TestCase):
                 rr = self._pick_ruling(lambda c: c >= 2)
                 if rr is None:
                     pen_row = self._q(
-                        "SELECT id FROM chain_headers "
+                        "SELECT id FROM chain_intentions "
                         "WHERE name = 'Orphaned Qatena Rulings'")
                     rr = self._pick_ruling(
                         lambda c: c == 1,
@@ -1816,7 +1821,7 @@ class StressBijection(unittest.TestCase):
                             self.main.execute(
                                 "SELECT COUNT(*) FROM ruling_order "
                                 "WHERE ruling_id = ? AND parent_id = "
-                                "(SELECT id FROM chain_headers WHERE "
+                                "(SELECT id FROM chain_intentions WHERE "
                                 "name = 'Orphaned Qatena Rulings')",
                                 (rr["ruling_id"],)).fetchone()[0], 1)
             elif action == "ru_delete":

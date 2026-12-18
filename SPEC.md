@@ -206,8 +206,9 @@ CREATE TABLE blade_order (
 );
 -- The fourth ordering axis (ruled 2026-12-03): a ruling's per-parent slot list --
 -- essentially identical to blade_order (0-based gapless per parent). The parent
--- is polymorphic (chain / blade / open item), so no FK: the three delete verbs
--- sweep the slots of a dying parent explicitly.
+-- is polymorphic (chain / blade / open item / intention), so no FK: the three
+-- delete verbs sweep the slots of a dying parent explicitly (intention delete
+-- GATES on ruling parents -- user ruling 2026-12-18 -- so it never sweeps).
 CREATE TABLE ruling_order (
   parent_id TEXT(36) NOT NULL,     -- the ruling's parent entity (polymorphic)
   ruling_id TEXT(36) NOT NULL,
@@ -1001,8 +1002,11 @@ CREATE TABLE IF NOT EXISTS historical_open_items (
 -- carries the uuid and created), and the subject uuid is excluded too
 -- ("derived on the JOIN walk" - the family tables never repeat the
 -- subject; the user-penned DDL minus intention_id). Covers the fresh
--- mint, the O1 refining row, and the chain_put / chain_split ride-along
--- mints alike (the family op). `intention / delete` mints ZERO rows
+-- mint, the O1 refining row, the chain_put / chain_split ride-along
+-- mints alike (the family op), AND the orphan-rescue pen birth (minted
+-- under ruling detach but op `intention / put` per the family-op ruling;
+-- uniform treatment -- the token IS the family; seeded no_autolink=1;
+-- user ruling 2026-12-18). `intention / delete` mints ZERO rows
 -- here (the visit-2 precedent - replay re-fires delete by uuid off the
 -- anchor; the forensic name no longer rides the row); rename / detach
 -- join at their own visits. history_id = the claiming row's PK, 1:1
@@ -1056,11 +1060,11 @@ CREATE TABLE IF NOT EXISTS historical_intention_moves (
 -- image of the chain_headers row a `chain / put` claims - the wide
 -- SNAPSHOT shape (the historical_open_items / historical_chain_intentions
 -- species: the recorded datum is the state AFTER the verb, not the
--- delta). Covers ALL THREE `chain / put` row sites -- the fresh birth,
+-- delta). Covers BOTH `chain / put` row sites -- the fresh birth,
 -- the rename's post-image (the old name stays derivable: walk the prior
--- snapshots -- the visit-1 new-value-only ruling), and the orphan-rescue
--- PEN BIRTH (minted under ruling detach but op `chain / put` per the
--- family-op ruling; uniform treatment -- the token IS the family). The
+-- snapshots -- the visit-1 new-value-only ruling). (The orphan-rescue
+-- PEN BIRTH moved OUT of this table -- user ruling 2026-12-18: the pen
+-- is an intention now, riding historical_chain_intentions.) The
 -- `chain / split` driver row IS the new chain's birth (the new uuid rides
 -- its value slot) and ALSO carries that name here, anchored on the
 -- driver's history_id (user ruling 2026-12-07 -- a standard header, no
@@ -1178,11 +1182,12 @@ tokens' rows carry `[PHASE 2][COMPLETE]`. Visit 4 (ruled 2026-12-06;
 BUILT 2026-12-06, the chain family's put + delete increment; DELETE
 CONFIRMED by the user 2026-12-06, PUT held): `chain / put` AND
 `chain / delete` → `historical_chain_headers` (the wide SNAPSHOT of the
-post-put name — ALL THREE `chain / put` sites ride the SAME table: the
+post-put name — the `chain / put` sites ride the SAME table: the
 fresh birth, the rename's post-image — the old name stays derivable:
-walk the prior snapshots, the visit-1 new-value-only ruling — and the
-orphan-rescue pen birth, minted under ruling detach but op `chain / put`
-per the family-op ruling; uniform treatment — the token IS the family);
+walk the prior snapshots, the visit-1 new-value-only ruling (the
+orphan-rescue pen birth moved OUT of this table -- user ruling 2026-12-18:
+the pen is an intention now, riding `historical_chain_intentions` under op
+`intention / put`, seeded no_autolink=1);
 `chain / delete` mints NO family row (the visit-2 precedent) and its
 row carries the stamp — op + uuid only, the forensic name no longer
 riding the row (the name derivable from the last snapshot)). Visit 5
@@ -1205,7 +1210,9 @@ AND `chain / delete` carry `[PHASE 2][COMPLETE]` (rows 1-6 + 52 OK'd;
 the cascade functionally verified 15/15; put's earlier hold — the
 per-token stamp vs the same-token DEFERRED pen-birth site — resolved:
 the pen birth's ruling behavior is recorded and mint-map row 66 stands
-as the reminder, the DEFERRED state living on row 59); `chain / split`
+as the reminder; the DEFERRED state lived on row 59 until the pen MIGRATED
+to an intention carrier (user ruling + built 2026-12-18), and row 59 was
+re-pointed to the migrated shape); `chain / split`
 carries `[PHASE 2][COMPLETE]` — CONFIRMED by the user 2026-12-06 after
 the on-disk verification of the attach-is-intrinsic build (rows 7/8/9
 OK; the driver's placeholder field + the new chain's uuid still do not
@@ -1251,11 +1258,12 @@ modifies no in-scope row mints nothing — a true no-op is not an event.
   spin-out stamp (`[PHASE 2][COMPLETE]` — CONFIRMED by the user
   2026-12-06) and the
   complete POST-PUT name rides 1:1 in `historical_chain_headers` (the
-  wide SNAPSHOT: ALL THREE `chain / put` sites — the fresh birth, the
+  wide SNAPSHOT: the `chain / put` sites — the fresh birth, the
   rename's post-image (the old name stays derivable — walk the prior
-  snapshots, the visit-1 new-value-only ruling), and the orphan-rescue
-  pen birth (minted under ruling detach but op `chain / put` per the
-  family-op ruling; uniform treatment — the token IS the family)). The
+  snapshots, the visit-1 new-value-only ruling) (the orphan-rescue pen
+  birth moved OUT of this table -- user ruling 2026-12-18: the pen is an
+  intention now, riding `historical_chain_intentions` under op
+  `intention / put`, seeded no_autolink=1). The
   ride-alongs keep their own tokens / families; the `chain_split`
   drivers carry `[PHASE 2][COMPLETE]` (CONFIRMED by the user
   2026-12-06 after the on-disk verification); the `chain_merge`
@@ -1388,7 +1396,9 @@ modifies no in-scope row mints nothing — a true no-op is not an event.
   ATOMICALLY (one bad chain fails the whole batched call); a chain
   ALREADY under the destination is a non-blocking dedupe (the move row
   still mints). **`delete`** — one forensic row (`name` v→NULL,
-  `op` `intention / delete`); rejected `not_empty` while member chains exist.
+  `op` `intention / delete`); rejected `not_empty` while member chains exist OR ruling parents exist
+  (user ruling 2026-12-18 — intentions are valid ruling carriers; the
+  cascade trigger set stays EXACTLY the three delete verbs).
 - **`equip`** — the birth frame: the birth event `(key, op vambrace / equip)`
   + the saga event `(key, op vambrace / saga)` ONLY when a saga is supplied —
   one `write_id`, per-event `write_index`; one genesis row. Phase 2 visit 1
@@ -1428,8 +1438,9 @@ modifies no in-scope row mints nothing — a true no-op is not an event.
   **`move`**: ONE row (`ruled-at` old→new, `op` `ruling / move`); a move onto the
   current parent is a true no-op. **`detach`**: ONE row per detached parent, param
   order (`ruled-at` P→NULL, `op` `ruling / detach`); when the orphan rescue fires
-  it leads the detach rows — the pen's birth row (`chain / put`, only on the
-  first-ever orphanage) then the rescue row (`ruled-at` NULL→pen, `op` `ruling /
+  it leads the detach rows — the pen's birth row (`intention / put`, only
+  on the first-ever orphanage; seeded no_autolink=1 — the pen is an
+  intention carrier, user ruling 2026-12-18) then the rescue row (`ruled-at` NULL→pen, `op` `ruling /
   put` — the clone row's shape; minted only on an actual parent-gain). **`delete`**:
   ONE forensic row (`name` v→NULL, `op` `ruling / delete`) under `force1` with
   exactly one live parent — the sole death gate; the default refusal mints nothing.
@@ -1483,8 +1494,9 @@ claim); the table sits outside the full-bijection subject set. The consumer rule
 the blade-order one (the maximum-anchor group per (request, parent) is the actual
 post-write slot list; every group gapless). Direct lookup: `SELECT … FROM
 historical_ruling_order WHERE parent_id = P AND write_id = W ORDER BY pos`. The live
-`ruling_order` has no FK (the parent is polymorphic — chain / blade / open item):
-the three delete verbs sweep a dying parent's slots explicitly (§3.22).
+`ruling_order` has no FK (the parent is polymorphic — chain / blade / open item /
+intention): the three delete verbs sweep a dying parent's slots explicitly
+(intention delete GATES on ruling parents — user ruling 2026-12-18 — so it never sweeps) (§3.22).
 
 **Retention.** `history` rows never cascade with the entity: they survive
 `chain_delete`, `blade_delete`, and `chain_merge` dissolution. `history_refs`
@@ -2126,10 +2138,14 @@ family row (replay re-fires delete by uuid off the anchor).
   preservation, not relocation). Returns the intention record + write id, with `moved`
   (int: 0 for to == from, N otherwise).
 
-- `delete` — address by `id` or `name`. While member chains exist, reject `not_empty`
+- `delete` — address by `id` or `name`. While member chains exist OR ruling parents exist (the ruling-parents gate
+  checks SECOND — user ruling 2026-12-18), reject `not_empty`
   (the message carries the member count + a few names) and delete nothing — emptiness
   must be established by prior detaches, never asserted; there is no one-call path from
-  non-empty to gone. Otherwise delete the row, claiming its one forensic `history` row
+  non-empty to gone. The gate order mirrors the handler: member chains first,
+  then ruling parents (a gated intention never dies by delete — its rulings
+  must be detached or moved off first; the cascade trigger set stays EXACTLY
+  the three delete verbs). Otherwise delete the row, claiming its one forensic `history` row
   (`name` v→NULL, `op` `intention / delete`, per §3.17); returns the deleted record + write id.
 
 The tool never touches any chain's content (blades, name); membership is its only
@@ -2138,7 +2154,7 @@ chain-side effect.
 ```json
 {
   "name": "intention",
-  "description": "The write surface for the intention space. Actions: put (presence-masked upsert by name; id takes precedence and must agree with a supplied name; a nameless put with an unresolvable id is not_found and can never mint; the name-addressed response carries the created marker; no_autolink 0|1 default 0 on mint; put mints the entity row on the intention's own uuid - field name NULL->name on a fresh mint (a first appearance is a change), ONE row for an existing entity whose refining variables change (the identity field, old == new - the open_item O1 shape; the refining values mint no dedicated field rows), a no-op put mints nothing), rename (id/name + required new_name; case-insensitive collision with another intention is duplicate_name, self excluded; mints the field-name old->new row; a rename onto the own name is a no-op write without a row; membership rows and the no_autolink flag travel), detach (required chain by id or name; deletes the membership row if present; idempotent - the response carries detached true|false and a no-op still occupies its write id; an actual removal moves the owning chain's updated and mints the membership-event row UNDER THE INTENTION - the subject, ruling 2026-12-06 - field `intention`, the chain's name->NULL; the intention's entity row is untouched; unknown intention or unresolvable chain is not_found), attach (required chain by id or name; adds the membership row if absent; idempotent - the response carries attached true|false and a no-op still occupies its write id; an actual addition moves the owning chain's updated and mints the membership-event row UNDER THE INTENTION - the subject, ruling 2026-12-06, symmetric with detach - field `intention`, NULL->the chain's name; the intention's entity row is untouched; unknown intention or unresolvable chain is not_found), move (REQUIRED chain by id or name, or an ARRAY of them for a batch move; the SOURCE intention is addressed by id/name -- the membership being popped; to_intention is the destination by id or name; relocates chain membership(s) from the source to the destination - the membership-side mirror of blade_move; ONE row mints per moved chain, subject = the source intention, the two non-subject endpoints (the chain + the destination) ride historical_intention_moves; a to_intention NAME that does not resolve is MINTED (an intention / put ride-along, emitted BEFORE the move rows), an unresolvable ID is not_found; to == from is a true no-op (moved: 0, nothing bumped); a chain NOT under the source deflects not_found (ATOMIC - one bad chain fails the whole batched call, no partial success); a chain ALREADY under the destination is a non-blocking dedupe (the detach leg runs, the attach leg no-ops, the row still mints); the response carries moved), delete (rejects not_empty while member chains exist; nothing is deleted). Only put mints the entity row (move's fresh-destination mint is a put ride-along). Returns the intention record and the minted write id.",
+  "description": "The write surface for the intention space. Actions: put (presence-masked upsert by name; id takes precedence and must agree with a supplied name; a nameless put with an unresolvable id is not_found and can never mint; the name-addressed response carries the created marker; no_autolink 0|1 default 0 on mint; put mints the entity row on the intention's own uuid - field name NULL->name on a fresh mint (a first appearance is a change), ONE row for an existing entity whose refining variables change (the identity field, old == new - the open_item O1 shape; the refining values mint no dedicated field rows), a no-op put mints nothing), rename (id/name + required new_name; case-insensitive collision with another intention is duplicate_name, self excluded; mints the field-name old->new row; a rename onto the own name is a no-op write without a row; membership rows and the no_autolink flag travel), detach (required chain by id or name; deletes the membership row if present; idempotent - the response carries detached true|false and a no-op still occupies its write id; an actual removal moves the owning chain's updated and mints the membership-event row UNDER THE INTENTION - the subject, ruling 2026-12-06 - field `intention`, the chain's name->NULL; the intention's entity row is untouched; unknown intention or unresolvable chain is not_found), attach (required chain by id or name; adds the membership row if absent; idempotent - the response carries attached true|false and a no-op still occupies its write id; an actual addition moves the owning chain's updated and mints the membership-event row UNDER THE INTENTION - the subject, ruling 2026-12-06, symmetric with detach - field `intention`, NULL->the chain's name; the intention's entity row is untouched; unknown intention or unresolvable chain is not_found), move (REQUIRED chain by id or name, or an ARRAY of them for a batch move; the SOURCE intention is addressed by id/name -- the membership being popped; to_intention is the destination by id or name; relocates chain membership(s) from the source to the destination - the membership-side mirror of blade_move; ONE row mints per moved chain, subject = the source intention, the two non-subject endpoints (the chain + the destination) ride historical_intention_moves; a to_intention NAME that does not resolve is MINTED (an intention / put ride-along, emitted BEFORE the move rows), an unresolvable ID is not_found; to == from is a true no-op (moved: 0, nothing bumped); a chain NOT under the source deflects not_found (ATOMIC - one bad chain fails the whole batched call, no partial success); a chain ALREADY under the destination is a non-blocking dedupe (the detach leg runs, the attach leg no-ops, the row still mints); the response carries moved), delete (rejects not_empty while member chains OR ruling parents exist; nothing is deleted -- intentions are valid ruling carriers, user ruling 2026-12-18). Only put mints the entity row (move's fresh-destination mint is a put ride-along). Returns the intention record and the minted write id.",
   "inputSchema": {
     "type": "object",
     "properties": {
@@ -2160,8 +2176,9 @@ chain-side effect.
 ### 3.22 `ruling`
 
 The write surface for the ruling space (§2 DDL). A ruling sits under one or more
-**parents** (chains / blades / open items — addressed by UUID; blades have no name,
-so resolution is single; a ruling is never a valid parent) via `ruled-at` reblades,
+**parents** (chains / blades / open items / intentions — addressed by UUID;
+blades have no name, so resolution is single; a ruling is never a valid parent;
+intentions became valid ruling carriers — user ruling 2026-12-18) via `ruled-at` reblades,
 direction **parent → ruling**, ordered per parent in `ruling_order` — the **fourth
 ordering axis** of the store, with the `blade_order` machinery verbatim. Rulings are
 never autolink targets (§1.6). **No state-machine logic of any kind**: `state` is a
@@ -2204,10 +2221,12 @@ below + the split's clone / move rows + the merge's relink.
   order (`ruled-at` P→NULL, `op` `ruling / detach`); a listed parent that is not
   live is a no-op pop (no row, no error). The **orphan rescue**: a detach that
   would leave the ruling with ZERO live parents lands it — in the one spanning tx,
-  in this emission order — in the server-constant chain **`Orphaned Qatena
+  in this emission order — in the server-constant intention **`Orphaned Qatena
   Rulings`** (the holding pen): (1) the pen's birth row, minted ONLY on the
-  first-ever orphanage (`chain / put`; afterwards a true no-op; a user chain
-  bearing the name is adopted via the normal upsert); (2) the rescue row
+  first-ever orphanage (`intention / put`, seeded no_autolink=1 — the
+  backbone pattern; afterwards a true no-op; a user intention bearing the
+  name is adopted via the lookup — user ruling 2026-12-18; an empty pen
+  stays deletable and self-heals on the next orphanage); (2) the rescue row
   (`ruled-at` NULL→pen, `op` `ruling / put` — the clone row's exact shape: a
   parent-gain) + the disk edge + the pen's `ruling_order` slot, minted ONLY on an
   actual parent-gain (an already-live pen stands and is not re-minted); (3) the
@@ -2237,7 +2256,8 @@ new chain (clone) / swaps (`move_rulings`) / touches nothing (`stay_rulings`);
 `chain_merge` relinks the fold's slots onto the survivor appended in relative
 order (a `(survivor, ruling)` pair already in the survivor's sequence keeps its
 position); the three delete verbs sweep a dying parent's whole sequence (no FK —
-the parent is polymorphic). Sidecar `historical_ruling_order`: the
+the parent is polymorphic; intention delete GATES on ruling parents — user
+ruling 2026-12-18 — so it never sweeps). Sidecar `historical_ruling_order`: the
 `historical_blade_order` twin (complete post-verb slot lists, anchored,
 append-only, outside the bijection subject set — §3.17). A parent that ends a
 verb empty contributes no ordering rows.
@@ -2247,7 +2267,13 @@ unclaimed, re-derived on replay. **Trigger set: EXACTLY the three delete verbs**
 (`chain_delete` incl. its cascade blades, `blade_delete`, `open_item` `delete`);
 each response reports the killed child rulings (`killed_rulings`, uuid + name). A
 split is not a death; a transfer is not a death; the orphan rescue structurally
-prevents `detach` from producing the zero-parent state.
+prevents `detach` from producing the zero-parent state. **Mixed-parentage
+immunity** (user ruling 2026-12-18): chain ops (the split's dispositions, the
+merge's relink, a delete's cascade) act on a ruling via its CHAIN parent edge
+only — an intention parent is never cloned / moved / relinked / killed by
+a chain op (a mixed ruling survives its chain's delete via the intention
+parent); and intention delete GATES on ruling parents (the second gate), so a
+gated intention never joins the trigger set by dying.
 
 **Host-side `rulings` array.** `chain_put` / `blade_insert` / `open_item` `put`
 take an optional `rulings` array: entries upserted by name, each fresh entry =
@@ -2259,7 +2285,7 @@ by name, host side; the `ruling` put's `parents` are parent ENTITIES, by UUID.)
 ```json
 {
   "name": "ruling",
-  "description": "The write surface for the ruling space. A ruling sits under one or more parents (chains / blades / open items) via `ruled-at` edges, ordered per parent (the fourth ordering axis). Actions: put (upsert by name; parents = UUID array -- REQUIRED on a fresh mint, optional on an update (a found ruling already has a parent), deduped, each a chain / blade / open item; fresh = one primary row, a row-changing update (a content column OR a gained parent) = one O1 row, a no-op = zero rows; parent edges are disk-only and mint nothing), move (the 1:1 parentage transfer: requires EXACTLY one live parent, one row, old -> new; a move onto the current parent is a true no-op; the batch remove-then-add footgun is gone with the reblade closure), detach (pops the listed parents WITHOUT destroying the ruling; one row per detached parent, param order; a detach that would leave ZERO live parents is ORPHAN-RESCUED in the same transaction into the server-constant chain 'Orphaned Qatena Rulings' (the pen is born only on the first-ever orphanage; the response carries the orphaned marker); popping the pen as the SOLE live parent is REFUSED not_empty - with exactly one parent, ruling delete force1 is the verb that finishes the job), delete (default REJECTS not_empty returning ALL live parent UUIDs; force1 succeeds iff EXACTLY one live parent, minting exactly one forensic row - the sole death gate). Rulings are never autolink targets, and kind 'ruled-at' is protected on the public reblade surface (reblade_put / reblade_delete with it are rejected protected_kind and deflected). A parent that ends a verb empty contributes no ordering rows. Returns the ruling record, its post-verb live parents, and the minted write id.",
+  "description": "The write surface for the ruling space. A ruling sits under one or more parents (chains / blades / open items / intentions) via `ruled-at` edges, ordered per parent (the fourth ordering axis). Actions: put (upsert by name; parents = UUID array -- REQUIRED on a fresh mint, optional on an update (a found ruling already has a parent), deduped, each a chain / blade / open item / intention; fresh = one primary row, a row-changing update (a content column OR a gained parent) = one O1 row, a no-op = zero rows; parent edges are disk-only and mint nothing), move (the 1:1 parentage transfer: requires EXACTLY one live parent, one row, old -> new; a move onto the current parent is a true no-op; the batch remove-then-add footgun is gone with the reblade closure), detach (pops the listed parents WITHOUT destroying the ruling; one row per detached parent, param order; a detach that would leave ZERO live parents is ORPHAN-RESCUED in the same transaction into the server-constant intention 'Orphaned Qatena Rulings' (the pen is born only on the first-ever orphanage; the response carries the orphaned marker); popping the pen as the SOLE live parent is REFUSED not_empty - with exactly one parent, ruling delete force1 is the verb that finishes the job), delete (default REJECTS not_empty returning ALL live parent UUIDs; force1 succeeds iff EXACTLY one live parent, minting exactly one forensic row - the sole death gate). Rulings are never autolink targets, and kind 'ruled-at' is protected on the public reblade surface (reblade_put / reblade_delete with it are rejected protected_kind and deflected). A parent that ends a verb empty contributes no ordering rows. Returns the ruling record, its post-verb live parents, and the minted write id.",
   "inputSchema": {
     "type": "object",
     "properties": {
@@ -2273,9 +2299,9 @@ by name, host side; the `ruling` put's `parents` are parent ENTITIES, by UUID.)
         "type": "array",
         "items": {"type": "string"},
         "minItems": 1,
-        "description": "put: the ruling's parents (chain / blade / open-item UUIDs, deduped; REQUIRED on a fresh mint, optional on an update). detach: the parents to pop (rows mint in param order)."
+        "description": "put: the ruling's parents (chain / blade / open-item / intention UUIDs, deduped; REQUIRED on a fresh mint, optional on an update). detach: the parents to pop (rows mint in param order)."
       },
-      "to_parent": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", "description": "move only: the target parent uuid (a chain / blade / open item). A 1:1 transfer - the ruling must carry exactly one live parent."},
+      "to_parent": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", "description": "move only: the target parent uuid (a chain / blade / open item / intention). A 1:1 transfer - the ruling must carry exactly one live parent."},
       "force1": {"type": "boolean", "description": "delete only: permit the death iff the ruling carries EXACTLY one live parent; the default refusal returns the live parent list."}
     },
     "required": ["vambrace", "action"]
@@ -2290,4 +2316,5 @@ by name, host side; the `ruling` put's `parents` are parent ENTITIES, by UUID.)
 3. **FTS5 for `search`** — only if LIKE-probe latency ever matters at this scale; if built, as a vambrace toggle (index tables in each `<key>.db`, maintained by the write verbs).
 4. **`terms` entity disposition** — RESOLVED: the space is dropped (DDL, autolink union, space enums, mythos eight → seven spaces — the later proper-logs build dropped `logs` from mythos: seven → six); a concept is a messy multi-fact closure the agent needs whole, or it invents from statistically likely priors, and that shape is a chain's (facet per blade, relations as reblades, `follow` traverses the closure, name-ref autolink targets the chain by name). Replacement, three layers: **chains** crystallise one idea; **intentions** are context views — seeded permanent strata (chosen per-vambrace at equip) plus ad-hoc working sets minted on first filing, the many-to-many membership with chains *being* the strata mechanism; **reblades** connect. A name with no body of its own is an **entryless chain** (`chain_put` with a name only) — registered name and reblade endpoint; the shallow registry view is `list(space="chain", filter={"intention": <stratum>})`. Matching: names are globally unique (one string = one referent), the alias union is flat and wide, exact matches mint name-refs automatically inside `blade_insert` / `blade_edit`, candidates are returned never linked, every non-name-ref kind is an explicit `reblade_put`; a cross-stratum homonym (one string, different referents) is the recorded boundary — stratum-scoped matching is the future option, not built.
 5. **Verb terminology: `furnish` → `supply`, `autoexport` → `resupply`** — DECIDED 2026-11-28, not started: the one-shot export action `furnish` and the autoexport registration surface (table + register/deregister actions) are renamed to `supply` / `resupply` across the project (tool schemas, server, docs, tests, gitignored harness).
-6. **Rulings: own space vs intention-space** — RESOLVED (2026-12-04, built 2026-12-04): OWN SPACE via the `ruling` tool (the 22nd tool, §3.22) — the write surface for the `rulings` entity space (per-ruling parentage under chains / blades / open items via the `ruled-at` kind, per-parent `ruling_order`, the orphan rescue, the reblade closure, the three-site cascade). The intention-fold alternative (a "rulings" intention with states as blades under a seeded ruling-state chain) is out.
+6. **Rulings: own space vs intention-space** — RESOLVED (2026-12-04, built 2026-12-04): OWN SPACE via the `ruling` tool (the 22nd tool, §3.22) — the write surface for the `rulings` entity space (per-ruling parentage under chains / blades / open items via the `ruled-at` kind
+(intentions joined the parents vocabulary — user ruling 2026-12-18), per-parent `ruling_order`, the orphan rescue, the reblade closure, the three-site cascade). The intention-fold alternative (a "rulings" intention with states as blades under a seeded ruling-state chain) is out.

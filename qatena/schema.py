@@ -46,8 +46,10 @@ STATEMENTS = [
     # The fourth ordering axis (ruled 2026-12-03, the ruling build): the
     # per-parent slot list of a ruling's live ruled-at parents --
     # essentially identical to blade_order (0-based gapless per parent).
-    # The parent is polymorphic (chain / blade / open_item), so no FK:
-    # the three delete verbs sweep the slots of a dying parent explicitly.
+    # The parent is polymorphic (chain / blade / open_item / intention),
+    # so no FK: the three delete verbs sweep the slots of a dying parent
+    # explicitly (intention delete GATES on ruling parents -- user ruling
+    # 2026-12-18 -- so it never sweeps).
     """CREATE TABLE IF NOT EXISTS ruling_order (
   parent_id TEXT(36) NOT NULL,     -- the ruling's parent entity (polymorphic)
   ruling_id TEXT(36) NOT NULL,
@@ -413,7 +415,10 @@ SIDECAR_STATEMENTS = [
     # walk", so intention_id is excluded too -- the user-penned DDL
     # minus the subject column). Covers the fresh mint AND the O1
     # refining-only row (the post-image) AND the chain_put /
-    # chain_split ride-along mints (the family op). `intention /
+    # chain_split ride-along mints (the family op) AND the orphan-rescue
+    # pen birth (minted under ruling detach but op `intention / put`
+    # per the family-op ruling; uniform treatment -- the token IS the
+    # family; seeded no_autolink=1; user ruling 2026-12-18). `intention /
     # delete` mints ZERO family rows (the visit-2 precedent -- replay
     # re-fires delete by uuid off the anchor); rename / detach join at
     # their own visits. REFERENCES per the ruling-#5 anchor mechanic
@@ -463,10 +468,10 @@ SIDECAR_STATEMENTS = [
     # the recorded datum is the state AFTER the verb, not the delta).
     # Covers ALL THREE `chain / put` row sites -- the fresh birth, the
     # rename's post-image (the old name stays derivable: walk the prior
-    # snapshots -- the visit-1 new-value-only ruling), and the
-    # orphan-rescue pen birth (minted under ruling detach but op
-    # `chain / put` per the family-op ruling; uniform treatment -- the
-    # token IS the family). `chain / delete` mints ZERO family rows
+    # snapshots -- the visit-1 new-value-only ruling). (The orphan-rescue
+    # pen birth moved OUT of this table -- user ruling 2026-12-18: the
+    # pen is an intention now, riding historical_chain_intentions.)
+    # `chain / delete` mints ZERO family rows
     # (the visit-2 precedent #5: the forensic row carries the stamp --
     # op + uuid only; the name no longer rides the row; replay re-fires
     # the delete by uuid). `name` is NOT NULL -- a chain always has a

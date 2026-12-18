@@ -485,6 +485,14 @@ class QatenaTestCase(unittest.TestCase):
             sql, args = sql + " WHERE name=?", (name,)
         return [r["id"] for r in self.conn.execute(sql, args)]
 
+    def intention_ids(self, name=None):
+        """The chain_intentions ids (name-filtered when supplied; the
+        name is UNIQUE COLLATE NOCASE, so a name lookup yields 0 or 1)."""
+        sql, args = "SELECT id FROM chain_intentions", ()
+        if name is not None:
+            sql, args = sql + " WHERE name=?", (name,)
+        return [r["id"] for r in self.conn.execute(sql, args)]
+
     def section_names(self, chain_id):
         return [r["name"] for r in self.conn.execute(
             "SELECT s.name FROM chain_intention_map m JOIN chain_intentions s ON s.id=m.intention_id "

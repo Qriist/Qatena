@@ -13,7 +13,9 @@ ruling 2026-12-06; the chain's name -> NULL); attach mints the mirror
 membership-event row (NULL -> the chain's name -- the same ruling,
 symmetric); move mints ONE row per moved chain (subject = the SOURCE
 intention, ruled 2026-12-06); delete mints one forensic row (the J6
-precedent). The visit-3 spin-out (put + rename + detach + attach + move
+precedent) and is gated while member chains OR ruling parents exist
+(user ruling 2026-12-18: intentions are valid ruling carriers -- the
+member-chains check runs first). The visit-3 spin-out (put + rename + detach + attach + move
 + delete, ruled 2026-12-06): all of those rows carry the stamp in their
 value slots -- the put/rename payloads live in
 historical_chain_intentions (the wide snapshot: name + no_autolink),
@@ -674,6 +676,54 @@ class Delete(QatenaTestCase):
         self.verb("intention", action="delete", name="Vault")
         res = self.verb("intention", action="put", name="Vault")
         self.assertTrue(res["created"])
+
+    # -- the ruling-parent gate (user ruling 2026-12-18: intentions are
+    # valid ruling carriers, so ruling parents block deletion too -- the
+    # cascade trigger set stays EXACTLY the three delete verbs) --------
+    def test_not_empty_ruling_parent_rejected(self):
+        sid = self.insert_section("Vault")
+        rid = self.verb("ruling", action="put", name="Vault Rule",
+                        parents=[sid])["id"]
+        err = self.expect_error("not_empty", "intention",
+                                action="delete", name="Vault")
+        self.assertIn("1 ruling parent(s)", err.message)
+        self.assertIn("'Vault Rule'", err.message)
+        # nothing was deleted: the intention AND the ruling survive
+        self.assertEqual(self.section_no_autolink("Vault"), 0)
+        self.assertIsNotNone(self.conn.execute(
+            "SELECT 1 FROM rulings WHERE id = ?", (rid,)).fetchone())
+
+    def test_ruling_parent_message_lists_few_and_more(self):
+        sid = self.insert_section("Vault")
+        for n in ("Alpha", "Beta", "Gamma", "Delta"):
+            self.verb("ruling", action="put", name=f"Rule {n}",
+                      parents=[sid])
+        err = self.expect_error("not_empty", "intention",
+                                action="delete", name="Vault")
+        self.assertIn("4 ruling parent(s)", err.message)
+        self.assertIn("and 1 more", err.message)
+
+    def test_member_chain_check_takes_precedence(self):
+        # both present: the member-chains check runs FIRST (unchanged)
+        self.verb("chain_put", name="Alpha", intentions=[{"name": "Vault"}])
+        self.verb("ruling", action="put", name="Vault Rule",
+                  parents=[sid_of(self, "Vault")])
+        err = self.expect_error("not_empty", "intention",
+                                action="delete", name="Vault")
+        self.assertIn("1 member chain(s)", err.message)
+        self.assertNotIn("ruling parent", err.message)
+
+    def test_deletable_after_the_ruling_detaches(self):
+        sid = self.insert_section("Vault")
+        other = self.verb("chain_put", name="Beta")["id"]
+        rid = self.verb("ruling", action="put", name="Vault Rule",
+                        parents=[sid, other])["id"]
+        # detach the intention parent (the ruling survives via `other`:
+        # no rescue, the gate empties)
+        self.verb("ruling", action="detach", id=rid, parents=[sid])
+        res = self.verb("intention", action="delete", name="Vault")
+        self.assertEqual(res["id"], sid)
+        self.assertIsNone(self.section_no_autolink("Vault"))
 
 
 class LogSurface(QatenaTestCase):

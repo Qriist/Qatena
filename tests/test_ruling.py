@@ -1,19 +1,22 @@
 """The ruling verb's full surface (ruled 2026-12-03).
 
-put = upsert by name (parents = a non-empty UUID array, deduped silently);
-fresh = ONE primary row; a row-changing update (a content column OR a
-gained parent) = ONE O1 row (name old == new); a no-op = ZERO rows; the
-parent edges are DISK-ONLY ruled-at reblades (unclaimed: replay re-fires
-the put). move = the 1:1 parentage transfer (EXACTLY one live parent;
-ONE row; a move onto the current parent is a true no-op). detach = pops
-the listed parents WITHOUT destruction (ONE row per detached parent,
-PARAM order; a non-live listed parent is a no-op pop); the ORPHAN RESCUE
-(server constant `Orphaned Qatena Rulings`, born only on the first-ever
-orphanage; the rescue row mints ONLY on an actual parent-gain -- an
-already-live pen keeps its edge + slot; the pen is the last word: a
-detach listing the pen while the rescue fires excludes the pen from the
-effective detach set); popping
-the pen as the SOLE live parent is REFUSED (not_empty, deflected).
+put = upsert by name (parents = a non-empty UUID array resolving to a
+chain / blade / open item / INTENTION -- user ruling 2026-12-18 --,
+deduped silently); fresh = ONE primary row; a row-changing update (a
+content column OR a gained parent) = ONE O1 row (name old == new); a
+no-op = ZERO rows; the parent edges are DISK-ONLY ruled-at reblades
+(unclaimed: replay re-fires the put). move = the 1:1 parentage transfer
+(EXACTLY one live parent; ONE row; a move onto the current parent is a
+true no-op). detach = pops the listed parents WITHOUT destruction (ONE
+row per detached parent, PARAM order; a non-live listed parent is a
+no-op pop); the ORPHAN RESCUE (server constant `Orphaned Qatena
+Rulings` -- the pen is an INTENTION row seeded no_autolink=1, user
+ruling 2026-12-18, born only on the first-ever orphanage; the rescue
+row mints ONLY on an actual parent-gain -- an already-live pen keeps
+its edge + slot; the pen is the last word: a detach listing the pen
+while the rescue fires excludes the pen from the effective detach set);
+popping the pen as the SOLE live parent is REFUSED (not_empty,
+deflected).
 delete = DEFAULT REJECTS not_empty returning ALL live parent UUIDs;
 force1 succeeds iff EXACTLY one (ONE forensic row - the sole death gate).
 
@@ -32,7 +35,7 @@ blade_insert / open_item put (ride-alongs FOLLOW the host's primary).
 import os
 
 from qatena import db, schema, server
-from qatena.verbs import ORPHANED_CHAIN
+from qatena.verbs import ORPHAN_PEN
 from qatena.uuid7 import new_uuid7
 from helpers import QatenaTestCase, UUID7_RE
 
@@ -47,6 +50,12 @@ SPLIT_STAMP = "[PHASE 2][COMPLETE]"
 # stamped IN_DISCUSSION; the payload -- chain_id + blade_id +
 # blade_text + reordered -- rides historical_chain_blades)
 BLADE_STAMP = "[PHASE 2][COMPLETE]"
+
+# the intention family's stamp (COMPLETE -- confirmed 2026-12-06; the
+# pen birth rides this token since the 2026-12-18 carrier ruling: the
+# pen is an intention row, its name + no_autolink ride
+# historical_chain_intentions)
+INTENTION_STAMP = "[PHASE 2][COMPLETE]"
 
 
 def _rows_for_wid(testcase, wid):
@@ -362,7 +371,7 @@ class RulingDetach(QatenaTestCase):
         self.assertEqual(res["parents"], [c2])
         self.assertNotIn("orphaned", res)
         self.assertEqual(
-            self.chain_ids(ORPHANED_CHAIN), [])  # the pen was never born
+            self.intention_ids(ORPHAN_PEN), [])  # the pen was never born
 
     def test_orphan_rescue_fresh_pen(self):
         c1 = self._chain("A")
@@ -375,20 +384,35 @@ class RulingDetach(QatenaTestCase):
         wid = res["write_id"]
         rows = _rows_for_wid(self, wid)
         self.assertEqual(len(rows), 3)
-        pen = self.chain_ids(ORPHANED_CHAIN)
+        pen = self.intention_ids(ORPHAN_PEN)
         self.assertEqual(len(pen), 1)
         pen = pen[0]
-        # the pen birth carries the visit-4 stamp (op chain / put, per
-        # the family-op ruling); its name rides historical_chain_headers
+        # the pen birth rides the INTENTION family (user ruling
+        # 2026-12-18: the pen is a chain_intentions row, not a chain):
+        # op intention / put -- a COMPLETE-stamped token (the intention
+        # family is confirmed); its name + no_autolink ride
+        # historical_chain_intentions, NOT the chain-header family
         self.assertEqual(rows, [
-            ("chain / put", pen, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]",
-             "[PHASE 2][COMPLETE]"),
+            ("intention / put", pen, INTENTION_STAMP, INTENTION_STAMP,
+             INTENTION_STAMP),
             ("ruling / put", rid, "ruled-at", None, pen),
             ("ruling / detach", rid, "ruled-at", c1, None)])
-        self.assertIn(ORPHANED_CHAIN,
-                      [r[1] for r in self.chain_header_family_rows()])
+        # the family payload: (name, no_autolink=1) anchored on the
+        # birth row's history_id, double-anchored on the write_id (the
+        # row's value slots carry the stamp -- the anchor matches on it)
+        anchor = _anchor(self, pre, pen, INTENTION_STAMP, "intention / put")
+        self.assertEqual(
+            self.intention_family_rows(anchor), [(anchor, ORPHAN_PEN, 1)])
+        self.assertEqual(self.intention_family_write_ids(anchor), [wid])
+        # NO chain-side trace anywhere: no chain_headers row, no
+        # historical_chain_headers row
+        self.assertEqual(self.chain_ids(ORPHAN_PEN), [])
+        self.assertNotIn(ORPHAN_PEN,
+                         [r[1] for r in self.chain_header_family_rows()])
+        # the pen row itself: seeded no_autolink=1 (the backbone pattern)
+        self.assertEqual(self.section_no_autolink(ORPHAN_PEN), 1)
         self.assertEqual(res["parents"], [pen])
-        self.assertEqual(res["orphaned"], ORPHANED_CHAIN)
+        self.assertEqual(res["orphaned"], ORPHAN_PEN)
         # the pen's slot; the emptied parent contributes zero rows; the
         # pen's list rides the SAME anchor (the first detach row)
         self.assertEqual(self.ruling_slots(pen), [rid])
@@ -403,21 +427,21 @@ class RulingDetach(QatenaTestCase):
         r1 = self.verb("ruling", action="put", name="One",
                        parents=[c1])["id"]
         self.verb("ruling", action="detach", id=r1, parents=[c1])
-        pen = self.chain_ids(ORPHANED_CHAIN)[0]
+        pen = self.intention_ids(ORPHAN_PEN)[0]
         r2 = self.verb("ruling", action="put", name="Two",
                        parents=[c2])["id"]
         pre = self.max_history_id()
         res = self.verb("ruling", action="detach", id=r2, parents=[c2])
         # TWO rows: the rescue row + the detach row (the pen is NOT
-        # reborn: a true no-op on the chain; r2's live parentage was [c2]
-        # only, so the pen gains r2 -> the row mints)
+        # reborn: a true no-op on the pen's intention row; r2's live
+        # parentage was [c2] only, so the pen gains r2 -> the row mints)
         rows = _rows_for_wid(self, res["write_id"])
         self.assertEqual(len(rows), 2)
         self.assertEqual(rows, [
             ("ruling / put", r2, "ruled-at", None, pen),
             ("ruling / detach", r2, "ruled-at", c2, None)])
         self.assertEqual(res["parents"], [pen])
-        self.assertEqual(res["orphaned"], ORPHANED_CHAIN)
+        self.assertEqual(res["orphaned"], ORPHAN_PEN)
         # the pen now holds both orphaned rulings, gapless
         self.assertEqual(self.ruling_slots(pen), [r1, r2])
         anchor = _anchor(self, pre, r2, "ruled-at",
@@ -433,11 +457,11 @@ class RulingDetach(QatenaTestCase):
         rid = self.verb("ruling", action="put", name="Rule",
                         parents=[c1])["id"]
         self.verb("ruling", action="detach", id=rid, parents=[c1])
-        pen = self.chain_ids(ORPHANED_CHAIN)[0]
+        pen = self.intention_ids(ORPHAN_PEN)[0]
         before = self.log_count()
         e = self.expect_error("not_empty", "ruling", action="detach",
                               id=rid, parents=[pen])
-        self.assertIn(ORPHANED_CHAIN, e.message)
+        self.assertIn(ORPHAN_PEN, e.message)
         self.assertIn("force1", e.message)
         self.assertEqual(self.log_count(), before)  # refusal mints nothing
         self.assertEqual(self.ruling_parents(rid), [pen])
@@ -447,7 +471,7 @@ class RulingDetach(QatenaTestCase):
         rid = self.verb("ruling", action="put", name="Rule",
                         parents=[c1])["id"]
         self.verb("ruling", action="detach", id=rid, parents=[c1])
-        pen = self.chain_ids(ORPHANED_CHAIN)[0]
+        pen = self.intention_ids(ORPHAN_PEN)[0]
         # the pen + a live parent: popping the pen is a plain detach
         self.verb("ruling", action="put", name="Rule", parents=[c2])
         before = self.log_count()
@@ -467,7 +491,7 @@ class RulingDetach(QatenaTestCase):
         rid = self.verb("ruling", action="put", name="Rule",
                         parents=[c1])["id"]
         self.verb("ruling", action="detach", id=rid, parents=[c1])
-        pen = self.chain_ids(ORPHANED_CHAIN)[0]
+        pen = self.intention_ids(ORPHAN_PEN)[0]
         self.verb("ruling", action="put", name="Rule", parents=[c2])
         # live parents: [pen, c2]
         res = self.verb("ruling", action="detach", id=rid,
@@ -477,7 +501,7 @@ class RulingDetach(QatenaTestCase):
         self.assertEqual(rows,
                          [("ruling / detach", rid, "ruled-at", c2, None)])
         self.assertEqual(res["parents"], [pen])
-        self.assertEqual(res["orphaned"], ORPHANED_CHAIN)
+        self.assertEqual(res["orphaned"], ORPHAN_PEN)
         self.assertEqual(self.ruling_parents(rid), [pen])
         self.assertEqual(self.ruling_slots(c2), [])
 
@@ -571,6 +595,306 @@ class RulingDelete(QatenaTestCase):
 
     def test_unsupported_action(self):
         self.expect_error("unsupported_action", "ruling", action="wibble")
+
+
+class IntentionParent(QatenaTestCase):
+    """Intentions are valid ruling parents (user ruling 2026-12-18): the
+    parent-resolution space gains chain_intentions, and the verb surface
+    treats an intention parent like any other -- the same rows, edges,
+    slots, and snapshots, behind the same gates."""
+
+    def setUp(self):
+        super().setUp()
+        self.attach_sidecar()
+
+    def _chain(self, name):
+        return self.verb("chain_put", name=name)["id"]
+
+    def _intention(self, name):
+        return self.verb("intention", action="put", name=name)["id"]
+
+    def test_mint_with_intention_parent(self):
+        i1 = self._intention("Alpha")
+        before = self.log_count()
+        pre = self.max_history_id()
+        res = self.verb("ruling", action="put", name="Rule",
+                        parents=[i1])
+        rid = res["id"]
+        # ONE primary row -- exactly like a chain-parented mint
+        self.assertEqual(self.log_count(), before + 1)
+        self.assertEqual(
+            self.sidecar_rev_rows(rid),
+            [("ruling / put", rid, "name", None, "Rule")])
+        self.assertEqual(res["parents"], [i1])
+        # the disk-only edge + the slot on the intention parent
+        self.assertEqual(
+            self.pkeys(src_uuid=i1, dst_uuid=rid, kind="ruled-at"),
+            {(i1, rid, "ruled-at")})
+        self.assertEqual(self.ruling_slots(i1), [rid])
+        # the snapshot: anchored by the primary row
+        anchor = _anchor(self, pre, rid, "name", "ruling / put")
+        self.assertEqual(
+            self.ruling_order_snapshot_rows(write_id=res["write_id"]),
+            [(anchor, res["write_id"], i1, rid, 0)])
+
+    def test_update_gaining_intention_parent_mints_o1(self):
+        c1 = self._chain("Alpha")
+        i1 = self._intention("Beta")
+        rid = self.verb("ruling", action="put", name="Rule",
+                        parents=[c1])["id"]
+        before = self.log_count()
+        pre = self.max_history_id()
+        res = self.verb("ruling", action="put", name="Rule",
+                        parents=[c1, i1])
+        # parentage IS a row change: the O1 row anchors the snapshot
+        self.assertEqual(self.log_count(), before + 1)
+        self.assertEqual(
+            self.sidecar_rev_rows(rid)[-1],
+            ("ruling / put", rid, "name", "Rule", "Rule"))
+        self.assertEqual(res["parents"], [c1, i1])
+        self.assertEqual(self.ruling_slots(i1), [rid])
+        anchor = _anchor(self, pre, rid, "name", "ruling / put")
+        self.assertEqual(
+            self.ruling_order_snapshot_rows(write_id=res["write_id"]),
+            [(anchor, res["write_id"], i1, rid, 0)])
+
+    def test_move_to_intention_parent(self):
+        c1 = self._chain("Alpha")
+        i1 = self._intention("Beta")
+        rid = self.verb("ruling", action="put", name="Rule",
+                        parents=[c1])["id"]
+        pre = self.max_history_id()
+        res = self.verb("ruling", action="move", id=rid, to_parent=i1)
+        self.assertEqual(
+            self.sidecar_rev_rows(rid)[-1],
+            ("ruling / move", rid, "ruled-at", c1, i1))
+        self.assertEqual(res["parents"], [i1])
+        # the slot swap: the old parent empties (zero rows), the new one
+        # appends -- anchored by the move row
+        wid = res["write_id"]
+        anchor = _anchor(self, pre, rid, "ruled-at", "ruling / move")
+        self.assertEqual(
+            self.ruling_order_snapshot_rows(write_id=wid),
+            [(anchor, wid, i1, rid, 0)])
+        self.assertEqual(self.ruling_slots(c1), [])
+        self.assertEqual(self.ruling_slots(i1), [rid])
+
+    def test_move_multi_parent_with_intention_refused(self):
+        # the exactly-one-live-parent gate counts intention parents too
+        c1 = self._chain("Alpha")
+        i1 = self._intention("Beta")
+        c2 = self._chain("Gamma")
+        rid = self.verb("ruling", action="put", name="Rule",
+                        parents=[c1, i1])["id"]
+        e = self.expect_error("validation_failed", "ruling",
+                              action="move", id=rid, to_parent=c2)
+        self.assertIn("exactly one", e.message)
+        self.assertEqual(sorted(self.ruling_parents(rid)),
+                         sorted([c1, i1]))
+
+    def test_detach_intention_parent_no_rescue(self):
+        i1 = self._intention("Alpha")
+        c1 = self._chain("Beta")
+        rid = self.verb("ruling", action="put", name="Rule",
+                        parents=[i1, c1])["id"]
+        before = self.log_count()
+        res = self.verb("ruling", action="detach", id=rid, parents=[i1])
+        # the parent survives via c1: ONE detach row, no rescue
+        self.assertEqual(self.log_count(), before + 1)
+        self.assertEqual(res["parents"], [c1])
+        self.assertNotIn("orphaned", res)
+        self.assertEqual(
+            self.pkeys(src_uuid=i1, dst_uuid=rid, kind="ruled-at"), set())
+        self.assertEqual(self.ruling_slots(i1), [])
+        self.assertEqual(self.intention_ids(ORPHAN_PEN), [])  # no pen
+
+    def test_detach_last_intention_parent_rescues(self):
+        # the rescue is parent-space-agnostic: popping an intention's
+        # last parent lands the ruling in the pen like any other
+        i1 = self._intention("Alpha")
+        rid = self.verb("ruling", action="put", name="Rule",
+                        parents=[i1])["id"]
+        res = self.verb("ruling", action="detach", id=rid, parents=[i1])
+        # THREE rows: the pen's birth, the rescue row, the detach row
+        rows = _rows_for_wid(self, res["write_id"])
+        self.assertEqual(len(rows), 3)
+        pen = self.intention_ids(ORPHAN_PEN)[0]
+        self.assertEqual(rows, [
+            ("intention / put", pen, INTENTION_STAMP, INTENTION_STAMP,
+             INTENTION_STAMP),
+            ("ruling / put", rid, "ruled-at", None, pen),
+            ("ruling / detach", rid, "ruled-at", i1, None)])
+        self.assertEqual(res["parents"], [pen])
+        self.assertEqual(res["orphaned"], ORPHAN_PEN)
+
+    def test_unresolvable_parent_message_names_the_spaces(self):
+        e = self.expect_error("not_found", "ruling", action="put",
+                              name="Rule", parents=[new_uuid7()])
+        self.assertIn("chain, blade, open item, or intention", e.message)
+
+    def test_ruling_order_slots_gapless_on_an_intention_parent(self):
+        # the fourth ordering axis is polymorphic: an intention parent
+        # slots and snapshots exactly like a chain parent
+        i1 = self._intention("Alpha")
+        r1 = self.verb("ruling", action="put", name="R1",
+                       parents=[i1])["id"]
+        pre = self.max_history_id()
+        res = self.verb("ruling", action="put", name="R2", parents=[i1])
+        r2 = res["id"]
+        self.assertEqual(self.ruling_slots(i1), [r1, r2])
+        pos = [r["pos"] for r in self.conn.execute(
+            "SELECT pos FROM ruling_order WHERE parent_id = ? "
+            "ORDER BY pos", (i1,))]
+        self.assertEqual(pos, [0, 1])
+        anchor = _anchor(self, pre, r2, "name", "ruling / put")
+        self.assertEqual(
+            self.ruling_order_snapshot_rows(write_id=res["write_id"]),
+            [(anchor, res["write_id"], i1, r1, 0),
+             (anchor, res["write_id"], i1, r2, 1)])
+
+
+class MixedParentage(QatenaTestCase):
+    """Chain-side structural ops never touch an intention parent (user
+    ruling 2026-12-18): the split clones / moves the SOURCE chain's edge
+    only, the merge relinks the FOLD chain's edge only, and the chain
+    delete cascade spares a mixed ruling living on its intention
+    parent -- the intention edge + slot ride untouched through every
+    chain op."""
+
+    def setUp(self):
+        super().setUp()
+        self.attach_sidecar()
+
+    def _src(self, name="Mix Src", n=2):
+        sid = self.verb("chain_put", name=name)["id"]
+        blades = [
+            self.verb("blade_insert", chain=sid,
+                      text=f"blade {i} of {name}")["blade"]["id"]
+            for i in range(n)]
+        return sid, blades
+
+    def _intention(self, name):
+        return self.verb("intention", action="put", name=name)["id"]
+
+    def test_split_clone_leaves_the_intention_parent_untouched(self):
+        sid, blades = self._src()
+        i1 = self._intention("Keeper")
+        rid = self.verb("ruling", action="put", name="Rule",
+                        parents=[sid, i1])["id"]
+        pre_slots = self.ruling_slots(i1)
+        res = self.verb("chain_split", source=sid, blades=[blades[0]],
+                        name="Split New")
+        nid = res["new"]["id"]
+        self.assertEqual(res["cloned"], [rid])
+        # the clone adds the N-parent edge; S keeps its slot, I untouched
+        self.assertEqual(sorted(self.ruling_parents(rid)),
+                         sorted([sid, i1, nid]))
+        self.assertEqual(self.ruling_slots(i1), pre_slots)
+        self.assertEqual(self.ruling_slots(sid), [rid])
+
+    def test_split_move_leaves_the_intention_parent_untouched(self):
+        sid, blades = self._src()
+        i1 = self._intention("Keeper")
+        rid = self.verb("ruling", action="put", name="Rule",
+                        parents=[sid, i1])["id"]
+        pre_slots = self.ruling_slots(i1)
+        res = self.verb("chain_split", source=sid, blades=[blades[0]],
+                        name="Split New", move_rulings=[rid])
+        nid = res["new"]["id"]
+        self.assertEqual(res["moved"], [rid])
+        # the move transfers S -> N; I untouched
+        self.assertEqual(sorted(self.ruling_parents(rid)),
+                         sorted([i1, nid]))
+        self.assertEqual(self.ruling_slots(i1), pre_slots)
+        self.assertEqual(self.ruling_slots(sid), [])
+        self.assertEqual(self.ruling_slots(nid), [rid])
+
+    def test_chain_merge_relinks_only_the_fold_edge(self):
+        fold = self.verb("chain_put", name="Fold")["id"]
+        into = self.verb("chain_put", name="Into")["id"]
+        i1 = self._intention("Keeper")
+        rid = self.verb("ruling", action="put", name="Rule",
+                        parents=[fold, i1])["id"]
+        pre_slots = self.ruling_slots(i1)
+        self.verb("chain_merge", into=into, fold=fold)
+        # the fold's edge relinks onto the survivor; I untouched
+        self.assertEqual(sorted(self.ruling_parents(rid)),
+                         sorted([into, i1]))
+        self.assertEqual(self.ruling_slots(i1), pre_slots)
+        self.assertEqual(self.ruling_slots(into), [rid])
+
+    def test_chain_delete_spares_a_mixed_ruling(self):
+        doomed = self.verb("chain_put", name="Doomed")["id"]
+        i1 = self._intention("Keeper")
+        rid = self.verb("ruling", action="put", name="Rule",
+                        parents=[doomed, i1])["id"]
+        res = self.verb("chain_delete", id=doomed)
+        # the cascade trigger fires on the chain parent's death, but the
+        # ruling lives on via its intention parent: NO kill
+        self.assertEqual(res["killed_rulings"], [])
+        self.assertEqual(self.ruling_parents(rid), [i1])
+
+
+class OrphanPenIntention(QatenaTestCase):
+    """The pen's post-migration shape (user ruling 2026-12-18): the pen
+    is an intention row seeded no_autolink=1 -- excluded from the alias
+    registry like any backbone intention -- and an EMPTY pen stays
+    deletable: the next orphanage re-mints it (the detach handler's
+    lookup-then-birth self-heal)."""
+
+    def setUp(self):
+        super().setUp()
+        self.attach_sidecar()
+
+    def _chain(self, name):
+        return self.verb("chain_put", name=name)["id"]
+
+    def test_pen_excluded_from_the_alias_registry(self):
+        from qatena.autolink import load_aliases
+        # orphan a ruling: the pen is born
+        c1 = self._chain("Host")
+        rid = self.verb("ruling", action="put", name="Rule",
+                        parents=[c1])["id"]
+        self.verb("ruling", action="detach", id=rid, parents=[c1])
+        pen = self.intention_ids(ORPHAN_PEN)[0]
+        # the seed flag: the backbone pattern (no_autolink=1)
+        self.assertEqual(self.section_no_autolink(ORPHAN_PEN), 1)
+        names = {(a["alias"], a["space"])
+                 for a in load_aliases(self.conn)}
+        self.assertNotIn((ORPHAN_PEN, "intention"), names)
+        # a blade bearing the pen's name mints NO name-ref to it
+        cid = self._chain("Bearing")
+        bid = self.verb("blade_insert", chain=cid, text=(
+            "the " + ORPHAN_PEN + " shelf"))["blade"]["id"]
+        self.assertEqual(
+            self.pkeys(src_uuid=bid, dst_uuid=pen, kind="name-ref"), set())
+
+    def test_empty_pen_deletable_and_rebirth_self_heal(self):
+        c1, c2 = self._chain("A"), self._chain("B")
+        r1 = self.verb("ruling", action="put", name="One",
+                       parents=[c1])["id"]
+        self.verb("ruling", action="detach", id=r1, parents=[c1])
+        pen = self.intention_ids(ORPHAN_PEN)[0]
+        # move r1 off the pen (the sole-parent transfer): the pen ends
+        # EMPTY -- no member chains, no ruling parents
+        self.verb("ruling", action="move", id=r1, to_parent=c2)
+        # an empty pen stays deletable (the gate sees nothing)
+        res = self.verb("intention", action="delete", id=pen)
+        self.assertEqual(res["id"], pen)
+        self.assertIsNone(self.conn.execute(
+            "SELECT 1 FROM chain_intentions WHERE id = ?",
+            (pen,)).fetchone())
+        # the next orphanage re-mints the pen (lookup-then-birth): a
+        # NEW uuid stands under the same name
+        r2 = self.verb("ruling", action="put", name="Two",
+                       parents=[c2])["id"]
+        self.verb("ruling", action="detach", id=r2, parents=[c2])
+        pen2 = self.intention_ids(ORPHAN_PEN)
+        self.assertEqual(len(pen2), 1)
+        self.assertNotEqual(pen2[0], pen)
+        self.assertEqual(self.ruling_slots(pen2[0]), [r2])
+        # the reborn pen carries the seed flag again
+        self.assertEqual(self.section_no_autolink(ORPHAN_PEN), 1)
 
 
 class RulingOrder(QatenaTestCase):

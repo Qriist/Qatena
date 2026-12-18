@@ -828,12 +828,14 @@ def _run_write(handler, conn, args, name):
 # rejects the kind on the public reblade surface: protected_kind).
 RULED_AT = "ruled-at"
 
-# The orphan-rescue holding pen (ruled 2026-12-03): a server constant,
+# The orphan-rescue holding pen (ruled 2026-12-03; migrated to an
+# INTENTION carrier, user ruling 2026-12-18): a server constant,
 # deliberately verbose (the invented name "Qatena" keeps it from coming
-# up as a natural chain). A detach that would leave a ruling with zero
+# up as a natural term). A detach that would leave a ruling with zero
 # live parents lands the ruling here instead of dying; the pen drains
-# one ruling/move at a time.
-ORPHANED_CHAIN = "Orphaned Qatena Rulings"
+# one ruling/move at a time. Seeded no_autolink=1 on birth (the
+# backbone pattern -- the name never auto-links).
+ORPHAN_PEN = "Orphaned Qatena Rulings"
 
 
 def _intention_entries(conn, tx, intentions):
@@ -3348,9 +3350,10 @@ def _h_intention_move(conn, args, tx):
 
 
 def _h_intention_delete(conn, args, tx):
-    """delete: while member chains exist, reject not_empty (member count + a
-    few names; nothing is deleted); otherwise delete the row. Returns the
-    the deleted record + the minted write id.
+    """delete: while member chains OR ruling parents exist, reject
+    not_empty (count + a few names per check; nothing is deleted);
+    otherwise delete the row. Returns the deleted record + the minted
+    write id.
     """
     row = _find_intention(conn, args)
     sid, sname = row["id"], row["name"]
@@ -3368,6 +3371,28 @@ def _h_intention_delete(conn, args, tx):
         raise VerbError(
             "not_empty",
             f"intention {sname!r} is not empty: {n} member chain(s): "
+            f"{few}{more}")
+    # the ruling-parent gate (user ruling 2026-12-18): intentions are
+    # valid ruling carriers, so ruling parents block deletion too --
+    # the cascade trigger set stays EXACTLY the three delete verbs
+    # (a gated intention never dies by delete; its rulings must be
+    # detached or moved off first). An empty pen stays deletable; the
+    # next orphanage re-mints it (lookup-then-birth).
+    ruling_parents = [
+        r["name"] for r in conn.execute(
+            "SELECT ru.name FROM reblades rb "
+            "JOIN rulings ru ON ru.id = rb.dst_uuid "
+            "WHERE rb.src_uuid = ? AND rb.kind = ? "
+            "ORDER BY ru.name COLLATE NOCASE",
+            (sid, RULED_AT))
+    ]
+    if ruling_parents:
+        n = len(ruling_parents)
+        few = ", ".join(repr(x) for x in ruling_parents[:3])
+        more = f" and {n - 3} more" if n > 3 else ""
+        raise VerbError(
+            "not_empty",
+            f"intention {sname!r} is not empty: {n} ruling parent(s): "
             f"{few}{more}")
     rec = _bare(row)
     conn.execute("DELETE FROM chain_intentions WHERE id = ?", (sid,))
@@ -3391,12 +3416,15 @@ def _h_intention_delete(conn, args, tx):
 # gate.
 
 
-# A ruling's parent space: chain / blade / open_item (a ruling is not a
-# valid parent; blades have no name -- single unambiguous resolution).
+# A ruling's parent space: chain / blade / open_item / intention (a
+# ruling is not a valid parent; blades have no name -- single
+# unambiguous resolution; intentions became valid ruling carriers,
+# user ruling 2026-12-18).
 _PARENT_SPACES = (
     ("chain", "chain_headers"),
     ("blade", "chain_blades"),
     ("open_item", "open_items"),
+    ("intention", "chain_intentions"),
 )
 
 
@@ -3413,7 +3441,7 @@ def _resolve_parent(conn, uuid):
 
 def _check_parents(conn, parents, what="parents"):
     """The `parents` param: a UUID-only array, >= 1, deduped silently,
-    each entry resolving to a chain / blade / open item."""
+    each entry resolving to a chain / blade / open item / intention."""
     if not isinstance(parents, list) or not parents:
         raise VerbError(
             "validation_failed",
@@ -3428,7 +3456,7 @@ def _check_parents(conn, parents, what="parents"):
         if _resolve_parent(conn, p) is None:
             raise VerbError(
                 "not_found",
-                f"parent {p} does not resolve to a chain, blade, or open item")
+                f"parent {p} does not resolve to a chain, blade, open item, or intention")
         seen.add(p)
         out.append(p)
     return out
@@ -3657,6 +3685,7 @@ def _h_ruling_put(conn, args, tx):
     """put: {name, state?, body?, parents[]} -- presence-masked upsert by
     name (open_item style; a nameless put can never mint); parents =
     UUID-only array, deduped silently, each a chain / blade / open item
+    / intention
     -- REQUIRED on a fresh mint, optional on an update (ruled
     2026-12-04: a found ruling already has at least one parent
     established; supplied = upserts fresh edges, absent = no parent
@@ -3780,7 +3809,7 @@ def _h_ruling_move(conn, args, tx):
     if _resolve_parent(conn, to_parent) is None:
         raise VerbError(
             "not_found",
-            f"parent {to_parent} does not resolve to a chain, blade, or open item")
+            f"parent {to_parent} does not resolve to a chain, blade, open item, or intention")
     live = _ruling_parents(conn, rid)
     if len(live) != 1:
         raise VerbError(
@@ -3813,12 +3842,14 @@ def _h_ruling_detach(conn, args, tx):
     ORDER (R, ruled-at, P -> NULL, ruling / detach); a listed parent
     that is not live is a no-op pop (nothing to detach: no row, no
     error). The rulings row is UNMODIFIED (no updated bump). The ORPHAN
-    RESCUE (ruled 2026-12-03): a detach that would leave zero live
+    RESCUE (ruled 2026-12-03; the pen migrated to an intention, user
+    ruling 2026-12-18): a detach that would leave zero live
     parents, in the one spanning tx, in this emission order -- (1)
-    chain_put the server constant `Orphaned Qatena Rulings` (a row only
-    on the first-ever orphanage: (Orphaned, name, NULL -> name,
-    chain / put); a true no-op thereafter; a user chain bearing the
-    name is adopted via the normal upsert); (2) the rescue row
+    intention_put the server constant `Orphaned Qatena Rulings` (a row
+    only on the first-ever orphanage: (Orphaned, name, NULL -> name,
+    intention / put, seeded no_autolink=1); a true no-op thereafter;
+    a user intention bearing the name is adopted via the lookup);
+    (2) the rescue row
     (R, ruled-at, NULL -> Orphaned, ruling / put -- the clone row's
     exact shape: a parent-gain) + the edge + the pen's slot -- minted
     ONLY on an actual parent-gain (a fresh pen, or an existing pen that
@@ -3839,12 +3870,12 @@ def _h_ruling_detach(conn, args, tx):
     post = [p for p in live if p not in set(detached)]
 
     o_row = conn.execute(
-        "SELECT id FROM chain_headers WHERE name = ?", (ORPHANED_CHAIN,)
+        "SELECT id FROM chain_intentions WHERE name = ?", (ORPHAN_PEN,)
     ).fetchone()
     if o_row is not None and live == [o_row["id"]] and o_row["id"] in detached:
         raise VerbError(
             "not_empty",
-            f"ruling {rname!r} is held by {ORPHANED_CHAIN!r} as its sole "
+            f"ruling {rname!r} is held by {ORPHAN_PEN!r} as its sole "
             "live parent: a detach cannot pop it (the rescue would "
             "re-add it) -- with exactly one parent, ruling delete "
             "force1 is the verb that finishes the job")
@@ -3855,17 +3886,18 @@ def _h_ruling_detach(conn, args, tx):
     if rescue:
         if o_row is None:
             # (1) the first-ever orphanage: the holding pen is born; its
-            # row (family chain / put) precedes the edge that references
-            # it (the emission-order principle).
+            # row (family intention / put) precedes the edge that
+            # references it (the emission-order principle). Seeded
+            # no_autolink=1 (the backbone pattern).
             orphaned_id = new_uuid7()
             conn.execute(
-                "INSERT INTO chain_headers (id, name, created, updated) "
-                "VALUES (?, ?, ?, ?)",
-                (orphaned_id, ORPHANED_CHAIN, tx.now, tx.now))
+                "INSERT INTO chain_intentions (id, name, no_autolink, "
+                "created, updated) VALUES (?, ?, 1, ?, ?)",
+                (orphaned_id, ORPHAN_PEN, tx.now, tx.now))
             idx = len(tx.revisions)
-            _rev(tx, orphaned_id, "name", None, ORPHANED_CHAIN,
-                 op=_op_token("chain_put"))
-            tx.families[idx] = (ORPHANED_CHAIN,)  # uniform: the token IS the family
+            _rev(tx, orphaned_id, "name", None, ORPHAN_PEN,
+                 op=_op_token("intention", "put"))
+            tx.families[idx] = (ORPHAN_PEN, 1)  # uniform: the token IS the family
             rescue_row = True  # a fresh pen is by definition a parent-gain
         else:
             orphaned_id = o_row["id"]  # a true no-op: zero rows
@@ -3902,7 +3934,7 @@ def _h_ruling_detach(conn, args, tx):
     tx.snapshot_ruling_order(conn, touched)
     return _ruling_response(
         row, post + ([orphaned_id] if rescue else []),
-        orphaned=ORPHANED_CHAIN if rescue else None)
+        orphaned=ORPHAN_PEN if rescue else None)
 
 
 def _h_ruling_delete(conn, args, tx):
