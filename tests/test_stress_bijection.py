@@ -455,13 +455,13 @@ class StressBijection(unittest.TestCase):
 
     def _hbo_rows(self, wid):
         return [dict(r) for r in self.hist.execute(
-            "SELECT history_id, chain_id, blade_id, pos "
+            "SELECT history_ordinal, chain_id, blade_id, pos "
             "FROM historical_blade_order WHERE write_id = ? ORDER BY rowid",
             (wid,))]
 
     def _hro_rows(self, wid):
         return [dict(r) for r in self.hist.execute(
-            "SELECT history_id, parent_id, ruling_id, pos "
+            "SELECT history_ordinal, parent_id, ruling_id, pos "
             "FROM historical_ruling_order WHERE write_id = ? ORDER BY rowid",
             (wid,))]
 
@@ -877,9 +877,9 @@ class StressBijection(unittest.TestCase):
                             if idx < len(before_dst):
                                 exp[dst] = list(work[dst])
                             sim_expect[pos_i] = exp
-                groups = {}  # anchor history_id -> {chain_id: [rows]}
+                groups = {}  # anchor history_ordinal -> {chain_id: [rows]}
                 for r in hbo:
-                    groups.setdefault(r["history_id"], {}) \
+                    groups.setdefault(r["history_ordinal"], {}) \
                            .setdefault(r["chain_id"], []).append(r)
                 for hid, chains in groups.items():
                     for cid, g in chains.items():
@@ -951,9 +951,9 @@ class StressBijection(unittest.TestCase):
                     r_changed, r_touched_all,
                     f"{label}: a ruling list changed on an untouched "
                     f"parent {r_changed - r_touched_all}")
-                r_groups = {}  # anchor history_id -> {parent_id: [rows]}
+                r_groups = {}  # anchor history_ordinal -> {parent_id: [rows]}
                 for r in hro:
-                    r_groups.setdefault(r["history_id"], {}) \
+                    r_groups.setdefault(r["history_ordinal"], {}) \
                           .setdefault(r["parent_id"], []).append(r)
                 for hid, parents in r_groups.items():
                     for pid, g in parents.items():
@@ -961,7 +961,7 @@ class StressBijection(unittest.TestCase):
                             [r["pos"] for r in g], list(range(len(g))),
                             f"{label}: gapless pos for parent {pid}")
                 # the consumer-side lookup: the state of parent X at write
-                # W is the max-history_id set for X within W
+                # W is the max-history_ordinal set for X within W
                 r_latest = {}
                 for hid, parents in r_groups.items():
                     for pid in parents:

@@ -1698,7 +1698,7 @@ def _call_equip(armory_dir, arguments):
         # saga (each op's own history row); both are Phase 2 visit 1
         # spin-out rows -- the value slots carry the spin-out stamp and
         # the payload rides 1:1 in hist.historical_vambrace_ops (the
-        # genesis row points at the birth event's history_id).
+        # genesis row points at the birth event's history_ordinal).
         # No raw body exists anywhere -- the write IS the why.
         now = db.now_ns()
         write_id = uuid7.new_uuid7()
@@ -1733,7 +1733,7 @@ def _call_equip(armory_dir, arguments):
                 elif op == _OP_TOKENS["saga"]:
                     _vambrace_op_row(conn, hid, op, saga=saga)
             conn.execute(
-                "INSERT INTO hist.genesis (kind, detail, history_id, "
+                "INSERT INTO hist.genesis (kind, detail, history_ordinal, "
                 "created) VALUES ('equip', NULL, ?, ?)", (first, now))
             conn.execute("COMMIT")
         except BaseException:

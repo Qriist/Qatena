@@ -442,27 +442,27 @@ class VambraceOpFamilyRows(Base):
     """Phase 2 visit 1 (ruled 2026-12-05): the vambrace op family (the
     equip / acquire births + the saga rows) is spun out into the
     sidecar's historical_vambrace_ops -- one row per claiming history
-    row, PK = that row's history_id, WIDE new-value-only columns (the
+    row, PK = that row's history_ordinal, WIDE new-value-only columns (the
     op tells replay which column to read). The claiming history rows
     carry the spin-out stamp in the value slots (the columns are NOT
     dropped; the stamp flips when the user confirms the table). The
     saga read path and a set-identical write mint nothing."""
 
     def fam_rows(self, key):
-        """The family table's (source_uuid, saga) pairs in history_id
+        """The family table's (source_uuid, saga) pairs in history_ordinal
         order (1:1 with the claiming rows)."""
         conn = db.connect(self.sidecar_path(key))
         try:
             return [tuple(r) for r in conn.execute(
                 "SELECT source_uuid, saga FROM historical_vambrace_ops "
-                "ORDER BY history_id")]
+                "ORDER BY history_ordinal")]
         finally:
             conn.close()
 
     def test_equip_with_saga_mints_two_family_rows(self):
         key = self.make(saga="The Forge")
         # the two claiming rows (the equip birth + the saga ride-along)
-        # each carry their family row, in history_id order
+        # each carry their family row, in history_ordinal order
         self.assertEqual(self.fam_rows(key),
                          [(key, None), (None, "The Forge")])
         # the claiming history rows carry the stamp in all three value
@@ -1647,9 +1647,9 @@ class Acquire(Base):
                   "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]")])
             self.assertEqual(rev[0]["write_id"], p["write_id"])
             gen2 = sconn.execute(
-                "SELECT kind, detail, history_id FROM genesis").fetchall()
+                "SELECT kind, detail, history_ordinal FROM genesis").fetchall()
             self.assertEqual(
-                [(r["kind"], r["detail"], r["history_id"]) for r in gen2],
+                [(r["kind"], r["detail"], r["history_ordinal"]) for r in gen2],
                 [("acquire", path, 1)])
         finally:
             sconn.close()

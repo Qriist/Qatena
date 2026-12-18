@@ -222,7 +222,7 @@ class Merge(QatenaTestCase):
         # driver remains the merge's ONLY history row)
         self.assertEqual(
             [tuple(r) for r in self.conn.execute(
-                "SELECT history_id, write_id, into_uuid "
+                "SELECT history_ordinal, write_id, into_uuid "
                 "FROM hist.historical_chain_merges").fetchall()],
             [(self.history_ref_rows(res["write_id"])[0][0],
               res["write_id"], vid)])
@@ -260,7 +260,7 @@ class Merge(QatenaTestCase):
         # stays silent); the carrier is the family row, not the twin
         self.assertEqual(
             [tuple(r) for r in self.conn.execute(
-                "SELECT history_id, write_id, into_uuid "
+                "SELECT history_ordinal, write_id, into_uuid "
                 "FROM hist.historical_chain_merges").fetchall()],
             [(self.history_ref_rows(res["write_id"])[0][0],
               res["write_id"], vid)])

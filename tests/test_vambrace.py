@@ -137,11 +137,11 @@ class Equip(VambraceTestCase):
             self.assertEqual(rev[0]["old_val"], "[PHASE 2][COMPLETE]")
             self.assertEqual(rev[0]["new_val"], "[PHASE 2][COMPLETE]")
             gen = sconn.execute(
-                "SELECT kind, detail, history_id FROM genesis").fetchall()
+                "SELECT kind, detail, history_ordinal FROM genesis").fetchall()
             self.assertEqual(len(gen), 1)
             self.assertEqual(gen[0]["kind"], "equip")
             self.assertIsNone(gen[0]["detail"])
-            self.assertEqual(gen[0]["history_id"], 1)
+            self.assertEqual(gen[0]["history_ordinal"], 1)
         finally:
             sconn.close()
 

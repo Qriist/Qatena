@@ -182,9 +182,9 @@ class ImportBirth(Base):
                   "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]")])
             self.assertEqual(rev[0]["write_id"], result["write_id"])
             gen2 = sconn.execute(
-                "SELECT kind, detail, history_id FROM genesis").fetchall()
+                "SELECT kind, detail, history_ordinal FROM genesis").fetchall()
             self.assertEqual(
-                [(r["kind"], r["detail"], r["history_id"]) for r in gen2],
+                [(r["kind"], r["detail"], r["history_ordinal"]) for r in gen2],
                 [("acquire", path, 1)])
         finally:
             sconn.close()

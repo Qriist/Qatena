@@ -93,11 +93,11 @@ class Base(unittest.TestCase):
 
     # -- direct sidecar reads (storage-level assertions only) ----------------
     def genesis_rows(self, path):
-        """(kind, detail, history_id, created) in created order."""
+        """(kind, detail, history_ordinal, created) in created order."""
         conn = db.connect(path)
         try:
             return [tuple(r) for r in conn.execute(
-                "SELECT kind, detail, history_id, created FROM genesis "
+                "SELECT kind, detail, history_ordinal, created FROM genesis "
                 "ORDER BY created")]
         finally:
             conn.close()
@@ -121,14 +121,14 @@ class Base(unittest.TestCase):
     def order_snapshots(self, key, history_id=None, write_id=None,
                         chain_id=None):
         """The sidecar's historical_blade_order rows as
-        (history_id, write_id, chain_id, blade_id, pos) in rowid order
+        (history_ordinal, write_id, chain_id, blade_id, pos) in rowid order
         (the append-only post-verb slot-list snapshots)."""
         conn = db.connect(self.sidecar_path(key))
         try:
-            sql = ("SELECT history_id, write_id, chain_id, blade_id, pos "
+            sql = ("SELECT history_ordinal, write_id, chain_id, blade_id, pos "
                    "FROM historical_blade_order WHERE 1=1")
             args = []
-            for col, val in (("history_id", history_id),
+            for col, val in (("history_ordinal", history_id),
                              ("write_id", write_id),
                              ("chain_id", chain_id)):
                 if val is not None:
@@ -157,16 +157,16 @@ class Base(unittest.TestCase):
 
     def chain_header_family_rows(self, key, history_id=None):
         """The sidecar's historical_chain_headers rows (the visit-4
-        chain-family wide snapshot) as (history_id, name) in rowid
+        chain-family wide snapshot) as (history_ordinal, name) in rowid
         (insertion) order; optionally filtered on the anchor
-        history_id."""
+        history_ordinal."""
         conn = db.connect(self.sidecar_path(key))
         try:
-            sql = ("SELECT history_id, name "
+            sql = ("SELECT history_ordinal, name "
                    "FROM historical_chain_headers WHERE 1=1")
             args = []
             if history_id is not None:
-                sql += " AND history_id=?"
+                sql += " AND history_ordinal=?"
                 args.append(history_id)
             return [tuple(r) for r in conn.execute(
                 sql + " ORDER BY rowid", args).fetchall()]
@@ -176,17 +176,17 @@ class Base(unittest.TestCase):
     def merge_family_rows(self, key, history_id=None):
         """The sidecar's historical_chain_merges rows (the field-sweep
         gap-fix family, ruled 2026-12-18 option A) as
-        (history_id, write_id, into_uuid) in rowid (insertion) order;
-        optionally filtered on the anchor history_id. The subject (the
+        (history_ordinal, write_id, into_uuid) in rowid (insertion) order;
+        optionally filtered on the anchor history_ordinal. The subject (the
         fold) rides the anchor row's uuid -- the table carries the
         NON-subject payload (the survivor's uuid) only."""
         conn = db.connect(self.sidecar_path(key))
         try:
-            sql = ("SELECT history_id, write_id, into_uuid "
+            sql = ("SELECT history_ordinal, write_id, into_uuid "
                    "FROM historical_chain_merges WHERE 1=1")
             args = []
             if history_id is not None:
-                sql += " AND history_id=?"
+                sql += " AND history_ordinal=?"
                 args.append(history_id)
             return [tuple(r) for r in conn.execute(
                 sql + " ORDER BY rowid", args).fetchall()]
@@ -202,7 +202,7 @@ class Base(unittest.TestCase):
                    "WHERE 1=1")
             args = []
             if history_id is not None:
-                sql += " AND history_id=?"
+                sql += " AND history_ordinal=?"
                 args.append(history_id)
             return [r[0] for r in conn.execute(
                 sql + " ORDER BY rowid", args).fetchall()]
@@ -212,16 +212,16 @@ class Base(unittest.TestCase):
     def blade_family_rows(self, key, history_id=None):
         """The sidecar's historical_chain_blades rows (the visit-5
         blade family: the live chain_blades value-address mirror + the
-        reordered flag) as (history_id, chain_id, blade_id, blade_text,
+        reordered flag) as (history_ordinal, chain_id, blade_id, blade_text,
         reordered) in rowid (insertion) order; optionally filtered on
-        the anchor history_id."""
+        the anchor history_ordinal."""
         conn = db.connect(self.sidecar_path(key))
         try:
-            sql = ("SELECT history_id, chain_id, blade_id, blade_text, "
+            sql = ("SELECT history_ordinal, chain_id, blade_id, blade_text, "
                    "reordered FROM historical_chain_blades WHERE 1=1")
             args = []
             if history_id is not None:
-                sql += " AND history_id=?"
+                sql += " AND history_ordinal=?"
                 args.append(history_id)
             return [tuple(r) for r in conn.execute(
                 sql + " ORDER BY rowid", args).fetchall()]
@@ -237,7 +237,7 @@ class Base(unittest.TestCase):
                    "WHERE 1=1")
             args = []
             if history_id is not None:
-                sql += " AND history_id=?"
+                sql += " AND history_ordinal=?"
                 args.append(history_id)
             return [r[0] for r in conn.execute(
                 sql + " ORDER BY rowid", args).fetchall()]
@@ -247,16 +247,16 @@ class Base(unittest.TestCase):
     def reblade_family_rows(self, key, history_id=None):
         """The sidecar's historical_reblades rows (the visit-6 reblade
         family: the FLOOR shape for all reblades -- the basic family
-        first, rulings ignored this pass) as (history_id, kind,
+        first, rulings ignored this pass) as (history_ordinal, kind,
         dst_uuid, note) in rowid (insertion) order; optionally filtered
-        on the anchor history_id."""
+        on the anchor history_ordinal."""
         conn = db.connect(self.sidecar_path(key))
         try:
-            sql = ("SELECT history_id, kind, dst_uuid, note FROM "
+            sql = ("SELECT history_ordinal, kind, dst_uuid, note FROM "
                    "historical_reblades WHERE 1=1")
             args = []
             if history_id is not None:
-                sql += " AND history_id=?"
+                sql += " AND history_ordinal=?"
                 args.append(history_id)
             return [tuple(r) for r in conn.execute(
                 sql + " ORDER BY rowid", args).fetchall()]
@@ -272,7 +272,7 @@ class Base(unittest.TestCase):
                    "WHERE 1=1")
             args = []
             if history_id is not None:
-                sql += " AND history_id=?"
+                sql += " AND history_ordinal=?"
                 args.append(history_id)
             return [r[0] for r in conn.execute(
                 sql + " ORDER BY rowid", args).fetchall()]
@@ -1104,11 +1104,11 @@ class IntentionMoveMinting(Base):
 
     def moves(self, key):
         """The sidecar's historical_intention_moves rows as
-        (history_id, write_id, chain_id, to_intention_id) in rowid order."""
+        (history_ordinal, write_id, chain_id, to_intention_id) in rowid order."""
         conn = db.connect(self.sidecar_path(key))
         try:
             return [tuple(r) for r in conn.execute(
-                "SELECT history_id, write_id, chain_id, to_intention_id "
+                "SELECT history_ordinal, write_id, chain_id, to_intention_id "
                 "FROM historical_intention_moves ORDER BY rowid")]
         finally:
             conn.close()
@@ -1174,8 +1174,8 @@ class IntentionMoveMinting(Base):
         conn = db.connect(self.sidecar_path(key))
         try:
             fam = [tuple(r) for r in conn.execute(
-                "SELECT history_id, name, no_autolink FROM "
-                "historical_chain_intentions WHERE history_id = ?",
+                "SELECT history_ordinal, name, no_autolink FROM "
+                "historical_chain_intentions WHERE history_ordinal = ?",
                 (put[0][4],))]
         finally:
             conn.close()

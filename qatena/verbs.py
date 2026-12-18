@@ -271,7 +271,7 @@ class _Tx:
         # visit 3: intention / put -> historical_chain_intentions, the
         # wide snapshot of name + no_autolink), landed by _mint_events
         # in the same spanning tx, anchored on the revision's minted
-        # history_id (+ the request's write_id, the double anchor). A
+        # history_ordinal (+ the request's write_id, the double anchor). A
         # revision with no payload mints no family row.
         self.families = {}
 
@@ -369,9 +369,9 @@ def _mint_events(conn, write_id, tx):
             "subject_uuid) VALUES (?, ?, ?, ?)",
             (hid, write_id, i, uuid))
         # family row (the spun-out op's wide snapshot), anchored on this
-        # revision's minted history_id + the request's write_id (the
+        # revision's minted history_ordinal + the request's write_id (the
         # double anchor), landed in the same spanning tx. 1:1 with the
-        # claiming row via the history_id PK. No history_refs mirror --
+        # claiming row via the history_ordinal PK. No history_refs mirror --
         # the anchor is a pointer, not a claim; the table sits outside
         # the full-bijection subject set. The op picks the table:
         # visit 2 `open_item / put` -> historical_open_items (the ten
@@ -387,7 +387,7 @@ def _mint_events(conn, write_id, tx):
         # (visit 4) `chain / put` -> historical_chain_headers (the
         # post-put name -- the fresh birth, the rename post-image, the
         # pen birth); `chain / split` -> the SAME table (the new
-        # chain's name on the driver's history_id -- the driver row IS
+        # chain's name on the driver's history_ordinal -- the driver row IS
         # the birth; user ruling 2026-12-07: a standard header, no
         # specialized table); `chain / delete` mints ZERO family rows
         # (the visit-2 precedent #5 -- structurally: no payload is set);
@@ -413,26 +413,26 @@ def _mint_events(conn, write_id, tx):
                       _op_token("intention", "rename")):
                 conn.execute(
                     "INSERT INTO hist.historical_chain_intentions "
-                    "(history_id, write_id, name, no_autolink) "
+                    "(history_ordinal, write_id, name, no_autolink) "
                     "VALUES (?, ?, ?, ?)",
                     (hid, write_id, *family))
             elif op in (_op_token("intention", "detach"),
                         _op_token("intention", "attach")):
                 conn.execute(
                     "INSERT INTO hist.historical_chain_intention_map "
-                    "(history_id, write_id, chain_id) "
+                    "(history_ordinal, write_id, chain_id) "
                     "VALUES (?, ?, ?)",
                     (hid, write_id, *family))
             elif op == _op_token("intention", "move"):
                 conn.execute(
                     "INSERT INTO hist.historical_intention_moves "
-                    "(history_id, write_id, chain_id, to_intention_id) "
+                    "(history_ordinal, write_id, chain_id, to_intention_id) "
                     "VALUES (?, ?, ?, ?)",
                     (hid, write_id, *family))
             elif op == _op_token("open_item", "put"):
                 conn.execute(
                     "INSERT INTO hist.historical_open_items "
-                    "(history_id, write_id, name, state, text, "
+                    "(history_ordinal, write_id, name, state, text, "
                     "freeform_current, freeform_pending, freeform_total, "
                     "freeform_next, freeform_last, freeform_due, "
                     "freeform_priority) "
@@ -441,7 +441,7 @@ def _mint_events(conn, write_id, tx):
             elif op in (_op_token("chain_put"), _op_token("chain_split")):
                 conn.execute(
                     "INSERT INTO hist.historical_chain_headers "
-                    "(history_id, write_id, name) VALUES (?, ?, ?)",
+                    "(history_ordinal, write_id, name) VALUES (?, ?, ?)",
                     (hid, write_id, *family))
             elif op == _op_token("chain_merge"):
                 # the field sweep's gap-fix (2026-12-18): the driver's
@@ -452,21 +452,21 @@ def _mint_events(conn, write_id, tx):
                 # row); replay re-fires the verb with `into` recovered.
                 conn.execute(
                     "INSERT INTO hist.historical_chain_merges "
-                    "(history_id, write_id, into_uuid) "
+                    "(history_ordinal, write_id, into_uuid) "
                     "VALUES (?, ?, ?)",
                     (hid, write_id, *family))
             elif op in (_op_token("blade_insert"), _op_token("blade_edit"),
                         _op_token("blade_move"), _op_token("blade_delete")):
                 conn.execute(
                     "INSERT INTO hist.historical_chain_blades "
-                    "(history_id, write_id, chain_id, blade_id, "
+                    "(history_ordinal, write_id, chain_id, blade_id, "
                     "blade_text, reordered) VALUES (?, ?, ?, ?, ?, ?)",
                     (hid, write_id, *family))
             elif op in (_op_token("reblade_put"),
                         _op_token("reblade_delete")):
                 conn.execute(
                     "INSERT INTO hist.historical_reblades "
-                    "(history_id, write_id, kind, dst_uuid, note) "
+                    "(history_ordinal, write_id, kind, dst_uuid, note) "
                     "VALUES (?, ?, ?, ?, ?)",
                     (hid, write_id, *family))
             elif op == _op_token("ruling", "put"):
@@ -477,13 +477,13 @@ def _mint_events(conn, write_id, tx):
                 if raw_field == "name":
                     conn.execute(
                         "INSERT INTO hist.historical_rulings "
-                        "(history_id, write_id, name, state, body) "
+                        "(history_ordinal, write_id, name, state, body) "
                         "VALUES (?, ?, ?, ?, ?)",
                         (hid, write_id, *family))
                 else:
                     conn.execute(
                         "INSERT INTO hist.historical_reblades "
-                        "(history_id, write_id, kind, dst_uuid, note) "
+                        "(history_ordinal, write_id, kind, dst_uuid, note) "
                         "VALUES (?, ?, ?, ?, ?)",
                         (hid, write_id, *family))
             elif op in (_op_token("ruling", "move"),
@@ -492,7 +492,7 @@ def _mint_events(conn, write_id, tx):
                 # table (F5 UNIFIED)
                 conn.execute(
                     "INSERT INTO hist.historical_reblades "
-                    "(history_id, write_id, kind, dst_uuid, note) "
+                    "(history_ordinal, write_id, kind, dst_uuid, note) "
                     "VALUES (?, ?, ?, ?, ?)",
                     (hid, write_id, *family))
             else:
@@ -508,7 +508,7 @@ def _mint_events(conn, write_id, tx):
                     "the flush dispatch needs a branch for it")
     # historical_blade_order snapshots (2026-12-01 ruling): per verb
     # instance (block), the complete post-verb slot lists of its touched
-    # chains, every row tagged with the block's ANCHOR history_id (+ the
+    # chains, every row tagged with the block's ANCHOR history_ordinal (+ the
     # request's write_id), strictly append-only. A block that minted no
     # history row has no anchor (an order-changing verb always mints
     # >=1 row, so this never fires for a recorded snapshot). The rows
@@ -532,7 +532,7 @@ def _mint_events(conn, write_id, tx):
             for pos, bid in enumerate(ids):
                 conn.execute(
                     "INSERT INTO hist.historical_blade_order "
-                    "(history_id, write_id, chain_id, blade_id, pos) "
+                    "(history_ordinal, write_id, chain_id, blade_id, pos) "
                     "VALUES (?, ?, ?, ?, ?)",
                     (anchor, write_id, cid, bid, pos))
         # historical_ruling_order (the fourth ordering axis, ruled
@@ -544,7 +544,7 @@ def _mint_events(conn, write_id, tx):
             for pos, rid in enumerate(ids):
                 conn.execute(
                     "INSERT INTO hist.historical_ruling_order "
-                    "(history_id, write_id, parent_id, ruling_id, pos) "
+                    "(history_ordinal, write_id, parent_id, ruling_id, pos) "
                     "VALUES (?, ?, ?, ?, ?)",
                     (anchor, write_id, pid, rid, pos))
 
@@ -669,7 +669,7 @@ _PHASE2_STAMPS = {
     # row's value slots. The driver's table shape revisit RESOLVED
     # 2026-12-07: no specialized table -- the new chain is a standard
     # header, its name rides historical_chain_headers on the driver's
-    # history_id (user ruling).
+    # history_ordinal (user ruling).
     _OP_TOKENS["chain_split"]: PHASE2_STAMP_COMPLETE,
     # chain / merge CONFIRMED by the user 2026-12-07 ("Good to flip
     # `chain_merge`'s op token and the PENDING to OK" -- the visit's
@@ -756,7 +756,7 @@ def _phase2_stamp(op):
 
 def _vambrace_op_row(conn, hid, op, source_uuid=None, saga=None):
     """historical_vambrace_ops (Phase 2 visit 1, ruled 2026-12-05): one
-    row per claiming vambrace-op history row, PK = that row's history_id
+    row per claiming vambrace-op history row, PK = that row's history_ordinal
     (FK onto the sidecar's history) -- 1:1 with the claiming rows, WIDE
     new-value-only columns. Column usage is op-driven (the op tells
     replay which column to read and how to use it): the equip birth row
@@ -778,7 +778,7 @@ def _vambrace_op_row(conn, hid, op, source_uuid=None, saga=None):
             "revisit when the rewind op lands")
     conn.execute(
         "INSERT INTO hist.historical_vambrace_ops "
-        "(history_id, source_uuid, saga) VALUES (?, ?, ?)",
+        "(history_ordinal, source_uuid, saga) VALUES (?, ?, ?)",
         (hid, source_uuid, saga))
 
 
@@ -1265,7 +1265,7 @@ def _h_chain_split(conn, args, tx):
     # uuid rides the driver's value slot -- that row IS the birth --
     # and (user ruling 2026-12-07: the new chain is a standard
     # header) its name rides the chain-header family table on the
-    # driver's history_id (historical_chain_headers -- no specialized
+    # driver's history_ordinal (historical_chain_headers -- no specialized
     # table). The map phase is disk-only
     # too -- the split's intention attaches are INTRINSIC (user ruling
     # 2026-12-06: the membership duplication is verb-inherent, like
@@ -1285,7 +1285,7 @@ def _h_chain_split(conn, args, tx):
     # placeholder 'chain_split' (the verb repeated). This row is the
     # historical_blade_order anchor AND carries the new chain's name as
     # its family payload (historical_chain_headers, on this row's
-    # history_id -- user ruling 2026-12-07: a standard header, no
+    # history_ordinal -- user ruling 2026-12-07: a standard header, no
     # specialized table).
     tx.set_anchor()
     idx = len(tx.revisions)
@@ -2606,7 +2606,7 @@ def _h_list(conn, args):
         attached = _hist_attached(conn)
         if attached:
             # the mirror is 1:1, so the sidecar alone is total; first =
-            # the request's first history_id, its emission coordinate
+            # the request's first history_ordinal, its emission coordinate
             cands = (
                 "SELECT r.write_id AS write_id, MAX(r.timestamp) AS created, "
                 "MIN(r.history_ordinal) AS first "
@@ -2845,7 +2845,7 @@ def _h_history(conn, args):
     when the page is non-empty (a range over the request's created;
     entries with NULL created are excluded from a range window); else
     default 20 entries ordered by (created DESC NULLS LAST, emission
-    order via the request's first history_id DESC). No live state in the
+    order via the request's first history_ordinal DESC). No live state in the
     response.
 
     Bare-connection degradation: with the sidecar not attached, genesis
@@ -2865,8 +2865,8 @@ def _h_history(conn, args):
                 "created": ns_to_iso(g["created"]),
             }
             for g in conn.execute(
-                "SELECT kind, detail, history_id, created FROM hist.genesis "
-                "ORDER BY created, history_id").fetchall()
+                "SELECT kind, detail, history_ordinal AS history_id, created FROM hist.genesis "
+                "ORDER BY created, history_ordinal").fetchall()
         ]
     else:
         genesis = []
@@ -2923,9 +2923,9 @@ def _h_history(conn, args):
     def _trace(rows):
         if not attached:
             return []
-        # each request carries its emission coordinate (first history_id):
+        # each request carries its emission coordinate (first history_ordinal):
         # write_id value-order is random within a millisecond, so ties on
-        # created break by history_id order, never by the UUID itself
+        # created break by history_ordinal order, never by the UUID itself
         cand = [
             (r["write_id"], r["first"])
             for r in conn.execute(
@@ -2944,7 +2944,7 @@ def _h_history(conn, args):
                 e for e in cand
                 if metas[e[0]][1] is not None and lo <= metas[e[0]][1] <= hi
             ]
-            # created DESC, ties by emission (first history_id) DESC
+            # created DESC, ties by emission (first history_ordinal) DESC
             entries.sort(key=lambda e: (-metas[e[0]][1], -e[1]))
         else:
             # default 20 entries, (created DESC NULLS LAST, emission DESC)
@@ -3179,7 +3179,7 @@ def _h_intention_put(conn, args, tx):
         # change); the visit-3 spin-out records the POST-MINT snapshot
         # (name + no_autolink -- the row's entire content surface) in
         # historical_chain_intentions, anchored on this revision's
-        # minted history_id at flush.
+        # minted history_ordinal at flush.
         idx = len(tx.revisions)
         _rev(tx, sid, "name", None, name)
         tx.families[idx] = (name, no_autolink or 0)

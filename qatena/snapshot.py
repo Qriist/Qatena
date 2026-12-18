@@ -716,7 +716,7 @@ def import_mythos(vambrace_path, key, payload, source_path, saga=None):
             # (MAX+1 over the sidecar history, before the inserts). One
             # write_id for the request; the birth event under the NEW key
             # (Phase 2 visit 1: the value slots carry the spin-out stamp;
-            # the genesis row points at its history_id) + its 1:1 mirror
+            # the genesis row points at its history_ordinal) + its 1:1 mirror
             # in the main history_refs + the genesis row (detail = the
             # mythos source path) + the historical_vambrace_ops family
             # row ride this same spanning tx -- sidecar and mirror land
@@ -741,7 +741,7 @@ def import_mythos(vambrace_path, key, payload, source_path, saga=None):
                 "write_ordinal, subject_uuid) VALUES (?, ?, 1, ?)",
                 (hid, write_id, key))
             conn.execute(
-                "INSERT INTO hist.genesis (kind, detail, history_id, created) "
+                "INSERT INTO hist.genesis (kind, detail, history_ordinal, created) "
                 "VALUES ('acquire', ?, ?, ?)",
                 (source_path, hid, db.now_ns()))
             # the family row: source_uuid = the SOURCE vambrace's uuid

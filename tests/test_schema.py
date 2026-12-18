@@ -382,18 +382,18 @@ class SidecarDdl(unittest.TestCase):
     def test_genesis_columns(self):
         cols = {r["name"]: r["type"] for r in self.conn.execute(
             "PRAGMA table_info(genesis)")}
-        self.assertEqual(list(cols), ["kind", "detail", "history_id", "created"])
+        self.assertEqual(list(cols), ["kind", "detail", "history_ordinal", "created"])
         self.assertNotIn("log_id", cols)
         self.assertNotIn("id", cols)
 
     def test_genesis_check_accepts_the_three_birth_kinds(self):
         for kind in ("equip", "acquire", "regenesis"):
             self.conn.execute(
-                "INSERT INTO genesis (kind, detail, history_id, created) "
+                "INSERT INTO genesis (kind, detail, history_ordinal, created) "
                 "VALUES (?, NULL, 1, 1)", (kind,))
         with self.assertRaises(sqlite3.IntegrityError):
             self.conn.execute(
-                "INSERT INTO genesis (kind, detail, history_id, created) "
+                "INSERT INTO genesis (kind, detail, history_ordinal, created) "
                 "VALUES ('wibble', NULL, 1, 1)")
 
     def test_historical_blade_order_columns(self):
@@ -402,15 +402,15 @@ class SidecarDdl(unittest.TestCase):
         cols = {r["name"]: r["type"] for r in self.conn.execute(
             "PRAGMA table_info(historical_blade_order)")}
         self.assertEqual(
-            list(cols), ["history_id", "write_id", "chain_id", "blade_id", "pos"])
-        self.assertEqual(cols["history_id"], "INTEGER")
+            list(cols), ["history_ordinal", "write_id", "chain_id", "blade_id", "pos"])
+        self.assertEqual(cols["history_ordinal"], "INTEGER")
         self.assertEqual(cols["write_id"], "TEXT (36)")
         self.assertEqual(cols["chain_id"], "TEXT (36)")
         self.assertEqual(cols["blade_id"], "TEXT (36)")
         self.assertEqual(cols["pos"], "INTEGER")
         notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
             "PRAGMA table_info(historical_blade_order)")}
-        self.assertEqual(notnull["history_id"], 1)
+        self.assertEqual(notnull["history_ordinal"], 1)
         self.assertEqual(notnull["write_id"], 0)
         self.assertEqual(notnull["chain_id"], 0)
         self.assertEqual(notnull["blade_id"], 0)
@@ -434,15 +434,15 @@ class SidecarDdl(unittest.TestCase):
         cols = {r["name"]: r["type"] for r in self.conn.execute(
             "PRAGMA table_info(historical_ruling_order)")}
         self.assertEqual(
-            list(cols), ["history_id", "write_id", "parent_id", "ruling_id", "pos"])
-        self.assertEqual(cols["history_id"], "INTEGER")
+            list(cols), ["history_ordinal", "write_id", "parent_id", "ruling_id", "pos"])
+        self.assertEqual(cols["history_ordinal"], "INTEGER")
         self.assertEqual(cols["write_id"], "TEXT (36)")
         self.assertEqual(cols["parent_id"], "TEXT (36)")
         self.assertEqual(cols["ruling_id"], "TEXT (36)")
         self.assertEqual(cols["pos"], "INTEGER")
         notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
             "PRAGMA table_info(historical_ruling_order)")}
-        self.assertEqual(notnull["history_id"], 1)
+        self.assertEqual(notnull["history_ordinal"], 1)
         self.assertEqual(notnull["write_id"], 0)
         self.assertEqual(notnull["parent_id"], 0)
         self.assertEqual(notnull["ruling_id"], 0)
@@ -465,17 +465,17 @@ class SidecarDdl(unittest.TestCase):
         cols = {r["name"]: r["type"] for r in self.conn.execute(
             "PRAGMA table_info(historical_vambrace_ops)")}
         self.assertEqual(
-            list(cols), ["history_id", "source_uuid", "saga"])
-        self.assertEqual(cols["history_id"], "INTEGER")
+            list(cols), ["history_ordinal", "source_uuid", "saga"])
+        self.assertEqual(cols["history_ordinal"], "INTEGER")
         self.assertEqual(cols["source_uuid"], "TEXT")
         self.assertEqual(cols["saga"], "TEXT")
 
     def test_historical_vambrace_ops_pk_and_fk(self):
-        # history_id is the PK (1:1 with the claiming history row) and
+        # history_ordinal is the PK (1:1 with the claiming history row) and
         # the DDL carries the FK onto the sidecar's history
         pk = [r["name"] for r in self.conn.execute(
             "PRAGMA table_info(historical_vambrace_ops)") if r["pk"]]
-        self.assertEqual(pk, ["history_id"])
+        self.assertEqual(pk, ["history_ordinal"])
         sql = self.conn.execute(
             "SELECT sql FROM sqlite_master WHERE type = 'table' "
             "AND name = 'historical_vambrace_ops'").fetchone()["sql"]
@@ -489,7 +489,7 @@ class SidecarDdl(unittest.TestCase):
         cols = {r["name"]: r["type"] for r in self.conn.execute(
             "PRAGMA table_info(historical_chain_intentions)")}
         self.assertEqual(
-            list(cols), ["history_id", "write_id", "name", "no_autolink"])
+            list(cols), ["history_ordinal", "write_id", "name", "no_autolink"])
         notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
             "PRAGMA table_info(historical_chain_intentions)")}
         self.assertEqual(notnull["write_id"], 1)
@@ -497,11 +497,11 @@ class SidecarDdl(unittest.TestCase):
         self.assertEqual(notnull["no_autolink"], 1)
 
     def test_historical_chain_intentions_pk_and_fk(self):
-        # history_id is the PK (1:1 with the claiming history row) and
+        # history_ordinal is the PK (1:1 with the claiming history row) and
         # the DDL carries the FK onto the sidecar's history
         pk = [r["name"] for r in self.conn.execute(
             "PRAGMA table_info(historical_chain_intentions)") if r["pk"]]
-        self.assertEqual(pk, ["history_id"])
+        self.assertEqual(pk, ["history_ordinal"])
         sql = self.conn.execute(
             "SELECT sql FROM sqlite_master WHERE type = 'table' "
             "AND name = 'historical_chain_intentions'").fetchone()["sql"]
@@ -516,7 +516,7 @@ class SidecarDdl(unittest.TestCase):
         cols = {r["name"]: r["type"] for r in self.conn.execute(
             "PRAGMA table_info(historical_chain_intention_map)")}
         self.assertEqual(
-            list(cols), ["history_id", "write_id", "chain_id"])
+            list(cols), ["history_ordinal", "write_id", "chain_id"])
         notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
             "PRAGMA table_info(historical_chain_intention_map)")}
         self.assertEqual(notnull["write_id"], 1)
@@ -525,7 +525,7 @@ class SidecarDdl(unittest.TestCase):
     def test_historical_chain_intention_map_pk_and_fk(self):
         pk = [r["name"] for r in self.conn.execute(
             "PRAGMA table_info(historical_chain_intention_map)") if r["pk"]]
-        self.assertEqual(pk, ["history_id"])
+        self.assertEqual(pk, ["history_ordinal"])
         sql = self.conn.execute(
             "SELECT sql FROM sqlite_master WHERE type = 'table' "
             "AND name = 'historical_chain_intention_map'").fetchone()["sql"]
@@ -538,18 +538,18 @@ class SidecarDdl(unittest.TestCase):
         # anchor row ("derived on the JOIN walk"), so no chain_id
         cols = {r["name"]: r["type"] for r in self.conn.execute(
             "PRAGMA table_info(historical_chain_headers)")}
-        self.assertEqual(list(cols), ["history_id", "write_id", "name"])
+        self.assertEqual(list(cols), ["history_ordinal", "write_id", "name"])
         notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
             "PRAGMA table_info(historical_chain_headers)")}
         self.assertEqual(notnull["write_id"], 1)
         self.assertEqual(notnull["name"], 1)
 
     def test_historical_chain_headers_pk_and_fk(self):
-        # history_id is the PK (1:1 with the claiming history row) and
+        # history_ordinal is the PK (1:1 with the claiming history row) and
         # the DDL carries the FK onto the sidecar's history
         pk = [r["name"] for r in self.conn.execute(
             "PRAGMA table_info(historical_chain_headers)") if r["pk"]]
-        self.assertEqual(pk, ["history_id"])
+        self.assertEqual(pk, ["history_ordinal"])
         sql = self.conn.execute(
             "SELECT sql FROM sqlite_master WHERE type = 'table' "
             "AND name = 'historical_chain_headers'").fetchone()["sql"]
@@ -564,7 +564,7 @@ class SidecarDdl(unittest.TestCase):
             "PRAGMA table_info(historical_chain_blades)")}
         self.assertEqual(
             list(cols),
-            ["history_id", "write_id", "chain_id", "blade_id",
+            ["history_ordinal", "write_id", "chain_id", "blade_id",
              "blade_text", "reordered"])
         self.assertEqual(cols["write_id"], "TEXT(36)")
         self.assertEqual(cols["chain_id"], "TEXT(36)")
@@ -578,11 +578,11 @@ class SidecarDdl(unittest.TestCase):
         self.assertEqual(notnull["reordered"], 1)
 
     def test_historical_chain_blades_pk_and_fk(self):
-        # history_id is the PK (1:1 with the claiming history row) and
+        # history_ordinal is the PK (1:1 with the claiming history row) and
         # the DDL carries the FK onto the sidecar's history
         pk = [r["name"] for r in self.conn.execute(
             "PRAGMA table_info(historical_chain_blades)") if r["pk"]]
-        self.assertEqual(pk, ["history_id"])
+        self.assertEqual(pk, ["history_ordinal"])
         sql = self.conn.execute(
             "SELECT sql FROM sqlite_master WHERE type = 'table' "
             "AND name = 'historical_chain_blades'").fetchone()["sql"]
@@ -598,7 +598,7 @@ class SidecarDdl(unittest.TestCase):
             "PRAGMA table_info(historical_reblades)")}
         self.assertEqual(
             list(cols),
-            ["history_id", "write_id", "kind", "dst_uuid", "note"])
+            ["history_ordinal", "write_id", "kind", "dst_uuid", "note"])
         self.assertEqual(cols["write_id"], "TEXT(36)")
         self.assertEqual(cols["dst_uuid"], "TEXT(36)")
         notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
@@ -609,11 +609,11 @@ class SidecarDdl(unittest.TestCase):
         self.assertEqual(notnull["note"], 0)
 
     def test_historical_reblades_pk_and_fk(self):
-        # history_id is the PK (1:1 with the claiming history row) and
+        # history_ordinal is the PK (1:1 with the claiming history row) and
         # the DDL carries the FK onto the sidecar's history
         pk = [r["name"] for r in self.conn.execute(
             "PRAGMA table_info(historical_reblades)") if r["pk"]]
-        self.assertEqual(pk, ["history_id"])
+        self.assertEqual(pk, ["history_ordinal"])
         sql = self.conn.execute(
             "SELECT sql FROM sqlite_master WHERE type = 'table' "
             "AND name = 'historical_reblades'").fetchone()["sql"]
@@ -630,7 +630,7 @@ class SidecarDdl(unittest.TestCase):
             "PRAGMA table_info(historical_rulings)")}
         self.assertEqual(
             list(cols),
-            ["history_id", "write_id", "name", "state", "body"])
+            ["history_ordinal", "write_id", "name", "state", "body"])
         self.assertEqual(cols["write_id"], "TEXT(36)")
         notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
             "PRAGMA table_info(historical_rulings)")}
@@ -640,11 +640,11 @@ class SidecarDdl(unittest.TestCase):
         self.assertEqual(notnull["body"], 0)
 
     def test_historical_rulings_pk_and_fk(self):
-        # history_id is the PK (1:1 with the claiming history row) and
+        # history_ordinal is the PK (1:1 with the claiming history row) and
         # the DDL carries the FK onto the sidecar's history
         pk = [r["name"] for r in self.conn.execute(
             "PRAGMA table_info(historical_rulings)") if r["pk"]]
-        self.assertEqual(pk, ["history_id"])
+        self.assertEqual(pk, ["history_ordinal"])
         sql = self.conn.execute(
             "SELECT sql FROM sqlite_master WHERE type = 'table' "
             "AND name = 'historical_rulings'").fetchone()["sql"]
@@ -659,12 +659,12 @@ class SidecarDdl(unittest.TestCase):
         # ruling-order twin fires only on a relink change). The subject
         # (the fold) rides the anchor row's uuid -- never repeated.
         # The ROW SET is unchanged (the driver remains the merge's ONLY
-        # history row); one family row per merge via the history_id PK.
+        # history row); one family row per merge via the history_ordinal PK.
         cols = {r["name"]: r["type"] for r in self.conn.execute(
             "PRAGMA table_info(historical_chain_merges)")}
         self.assertEqual(
             list(cols),
-            ["history_id", "write_id", "into_uuid"])
+            ["history_ordinal", "write_id", "into_uuid"])
         self.assertEqual(cols["write_id"], "TEXT(36)")
         self.assertEqual(cols["into_uuid"], "TEXT(36)")
         notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
@@ -673,11 +673,11 @@ class SidecarDdl(unittest.TestCase):
         self.assertEqual(notnull["into_uuid"], 1)
 
     def test_historical_chain_merges_pk_and_fk(self):
-        # history_id is the PK (1:1 with the claiming driver row) and
+        # history_ordinal is the PK (1:1 with the claiming driver row) and
         # the DDL carries the FK onto the sidecar's history
         pk = [r["name"] for r in self.conn.execute(
             "PRAGMA table_info(historical_chain_merges)") if r["pk"]]
-        self.assertEqual(pk, ["history_id"])
+        self.assertEqual(pk, ["history_ordinal"])
         sql = self.conn.execute(
             "SELECT sql FROM sqlite_master WHERE type = 'table' "
             "AND name = 'historical_chain_merges'").fetchone()["sql"]

@@ -127,17 +127,17 @@ class QatenaTestCase(unittest.TestCase):
 
     def order_snapshot_rows(self, history_id=None, write_id=None, chain_id=None):
         """The sidecar's historical_blade_order rows as
-        (history_id, write_id, chain_id, blade_id, pos) in rowid (insertion)
+        (history_ordinal, write_id, chain_id, blade_id, pos) in rowid (insertion)
         order -- the append-only post-verb slot-list snapshots. Empty when
         attach_sidecar was never called. Filterable by the anchor
-        history_id, the request's write_id, or a chain_id."""
+        history_ordinal, the request's write_id, or a chain_id."""
         if getattr(self, "_sidecar", None) is None:
             return []
-        sql = ("SELECT history_id, write_id, chain_id, blade_id, pos "
+        sql = ("SELECT history_ordinal, write_id, chain_id, blade_id, pos "
                "FROM hist.historical_blade_order WHERE 1=1")
         args = []
         if history_id is not None:
-            sql += " AND history_id=?"
+            sql += " AND history_ordinal=?"
             args.append(history_id)
         if write_id is not None:
             sql += " AND write_id=?"
@@ -152,17 +152,17 @@ class QatenaTestCase(unittest.TestCase):
     def ruling_order_snapshot_rows(self, history_id=None, write_id=None,
                                    parent_id=None):
         """The sidecar's historical_ruling_order rows as
-        (history_id, write_id, parent_id, ruling_id, pos) in rowid
+        (history_ordinal, write_id, parent_id, ruling_id, pos) in rowid
         (insertion) order -- the fourth ordering axis (ruled 2026-12-03),
         the ruling twin of order_snapshot_rows. Empty when attach_sidecar
         was never called."""
         if getattr(self, "_sidecar", None) is None:
             return []
-        sql = ("SELECT history_id, write_id, parent_id, ruling_id, pos "
+        sql = ("SELECT history_ordinal, write_id, parent_id, ruling_id, pos "
                "FROM hist.historical_ruling_order WHERE 1=1")
         args = []
         if history_id is not None:
-            sql += " AND history_id=?"
+            sql += " AND history_ordinal=?"
             args.append(history_id)
         if write_id is not None:
             sql += " AND write_id=?"
@@ -199,14 +199,14 @@ class QatenaTestCase(unittest.TestCase):
 
     def open_item_family_rows(self, history_id=None):
         """The sidecar's historical_open_items rows as
-        (history_id, name, state, text, freeform_current,
+        (history_ordinal, name, state, text, freeform_current,
         freeform_pending, freeform_total, freeform_next, freeform_last,
         freeform_due, freeform_priority) in rowid (insertion) order --
         the Phase 2 visit 2 family rows (ruled 2026-12-05, wide
         snapshot): the COMPLETE POST-PUT image of the claimed
         open_items row's ten content columns (the recorded datum is the
         state after the verb, not the delta), 1:1 with the claiming
-        main row via the history_id PK; cleared columns are NULL as
+        main row via the history_ordinal PK; cleared columns are NULL as
         stored. The double anchor's second half (the request's
         write_id) is a regular column, read via
         open_item_family_write_ids. Row-level lookups filter on the
@@ -214,14 +214,14 @@ class QatenaTestCase(unittest.TestCase):
         called."""
         if getattr(self, "_sidecar", None) is None:
             return []
-        sql = ("SELECT history_id, name, state, text, "
+        sql = ("SELECT history_ordinal, name, state, text, "
                "freeform_current, freeform_pending, freeform_total, "
                "freeform_next, freeform_last, freeform_due, "
                "freeform_priority "
                "FROM hist.historical_open_items WHERE 1=1")
         args = []
         if history_id is not None:
-            sql += " AND history_id=?"
+            sql += " AND history_ordinal=?"
             args.append(history_id)
         sql += " ORDER BY rowid"
         return [tuple(r) for r in
@@ -236,31 +236,31 @@ class QatenaTestCase(unittest.TestCase):
         sql = ("SELECT write_id FROM hist.historical_open_items WHERE 1=1")
         args = []
         if history_id is not None:
-            sql += " AND history_id=?"
+            sql += " AND history_ordinal=?"
             args.append(history_id)
         sql += " ORDER BY rowid"
         return [r[0] for r in self.conn.execute(sql, args).fetchall()]
 
     def intention_family_rows(self, history_id=None):
         """The sidecar's historical_chain_intentions rows as
-        (history_id, name, no_autolink) in rowid (insertion) order --
+        (history_ordinal, name, no_autolink) in rowid (insertion) order --
         the Phase 2 visit 3 family rows (ruled 2026-12-06, wide
         snapshot): the COMPLETE POST-PUT image of the claimed
         chain_intentions row's ENTIRE content surface (name +
         no_autolink; the subject uuid rides the anchor row -- "derived
         on the JOIN walk", so the table carries no intention_id), 1:1
-        with the claiming main row via the history_id PK. The double
+        with the claiming main row via the history_ordinal PK. The double
         anchor's second half (the request's write_id) is a regular
         column, read via intention_family_write_ids. Row-level lookups
         filter on the anchor (ruled 2026-12-05). Empty when
         attach_sidecar was never called."""
         if getattr(self, "_sidecar", None) is None:
             return []
-        sql = ("SELECT history_id, name, no_autolink "
+        sql = ("SELECT history_ordinal, name, no_autolink "
                "FROM hist.historical_chain_intentions WHERE 1=1")
         args = []
         if history_id is not None:
-            sql += " AND history_id=?"
+            sql += " AND history_ordinal=?"
             args.append(history_id)
         sql += " ORDER BY rowid"
         return [tuple(r) for r in
@@ -276,28 +276,28 @@ class QatenaTestCase(unittest.TestCase):
                "WHERE 1=1")
         args = []
         if history_id is not None:
-            sql += " AND history_id=?"
+            sql += " AND history_ordinal=?"
             args.append(history_id)
         sql += " ORDER BY rowid"
         return [r[0] for r in self.conn.execute(sql, args).fetchall()]
 
     def intention_map_rows(self, history_id=None):
         """The sidecar's historical_chain_intention_map rows as
-        (history_id, chain_id) in rowid (insertion) order -- the Phase 2
+        (history_ordinal, chain_id) in rowid (insertion) order -- the Phase 2
         visit 3 detach family rows (ruled 2026-12-06): the chain
         endpoint of every `intention / detach` event (the subject is the
         INTENTION -- the anchor row's uuid, ruling 2026-12-06 -- so the
         table carries the NON-subject endpoint only), 1:1 with the
-        claiming main row via the history_id PK. Row-level lookups
+        claiming main row via the history_ordinal PK. Row-level lookups
         filter on the anchor (ruled 2026-12-05). Empty when
         attach_sidecar was never called."""
         if getattr(self, "_sidecar", None) is None:
             return []
-        sql = ("SELECT history_id, chain_id "
+        sql = ("SELECT history_ordinal, chain_id "
                "FROM hist.historical_chain_intention_map WHERE 1=1")
         args = []
         if history_id is not None:
-            sql += " AND history_id=?"
+            sql += " AND history_ordinal=?"
             args.append(history_id)
         sql += " ORDER BY rowid"
         return [tuple(r) for r in
@@ -313,31 +313,31 @@ class QatenaTestCase(unittest.TestCase):
                "WHERE 1=1")
         args = []
         if history_id is not None:
-            sql += " AND history_id=?"
+            sql += " AND history_ordinal=?"
             args.append(history_id)
         sql += " ORDER BY rowid"
         return [r[0] for r in self.conn.execute(sql, args).fetchall()]
 
     def intention_moves_rows(self, history_id=None):
         """The sidecar's historical_intention_moves rows as
-        (history_id, write_id, chain_id, to_intention_id) in rowid
+        (history_ordinal, write_id, chain_id, to_intention_id) in rowid
         (insertion) order -- the `intention / move` family rows (ruled
         2026-12-06): the TWO NON-subject endpoints of every move event
         (the subject -- the SOURCE intention -- rides the anchor row's
         uuid, "derived on the JOIN walk", so the table carries the mover
         chain_id + the destination to_intention_id), 1:1 with the
-        claiming main row via the history_id PK. The double anchor's
+        claiming main row via the history_ordinal PK. The double anchor's
         second half (the request's write_id) is a regular column, read
         via intention_moves_write_ids. Row-level lookups filter on the
         anchor (ruled 2026-12-05). Empty when attach_sidecar was never
         called."""
         if getattr(self, "_sidecar", None) is None:
             return []
-        sql = ("SELECT history_id, write_id, chain_id, to_intention_id "
+        sql = ("SELECT history_ordinal, write_id, chain_id, to_intention_id "
                "FROM hist.historical_intention_moves WHERE 1=1")
         args = []
         if history_id is not None:
-            sql += " AND history_id=?"
+            sql += " AND history_ordinal=?"
             args.append(history_id)
         sql += " ORDER BY rowid"
         return [tuple(r) for r in
@@ -353,30 +353,30 @@ class QatenaTestCase(unittest.TestCase):
                "WHERE 1=1")
         args = []
         if history_id is not None:
-            sql += " AND history_id=?"
+            sql += " AND history_ordinal=?"
             args.append(history_id)
         sql += " ORDER BY rowid"
         return [r[0] for r in self.conn.execute(sql, args).fetchall()]
 
     def chain_header_family_rows(self, history_id=None):
         """The sidecar's historical_chain_headers rows as
-        (history_id, name) in rowid (insertion) order -- the Phase 2
+        (history_ordinal, name) in rowid (insertion) order -- the Phase 2
         visit 4 family rows (ruled 2026-12-06, wide snapshot): the
         COMPLETE POST-PUT name image of the claimed chain_headers row
         (the subject uuid rides the anchor row -- "derived on the JOIN
         walk", so the table carries no chain_id), 1:1 with the claiming
-        main row via the history_id PK. The double anchor's second half
+        main row via the history_ordinal PK. The double anchor's second half
         (the request's write_id) is a regular column, read via
         chain_header_family_write_ids. Row-level lookups filter on the
         anchor (ruled 2026-12-05). Empty when attach_sidecar was never
         called."""
         if getattr(self, "_sidecar", None) is None:
             return []
-        sql = ("SELECT history_id, name "
+        sql = ("SELECT history_ordinal, name "
                "FROM hist.historical_chain_headers WHERE 1=1")
         args = []
         if history_id is not None:
-            sql += " AND history_id=?"
+            sql += " AND history_ordinal=?"
             args.append(history_id)
         sql += " ORDER BY rowid"
         return [tuple(r) for r in
@@ -392,28 +392,28 @@ class QatenaTestCase(unittest.TestCase):
                "WHERE 1=1")
         args = []
         if history_id is not None:
-            sql += " AND history_id=?"
+            sql += " AND history_ordinal=?"
             args.append(history_id)
         sql += " ORDER BY rowid"
         return [r[0] for r in self.conn.execute(sql, args).fetchall()]
 
     def blade_family_rows(self, history_id=None):
         """The sidecar's historical_chain_blades rows as
-        (history_id, chain_id, blade_id, blade_text, reordered) in
+        (history_ordinal, chain_id, blade_id, blade_text, reordered) in
         rowid (insertion) order -- the Phase 2 visit 5 family rows
         (ruled 2026-12-07, the live chain_blades value-address mirror +
         the reordered flag), 1:1 with the claiming main row via the
-        history_id PK. The double anchor's second half (the request's
+        history_ordinal PK. The double anchor's second half (the request's
         write_id) is a regular column, read via
         blade_family_write_ids. Row-level lookups filter on the anchor
         (ruled 2026-12-05). Empty when attach_sidecar was never called."""
         if getattr(self, "_sidecar", None) is None:
             return []
-        sql = ("SELECT history_id, chain_id, blade_id, blade_text, "
+        sql = ("SELECT history_ordinal, chain_id, blade_id, blade_text, "
                "reordered FROM hist.historical_chain_blades WHERE 1=1")
         args = []
         if history_id is not None:
-            sql += " AND history_id=?"
+            sql += " AND history_ordinal=?"
             args.append(history_id)
         sql += " ORDER BY rowid"
         return [tuple(r) for r in
@@ -429,18 +429,18 @@ class QatenaTestCase(unittest.TestCase):
                "WHERE 1=1")
         args = []
         if history_id is not None:
-            sql += " AND history_id=?"
+            sql += " AND history_ordinal=?"
             args.append(history_id)
         sql += " ORDER BY rowid"
         return [r[0] for r in self.conn.execute(sql, args).fetchall()]
 
     def reblade_family_rows(self, history_id=None):
         """The sidecar's historical_reblades rows as
-        (history_id, kind, dst_uuid, note) in rowid (insertion) order --
+        (history_ordinal, kind, dst_uuid, note) in rowid (insertion) order --
         the Phase 2 visit 6 family rows (ruled 2026-12-09: the FLOOR
         shape for all reblades -- the basic family first, rulings
         ignored this pass), 1:1 with the claiming main row via the
-        history_id PK. The subject (src) rides the anchor, never
+        history_ordinal PK. The subject (src) rides the anchor, never
         repeated; dst_uuid serves both verbs (born / dead endpoint).
         The double anchor's second half (the request's write_id) is a
         regular column, read via reblade_family_write_ids. Row-level
@@ -448,11 +448,11 @@ class QatenaTestCase(unittest.TestCase):
         attach_sidecar was never called."""
         if getattr(self, "_sidecar", None) is None:
             return []
-        sql = ("SELECT history_id, kind, dst_uuid, note FROM "
+        sql = ("SELECT history_ordinal, kind, dst_uuid, note FROM "
                "hist.historical_reblades WHERE 1=1")
         args = []
         if history_id is not None:
-            sql += " AND history_id=?"
+            sql += " AND history_ordinal=?"
             args.append(history_id)
         sql += " ORDER BY rowid"
         return [tuple(r) for r in
@@ -468,14 +468,14 @@ class QatenaTestCase(unittest.TestCase):
                "WHERE 1=1")
         args = []
         if history_id is not None:
-            sql += " AND history_id=?"
+            sql += " AND history_ordinal=?"
             args.append(history_id)
         sql += " ORDER BY rowid"
         return [r[0] for r in self.conn.execute(sql, args).fetchall()]
 
     def ruling_family_rows(self, history_id=None):
         """The sidecar's historical_rulings rows as
-        (history_id, name, state, body) in rowid (insertion) order --
+        (history_ordinal, name, state, body) in rowid (insertion) order --
         the Phase 2 visit 7 family rows (ruled 2026-12-18, wide
         snapshot, the open_item precedent): the COMPLETE POST-PUT image
         of the ruling's content columns, fed by `ruling / put` CONTENT
@@ -483,18 +483,18 @@ class QatenaTestCase(unittest.TestCase):
         -- split clones + the rescue parent-gains -- ride
         historical_reblades with kind='ruled-at', read via
         reblade_family_rows). 1:1 with the claiming main row via the
-        history_id PK; the subject rides the anchor, never repeated.
+        history_ordinal PK; the subject rides the anchor, never repeated.
         The double anchor's second half (the request's write_id) is a
         regular column, read via ruling_family_write_ids. Row-level
         lookups filter on the anchor (ruled 2026-12-05). Empty when
         attach_sidecar was never called."""
         if getattr(self, "_sidecar", None) is None:
             return []
-        sql = ("SELECT history_id, name, state, body "
+        sql = ("SELECT history_ordinal, name, state, body "
                "FROM hist.historical_rulings WHERE 1=1")
         args = []
         if history_id is not None:
-            sql += " AND history_id=?"
+            sql += " AND history_ordinal=?"
             args.append(history_id)
         sql += " ORDER BY rowid"
         return [tuple(r) for r in
@@ -510,7 +510,7 @@ class QatenaTestCase(unittest.TestCase):
                "WHERE 1=1")
         args = []
         if history_id is not None:
-            sql += " AND history_id=?"
+            sql += " AND history_ordinal=?"
             args.append(history_id)
         sql += " ORDER BY rowid"
         return [r[0] for r in self.conn.execute(sql, args).fetchall()]

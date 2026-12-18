@@ -292,11 +292,11 @@ SIDECAR_STATEMENTS = [
     # the append-only birth-frame index: one row per lineage birth
     # (equip / acquire today; regenesis = the deferred rewind appends its
     # own row without touching the earlier ones); it references the birth
-    # event by history_id only (same file as history)
+    # event by history_ordinal only (same file as history)
     """CREATE TABLE IF NOT EXISTS genesis (
   kind       TEXT NOT NULL CHECK (kind IN ('equip', 'acquire', 'regenesis')),
   detail     TEXT,               -- acquire: the mythos source path; equip: NULL
-  history_id INTEGER,            -- the birth event (1 on a fresh lineage); the rows are the truth, this is the index
+  history_ordinal INTEGER,      -- the birth event (1 on a fresh lineage); the rows are the truth, this is the index
   created    INTEGER NOT NULL    -- Unix ns
 )""",
     """CREATE TABLE IF NOT EXISTS history (
@@ -337,7 +337,7 @@ SIDECAR_STATEMENTS = [
     # recorded into/fold parameters, so merge writes NO rows here
     # (supersedes the as-is did_ids-conditional survivor snapshot).
     """CREATE TABLE IF NOT EXISTS historical_blade_order (
-    history_id INTEGER NOT NULL,
+    history_ordinal INTEGER NOT NULL,
     write_id TEXT (36),
     chain_id TEXT (36),
     blade_id TEXT (36),
@@ -353,7 +353,7 @@ SIDECAR_STATEMENTS = [
     # a pointer, not a claim); the table sits outside the full-bijection
     # subject set.
     """CREATE TABLE IF NOT EXISTS historical_ruling_order (
-    history_id INTEGER NOT NULL,
+    history_ordinal INTEGER NOT NULL,
     write_id TEXT (36),
     parent_id TEXT (36),
     ruling_id TEXT (36),
@@ -371,7 +371,7 @@ SIDECAR_STATEMENTS = [
     # mirror -- outside the full-bijection subject set (the order-twin
     # precedent).
     """CREATE TABLE IF NOT EXISTS historical_vambrace_ops (
-    history_id INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
+    history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
     source_uuid TEXT,
     saga       TEXT
 )""",
@@ -382,7 +382,7 @@ SIDECAR_STATEMENTS = [
     # delta). Ten content columns mirror the live table's content columns
     # exactly; id / created / updated excluded (the anchor row carries the
     # uuid and created; updated is a machine-timestamp sidekick, never an
-    # independent claim). history_id = the claiming row's PK, 1:1;
+    # independent claim). history_ordinal = the claiming row's PK, 1:1;
     # write_id = the request's UUIDv7 as a regular column (the double
     # anchor, ruled 2026-12-05 -- the pair catches a whole payload).
     # open_item / delete mints ZERO rows here (replay walks the main
@@ -393,7 +393,7 @@ SIDECAR_STATEMENTS = [
     # the table sits outside the full-bijection subject set (the visit-1
     # precedent).
     """CREATE TABLE IF NOT EXISTS historical_open_items (
-    history_id        INTEGER PRIMARY KEY,
+    history_ordinal INTEGER PRIMARY KEY,
     write_id          TEXT(36),
     name              TEXT,
     state             TEXT,
@@ -426,7 +426,7 @@ SIDECAR_STATEMENTS = [
     # history_refs mirror (the anchor is a pointer, not a claim); the
     # table sits outside the full-bijection subject set.
     """CREATE TABLE IF NOT EXISTS historical_chain_intentions (
-    history_id INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
+    history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
     write_id   TEXT(36) NOT NULL,
     name       TEXT NOT NULL,
     no_autolink INTEGER NOT NULL DEFAULT 0
@@ -443,7 +443,7 @@ SIDECAR_STATEMENTS = [
     # history_refs mirror (the anchor is a pointer, not a claim); the
     # table sits outside the full-bijection subject set.
     """CREATE TABLE IF NOT EXISTS historical_chain_intention_map (
-    history_id INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
+    history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
     write_id   TEXT(36) NOT NULL,
     chain_id   TEXT(36) NOT NULL
 )""",
@@ -457,7 +457,7 @@ SIDECAR_STATEMENTS = [
     # rows and no history_refs mirror (the anchor is a pointer, not a
     # claim); the table sits outside the full-bijection subject set.
     """CREATE TABLE IF NOT EXISTS historical_intention_moves (
-    history_id      INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
+    history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
     write_id        TEXT(36) NOT NULL,
     chain_id        TEXT(36) NOT NULL,
     to_intention_id TEXT(36) NOT NULL
@@ -479,7 +479,7 @@ SIDECAR_STATEMENTS = [
     # No history_refs mirror (the order-twin + visit-1/2/3 precedent);
     # the table sits outside the full-bijection subject set.
     """CREATE TABLE IF NOT EXISTS historical_chain_headers (
-    history_id INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
+    history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
     write_id   TEXT(36) NOT NULL,
     name       TEXT NOT NULL
 )""",
@@ -488,7 +488,7 @@ SIDECAR_STATEMENTS = [
     # ADDRESS table "just like in the live db" (membership and the text
     # value are distinct axes; their coexistence here is MIRRORING the
     # live db with deference to reconstruction needs, not conflation) --
-    # plus the `reordered` flag. Every claiming blade op's history_id
+    # plus the `reordered` flag. Every claiming blade op's history_ordinal
     # gets exactly ONE family row (PK 1:1): insert (the new text), edit
     # (the post-text -- the O1 stale-ref shape included; "nothing
     # changes except text value"), move (the post-chain + the text +
@@ -506,7 +506,7 @@ SIDECAR_STATEMENTS = [
     # No history_refs mirror (the family-table precedent); the table
     # sits outside the full-bijection subject set.
     """CREATE TABLE IF NOT EXISTS historical_chain_blades (
-    history_id INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
+    history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
     write_id   TEXT(36) NOT NULL,
     chain_id   TEXT(36) NOT NULL,
     blade_id   TEXT(36) NOT NULL,
@@ -536,7 +536,7 @@ SIDECAR_STATEMENTS = [
     # delete would make it care). No history_refs mirror (the
     # family-table precedent); idempotent duplicate add claims nothing.
     """CREATE TABLE IF NOT EXISTS historical_reblades (
-    history_id INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
+    history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
     write_id   TEXT(36) NOT NULL,
     kind       TEXT NOT NULL,
     dst_uuid   TEXT(36) NOT NULL,
@@ -559,7 +559,7 @@ SIDECAR_STATEMENTS = [
     # Rows mint NO history rows and NO history_refs mirror; the table
     # sits outside the full-bijection subject set.
     """CREATE TABLE IF NOT EXISTS historical_rulings (
-    history_id INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
+    history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
     write_id   TEXT(36) NOT NULL,
     name       TEXT    NOT NULL,
     state      TEXT    NOT NULL,
@@ -582,7 +582,7 @@ SIDECAR_STATEMENTS = [
     # unconditional -- blades[] is required -- so its new-chain uuid
     # rides the twin; noted, not changed).
     """CREATE TABLE IF NOT EXISTS historical_chain_merges (
-    history_id INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
+    history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
     write_id   TEXT(36) NOT NULL,
     into_uuid  TEXT(36) NOT NULL
 )""",

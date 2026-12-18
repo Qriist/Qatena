@@ -875,10 +875,11 @@ not business-grade ops.
 The sidecar is created **eagerly at birth**: `equip` and `acquire` seed it with a
 **genesis row** (the vambrace's birth frame — NOT a `history` row): `kind`
 (`equip` | `acquire` | `regenesis`) · `detail` (acquire = the mythos source path;
-equip = null) · `history_id` (the birth event — 1 on a fresh lineage; the rows
+equip = null) · `history_ordinal` (the birth event — 1 on a fresh lineage; the rows
 are the truth, this is the index) · `created`. It references the birth event by
-`history_id` only (the genesis column keeps its name; the `history` table's
-key was renamed `history_ordinal` in the 2026-12-18 Stage 1 naming pass) — the
+`history_ordinal` only (renamed from `history_id` in the 2026-12-18 Stage 1b
+naming pass — every column that directly corresponds to
+`history.history_ordinal` shares the new name) — the
 birth frame and the `history` table share one file, so no `write_id` is needed
 here. `genesis` is an **append-only birth-frame index** —
 one row per lineage birth: today `equip` and `acquire`; `regenesis` (the
@@ -891,7 +892,7 @@ empty; no false birth claim.
 CREATE TABLE IF NOT EXISTS genesis (
   kind       TEXT NOT NULL CHECK (kind IN ('equip', 'acquire', 'regenesis')),
   detail     TEXT,               -- acquire: the mythos source path; equip: NULL
-  history_id INTEGER,            -- the birth event (1 on a fresh lineage); the rows are the truth, this is the index
+  history_ordinal INTEGER,       -- the birth event (1 on a fresh lineage); the rows are the truth, this is the index
   created    INTEGER NOT NULL    -- Unix ns
 );
 
@@ -933,7 +934,7 @@ CREATE INDEX IF NOT EXISTS idx_history_subject_uuid ON history (subject_uuid, fi
 -- fix (user ruling 2026-12-18 -- the value-slot carrier died with the
 -- 2026-12-07 COMPLETE flip; the twin's exemption is untouched).
 CREATE TABLE IF NOT EXISTS historical_blade_order (
-  history_id INTEGER NOT NULL,
+  history_ordinal INTEGER NOT NULL,
   write_id   TEXT(36),
   chain_id   TEXT(36),
   blade_id   TEXT(36),
@@ -949,7 +950,7 @@ CREATE TABLE IF NOT EXISTS historical_blade_order (
 -- NO history_refs mirror (the anchor is a pointer, not a claim); the table sits
 -- outside the full-bijection subject set.
 CREATE TABLE IF NOT EXISTS historical_ruling_order (
-  history_id INTEGER NOT NULL,
+  history_ordinal INTEGER NOT NULL,
   write_id   TEXT(36),
   parent_id  TEXT(36),
   ruling_id  TEXT(36),
@@ -966,7 +967,7 @@ CREATE TABLE IF NOT EXISTS historical_ruling_order (
 -- No history_refs mirror -- outside the full-bijection subject set (the
 -- order-twin precedent).
 CREATE TABLE IF NOT EXISTS historical_vambrace_ops (
-  history_id INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
+  history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
   source_uuid TEXT,
   saga       TEXT
 );
@@ -977,7 +978,7 @@ CREATE TABLE IF NOT EXISTS historical_vambrace_ops (
 -- columns mirror the live table's content columns exactly; id / created /
 -- updated excluded (the anchor row carries the uuid and created; updated
 -- is a machine-timestamp sidekick, never an independent claim).
--- history_id = the claiming row's history_ordinal, 1:1; write_id = the request's
+-- history_ordinal = the claiming row's history_ordinal, 1:1; write_id = the request's
 -- UUIDv7 as a regular column (the double anchor, ruled 2026-12-05 - the
 -- pair catches a whole payload). open_item / delete mints ZERO rows
 -- here (replay walks the main history as the source of truth; the
@@ -987,7 +988,7 @@ CREATE TABLE IF NOT EXISTS historical_vambrace_ops (
 -- the table sits outside the full-bijection subject set (the visit-1
 -- precedent).
 CREATE TABLE IF NOT EXISTS historical_open_items (
-  history_id        INTEGER PRIMARY KEY,
+  history_ordinal   INTEGER PRIMARY KEY,
   write_id          TEXT(36),
   name              TEXT,
   state             TEXT,
@@ -1015,13 +1016,13 @@ CREATE TABLE IF NOT EXISTS historical_open_items (
 -- user ruling 2026-12-18). `intention / delete` mints ZERO rows
 -- here (the visit-2 precedent - replay re-fires delete by uuid off the
 -- anchor; the forensic name no longer rides the row); rename / detach
--- join at their own visits. history_id = the claiming row's history_ordinal, 1:1
+-- join at their own visits. history_ordinal = the claiming row's history_ordinal, 1:1
 -- (REFERENCES per the ruling-#5 anchor mechanic); write_id = the
 -- request's UUIDv7 as a regular column (the double anchor). No history
 -- rows and no history_refs mirror -- the anchor is a pointer, not a
 -- claim; the table sits outside the full-bijection subject set.
 CREATE TABLE IF NOT EXISTS historical_chain_intentions (
-  history_id INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
+  history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
   write_id   TEXT(36) NOT NULL,
   name       TEXT NOT NULL,
   no_autolink INTEGER NOT NULL DEFAULT 0
@@ -1035,13 +1036,13 @@ CREATE TABLE IF NOT EXISTS historical_chain_intentions (
 -- row per membership event -- each NEWLY inserted chain_put/split
 -- map-ADD row mints its `intention / attach` ride-along UNDER THE
 -- INTENTION (the hook, ruled + BUILT 2026-12-06; an already-mapped
--- membership mints nothing -- the no-op check). history_id = the claiming row's history_ordinal,
+-- membership mints nothing -- the no-op check). history_ordinal = the claiming row's history_ordinal,
 -- 1:1 (REFERENCES per the ruling-#5 anchor mechanic); write_id = the
 -- request's UUIDv7 as a regular column (the double anchor). No history
 -- rows and no history_refs mirror -- the anchor is a pointer, not a
 -- claim; the table sits outside the full-bijection subject set.
 CREATE TABLE IF NOT EXISTS historical_chain_intention_map (
-  history_id INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
+  history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
   write_id   TEXT(36) NOT NULL,
   chain_id   TEXT(36) NOT NULL
 );
@@ -1056,7 +1057,7 @@ CREATE TABLE IF NOT EXISTS historical_chain_intention_map (
 -- history_refs mirror (the anchor is a pointer, not a claim); the
 -- table sits outside the full-bijection subject set.
 CREATE TABLE IF NOT EXISTS historical_intention_moves (
-  history_id      INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
+  history_ordinal      INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
   write_id        TEXT(36) NOT NULL,
   chain_id        TEXT(36) NOT NULL,
   to_intention_id TEXT(36) NOT NULL
@@ -1080,13 +1081,13 @@ CREATE TABLE IF NOT EXISTS historical_intention_moves (
 -- (the anchor row carries the uuid and created). `chain / delete` mints
 -- ZERO rows here (the visit-2 precedent #5: the forensic row carries the
 -- stamp -- op + uuid only; the name no longer rides the row; replay
--- re-fires the delete by uuid). history_id = the claiming row's history_ordinal, 1:1
+-- re-fires the delete by uuid). history_ordinal = the claiming row's history_ordinal, 1:1
 -- (REFERENCES per the ruling-#5 anchor mechanic); write_id = the
 -- request's UUIDv7 as a regular column (the double anchor). No history
 -- rows and no history_refs mirror -- the anchor is a pointer, not a
 -- claim; the table sits outside the full-bijection subject set.
 CREATE TABLE IF NOT EXISTS historical_chain_headers (
-  history_id INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
+  history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
   write_id   TEXT(36) NOT NULL,
   name       TEXT NOT NULL
 );
@@ -1109,7 +1110,7 @@ CREATE TABLE IF NOT EXISTS historical_chain_headers (
 -- automatic rewrite, merge = full automatic append). No history_refs
 -- mirror; outside the full-bijection subject set.
 CREATE TABLE IF NOT EXISTS historical_chain_blades (
-  history_id INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
+  history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
   write_id   TEXT(36) NOT NULL,
   chain_id   TEXT(36) NOT NULL,
   blade_id   TEXT(36) NOT NULL,
@@ -1137,7 +1138,7 @@ CREATE TABLE IF NOT EXISTS historical_chain_blades (
 -- note is NULL, ruled 2026-12-09 -- replay doesn't care). No
 -- history_refs mirror; outside the full-bijection subject set.
 CREATE TABLE IF NOT EXISTS historical_reblades (
-  history_id INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
+  history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
   write_id   TEXT(36) NOT NULL,
   kind       TEXT NOT NULL,
   dst_uuid   TEXT(36) NOT NULL,
@@ -1161,7 +1162,7 @@ CREATE TABLE IF NOT EXISTS historical_reblades (
 -- independent claim). Rows mint NO history rows and NO history_refs
 -- mirror; outside the full-bijection subject set.
 CREATE TABLE IF NOT EXISTS historical_rulings (
-  history_id INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
+  history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
   write_id   TEXT(36) NOT NULL,
   name       TEXT    NOT NULL,
   state      TEXT    NOT NULL,
@@ -1186,7 +1187,7 @@ CREATE TABLE IF NOT EXISTS historical_rulings (
 -- changed). No history_refs mirror; outside the full-bijection
 -- subject set.
 CREATE TABLE IF NOT EXISTS historical_chain_merges (
-  history_id INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
+  history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
   write_id   TEXT(36) NOT NULL,
   into_uuid  TEXT(36) NOT NULL
 );
@@ -1213,7 +1214,7 @@ vambrace ops (`vambrace / equip`, `vambrace / acquire`, `vambrace / saga`) →
 `aadda0b`; CONFIRMED by the user 2026-12-05): `open_item / put` →
 `historical_open_items` (the wide SNAPSHOT shape: the complete post-put
 image of the item's ten content columns - a clear records NULL; the
-double anchor: the claiming row's `history_ordinal` (the family `history_id` PK) + the request's
+double anchor: the claiming row's `history_ordinal` (the family table's own `history_ordinal` PK) + the request's
 `write_id` as a regular column); `open_item / delete` mints NO family
 row (replay walks the main `history` as the source of truth), and its
 single row carries the family stamp (ruled 2026-12-05: a family's
@@ -1457,7 +1458,7 @@ modifies no in-scope row mints nothing — a true no-op is not an event.
   the put's row is SPUN OUT - the value slots carry the spin-out stamp (now
   `[PHASE 2][COMPLETE]`) and the complete post-put image of the ten
   content columns rides 1:1 in `historical_open_items` (the double anchor:
-  the claiming row's `history_ordinal` (the family `history_id` PK) + the request's `write_id` as a regular
+  the claiming row's `history_ordinal` (the family table's own `history_ordinal` PK) + the request's `write_id` as a regular
   column).
   **`open_item` `delete`** — one
   row, STAMPED like the put's (ruled 2026-12-05: a family's delete
@@ -1647,7 +1648,7 @@ stands on this.
   touched). Same time window as the history page when history rows exist; else
   default 20, as before.
 
-**Response keys vs storage columns.** The API contract is KEPT: the `history` verb still renders the `write_index` / `history_id` keys and the genesis frames' `history_id`, `list`'s log space still renders and filters on the entity's `uuid` key (the `uuid` filter key stays) — the Stage 1 naming pass (user directive 2026-12-18) renamed only the `history` / `history_refs` STORAGE columns (`history_ordinal` / `write_ordinal` / `subject_uuid`); the SQL reads through aliases (e.g. `r.write_ordinal AS write_index`), so the response shapes are unchanged.
+**Response keys vs storage columns.** The API contract is KEPT: the `history` verb still renders the `write_index` / `history_id` keys and the genesis frames' `history_id`, `list`'s log space still renders and filters on the entity's `uuid` key (the `uuid` filter key stays) — the Stage 1 naming pass (user directive 2026-12-18) renamed only the `history` / `history_refs` STORAGE columns (`history_ordinal` / `write_ordinal` / `subject_uuid`); the SQL reads through aliases (e.g. `r.write_ordinal AS write_index`), so the response shapes are unchanged. Stage 1b (same day, user directive) extended the rename to every OTHER column that directly corresponds to `history.history_ordinal` and shares its exact name — the ten family tables' own PK columns, the two order twins' anchor columns, and `genesis.history_ordinal` — while the response keys stay: the genesis frames' `history_id` key and the history rows' `history_id` key render through `history_ordinal AS history_id` aliases.
 
 No live state in the response: current state is `get`'s single plane, and this
 shape carries no `include_live`.
