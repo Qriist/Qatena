@@ -87,9 +87,11 @@ STATEMENTS = [
     # word 2026-12-19: "add `uuids` to the live table, just for
     # placeholder parity"). Same shape as the sidecar's historical_uuids
     # (the self-contained-lookup pattern: the registry lives in each db
-    # for whatever that db looks up). BORN EMPTY as a placeholder --
-    # walk 2 fills it (lockstep birth registration + every entity
-    # reference -> ordinal); until then nothing writes it.
+    # for whatever that db looks up). BORN as a placeholder; walk 2's
+    # write_id lineage pass (op 2) ACTIVATED it: the lockstep
+    # registration writes every request's write_id here (the resolver
+    # `_main_uuid_ordinal`); the entity-family passes ordinalize the
+    # entity references into it.
     """CREATE TABLE IF NOT EXISTS uuids (
   uuid_ordinal INTEGER PRIMARY KEY,
   uuid         TEXT NOT NULL UNIQUE

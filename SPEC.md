@@ -57,9 +57,15 @@ a 1:1 mirror of the sidecar's event keys, landed in the SAME spanning transactio
 - **`write_id`** — a UUIDv7 minted ONCE per MCP-level request (a `batch` is one
   request; every event of the request shares it). Indexed, not unique; it is the
   request's time coordinate — rewind cuts (deferred) land on `write_id`
-  boundaries.
-- **`write_ordinal`** — the event's 1-based ordinal within its request; it spans the
-  request's batched ops in emission order.
+  boundaries. STORAGE (walk 2, user rulings 2026-12-19): the uuid is registered
+  per db and referenced as `write_uuid_ordinal` (the main db's `uuids` registry /
+  the sidecar's `historical_uuids` — the self-contained-lookup pattern); every
+  reader renders the string back under the UNCHANGED `write_id` API key.
+- **`write_rank_ordinal`** (storage; the API key stays `write_index`) — the event's
+  1-based ordinal within its request; it spans the request's batched ops in
+  emission order. Renamed from `write_ordinal` in walk 2 op 1 (user ruling
+  2026-12-19: "Rank is used over pos because this value does matter for
+  addressing.").
 - **`history_ordinal`** — a dense, strictly-increasing integer, one per row-modifying
   event. It is the PRIMARY KEY of the sidecar `history` and of the main
   `history_refs` — the SAME set in both files, never out of sync — and its order is
@@ -77,7 +83,7 @@ request that modifies no in-scope row mints no row — a true no-op is not an ev
 its `write_id` is minted but unrecorded.
 
 **`history_refs`** (main db) — one row per `history` event:
-`(history_ordinal, write_id, write_ordinal, subject_uuid)` — `subject_uuid` is the SUBJECT entity. It is
+`(history_ordinal, write_uuid_ordinal, write_rank_ordinal, subject_uuid)` — `subject_uuid` is the SUBJECT entity. It is
 a 1:1 mirror of join keys, not a fan-out: cross-entity effects live in the entity
 tables and in the event's `new_val`. Append-only and permanent — a request's refs
 outlive every entity they name; a rewind rewrites entity tables only, never refs.
@@ -321,12 +327,18 @@ is the source of truth; the armory ledger is a display cache (§3.18).
 -- is the sole writer.
 CREATE TABLE IF NOT EXISTS history_refs (
   history_ordinal INTEGER PRIMARY KEY,      -- dense per-event ordinal, global emission order
-  write_id    TEXT(36) NOT NULL,            -- the request's UUIDv7; indexed, NOT unique
-  write_ordinal INTEGER NOT NULL,           -- the event's 1-based ordinal within its request
+  write_uuid_ordinal INTEGER NOT NULL REFERENCES uuids(uuid_ordinal),
+                                             -- the request's UUIDv7 as a registry ordinal
+                                             -- (walk 2 op 3, user rulings 2026-12-19); indexed,
+                                             -- NOT unique; the uuid string lives in the `uuids`
+                                             -- registry -- readers render it back under the
+                                             -- unchanged `write_id` API key
+  write_rank_ordinal INTEGER NOT NULL,       -- the event's 1-based ordinal within its request
+                                             -- (renamed from `write_ordinal`, walk 2 op 1)
   subject_uuid TEXT(36) NOT NULL            -- the SUBJECT entity; deliberately NOT a foreign key
 );
-CREATE INDEX IF NOT EXISTS idx_history_refs_write ON history_refs (write_id);
-CREATE INDEX IF NOT EXISTS idx_history_refs_subject_uuid ON history_refs (subject_uuid, write_id);
+CREATE INDEX IF NOT EXISTS idx_history_refs_write_uuid_ordinal ON history_refs (write_uuid_ordinal);
+CREATE INDEX IF NOT EXISTS idx_history_refs_subject_uuid ON history_refs (subject_uuid, write_uuid_ordinal);
 
 CREATE TABLE open_item_states (
   open_item_state_ordinal INTEGER PRIMARY KEY,  -- dense value ordinal (Phase 3
@@ -523,6 +535,8 @@ Convention home: §3.17 "Response keys vs storage columns."
 **THE STRICT+ANY REGISTER (the approved solution report, user-ratified 2026-12-19, after an external consult; supersedes the original TEXT declaration — an AGENT choice made in the reblade pass before the type question existed; recorded for provenance).** `historical_freeform (freeform_ordinal INTEGER PRIMARY KEY, freeform_value ANY NOT NULL) STRICT` + `CREATE UNIQUE INDEX ux_historical_freeform_value ON historical_freeform (typeof(freeform_value), freeform_value)`. ANY = no affinity: values store AS-IS with their SQLite storage class (integer / real / text / blob; NULL prohibited by NOT NULL). The expression index makes uniqueness STORAGE-CLASS-SENSITIVE: INTEGER 5 / REAL 5.0 / TEXT '5' are distinct registrations (deliberate); within a class, normal equality. The column RENAMED `freeform_text` → `freeform_value` (user: "good name change, do that" — freeform_text was never accurate for any-class content). Resolver `_freeform_ordinal`: `ON CONFLICT(typeof(freeform_value), freeform_value) DO NOTHING` registration + typeof()-gated lookup; TYPE-AWARE cache key (storage-class, value) — a plain dict collides 5 with 5.0; the value bound in its ORIGINAL Python type. Views: zero reconstruction logic (no CAST/GLOB) — plain pass-through retains the stored class. Requires SQLite >= 3.37.0 (STRICT; machine: 3.45.3). Migration: moot under the no-installed-base re-emit policy. Design verified in isolation first — `scratch/_test_strict_any_register.py` (all tests passed before the build).
 
 **WALK 1 PASS 6 (the ruling pass) BUILT — WALK 1 COMPLETE** (§3.17 DDLs): the ruling family's freeform content surface is EXACTLY TWO things — the name and the body (`ruling_id` is an entity reference — walk 2's uuid leg; `ruling_state_ordinal` rides the seeded register — pass 2, a register value, not freeform; live content stays raw — walk 1 is sidecar-only; NO new registers — the two ride the EXISTING `historical_freeform`). (1) `historical_rulings`: `ruling_name TEXT NOT NULL` → `ruling_name_ordinal INTEGER NOT NULL`, `ruling_body TEXT` → `ruling_body_ordinal INTEGER` — NO FKs (the history-car rule; verb-aware freeform references via `_freeform_ordinal`). Capture sites: the put's fresh mint + the O1 update (the two content-row sites; the host-side ride-along helpers share them); the edge ops (move / detach) ride `historical_reblades` (F5 UNIFIED — no content payload), `ruling / delete` mints ZERO family rows (visit-2 precedent), and the pen birth rides the intention family (carrier migration). (2) `vHistorical_rulings` REBUILT: two LEFT JOINs to `historical_freeform` rendering ruling_name / ruling_body back (the open_item-pass precedent; pass-through, no reconstruction) + the state register JOIN. (3) The family-dispatch INSERT column list re-pointed. SURFACED during the smoke (pre-existing live semantics, NOT changed by this pass): the ruling put's presence-mask reads body via `args.get` — `body=None` is ABSENT (no clear path for ruling body, unlike open_item's explicit-null path). The API boundary is UNCHANGED — the ruling tool's params (`name` / `state` / `body` / `parents`) stay values. Gate protocol: the full suite + stress seeds 999 / 862065475 + battery 88/88 + ref suite 81 (in flight at this entry's write time). **WALK 1 IS COMPLETE** — reblade → blade → intention → chain → open_item → ruling, all six families walked; walk 2 = the UUID leg, both dbs, pending.
+
+**WALK 2 — the write_id lineage pass BUILT (user rulings 2026-12-19; the write_id line lands FIRST across the entire code base — the scope revision, provenance recorded: the design-exchange line "write_id stays TEXT" was an AGENT scope proposal, never a user-confirmed ruling; the user corrected the record).** Safe-revert points recorded BEFORE the pass opened: main repo `history-rearch` @ ad508cb / scratch repo `master` @ 8f44288. Five ops, each checkpointed + gated (suite 618 OK; stress 999 / 862065475 PASS; battery 88/88 ZERO drift; ref 81 passed): **OP 1 (`99b4e19`)** — `write_ordinal` → `write_rank_ordinal` (history + history_refs, both dbs; pure rename; the response key stays `write_index` via alias; the user's naming rationale: "Rank is used over pos because this value does matter for addressing."; `deflected_write_ordinal` untouched — the substring collision guarded). **OP 2 (`2b6b46d`)** — registry activation + lockstep registration: the resolvers `_main_uuid_ordinal` (main db `uuids`) + `_history_uuid_ordinal` (sidecar `historical_uuids`; RENAMED from `_uuid_ordinal` — user ruling: the pair mirrors the db aliases main/hist) + `_register_write_id` fires at ALL FOUR write_id mint sites (`_run_write`, equip birth, saga action, acquire birth), same spanning tx, bare-conn guarded; columns untouched. **OP 3 (`9d7a36d`)** — the timeline ordinalized: `history.write_id` + `history_refs.write_id` → `write_uuid_ordinal INTEGER NOT NULL` WITH FKs onto their registries (the self-contained-lookup pattern); indexes renamed (`idx_history_write_uuid_ordinal` / `idx_history_refs_write_uuid_ordinal`; `idx_history_refs_subject_uuid` retargeted); `_mint_events` + the equip/saga/acquire birth INSERTs store the ordinals; the timeline readers render the uuid string back under the UNCHANGED API keys (the history verb's rows via registry JOIN; `_write_meta`/`_write_rows` keyed by the internal ordinal; `_trace` groups by the ordinal carrying the uuid for the response; the `list` log-space cands JOIN; the search timeline probe JOINs rendering `u.uuid AS id`). **OP 4 (`2566e16`)** — the family double anchors ordinalized: ALL 11 sidecar tables with a write_id column (`write_id TEXT(36)` → `write_uuid_ordinal INTEGER`, NO FK — the history-car rule): the nine family tables + both order twins (`historical_vambrace_ops` has NO write_id column); the flush dispatch's 13 INSERTs store the ordinal; the six `vHistorical_*` views render `w.uuid AS write_id` via `JOIN historical_uuids w` (reblades' view carries TWO uuid joins — `u` for the move-note, `w` for the write anchor); the anchor JOINs compare INTEGER-to-INTEGER (value equality). **OP 5** — the obvious-fixes sweep: NO stale column references found; `deflected_writes.group_id` STAYS TEXT (the noted outlier — "re-align once there is something to align to", minutiae ignored during this normalization per the user); J7 responses keep the in-hand string. NO code changes in OP 5. **WALK-2 POSITION: the write_id lineage is DONE; the entity families (every entity-reference uuid column → ordinal, both dbs) + the history-layer `subject_uuid` pass remain pending — see §3.17.**
 
 *The `terms` space is dropped (5 item 4, RESOLVED): entryless chains + stratum intentions replace it — see §5 item 4.*
 
@@ -1118,8 +1132,15 @@ CREATE TABLE IF NOT EXISTS genesis (
 
 CREATE TABLE IF NOT EXISTS history (
   history_ordinal INTEGER PRIMARY KEY, -- dense per-event ordinal, append-only, global emission order
-  write_id    TEXT(36) NOT NULL,    -- the request's UUIDv7; every event of the request shares it
-  write_ordinal INTEGER NOT NULL,   -- the event's 1-based ordinal within its request
+  write_uuid_ordinal INTEGER NOT NULL REFERENCES historical_uuids(uuid_ordinal),
+                                             -- the request's UUIDv7 as a registry ordinal
+                                             -- (walk 2 op 3, user rulings 2026-12-19); every
+                                             -- event of the request shares it; the uuid string
+                                             -- lives in the sidecar's `historical_uuids`
+                                             -- register -- readers render it back under the
+                                             -- unchanged `write_id` API key
+  write_rank_ordinal INTEGER NOT NULL,   -- the event's 1-based ordinal within its request
+                                          -- (renamed from `write_ordinal`, walk 2 op 1)
   op          TEXT NOT NULL,        -- the verb's recorded class / action token (a batch's op, per op)
   subject_uuid TEXT(36) NOT NULL,   -- the SUBJECT entity the field belongs to
   field       TEXT NOT NULL,        -- the content field name ('intention' for membership, kind for reblades)
@@ -1129,7 +1150,7 @@ CREATE TABLE IF NOT EXISTS history (
                                      -- user ruling 2026-12-06: `created`
                                      -- is not unique to this table)
 );
-CREATE INDEX IF NOT EXISTS idx_history_write ON history (write_id);
+CREATE INDEX IF NOT EXISTS idx_history_write_uuid_ordinal ON history (write_uuid_ordinal);
 CREATE INDEX IF NOT EXISTS idx_history_subject_uuid ON history (subject_uuid, field, timestamp);
 
 -- the blade-order snapshot log: a strictly append-only copy of the post-verb slot
@@ -1155,7 +1176,8 @@ CREATE INDEX IF NOT EXISTS idx_history_subject_uuid ON history (subject_uuid, fi
 -- 2026-12-07 COMPLETE flip; the twin's exemption is untouched).
 CREATE TABLE IF NOT EXISTS historical_blade_order (
   history_ordinal INTEGER NOT NULL,
-  write_id   TEXT(36),
+  write_uuid_ordinal INTEGER,           -- the request's write uuid ordinal (walk 2 op 4;
+                                        -- NO FK -- the history-car rule)
   chain_id   TEXT(36),
   blade_id   TEXT(36),
   blade_pos  INTEGER NOT NULL
@@ -1171,7 +1193,8 @@ CREATE TABLE IF NOT EXISTS historical_blade_order (
 -- outside the full-bijection subject set.
 CREATE TABLE IF NOT EXISTS historical_ruling_order (
   history_ordinal INTEGER NOT NULL,
-  write_id   TEXT(36),
+  write_uuid_ordinal INTEGER,           -- the request's write uuid ordinal (walk 2 op 4;
+                                        -- NO FK -- the history-car rule)
   parent_id  TEXT(36),
   ruling_id  TEXT(36),
   ruling_pos INTEGER NOT NULL
@@ -1208,9 +1231,11 @@ CREATE TABLE IF NOT EXISTS historical_vambrace_ops (
 -- rides as an integer, "soon" as text. id / created / updated excluded
 -- (the anchor row carries the uuid and created; updated is a
 -- machine-timestamp sidekick, never an independent claim).
--- history_ordinal = the claiming row's history_ordinal, 1:1; write_id = the request's
--- UUIDv7 as a regular column (the double anchor, ruled 2026-12-05 - the
--- pair catches a whole payload). open_item / delete mints ZERO rows
+-- history_ordinal = the claiming row's history_ordinal, 1:1; write_uuid_ordinal = the
+-- request's write uuid as a regular column (the double anchor, ruled 2026-12-05 - the
+-- pair catches a whole payload; walk 2 op 4, user rulings 2026-12-19:
+-- write_id TEXT(36) -> write_uuid_ordinal INTEGER, NO FK -- the history-car
+-- rule). open_item / delete mints ZERO rows
 -- here (replay walks the main history as the source of truth; the
 -- delete's single STAMPED row is the record - the delete token joins
 -- the family's stamping lifecycle, ruled 2026-12-05). No history rows
@@ -1229,7 +1254,7 @@ INSERT INTO historical_open_item_states (open_item_state_ordinal, open_item_stat
 
 CREATE TABLE IF NOT EXISTS historical_open_items (
   history_ordinal INTEGER PRIMARY KEY,
-  write_id          TEXT(36),
+  write_uuid_ordinal INTEGER,
   open_item_name_ordinal      INTEGER,
   open_item_state_ordinal INTEGER REFERENCES historical_open_item_states(open_item_state_ordinal),
   open_item_body_ordinal      INTEGER,
@@ -1246,9 +1271,10 @@ CREATE TABLE IF NOT EXISTS historical_open_items (
 -- by walk 1 pass 5 (user rulings 2026-12-19): the nine freeform ordinals denormalize
 -- through nine LEFT JOINs to historical_freeform, each rendering under its
 -- pre-normalization name -- zero reconstruction logic (plain pass-through retains
--- the stored class); the state register JOIN passes through (pass 1).
+-- the stored class); the state register JOIN passes through (pass 1). Walk 2 op 4:
+-- the write anchor renders `w.uuid AS write_id` via the registry JOIN.
 CREATE VIEW IF NOT EXISTS vHistorical_open_items AS
-SELECT f.history_ordinal, f.write_id, f_n.freeform_value AS open_item_name,
+SELECT f.history_ordinal, w.uuid AS write_id, f_n.freeform_value AS open_item_name,
        k.open_item_state, f_b.freeform_value AS open_item_body,
        f_cu.freeform_value AS freeform_current, f_pe.freeform_value AS freeform_pending,
        f_to.freeform_value AS freeform_total, f_nx.freeform_value AS freeform_next,
@@ -1264,7 +1290,8 @@ LEFT JOIN historical_freeform f_to ON f_to.freeform_ordinal = f.freeform_total_o
 LEFT JOIN historical_freeform f_nx ON f_nx.freeform_ordinal = f.freeform_next_ordinal
 LEFT JOIN historical_freeform f_la ON f_la.freeform_ordinal = f.freeform_last_ordinal
 LEFT JOIN historical_freeform f_du ON f_du.freeform_ordinal = f.freeform_due_ordinal
-LEFT JOIN historical_freeform f_pr ON f_pr.freeform_ordinal = f.freeform_priority_ordinal;
+LEFT JOIN historical_freeform f_pr ON f_pr.freeform_ordinal = f.freeform_priority_ordinal
+JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal;
 
 -- the intention-entity family table (Phase 2 visit 3, ruled 2026-12-06;
 -- put + delete first): the COMPLETE POST-PUT image of the
@@ -1282,8 +1309,9 @@ LEFT JOIN historical_freeform f_pr ON f_pr.freeform_ordinal = f.freeform_priorit
 -- here (the visit-2 precedent - replay re-fires delete by uuid off the
 -- anchor; the forensic name no longer rides the row); rename / detach
 -- join at their own visits. history_ordinal = the claiming row's history_ordinal, 1:1
--- (REFERENCES per the ruling-#5 anchor mechanic); write_id = the
--- request's UUIDv7 as a regular column (the double anchor). No history
+-- (REFERENCES per the ruling-#5 anchor mechanic); write_uuid_ordinal = the
+-- request's write uuid as a regular column (the double anchor; walk 2
+-- op 4 -- NO FK, the history-car rule). No history
 -- rows and no history_refs mirror -- the anchor is a pointer, not a
 -- claim; the table sits outside the full-bijection subject set.
 -- Content normalization (walk 1, pass 3; user rulings 2026-12-19):
@@ -1298,7 +1326,7 @@ LEFT JOIN historical_freeform f_pr ON f_pr.freeform_ordinal = f.freeform_priorit
 -- pen birth (the constant ORPHAN_PEN registers like any other value).
 CREATE TABLE IF NOT EXISTS historical_intentions (
   history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
-  write_id   TEXT(36) NOT NULL,
+  write_uuid_ordinal INTEGER NOT NULL,
   intention_name_ordinal INTEGER NOT NULL,
   no_autolink INTEGER NOT NULL DEFAULT 0
 );
@@ -1311,10 +1339,11 @@ CREATE TABLE IF NOT EXISTS historical_intentions (
 -- CHECK/REVIEW surfaces read the view; production rendering keeps the
 -- register JOIN shape.
 CREATE VIEW IF NOT EXISTS vHistorical_intentions AS
-SELECT f.history_ordinal, f.write_id,
+SELECT f.history_ordinal, w.uuid AS write_id,
   fr.freeform_value AS intention_name, f.no_autolink
 FROM historical_intentions f
-LEFT JOIN historical_freeform fr ON fr.freeform_ordinal = f.intention_name_ordinal;
+LEFT JOIN historical_freeform fr ON fr.freeform_ordinal = f.intention_name_ordinal
+JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal;
 -- the membership-event family table (Phase 2 visit 3, ruled 2026-12-06;
 -- the detach visit + the attach op): the chain endpoint of every
 -- `intention / detach` AND `intention / attach` history row - the
@@ -1325,13 +1354,14 @@ LEFT JOIN historical_freeform fr ON fr.freeform_ordinal = f.intention_name_ordin
 -- map-ADD row mints its `intention / attach` ride-along UNDER THE
 -- INTENTION (the hook, ruled + BUILT 2026-12-06; an already-mapped
 -- membership mints nothing -- the no-op check). history_ordinal = the claiming row's history_ordinal,
--- 1:1 (REFERENCES per the ruling-#5 anchor mechanic); write_id = the
--- request's UUIDv7 as a regular column (the double anchor). No history
+-- 1:1 (REFERENCES per the ruling-#5 anchor mechanic); write_uuid_ordinal = the
+-- request's write uuid as a regular column (the double anchor; walk 2
+-- op 4 -- NO FK, the history-car rule). No history
 -- rows and no history_refs mirror -- the anchor is a pointer, not a
 -- claim; the table sits outside the full-bijection subject set.
 CREATE TABLE IF NOT EXISTS historical_chain_intention_map (
   history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
-  write_id   TEXT(36) NOT NULL,
+  write_uuid_ordinal INTEGER NOT NULL,
   chain_id   TEXT(36) NOT NULL
 );
 -- the intention-move family table (Phase 2 visit-3 extension, ruled
@@ -1341,12 +1371,12 @@ CREATE TABLE IF NOT EXISTS historical_chain_intention_map (
 -- JOIN walk"), so the table carries chain_id (the mover) +
 -- to_intention_id (the destination) and never the source. One row
 -- per moved chain (a batch move = N rows, one per chain, under ONE
--- write_id with write_ordinal spanning them). No history rows and no
+-- write_id with write_rank_ordinal spanning them). No history rows and no
 -- history_refs mirror (the anchor is a pointer, not a claim); the
 -- table sits outside the full-bijection subject set.
 CREATE TABLE IF NOT EXISTS historical_intention_moves (
   history_ordinal      INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
-  write_id        TEXT(36) NOT NULL,
+  write_uuid_ordinal INTEGER NOT NULL,
   chain_id        TEXT(36) NOT NULL,
   to_intention_id TEXT(36) NOT NULL
 );
@@ -1371,8 +1401,9 @@ CREATE TABLE IF NOT EXISTS historical_intention_moves (
 -- ZERO rows here (the visit-2 precedent #5: the forensic row carries the
 -- stamp -- op + uuid only; the name no longer rides the row; replay
 -- re-fires the delete by uuid). history_ordinal = the claiming row's history_ordinal, 1:1
--- (REFERENCES per the ruling-#5 anchor mechanic); write_id = the
--- request's UUIDv7 as a regular column (the double anchor). No history
+-- (REFERENCES per the ruling-#5 anchor mechanic); write_uuid_ordinal = the
+-- request's write uuid as a regular column (the double anchor; walk 2
+-- op 4 -- NO FK, the history-car rule). No history
 -- rows and no history_refs mirror -- the anchor is a pointer, not a
 -- claim; the table sits outside the full-bijection subject set.
 -- Content normalization (walk 1, pass 4; user rulings 2026-12-19):
@@ -1388,7 +1419,7 @@ CREATE TABLE IF NOT EXISTS historical_intention_moves (
 -- intention family by the carrier work).
 CREATE TABLE IF NOT EXISTS historical_chains (
   history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
-  write_id   TEXT(36) NOT NULL,
+  write_uuid_ordinal INTEGER NOT NULL,
   chain_name_ordinal INTEGER NOT NULL
 );
 
@@ -1399,10 +1430,11 @@ CREATE TABLE IF NOT EXISTS historical_chains (
 -- precedent; NO stripping aliases). The CHECK/REVIEW surfaces read
 -- the view; production rendering keeps the register JOIN shape.
 CREATE VIEW IF NOT EXISTS vHistorical_chains AS
-SELECT f.history_ordinal, f.write_id,
+SELECT f.history_ordinal, w.uuid AS write_id,
   fr.freeform_value AS chain_name
 FROM historical_chains f
-LEFT JOIN historical_freeform fr ON fr.freeform_ordinal = f.chain_name_ordinal;
+LEFT JOIN historical_freeform fr ON fr.freeform_ordinal = f.chain_name_ordinal
+JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal;
 -- the blade value-address family table (Phase 2 blade-family visit, ruled
 -- 2026-12-07): mirrors the live `blades` row -- a VALUE ADDRESS
 -- table "just like in the live db" (membership and the text value are
@@ -1435,7 +1467,7 @@ LEFT JOIN historical_freeform fr ON fr.freeform_ordinal = f.chain_name_ordinal;
 -- the ruling's substance stands, its storage changed).
 CREATE TABLE IF NOT EXISTS historical_blades (
   history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
-  write_id   TEXT(36) NOT NULL,
+  write_uuid_ordinal INTEGER NOT NULL,
   chain_id   TEXT(36) NOT NULL,
   blade_id   TEXT(36) NOT NULL,
   blade_body_ordinal INTEGER NOT NULL,
@@ -1450,10 +1482,11 @@ CREATE TABLE IF NOT EXISTS historical_blades (
 -- disambiguated name). The CHECK/REVIEW surfaces read the view;
 -- production rendering keeps the register JOIN shape.
 CREATE VIEW IF NOT EXISTS vHistorical_blades AS
-SELECT f.history_ordinal, f.write_id, f.chain_id, f.blade_id,
+SELECT f.history_ordinal, w.uuid AS write_id, f.chain_id, f.blade_id,
   fr.freeform_value AS blade_body, f.reordered
 FROM historical_blades f
-LEFT JOIN historical_freeform fr ON fr.freeform_ordinal = f.blade_body_ordinal;
+LEFT JOIN historical_freeform fr ON fr.freeform_ordinal = f.blade_body_ordinal
+JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal;
 
 -- Phase 2 visit 6 (the reblade family, ruled 2026-12-09): the FLOOR shape
 -- for ALL reblades -- the basic family first (rulings have extra rules
@@ -1552,7 +1585,7 @@ CREATE TABLE IF NOT EXISTS historical_uuids (
 -- op-aware. NO FK (the history-car rule -- verb-aware ordinals).
 CREATE TABLE IF NOT EXISTS historical_reblades (
   history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
-  write_id   TEXT(36) NOT NULL,
+  write_uuid_ordinal INTEGER NOT NULL,
   reblade_kind_ordinal INTEGER NOT NULL REFERENCES historical_reblade_kinds(reblade_kind_ordinal),
   dst_uuid   TEXT(36) NOT NULL,
   note_ordinal INTEGER
@@ -1572,15 +1605,18 @@ CREATE TABLE IF NOT EXISTS historical_reblades (
 -- carry NULL and reblade_put cannot carry ruled-at, protected_kind)
 -- render the OLD parent's uuid from historical_uuids; every other row
 -- renders the freeform text from historical_freeform. A CLEARED note
--- (note_ordinal = 0) misses both joins -> NULL.
+-- (note_ordinal = 0) misses both joins -> NULL. Walk 2 op 4: the view
+-- carries TWO uuid joins -- `u` for the move-note datum, `w` for the
+-- write anchor (`w.uuid AS write_id`).
 CREATE VIEW IF NOT EXISTS vHistorical_reblades AS
-SELECT f.history_ordinal, f.write_id, k.reblade_kind, f.dst_uuid,
+SELECT f.history_ordinal, w.uuid AS write_id, k.reblade_kind, f.dst_uuid,
   CASE WHEN k.reblade_kind = 'ruled-at' AND f.note_ordinal IS NOT NULL
        THEN u.uuid ELSE fr.freeform_value END AS note
 FROM historical_reblades f
 JOIN historical_reblade_kinds k ON k.reblade_kind_ordinal = f.reblade_kind_ordinal
 LEFT JOIN historical_freeform fr ON fr.freeform_ordinal = f.note_ordinal
-LEFT JOIN historical_uuids u ON u.uuid_ordinal = f.note_ordinal;
+LEFT JOIN historical_uuids u ON u.uuid_ordinal = f.note_ordinal
+JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal;
 
 -- Phase 2 visit 7 (the ruling family, ruled 2026-12-18): the WIDE
 -- SNAPSHOT (the open_item precedent) of a ruling's content surface --
@@ -1615,7 +1651,7 @@ INSERT INTO historical_ruling_states (ruling_state_ordinal, ruling_state) VALUES
 
 CREATE TABLE IF NOT EXISTS historical_rulings (
   history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
-  write_id   TEXT(36) NOT NULL,
+  write_uuid_ordinal INTEGER NOT NULL,
   ruling_name_ordinal INTEGER NOT NULL,
   ruling_state_ordinal INTEGER NOT NULL REFERENCES historical_ruling_states(ruling_state_ordinal),
   ruling_body_ordinal INTEGER
@@ -1627,12 +1663,13 @@ CREATE TABLE IF NOT EXISTS historical_rulings (
 -- slots denormalize back through `historical_freeform` (two LEFT JOINs -- the
 -- open_item-pass precedent; pass-through, no reconstruction).
 CREATE VIEW IF NOT EXISTS vHistorical_rulings AS
-SELECT f.history_ordinal, f.write_id, f_n.freeform_value AS ruling_name,
+SELECT f.history_ordinal, w.uuid AS write_id, f_n.freeform_value AS ruling_name,
        k.ruling_state, f_b.freeform_value AS ruling_body
 FROM historical_rulings f
 JOIN historical_ruling_states k ON k.ruling_state_ordinal = f.ruling_state_ordinal
 LEFT JOIN historical_freeform f_n ON f_n.freeform_ordinal = f.ruling_name_ordinal
-LEFT JOIN historical_freeform f_b ON f_b.freeform_ordinal = f.ruling_body_ordinal;
+LEFT JOIN historical_freeform f_b ON f_b.freeform_ordinal = f.ruling_body_ordinal
+JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal;
 
 -- The field sweep (2026-12-18, scratch/HISTORY_FIELD_SWEEP.md -- gitignored)
 -- found the ONE fourth-bucket gap: `chain_merge.into` (the survivor's
@@ -1653,7 +1690,7 @@ LEFT JOIN historical_freeform f_b ON f_b.freeform_ordinal = f.ruling_body_ordina
 -- subject set.
 CREATE TABLE IF NOT EXISTS historical_chain_merges (
   history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
-  write_id   TEXT(36) NOT NULL,
+  write_uuid_ordinal INTEGER NOT NULL,
   into_uuid  TEXT(36) NOT NULL
 );
 ```
@@ -1686,7 +1723,7 @@ slot rides `open_item_state_ordinal` (FK onto the sidecar's own seeded register
 `historical_open_item_states`) since normalization pass 1, user rulings
 2026-12-19; the
 double anchor: the claiming row's `history_ordinal` (the family table's own `history_ordinal` PK) + the request's
-`write_id` as a regular column); `open_item / delete` mints NO family
+`write_uuid_ordinal` as a regular column — walk 2 op 4); `open_item / delete` mints NO family
 row (replay walks the main `history` as the source of truth), and its
 single row carries the family stamp (ruled 2026-12-05: a family's
 delete token joins the stamping lifecycle - `--->[PHASE 2]` during the
@@ -1796,7 +1833,7 @@ every family visited; every op token COMPLETE.
 
 **The three ids and the one-verb law.** A request mints a UUIDv7 `write_id`
 (§1.5) and — for every row-modifying event it causes — one `history` row plus
-its `history_refs` mirror. The row's `write_ordinal` is its 1-based ordinal within
+its `history_refs` mirror. The row's `write_rank_ordinal` is its 1-based ordinal within
 the request; its `history_ordinal` is the dense global emission sequence. **One
 user-requestable verb = one `history_ordinal`:** a request's rows are the PRIMARY
 (the requested verb's own row) plus the RIDE-ALONGS — the request's parameters
@@ -1955,8 +1992,8 @@ modifies no in-scope row mints nothing — a true no-op is not an event.
   normalization walk 1, pass 5 (user rulings 2026-12-19; NULL stays NULL,
   NO clear-tracking), the state slot on its seeded register since pass 1 --
   the view `vHistorical_open_items` denormalizes back (the double anchor:
-  the claiming row's `history_ordinal` (the family table's own `history_ordinal` PK) + the request's `write_id` as a regular
-  column).
+  the claiming row's `history_ordinal` (the family table's own `history_ordinal` PK) + the request's `write_uuid_ordinal`
+  as a regular column — walk 2 op 4).
   **`open_item` `delete`** — one
   row, STAMPED like the put's (ruled 2026-12-05: a family's delete
   token joins the stamping lifecycle - the value slots carry the stamp,
@@ -1975,7 +2012,7 @@ modifies no in-scope row mints nothing — a true no-op is not an event.
   visit-3 stamp; the two NON-subject endpoints — the mover + the
   destination — ride `historical_intention_moves`); `chain` = a single
   chain id-or-name OR an array (a batch of N chains = N rows under ONE
-  `write_id`, `write_ordinal` spanning them — the one-verb ruling's
+  `write_id`, `write_rank_ordinal` spanning them — the one-verb ruling's
   exception: the parameters describe discrete per-chain actions); a
   fresh `to_intention` NAME spawns an `intention / put` ride-along
   emitted BEFORE the move rows; `to` == `from` is a true no-op
@@ -1988,7 +2025,7 @@ modifies no in-scope row mints nothing — a true no-op is not an event.
   cascade trigger set stays EXACTLY the three delete verbs).
 - **`equip`** — the birth frame: the birth event `(key, op vambrace / equip)`
   + the saga event `(key, op vambrace / saga)` ONLY when a saga is supplied —
-  one `write_id`, per-event `write_ordinal`; one genesis row. Phase 2 visit 1
+  one `write_id`, per-event `write_rank_ordinal`; one genesis row. Phase 2 visit 1
   (ruled 2026-12-05): both rows are SPUN OUT — the value slots carry the
   spin-out stamp and the payload rides 1:1 in `historical_vambrace_ops`
   (the equip row: `source_uuid` = the own key; the saga row: `saga` = the
@@ -2091,7 +2128,8 @@ actual post-write slot list, and every group is gapless — max-anchor is safe
 because the anchor is the first row the VERB mints, `history_ordinal` is dense in
 emission order, and earlier groups within W are the intermediate post-op
 states of a batch's earlier ops. Direct lookup: `SELECT … FROM
-historical_blade_order WHERE chain_id = C AND write_id = W ORDER BY blade_pos`.
+historical_blade_order WHERE chain_id = C AND write_uuid_ordinal = W ORDER BY blade_pos`
+(W = the request's write uuid ordinal — walk 2 op 4).
 
 **`historical_ruling_order` — the ruling order's post-verb truth.** The fourth
 ordering axis's twin of the blade-order log, parity invariants verbatim: any
@@ -2107,7 +2145,8 @@ no `history` rows and no `history_refs` mirror (the anchor is a pointer, not a
 claim); the table sits outside the full-bijection subject set. The consumer rule is
 the blade-order one (the maximum-anchor group per (request, parent) is the actual
 post-write slot list; every group gapless). Direct lookup: `SELECT … FROM
-historical_ruling_order WHERE parent_id = P AND write_id = W ORDER BY ruling_pos`. The live
+historical_ruling_order WHERE parent_id = P AND write_uuid_ordinal = W ORDER BY ruling_pos`
+(W = the request's write uuid ordinal — walk 2 op 4). The live
 `ruling_order` has no FK (the parent is polymorphic — chain / blade / open item /
 intention): the three delete verbs sweep a dying parent's slots explicitly
 (intention delete GATES on ruling parents — user ruling 2026-12-18 — so it never sweeps) (§3.22).
@@ -2170,7 +2209,7 @@ funnel); the views `vRulings` / `vHistorical_rulings` expose `ruling_state` AS-I
 NO-stripping rule travels); the API boundary is UNCHANGED (the response key `state`,
 the tool param `state=` on values, the mint default `active`, the plain-value/
 no-state-machine guards — value-level). THE NORMALIZATION SEQUENCE IS COMPLETE
-(all three legs: reblades pass 0, open_item pass 1, ruling pass 2). See §2. CONTENT NORMALIZATION walk 1, pass 1 (user rulings 2026-12-19): `historical_reblades.note` -> `note_ordinal` (polymorphic -- `historical_freeform` for reblade rows, `historical_uuids` for moved ruled-at rows; NO FK -- the history-car rule); the API boundary is UNCHANGED -- `reblade_put`'s `note` param stays a string VALUE and the `note` rendering is unaffected (the CHECK surface `vHistorical_reblades` resolves op-aware). CONTENT NORMALIZATION walk 1, pass 2 (user rulings 2026-12-19): `historical_blades.blade_body` -> `blade_body_ordinal` (the body rides `historical_freeform` -- NO FK -- the history-car rule); the API boundary is UNCHANGED -- `blade_insert` / `blade_edit`'s `text` param stays a string VALUE, and the rendering column keeps the name `blade_body` via the `vHistorical_blades` view's alias. CONTENT NORMALIZATION walk 1, pass 3 (user rulings 2026-12-19): `historical_intentions.intention_name` -> `intention_name_ordinal` (the name rides `historical_freeform` -- NO FK -- the history-car rule); the API boundary is UNCHANGED -- the intention verb's `name` param / response key stays a string VALUE, and the rendering column keeps the name `intention_name` via the `vHistorical_intentions` view's alias. CONTENT NORMALIZATION walk 1, pass 4 (user rulings 2026-12-19): `historical_chains.chain_name` -> `chain_name_ordinal` (the name rides `historical_freeform` -- NO FK -- the history-car rule); the API boundary is UNCHANGED -- the chain verb's `name` param / response key stays a string VALUE, and the rendering column keeps the name `chain_name` via the `vHistorical_chains` view's alias. CONTENT NORMALIZATION walk 1, pass 5 (user rulings 2026-12-19): `historical_open_items`' nine content columns EXCEPT state -> `*_ordinal` (they ride `historical_freeform` -- NO FK -- the history-car rule; the complete-snapshot semantics the user settled: "Every historical_open_item row is a complete snapshot of the live row, just now normalized" -- NULL stays NULL, NO clear-tracking); the view `vHistorical_open_items` was REBUILT to denormalize all nine back to their pre-normalization names (zero reconstruction logic); the API boundary is UNCHANGED -- the `open_item` tool's params (`name` / `text` / `state` / the seven freeform fields) stay values. THE FREEFORM REGISTER ITSELF became STRICT + ANY the same day (the approved solution report, user-ratified 2026-12-19): `freeform_text` -> `freeform_value ANY NOT NULL` (no affinity -- values store AS-IS with their storage class), storage-class-sensitive uniqueness via the expression index `ux_historical_freeform_value (typeof(freeform_value), freeform_value)`, the resolver `_freeform_ordinal` type-aware (cache key (storage class, value)); requires SQLite >= 3.37.0 -- see §2. CONTENT NORMALIZATION walk 1, pass 6 (user rulings 2026-12-19): `historical_rulings`' `ruling_name` / `ruling_body` -> `ruling_name_ordinal` / `ruling_body_ordinal` (they ride `historical_freeform` -- NO FK -- the history-car rule; captured at the put's fresh + O1 sites, shared by the host-side ride-along helpers); the view `vHistorical_rulings` was REBUILT to denormalize both back to their pre-normalization names (the open_item-pass precedent; pass-through); the API boundary is UNCHANGED -- the ruling tool's params stay values. **WALK 1 IS COMPLETE** (all six families: reblade -> blade -> intention -> chain -> open_item -> ruling); walk 2 = the uuid leg, both dbs, pending -- see §2.
+(all three legs: reblades pass 0, open_item pass 1, ruling pass 2). See §2. CONTENT NORMALIZATION walk 1, pass 1 (user rulings 2026-12-19): `historical_reblades.note` -> `note_ordinal` (polymorphic -- `historical_freeform` for reblade rows, `historical_uuids` for moved ruled-at rows; NO FK -- the history-car rule); the API boundary is UNCHANGED -- `reblade_put`'s `note` param stays a string VALUE and the `note` rendering is unaffected (the CHECK surface `vHistorical_reblades` resolves op-aware). CONTENT NORMALIZATION walk 1, pass 2 (user rulings 2026-12-19): `historical_blades.blade_body` -> `blade_body_ordinal` (the body rides `historical_freeform` -- NO FK -- the history-car rule); the API boundary is UNCHANGED -- `blade_insert` / `blade_edit`'s `text` param stays a string VALUE, and the rendering column keeps the name `blade_body` via the `vHistorical_blades` view's alias. CONTENT NORMALIZATION walk 1, pass 3 (user rulings 2026-12-19): `historical_intentions.intention_name` -> `intention_name_ordinal` (the name rides `historical_freeform` -- NO FK -- the history-car rule); the API boundary is UNCHANGED -- the intention verb's `name` param / response key stays a string VALUE, and the rendering column keeps the name `intention_name` via the `vHistorical_intentions` view's alias. CONTENT NORMALIZATION walk 1, pass 4 (user rulings 2026-12-19): `historical_chains.chain_name` -> `chain_name_ordinal` (the name rides `historical_freeform` -- NO FK -- the history-car rule); the API boundary is UNCHANGED -- the chain verb's `name` param / response key stays a string VALUE, and the rendering column keeps the name `chain_name` via the `vHistorical_chains` view's alias. CONTENT NORMALIZATION walk 1, pass 5 (user rulings 2026-12-19): `historical_open_items`' nine content columns EXCEPT state -> `*_ordinal` (they ride `historical_freeform` -- NO FK -- the history-car rule; the complete-snapshot semantics the user settled: "Every historical_open_item row is a complete snapshot of the live row, just now normalized" -- NULL stays NULL, NO clear-tracking); the view `vHistorical_open_items` was REBUILT to denormalize all nine back to their pre-normalization names (zero reconstruction logic); the API boundary is UNCHANGED -- the `open_item` tool's params (`name` / `text` / `state` / the seven freeform fields) stay values. THE FREEFORM REGISTER ITSELF became STRICT + ANY the same day (the approved solution report, user-ratified 2026-12-19): `freeform_text` -> `freeform_value ANY NOT NULL` (no affinity -- values store AS-IS with their storage class), storage-class-sensitive uniqueness via the expression index `ux_historical_freeform_value (typeof(freeform_value), freeform_value)`, the resolver `_freeform_ordinal` type-aware (cache key (storage class, value)); requires SQLite >= 3.37.0 -- see §2. CONTENT NORMALIZATION walk 1, pass 6 (user rulings 2026-12-19): `historical_rulings`' `ruling_name` / `ruling_body` -> `ruling_name_ordinal` / `ruling_body_ordinal` (they ride `historical_freeform` -- NO FK -- the history-car rule; captured at the put's fresh + O1 sites, shared by the host-side ride-along helpers); the view `vHistorical_rulings` was REBUILT to denormalize both back to their pre-normalization names (the open_item-pass precedent; pass-through); the API boundary is UNCHANGED -- the ruling tool's params stay values. **WALK 1 IS COMPLETE** (all six families: reblade -> blade -> intention -> chain -> open_item -> ruling); walk 2 = the uuid leg, both dbs, pending -- see §2. WALK 2 — THE write_id LINEAGE PASS (user rulings 2026-12-19; built first, ahead of the entity families): the timeline's `write_id` STORAGE became `write_uuid_ordinal` (registry ordinal, FKs onto the main `uuids` / sidecar `historical_uuids` registers in history + history_refs; the eleven sidecar family/twin tables carry `write_uuid_ordinal INTEGER` with NO FK — the history-car rule) and `write_ordinal` was renamed `write_rank_ordinal` (walk 2 op 1). The API boundary is UNCHANGED: the `write_id` response key renders the registry's uuid string back (the history verb's rows / trace / list log space / search hits via registry JOINs; the six `vHistorical_*` views render `w.uuid AS write_id`), and `write_index` renders `write_rank_ordinal` via alias; the J7 responses keep the in-hand string; `deflected_writes.group_id` stays TEXT (the noted outlier). Full record: §2's walk-2 paragraph.
 
 No live state in the response: current state is `get`'s single plane, and this
 shape carries no `include_live`.
@@ -2768,7 +2807,7 @@ family row (replay re-fires delete by uuid off the anchor).
   2026-12-06), the two NON-subject endpoints
   riding `historical_intention_moves` (`chain_id` = the mover, `to_intention_id` = the
   destination; NO `history_refs` mirror — outside the full-bijection subject set). A batch
-  of N chains = N move rows under ONE `write_id`, `write_ordinal` spanning them (the one-verb
+  of N chains = N move rows under ONE `write_id`, `write_rank_ordinal` spanning them (the one-verb
   ruling's exception — the parameters describe discrete per-chain actions); atomic
   pass-or-fail. The core principle: a deliberate, discrete entity-relationship action mints
   its own row; an inherent consequence of an aggregate operation doesn't — `chain_merge`'s
