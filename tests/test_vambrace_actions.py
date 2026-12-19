@@ -1319,7 +1319,7 @@ class Acquire(Base):
             now = db.now_ns()
             conn.execute("BEGIN IMMEDIATE")
             conn.execute(
-                "INSERT INTO rulings (ruling_id, name, state, body, "
+                "INSERT INTO rulings (ruling_id, ruling_name, state, body, "
                 "created, updated) VALUES (?, ?, ?, ?, ?, ?)",
                 (new_uuid7(), "First Ruling", "active",
                  "ruling body", now, now))
@@ -1592,7 +1592,7 @@ class Acquire(Base):
                     (val,)).fetchone()["c"] == 1
             self.assertTrue(one("reblade_kinds", "kind", "wibble"))
             self.assertTrue(one("open_item_states", "open_item_state", "stuck"))
-            self.assertTrue(one("ruling_states", "name", "stale"))
+            self.assertTrue(one("ruling_states", "ruling_state", "stale"))
             # the rows landed (the FKs resolved against the upserted rows)
             for table in ("reblades", "open_items", "rulings"):
                 self.assertEqual(

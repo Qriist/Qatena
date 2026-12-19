@@ -490,7 +490,7 @@ class QatenaTestCase(unittest.TestCase):
         attach_sidecar was never called."""
         if getattr(self, "_sidecar", None) is None:
             return []
-        sql = ("SELECT history_ordinal, name, state, body "
+        sql = ("SELECT history_ordinal, ruling_name, state, body "
                "FROM hist.historical_rulings WHERE 1=1")
         args = []
         if history_id is not None:
@@ -564,7 +564,7 @@ class QatenaTestCase(unittest.TestCase):
     def insert_ruling(self, name, state="active", body=None):
         rid, now = new_uuid7(), self._now()
         self.conn.execute(
-            "INSERT INTO rulings (ruling_id,name,state,body,created,updated) "
+            "INSERT INTO rulings (ruling_id,ruling_name,state,body,created,updated) "
             "VALUES (?,?,?,?,?,?)",
             (rid, name, state, body, now, now))
         return rid

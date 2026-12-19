@@ -103,7 +103,7 @@ class SeededRegisters(QatenaTestCase):
         self.assertEqual(got, {"open", "shelved", "resolved"})
 
     def test_ruling_states_exact(self):
-        got = {r["name"] for r in self.conn.execute("SELECT name FROM ruling_states")}
+        got = {r["ruling_state"] for r in self.conn.execute("SELECT ruling_state FROM ruling_states")}
         self.assertEqual(got, {"active", "retracted", "corrected", "final"})
 
 
@@ -652,12 +652,12 @@ class SidecarDdl(unittest.TestCase):
             "PRAGMA table_info(historical_rulings)")}
         self.assertEqual(
             list(cols),
-            ["history_ordinal", "write_id", "name", "state", "body"])
+            ["history_ordinal", "write_id", "ruling_name", "state", "body"])
         self.assertEqual(cols["write_id"], "TEXT(36)")
         notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
             "PRAGMA table_info(historical_rulings)")}
         self.assertEqual(notnull["write_id"], 1)
-        self.assertEqual(notnull["name"], 1)
+        self.assertEqual(notnull["ruling_name"], 1)
         self.assertEqual(notnull["state"], 1)
         self.assertEqual(notnull["body"], 0)
 

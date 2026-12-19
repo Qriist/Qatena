@@ -56,7 +56,7 @@ _ENDPOINTS = (
     ("intention", "intentions", "intention_name"),
     ("blade", "blades", None),   # no name column; reported as its chain's name
     ("open_item", "open_items", "open_item_name"),
-    ("ruling", "rulings", "name"),
+    ("ruling", "rulings", "ruling_name"),
 )
 
 
@@ -401,7 +401,7 @@ def _mint_events(conn, write_id, tx):
         # blade_id + blade_text + the reordered flag -- every claiming
         # row gets exactly one family row, PK 1:1); the ruling family
         # (visit 7) -- `ruling / put` CONTENT rows (field 'name') ->
-        # historical_rulings (name / state / body -- the wide
+        # historical_rulings (ruling_name / state / body -- the wide
         # snapshot); `ruling / put` EDGE rows (field 'ruled-at' -- the
         # split clones + the rescue parent-gains) AND `ruling / move`
         # / `ruling / detach` -> historical_reblades (F5 UNIFIED:
@@ -481,7 +481,7 @@ def _mint_events(conn, write_id, tx):
                 if raw_field == "name":
                     conn.execute(
                         "INSERT INTO hist.historical_rulings "
-                        "(history_ordinal, write_id, name, state, body) "
+                        "(history_ordinal, write_id, ruling_name, state, body) "
                         "VALUES (?, ?, ?, ?, ?)",
                         (hid, write_id, *family))
                 else:
@@ -2378,6 +2378,10 @@ _OPEN_ITEM_GET_SELECT = (
     "freeform_total AS freeform_total, freeform_next AS freeform_next, "
     "freeform_last AS freeform_last, freeform_due AS freeform_due, "
     "freeform_priority AS freeform_priority FROM open_items")
+_RULING_GET_SELECT = (
+    "SELECT ruling_id AS ruling_id, ruling_name AS name, "
+    "state AS state, body AS body, created AS created, updated AS updated "
+    "FROM rulings")
 
 
 def _h_get(conn, args):
@@ -2400,7 +2404,8 @@ def _h_get(conn, args):
             for table, idcol in (("intentions", "intention_id"),
                                 ("open_items", "open_item_id"), ("rulings", "ruling_id")):
                 sel = {"intentions": _INTENTION_GET_SELECT,
-                       "open_items": _OPEN_ITEM_GET_SELECT}.get(
+                       "open_items": _OPEN_ITEM_GET_SELECT,
+                       "rulings": _RULING_GET_SELECT}.get(
                     table, f"SELECT * FROM {table}")
                 row = conn.execute(f"{sel} WHERE {idcol} = ?", (uid,)).fetchone()
                 if row is not None:
@@ -2431,7 +2436,7 @@ _SEARCH_SOURCES = {
     "blade": [("blades", "text", "chain_name")],
     "intention": [("intentions", "intention_name", "intention_name")],
     "open_item": [("open_items", "open_item_name", "open_item_name"), ("open_items", "text", "open_item_name")],
-    "ruling": [("rulings", "name", "name"), ("rulings", "body", "name")],
+    "ruling": [("rulings", "ruling_name", "ruling_name"), ("rulings", "body", "ruling_name")],
 }
 # the timeline probe (SPEC 3.17): the sidecar's event rows -- the
 # request's op, the field name, and the old/new values. A hit's id is
@@ -2623,13 +2628,16 @@ def _h_list(conn, args):
         table = {"open_item": "open_items", "ruling": "rulings"}[space]
         # 2026-12-18 naming pass: open_items' storage column renamed
         # (name -> open_item_name); the render key stays "name"
-        # (deferred-API), so the open_item select aliases it back
-        namecol = {"open_item": "open_item_name", "ruling": "name"}[space]
+        # (deferred-API), so those selects alias them back (ruling joined the
+        # 2026-12-18 pass)
+        namecol = {"open_item": "open_item_name", "ruling": "ruling_name"}[space]
         select = (f"SELECT open_item_id, open_item_name AS name, state, text, "
                   "created, updated, freeform_current, freeform_pending, "
                   "freeform_total, freeform_next, freeform_last, freeform_due, "
                   "freeform_priority FROM open_items WHERE "
-                  if space == "open_item" else f"SELECT * FROM {table} WHERE ")
+                  if space == "open_item" else (
+                  "SELECT ruling_id, ruling_name AS name, state, body, "
+                  "created, updated FROM rulings WHERE "))
         from_where = f"FROM {table} WHERE "
         order = {"open_item": "ORDER BY created, open_item_id",
                  "ruling": "ORDER BY created, ruling_id"}.get(
@@ -3549,11 +3557,11 @@ def _h_intention_delete(conn, args, tx):
     # detached or moved off first). An empty pen stays deletable; the
     # next orphanage re-mints it (lookup-then-birth).
     ruling_parents = [
-        r["name"] for r in conn.execute(
-            "SELECT ru.name FROM reblades rb "
+        r["ruling_name"] for r in conn.execute(
+            "SELECT ru.ruling_name FROM reblades rb "
             "JOIN rulings ru ON ru.ruling_id = rb.dst_uuid "
             "WHERE rb.src_uuid = ? AND rb.kind = ? "
-            "ORDER BY ru.name COLLATE NOCASE",
+            "ORDER BY ru.ruling_name COLLATE NOCASE",
             (sid, RULED_AT))
     ]
     if ruling_parents:
@@ -3645,10 +3653,10 @@ def _ruling_check_state(conn, state):
     if not isinstance(state, str):
         raise VerbError("validation_failed", "state must be a string")
     if conn.execute(
-        "SELECT 1 FROM ruling_states WHERE name = ?", (state,)
+        "SELECT 1 FROM ruling_states WHERE ruling_state = ?", (state,)
     ).fetchone() is None:
-        known = [r["name"] for r in conn.execute(
-            "SELECT name FROM ruling_states ORDER BY name")]
+        known = [r["ruling_state"] for r in conn.execute(
+            "SELECT ruling_state FROM ruling_states ORDER BY ruling_state")]
         raise VerbError(
             "validation_failed", f"unknown state {state!r} (known: {known})")
     return state
@@ -3698,7 +3706,7 @@ def _ruling_response(row, parents, orphaned=None):
         v = row[k]
         if v is None:
             continue
-        out["id" if k == "ruling_id" else k] = (
+        out["id" if k == "ruling_id" else ("name" if k == "ruling_name" else k)] = (
             ns_to_iso(v) if k in ("created", "updated") else v)
     out["parents"] = parents
     if orphaned is not None:
@@ -3724,7 +3732,7 @@ def _ruling_cascade(conn, dying_parents):
     killed = []
     seen = set()
     for r in conn.execute(
-            "SELECT DISTINCT r.ruling_id, r.name FROM rulings r "
+            "SELECT DISTINCT r.ruling_id, r.ruling_name FROM rulings r "
             "JOIN reblades rb ON rb.dst_uuid = r.ruling_id AND rb.kind = ? "
             "WHERE rb.src_uuid IN ("
             + ",".join("?" * len(dying_parents)) + ")",
@@ -3738,7 +3746,7 @@ def _ruling_cascade(conn, dying_parents):
         if rest == 0:  # every live parent died: the ruling dies with them
             conn.execute("DELETE FROM reblades WHERE src_uuid = ?", (r["ruling_id"],))
             conn.execute("DELETE FROM rulings WHERE ruling_id = ?", (r["ruling_id"],))
-            killed.append({"id": r["ruling_id"], "name": r["name"]})
+            killed.append({"id": r["ruling_id"], "name": r["ruling_name"]})
     return killed
 
 
@@ -3769,11 +3777,11 @@ def _host_rulings(conn, tx, host_id, entries):
         if body is not None and not isinstance(body, str):
             raise VerbError("validation_failed", "body must be a string")
         row = conn.execute(
-            "SELECT * FROM rulings WHERE name = ?", (name,)).fetchone()
+            "SELECT * FROM rulings WHERE ruling_name = ?", (name,)).fetchone()
         if row is None:
             rid = new_uuid7()
             conn.execute(
-                "INSERT INTO rulings (ruling_id, name, state, body, created, updated) "
+                "INSERT INTO rulings (ruling_id, ruling_name, state, body, created, updated) "
                 "VALUES (?, ?, ?, ?, ?, ?)",
                 (rid, name, state or "active", body, tx.now, tx.now))
             # the ride-along: a first appearance is a change (array order)
@@ -3783,7 +3791,7 @@ def _host_rulings(conn, tx, host_id, entries):
                 "SELECT * FROM rulings WHERE ruling_id = ?", (rid,)).fetchone())
             final_name = name
         else:
-            rid, final_name = row["ruling_id"], row["name"]
+            rid, final_name = row["ruling_id"], row["ruling_name"]
             changed = []
             if state is not None and row["state"] != state:
                 changed.append(("state", state))
@@ -3799,7 +3807,7 @@ def _host_rulings(conn, tx, host_id, entries):
                 idx = len(tx.revisions)
                 tx.revisions.append(
                     (_op_token("ruling", "put"), rid, "name",
-                     row["name"], row["name"]))
+                     row["ruling_name"], row["ruling_name"]))
                 tx.families[idx] = _ruling_family_row(conn.execute(
                     "SELECT * FROM rulings WHERE ruling_id = ?", (rid,)).fetchone())
         # the host edge + slot: disk-only; a FRESH edge touches the host
@@ -3827,15 +3835,15 @@ def _find_ruling(conn, args):
             raise VerbError("not_found", f"ruling {i} not found")
         if n is not None:
             _need_str(n, "name")
-            if row["name"].casefold() != n.casefold():
+            if row["ruling_name"].casefold() != n.casefold():
                 raise VerbError(
                     "validation_failed",
                     f"name {n!r} does not match ruling {i} "
-                    f"(current name {row['name']!r})")
+                    f"(current name {row['ruling_name']!r})")
         return row
     if n is not None:
         _need_str(n, "name")
-        row = conn.execute("SELECT * FROM rulings WHERE name = ?", (n,)).fetchone()
+        row = conn.execute("SELECT * FROM rulings WHERE ruling_name = ?", (n,)).fetchone()
         if row is None:
             raise VerbError("not_found", f"ruling {n!r} not found")
         return row
@@ -3854,7 +3862,7 @@ def _ruling_family_row(row):
     fires the put with the snapshot's columns supplied; the live
     verb's presence-masked diffing absorbs the unchanged columns and
     reproduces exactly the changed ones."""
-    return (row["name"], row["state"], row["body"])
+    return (row["ruling_name"], row["state"], row["body"])
 
 
 def _h_ruling(conn, args, tx):
@@ -3916,14 +3924,14 @@ def _h_ruling_put(conn, args, tx):
             "SELECT * FROM rulings WHERE ruling_id = ?", (i,)).fetchone()
         if row is None:
             raise VerbError("not_found", f"id {i} does not resolve to a ruling")
-        if name is not None and row["name"].casefold() != name.casefold():
+        if name is not None and row["ruling_name"].casefold() != name.casefold():
             # an id-addressed put is not a rename: name is the creation key
             raise VerbError(
                 "validation_failed",
-                f"ruling id {i} is named {row['name']!r}, not {name!r}")
+                f"ruling id {i} is named {row['ruling_name']!r}, not {name!r}")
     elif name is not None:
         row = conn.execute(
-            "SELECT * FROM rulings WHERE name = ?", (name,)).fetchone()
+            "SELECT * FROM rulings WHERE ruling_name = ?", (name,)).fetchone()
 
     # `parents` (ruled 2026-12-04): REQUIRED on a fresh mint (a
     # free-floating ruling cannot exist); OPTIONAL on an update -- a
@@ -3940,7 +3948,7 @@ def _h_ruling_put(conn, args, tx):
         rid = new_uuid7()
         final_state = state if state is not None else "active"
         conn.execute(
-            "INSERT INTO rulings (ruling_id, name, state, body, created, updated) "
+            "INSERT INTO rulings (ruling_id, ruling_name, state, body, created, updated) "
             "VALUES (?, ?, ?, ?, ?, ?)",
             (rid, name, final_state, body, tx.now, tx.now))
         fresh_idx = len(tx.revisions)
@@ -3976,7 +3984,7 @@ def _h_ruling_put(conn, args, tx):
     if not created and (row_changed or fresh_parents):
         o1_idx = len(tx.revisions)
         tx.revisions.append(
-            (tx.op, rid, "name", row["name"], row["name"]))
+            (tx.op, rid, "name", row["ruling_name"], row["ruling_name"]))
     if fresh_parents:
         tx.snapshot_ruling_order(conn, fresh_parents)
 
@@ -3988,7 +3996,7 @@ def _h_ruling_put(conn, args, tx):
         tx.families[fresh_idx] = _ruling_family_row(fresh)
     elif o1_idx is not None:
         tx.families[o1_idx] = _ruling_family_row(fresh)
-    out = {"id" if k == "ruling_id" else k: v
+    out = {"id" if k == "ruling_id" else ("name" if k == "ruling_name" else k): v
            for k, v in _bare(fresh).items()}
     if i is None:
         out["created"] = created
@@ -4008,7 +4016,7 @@ def _h_ruling_move(conn, args, tx):
     has no single old parent); a move onto the current parent is a true
     no-op (zero events, no order churn)."""
     row = _find_ruling(conn, args)
-    rid, rname = row["ruling_id"], row["name"]
+    rid, rname = row["ruling_id"], row["ruling_name"]
     to_parent = args.get("to_parent")
     if not isinstance(to_parent, str) or not to_parent:
         raise VerbError("validation_failed", "to_parent is required (a parent uuid)")
@@ -4076,7 +4084,7 @@ def _h_ruling_detach(conn, args, tx):
     not_empty-shaped, deflected like every guard refusal; the response
     routes to ruling delete force1 (the sole death gate)."""
     row = _find_ruling(conn, args)
-    rid, rname = row["ruling_id"], row["name"]
+    rid, rname = row["ruling_id"], row["ruling_name"]
     listed = _check_parents(conn, args.get("parents"))
     live = _ruling_parents(conn, rid)
     live_set = set(live)
@@ -4170,7 +4178,7 @@ def _h_ruling_delete(conn, args, tx):
     zero-live-parents ruling death is inherent / unclaimed /
     re-derived (the cascade-killed reporting at the delete verbs)."""
     row = _find_ruling(conn, args)
-    rid, rname = row["ruling_id"], row["name"]
+    rid, rname = row["ruling_id"], row["ruling_name"]
     live = _ruling_parents(conn, rid)
     if not args.get("force1") or len(live) != 1:
         plist = ", ".join(live) if live else "(none)"
@@ -4200,7 +4208,7 @@ def _h_ruling_delete(conn, args, tx):
     _rebuild_ruling_order(
         conn, sole, [x for x in _parent_list(conn, sole) if x != rid])
     tx.snapshot_ruling_order(conn, [sole])
-    out = {"id" if k == "ruling_id" else k: v
+    out = {"id" if k == "ruling_id" else ("name" if k == "ruling_name" else k): v
            for k, v in _bare(row).items()}
     out["incoming"] = [_reblade_dict(r) for r in incoming]
     return out

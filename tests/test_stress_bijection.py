@@ -1465,7 +1465,7 @@ class StressBijection(unittest.TestCase):
                      "state": "final",
                      "parents": [rpar1, rpar2]}, {})
         r1 = self._q(
-            "SELECT ruling_id FROM rulings WHERE name = 'Stress Ruling One'")["ruling_id"]
+            "SELECT ruling_id FROM rulings WHERE ruling_name = 'Stress Ruling One'")["ruling_id"]
         self._write("R4 ruling put (gained parent: O1 row + slot)",
                     "ruling",
                     {"action": "put", "id": r1,
@@ -1478,7 +1478,7 @@ class StressBijection(unittest.TestCase):
                      "parents": [r4p1, r4p2]},
                     {"r_touched": [r4p1, r4p2]})
         r4 = self._q(
-            "SELECT ruling_id FROM rulings WHERE name = 'Stress Ruling Two'")["ruling_id"]
+            "SELECT ruling_id FROM rulings WHERE ruling_name = 'Stress Ruling Two'")["ruling_id"]
         self._write("R6 ruling detach (one of two: no rescue)", "ruling",
                     {"action": "detach", "id": r4, "parents": [r4p1]},
                     {"r_touched": [r4p1]})
@@ -1585,9 +1585,9 @@ class StressBijection(unittest.TestCase):
                      "parents": [sp]},
                     {"r_touched": [sp]})
         rm = self._q(
-            "SELECT ruling_id FROM rulings WHERE name = 'Split Move R'")["ruling_id"]
+            "SELECT ruling_id FROM rulings WHERE ruling_name = 'Split Move R'")["ruling_id"]
         rs = self._q(
-            "SELECT ruling_id FROM rulings WHERE name = 'Split Stay R'")["ruling_id"]
+            "SELECT ruling_id FROM rulings WHERE ruling_name = 'Split Stay R'")["ruling_id"]
         self._write("R16 chain_split (ruling dispositions: clone + move "
                     "+ stay; the driver anchors BOTH order snapshots)",
                     "chain_split",

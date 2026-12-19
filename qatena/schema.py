@@ -105,13 +105,13 @@ STATEMENTS = [
   freeform_priority TEXT    DEFAULT NULL
 )""",
     """CREATE TABLE IF NOT EXISTS ruling_states (
-  name TEXT NOT NULL PRIMARY KEY
+  ruling_state TEXT NOT NULL PRIMARY KEY
 )""",
-    "INSERT OR IGNORE INTO ruling_states (name) VALUES ('active'), ('retracted'), ('corrected'), ('final')",
+    "INSERT OR IGNORE INTO ruling_states (ruling_state) VALUES ('active'), ('retracted'), ('corrected'), ('final')",
     """CREATE TABLE IF NOT EXISTS rulings (
   ruling_id TEXT(36) NOT NULL PRIMARY KEY,
-  name    TEXT    NOT NULL UNIQUE COLLATE NOCASE,
-  state   TEXT    NOT NULL REFERENCES ruling_states(name),
+  ruling_name    TEXT    NOT NULL UNIQUE COLLATE NOCASE,
+  state   TEXT    NOT NULL REFERENCES ruling_states(ruling_state),
   body    TEXT,
   created INTEGER NOT NULL,
   updated INTEGER NOT NULL
@@ -562,7 +562,7 @@ SIDECAR_STATEMENTS = [
     """CREATE TABLE IF NOT EXISTS historical_rulings (
     history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
     write_id   TEXT(36) NOT NULL,
-    name       TEXT    NOT NULL,
+    ruling_name       TEXT    NOT NULL,
     state      TEXT    NOT NULL,
     body       TEXT
 )""",
