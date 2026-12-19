@@ -99,7 +99,8 @@ to drive the timeline at all — the system's own footprint.
 - **Reconciliation** (`blade_edit`): the blade's outgoing `name-ref` reblades are recomputed
   from scratch; stale ones are deleted, new ones minted. Both lists appear in the response.
 - Registered alias set = the name columns of the chain, intention, and open item
-  tables (chain names, intention names with `no_autolink=0`, open item names).
+  tables (`chain_name` / `intention_name` / `open_item_name` -- chain names, intention
+  names with `no_autolink=0`, open item names).
   Rulings are NEVER autolink targets (ruled 2026-12-03): ruling parentage is the
   explicit `ruled-at` edge family (the `ruling` verb, §3.22), never word-boundary
   matching.
@@ -168,14 +169,14 @@ PRAGMA busy_timeout = 5000;
 ```sql
 CREATE TABLE chains (
   chain_id TEXT(36) NOT NULL PRIMARY KEY,           -- UUIDv7
-  name    TEXT    NOT NULL UNIQUE COLLATE NOCASE,  -- alias
+  chain_name TEXT NOT NULL UNIQUE COLLATE NOCASE,  -- alias
   created INTEGER NOT NULL,                        -- Unix ns
   updated INTEGER NOT NULL
 );
 
 CREATE TABLE intentions (
   intention_id TEXT(36) NOT NULL PRIMARY KEY,       -- UUIDv7
-  name        TEXT    NOT NULL UNIQUE COLLATE NOCASE,
+  intention_name TEXT NOT NULL UNIQUE COLLATE NOCASE,
   created     INTEGER NOT NULL,
   updated     INTEGER NOT NULL
 );
@@ -269,14 +270,14 @@ CREATE INDEX IF NOT EXISTS idx_history_refs_write ON history_refs (write_id);
 CREATE INDEX IF NOT EXISTS idx_history_refs_subject_uuid ON history_refs (subject_uuid, write_id);
 
 CREATE TABLE open_item_states (
-  name TEXT NOT NULL PRIMARY KEY
+  open_item_state TEXT NOT NULL PRIMARY KEY
 );
-INSERT INTO open_item_states (name) VALUES ('open'), ('shelved'), ('resolved');
+INSERT INTO open_item_states (open_item_state) VALUES ('open'), ('shelved'), ('resolved');
 
 CREATE TABLE open_items (
   open_item_id TEXT(36) NOT NULL PRIMARY KEY,
-  name    TEXT    NOT NULL UNIQUE COLLATE NOCASE,
-  state   TEXT    NOT NULL REFERENCES open_item_states(name),
+  open_item_name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  state   TEXT    NOT NULL REFERENCES open_item_states(open_item_state),
   text    TEXT,
   created INTEGER NOT NULL,
   updated INTEGER NOT NULL,
@@ -290,14 +291,14 @@ CREATE TABLE open_items (
 );
 
 CREATE TABLE ruling_states (
-  name TEXT NOT NULL PRIMARY KEY
+  ruling_state TEXT NOT NULL PRIMARY KEY
 );
-INSERT INTO ruling_states (name) VALUES ('active'), ('retracted'), ('corrected'), ('final');
+INSERT INTO ruling_states (ruling_state) VALUES ('active'), ('retracted'), ('corrected'), ('final');
 
 CREATE TABLE rulings (
   ruling_id TEXT(36) NOT NULL PRIMARY KEY,
-  name    TEXT    NOT NULL UNIQUE COLLATE NOCASE,
-  state   TEXT    NOT NULL REFERENCES ruling_states(name),
+  ruling_name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  state   TEXT    NOT NULL REFERENCES ruling_states(ruling_state),
   body    TEXT,
   created INTEGER NOT NULL,
   updated INTEGER NOT NULL
@@ -990,7 +991,7 @@ CREATE TABLE IF NOT EXISTS historical_vambrace_ops (
 CREATE TABLE IF NOT EXISTS historical_open_items (
   history_ordinal   INTEGER PRIMARY KEY,
   write_id          TEXT(36),
-  name              TEXT,
+  open_item_name    TEXT,
   state             TEXT,
   text              TEXT,
   freeform_current  INTEGER   DEFAULT NULL,
@@ -1004,7 +1005,7 @@ CREATE TABLE IF NOT EXISTS historical_open_items (
 -- the intention-entity family table (Phase 2 visit 3, ruled 2026-12-06;
 -- put + delete first): the COMPLETE POST-PUT image of the
 -- intentions row an `intention / put` claims - the wide SNAPSHOT
--- shape (visit 2's precedent): name + no_autolink are the row's ENTIRE
+-- shape (visit 2's precedent): intention_name + no_autolink are the row's ENTIRE
 -- content surface; id / created / updated excluded (the anchor row
 -- carries the uuid and created), and the subject uuid is excluded too
 -- ("derived on the JOIN walk" - the family tables never repeat the
@@ -1024,7 +1025,7 @@ CREATE TABLE IF NOT EXISTS historical_open_items (
 CREATE TABLE IF NOT EXISTS historical_intentions (
   history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
   write_id   TEXT(36) NOT NULL,
-  name       TEXT NOT NULL,
+  intention_name TEXT NOT NULL,
   no_autolink INTEGER NOT NULL DEFAULT 0
 );
 -- the membership-event family table (Phase 2 visit 3, ruled 2026-12-06;
@@ -1076,7 +1077,7 @@ CREATE TABLE IF NOT EXISTS historical_intention_moves (
 -- its value slot) and ALSO carries that name here, anchored on the
 -- driver's history_ordinal (user ruling 2026-12-07 -- a standard header, no
 -- specialized table).
--- `name` is NOT NULL -- a chain always has a name (birth requires it,
+-- `chain_name` is NOT NULL -- a chain always has a name (birth requires it,
 -- rename always sets it, no clear path); id / created / updated excluded
 -- (the anchor row carries the uuid and created). `chain / delete` mints
 -- ZERO rows here (the visit-2 precedent #5: the forensic row carries the
@@ -1089,7 +1090,7 @@ CREATE TABLE IF NOT EXISTS historical_intention_moves (
 CREATE TABLE IF NOT EXISTS historical_chains (
   history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
   write_id   TEXT(36) NOT NULL,
-  name       TEXT NOT NULL
+  chain_name TEXT NOT NULL
 );
 -- the blade value-address family table (Phase 2 blade-family visit, ruled
 -- 2026-12-07): mirrors the live `blades` row -- a VALUE ADDRESS
@@ -1164,7 +1165,7 @@ CREATE TABLE IF NOT EXISTS historical_reblades (
 CREATE TABLE IF NOT EXISTS historical_rulings (
   history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
   write_id   TEXT(36) NOT NULL,
-  name       TEXT    NOT NULL,
+  ruling_name TEXT    NOT NULL,
   state      TEXT    NOT NULL,
   body       TEXT
 );
@@ -1655,7 +1656,7 @@ digit-based will be `<thing>_ordinal`.") renamed the ONE remaining digit-based
 ID column: `deflected_writes.id` → `deflected_write_ordinal` (AUTOINCREMENT kept,
 column stays first). The deflected-row renderer maps the column BACK to the `id`
 response key (the bare records under `list` space `deflected_write` and the clear
-response), and the `deflected_write` tool's `id` parameter is unchanged — the API pass is deferred (user ruling 2026-12-18). Entity-PK stage (same day, user rulings 2026-12-18, under the same governing convention + the incremental directive -- one rename per checkpointed commit, each gated by the full suite + stress seeds): the five entity tables' UUIDv7 PK columns were renamed to their `<thing>_id` monikers -- `open_items.open_item_id`, `rulings.ruling_id`, `chain_intentions.intention_id`, `chain_blades.blade_id`, `chain_headers.chain_id`. The API surface is UNCHANGED: the render boundaries keep the `id` response key (the `_oi_render` / `_ruling_response` / `_intention_rec` / snapshot remaps, the autolink-registry + autoexport-stack `AS id` aliases, the get/list/search idcol maps), the tool parameters stay `id`, the error text stays. The FK/slot columns that already carried the names (`chain_blades.chain_id`, `chain_intention_map.intention_id`, `blade_order.blade_id`, `ruling_order.ruling_id`) kept theirs; after the hub rename `chain_headers.chain_id` (PK) shares its name with those FK/slot columns -- the joining SQL is alias-qualified. The API pass (response keys -> the actual types, `chain_id` instead of `id`) remains deferred to its own pass (user ruling 2026-12-18). POS family (same day, user ruling 2026-12-18 -- "change blade_order.pos to blade_order.blade_pos / change rulings.pos to rulings.ruling_pos / apply to both dbs" -- partially revising the companion ruling "pos can stay as-is" for the COLUMN NAMES): the two ordering tables' duplicate `pos` columns were disambiguated per table -- `blade_order.pos` -> `blade_pos`, `ruling_order.pos` -> `ruling_pos`, in BOTH dbs (main + the sidecar twins `historical_blade_order` / `historical_ruling_order`). The response keys stay `pos`: the blade-side render boundaries alias `blade_pos AS pos` (the chain composite, the autoexport stack signature, the mythos codec); the ruling side renders no pos at all (`ruling_order` is absent from mythos + autoexport). The API pass (response keys -> the actual types) remains deferred to its own pass. Table renames (same day, user ruling 2026-12-18 -- "Let's adjust the table names. 1) chain_blades = blades 2) chain_headers = chains 3) chain_intentions = intentions / apply to both dbs"): the three entity tables were renamed to their space/stack vocabulary -- `chain_headers` -> `chains`, `chain_blades` -> `blades`, `chain_intentions` -> `intentions` -- with the sidecar twins: `historical_chain_headers` -> `historical_chains`, `historical_chain_blades` -> `historical_blades`, `historical_chain_intentions` -> `historical_intentions`. The mythos SPACES already carried these names -- the rename aligns the TABLES with the existing space/stack vocabulary; no file-format or space-key change. The FK clauses retargeted (blades.chain_id / chain_intention_map.chain_id / blade_order.chain_id -> REFERENCES chains(chain_id); chain_intention_map.intention_id -> REFERENCES intentions(intention_id)); `chain_intention_map` / `historical_chain_intention_map` / `historical_chain_merges` keep their names (not on the ruling's list). Checkpoints `9f0a48b` / `66b6aa6` / `61c3fad`; the API surface is UNCHANGED (the response keys / params stay; the API pass remains deferred).
+response), and the `deflected_write` tool's `id` parameter is unchanged — the API pass is deferred (user ruling 2026-12-18). Entity-PK stage (same day, user rulings 2026-12-18, under the same governing convention + the incremental directive -- one rename per checkpointed commit, each gated by the full suite + stress seeds): the five entity tables' UUIDv7 PK columns were renamed to their `<thing>_id` monikers -- `open_items.open_item_id`, `rulings.ruling_id`, `chain_intentions.intention_id`, `chain_blades.blade_id`, `chain_headers.chain_id`. The API surface is UNCHANGED: the render boundaries keep the `id` response key (the `_oi_render` / `_ruling_response` / `_intention_rec` / snapshot remaps, the autolink-registry + autoexport-stack `AS id` aliases, the get/list/search idcol maps), the tool parameters stay `id`, the error text stays. The FK/slot columns that already carried the names (`chain_blades.chain_id`, `chain_intention_map.intention_id`, `blade_order.blade_id`, `ruling_order.ruling_id`) kept theirs; after the hub rename `chain_headers.chain_id` (PK) shares its name with those FK/slot columns -- the joining SQL is alias-qualified. The API pass (response keys -> the actual types, `chain_id` instead of `id`) remains deferred to its own pass (user ruling 2026-12-18). POS family (same day, user ruling 2026-12-18 -- "change blade_order.pos to blade_order.blade_pos / change rulings.pos to rulings.ruling_pos / apply to both dbs" -- partially revising the companion ruling "pos can stay as-is" for the COLUMN NAMES): the two ordering tables' duplicate `pos` columns were disambiguated per table -- `blade_order.pos` -> `blade_pos`, `ruling_order.pos` -> `ruling_pos`, in BOTH dbs (main + the sidecar twins `historical_blade_order` / `historical_ruling_order`). The response keys stay `pos`: the blade-side render boundaries alias `blade_pos AS pos` (the chain composite, the autoexport stack signature, the mythos codec); the ruling side renders no pos at all (`ruling_order` is absent from mythos + autoexport). The API pass (response keys -> the actual types) remains deferred to its own pass. Table renames (same day, user ruling 2026-12-18 -- "Let's adjust the table names. 1) chain_blades = blades 2) chain_headers = chains 3) chain_intentions = intentions / apply to both dbs"): the three entity tables were renamed to their space/stack vocabulary -- `chain_headers` -> `chains`, `chain_blades` -> `blades`, `chain_intentions` -> `intentions` -- with the sidecar twins: `historical_chain_headers` -> `historical_chains`, `historical_chain_blades` -> `historical_blades`, `historical_chain_intentions` -> `historical_intentions`. The mythos SPACES already carried these names -- the rename aligns the TABLES with the existing space/stack vocabulary; no file-format or space-key change. The FK clauses retargeted (blades.chain_id / chain_intention_map.chain_id / blade_order.chain_id -> REFERENCES chains(chain_id); chain_intention_map.intention_id -> REFERENCES intentions(intention_id)); `chain_intention_map` / `historical_chain_intention_map` / `historical_chain_merges` keep their names (not on the ruling's list). Checkpoints `9f0a48b` / `66b6aa6` / `61c3fad`; the API surface is UNCHANGED (the response keys / params stay; the API pass remains deferred). NAME FAMILY (same day, user rulings 2026-12-18 -- "chains.name = chain_name / intentions.name = intention_name / open_item_states.name = open_item_state / open_items.name = open_item_name / ruling_states.name = ruling_state / rulings.name = ruling_name"): the six generic `name` columns were disambiguated per table -- the four entity tables' name columns to their `<thing>_name` monikers and the two state registers' PK columns to `open_item_state` / `ruling_state`, the FK clauses retargeted (`open_items.state REFERENCES open_item_states(open_item_state)`, `rulings.state REFERENCES ruling_states(ruling_state)`). STANDING RULE (user ruling 2026-12-18, verbatim): "unless explicitly mentioned for whatever reason, the column renames apply to their live AND historical tables." -- the four twins (`historical_chains` / `historical_intentions` / `historical_open_items` / `historical_rulings`) renamed with their live tables; this generalizes the Stage 1b surface-first rule for all future renames. Checkpoints `e1eada9` / `6fcdac4` / `74e7a36` / `674b73c`. The API surface is UNCHANGED: response keys stay `name` / `state` -- the render-boundary remaps (`_oi_render` / `_ruling_response` / `_intention_rec` / the snapshot remaps) and the select / registry / autoexport `AS` aliases carry them; `deflected_writes` is OFF-LIMITS until its own pass (user ruling 2026-12-18). The API pass (response keys -> the actual types) remains deferred to its own pass.
 
 No live state in the response: current state is `get`'s single plane, and this
 shape carries no `include_live`.
@@ -2209,7 +2210,7 @@ family row (replay re-fires delete by uuid off the anchor).
 - `rename` — address by `id` (takes precedence) or `name`; `new_name` required; mints
   the `name` row (old→new, §3.17). Case-insensitive collision with ANOTHER intention
   is `duplicate_name` (self excluded — a rename onto the current name is a zero-event
-  write). Only the name column changes: the membership rows and the `no_autolink` flag
+  write). Only the name column (`intention_name`) changes: the membership rows and the `no_autolink` flag
   travel (membership is keyed by intention id); a no_autolink=0 intention aliases under
   the new name automatically. Returns the record + write id.
 
