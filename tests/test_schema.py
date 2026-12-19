@@ -224,7 +224,7 @@ class ChainIntentionsNoAutolink(QatenaTestCase):
     # re-pointed to `intentions` (the 2026-12-18 rename); the rest verbatim
     # (the PK `id` stays -- the migration touches columns only, and the
     # entity-PK rename deliberately has no migration machinery)
-    LEGACY_CHAIN_INTENTIONS = """CREATE TABLE intentions (
+    LEGACY_INTENTIONS = """CREATE TABLE intentions (
   id          TEXT(36) NOT NULL PRIMARY KEY,
   name        TEXT    NOT NULL UNIQUE COLLATE NOCASE,
   orientation TEXT    NOT NULL CHECK (orientation IN ('W', 'B')),
@@ -249,7 +249,7 @@ class ChainIntentionsNoAutolink(QatenaTestCase):
         # The legacy table also carries the excised orientation column
         # (pre-2026-12-05 shape): bootstrap drops it in place too.
         con = db.connect(os.path.join(self._tmp, "legacy.db"))
-        con.execute(self.LEGACY_CHAIN_INTENTIONS)
+        con.execute(self.LEGACY_INTENTIONS)
         now = time.time_ns()
         con.execute(
             "INSERT INTO intentions "
@@ -496,7 +496,7 @@ class SidecarDdl(unittest.TestCase):
             "AND name = 'historical_vambrace_ops'").fetchone()["sql"]
         self.assertIn("REFERENCES history(history_ordinal)", sql)
 
-    def test_historical_chain_intentions_columns(self):
+    def test_historical_intentions_columns(self):
         # the intention-entity family table (Phase 2 visit 3, ruled
         # 2026-12-06): the wide snapshot -- name + no_autolink are the
         # row's ENTIRE content surface; the subject uuid rides the
@@ -511,7 +511,7 @@ class SidecarDdl(unittest.TestCase):
         self.assertEqual(notnull["name"], 1)
         self.assertEqual(notnull["no_autolink"], 1)
 
-    def test_historical_chain_intentions_pk_and_fk(self):
+    def test_historical_intentions_pk_and_fk(self):
         # history_ordinal is the PK (1:1 with the claiming history row) and
         # the DDL carries the FK onto the sidecar's history
         pk = [r["name"] for r in self.conn.execute(
@@ -546,7 +546,7 @@ class SidecarDdl(unittest.TestCase):
             "AND name = 'historical_chain_intention_map'").fetchone()["sql"]
         self.assertIn("REFERENCES history(history_ordinal)", sql)
 
-    def test_historical_chain_headers_columns(self):
+    def test_historical_chains_columns(self):
         # the chain-header family table (Phase 2 visit 4, ruled
         # 2026-12-06): the WIDE SNAPSHOT -- the post-put name is the
         # row's ENTIRE content surface; the subject uuid rides the
@@ -559,7 +559,7 @@ class SidecarDdl(unittest.TestCase):
         self.assertEqual(notnull["write_id"], 1)
         self.assertEqual(notnull["name"], 1)
 
-    def test_historical_chain_headers_pk_and_fk(self):
+    def test_historical_chains_pk_and_fk(self):
         # history_ordinal is the PK (1:1 with the claiming history row) and
         # the DDL carries the FK onto the sidecar's history
         pk = [r["name"] for r in self.conn.execute(
@@ -570,7 +570,7 @@ class SidecarDdl(unittest.TestCase):
             "AND name = 'historical_chains'").fetchone()["sql"]
         self.assertIn("REFERENCES history(history_ordinal)", sql)
 
-    def test_historical_chain_blades_columns(self):
+    def test_historical_blades_columns(self):
         # the blade family table (Phase 2 visit 5, ruled 2026-12-07):
         # the live blades value-address mirror -- the endpoints +
         # the text + the reordered flag; every claiming blade history
@@ -592,7 +592,7 @@ class SidecarDdl(unittest.TestCase):
         self.assertEqual(notnull["blade_text"], 1)
         self.assertEqual(notnull["reordered"], 1)
 
-    def test_historical_chain_blades_pk_and_fk(self):
+    def test_historical_blades_pk_and_fk(self):
         # history_ordinal is the PK (1:1 with the claiming history row) and
         # the DDL carries the FK onto the sidecar's history
         pk = [r["name"] for r in self.conn.execute(

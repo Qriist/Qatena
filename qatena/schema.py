@@ -176,7 +176,7 @@ def _migrate_open_items_freeform(conn):
             conn.execute("ALTER TABLE open_items ADD COLUMN %s %s" % (name, decl))
 
 
-def _migrate_chain_intentions_autolink(conn):
+def _migrate_intentions_autolink(conn):
     """Idempotent migration for vambraces bootstrapped before no_autolink
     existed: the table above was created without the column, so add it.
     SQLite allows ADD COLUMN with NOT NULL when the default is a constant."""
@@ -206,7 +206,7 @@ def migrate_history_timestamp(conn, schema="hist"):
             "RENAME COLUMN created TO timestamp")
 
 
-def _migrate_chain_intentions_orientation(conn):
+def _migrate_intentions_orientation(conn):
     """Idempotent migration for vambraces that still carry the excised
     `orientation` column (removed 2026-12-05): the W/B tier was a
     reference-system import with no live consumer — the autoexport register
@@ -276,8 +276,8 @@ def bootstrap(conn):
         conn.execute(stmt)
     _migrate_autoexport_registers(conn)
     _migrate_open_items_freeform(conn)
-    _migrate_chain_intentions_autolink(conn)
-    _migrate_chain_intentions_orientation(conn)
+    _migrate_intentions_autolink(conn)
+    _migrate_intentions_orientation(conn)
 
 
 # The per-vambrace history sidecar <key>.history.db (SPEC 3.17): a
