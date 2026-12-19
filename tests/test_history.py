@@ -41,7 +41,7 @@ MERGE_STAMP = "[PHASE 2][COMPLETE]"  # flipped at the user confirmation
 # Phase 2 visit 5 (the blade family): the blade_insert / edit / move /
 # delete rows carry the IN_DISCUSSION stamp in the value slots; the
 # payload (chain_id + blade_id + blade_text + reordered) rides
-# historical_chain_blades, 1:1 with the claiming row (the twin,
+# historical_blades, 1:1 with the claiming row (the twin,
 # historical_blade_order, fires ONLY for genuine rebuilds -- tail
 # appends / deletes / landings write zero twin rows).
 BLADE_STAMP = "[PHASE 2][COMPLETE]"
@@ -210,15 +210,15 @@ class Base(unittest.TestCase):
             conn.close()
 
     def blade_family_rows(self, key, history_id=None):
-        """The sidecar's historical_chain_blades rows (the visit-5
-        blade family: the live chain_blades value-address mirror + the
+        """The sidecar's historical_blades rows (the visit-5
+        blade family: the live blades value-address mirror + the
         reordered flag) as (history_ordinal, chain_id, blade_id, blade_text,
         reordered) in rowid (insertion) order; optionally filtered on
         the anchor history_ordinal."""
         conn = db.connect(self.sidecar_path(key))
         try:
             sql = ("SELECT history_ordinal, chain_id, blade_id, blade_text, "
-                   "reordered FROM historical_chain_blades WHERE 1=1")
+                   "reordered FROM historical_blades WHERE 1=1")
             args = []
             if history_id is not None:
                 sql += " AND history_ordinal=?"
@@ -233,7 +233,7 @@ class Base(unittest.TestCase):
         second half) in rowid (insertion) order."""
         conn = db.connect(self.sidecar_path(key))
         try:
-            sql = ("SELECT write_id FROM historical_chain_blades "
+            sql = ("SELECT write_id FROM historical_blades "
                    "WHERE 1=1")
             args = []
             if history_id is not None:
@@ -566,7 +566,7 @@ class Lifecycle(Base):
 class BladeMinting(Base):
     """SPEC 3.17 blade rows (visit 5, ruled 2026-12-07): each of the
     four blade ops claims ONE STAMPED history row; the payload (chain,
-    blade, text, reordered) rides historical_chain_blades, 1:1 with the
+    blade, text, reordered) rides historical_blades, 1:1 with the
     claiming row. A no-op edit mints nothing; the twin
     (historical_blade_order) fires ONLY for genuine rebuilds."""
 
@@ -617,7 +617,7 @@ class BladeMinting(Base):
         conn = db.connect(self.live_path(key))
         try:
             self.assertIsNone(conn.execute(
-                "SELECT 1 FROM chain_blades WHERE blade_id = ?", (bid,)).fetchone())
+                "SELECT 1 FROM blades WHERE blade_id = ?", (bid,)).fetchone())
         finally:
             conn.close()
         # both rows stamped (visit 5): the forensic text no longer
@@ -698,7 +698,7 @@ class BladeMinting(Base):
         conn = db.connect(self.live_path(key))
         try:
             blade_updated = conn.execute(
-                "SELECT updated FROM chain_blades WHERE blade_id = ?",
+                "SELECT updated FROM blades WHERE blade_id = ?",
                 (c,)).fetchone()[0]
             header_updated = conn.execute(
                 "SELECT updated FROM chain_headers WHERE chain_id = ?",
@@ -733,7 +733,7 @@ class BladeMinting(Base):
             self.assertEqual(conn.execute(
                 "SELECT COUNT(*) FROM history_refs").fetchone()[0], refs)
             self.assertEqual(conn.execute(
-                "SELECT updated FROM chain_blades WHERE blade_id = ?",
+                "SELECT updated FROM blades WHERE blade_id = ?",
                 (c,)).fetchone()[0], blade_updated)
             self.assertEqual(conn.execute(
                 "SELECT updated FROM chain_headers WHERE chain_id = ?",
@@ -1085,7 +1085,7 @@ class ChainMinting(Base):
             self.assertIsNone(conn.execute(
                 "SELECT 1 FROM chain_headers WHERE chain_id = ?", (cid,)).fetchone())
             self.assertIsNone(conn.execute(
-                "SELECT 1 FROM chain_blades WHERE blade_id = ?", (b1,)).fetchone())
+                "SELECT 1 FROM blades WHERE blade_id = ?", (b1,)).fetchone())
         finally:
             conn.close()
 
@@ -1451,7 +1451,7 @@ class BatchMinting(Base):
         rows = [r for r in self.rev_rows(self.sidecar_path(key))
                 if r[5] == write_id]
         # the blade rows stamped (visit 5: the payloads ride
-        # historical_chain_blades); the chain row stamped (visit 4)
+        # historical_blades); the chain row stamped (visit 4)
         self.assertEqual(sorted(r[:4] for r in rows), sorted([
             (b2, BLADE_STAMP, BLADE_STAMP, BLADE_STAMP),
             (bid, BLADE_STAMP, BLADE_STAMP, BLADE_STAMP),

@@ -6,7 +6,7 @@ from helpers import QatenaTestCase, ISO_RE, UUID_RE, UUID7_RE
 
 # Phase 2 visit 5 (the blade family): the blade op rows carry the
 # IN_DISCUSSION stamp in the value slots; the payload rides
-# historical_chain_blades.
+# historical_blades.
 BLADE_STAMP = "[PHASE 2][COMPLETE]"
 REBLADE_STAMP = "[PHASE 2][COMPLETE]"  # flipped at the user confirmation 2026-12-10
 
@@ -296,7 +296,7 @@ class ChainDelete(QatenaTestCase):
         self.assertIn("write_id", res)
         self.assertEqual(self.chain_ids("Doomed"), [])
         blades = self.conn.execute(
-            "SELECT COUNT(*) c FROM chain_blades WHERE chain_id=?", (cid,)).fetchone()["c"]
+            "SELECT COUNT(*) c FROM blades WHERE chain_id=?", (cid,)).fetchone()["c"]
         self.assertEqual(blades, 0)
         # outgoing cascade-deleted; incoming preserved and reported
         self.assertEqual(self.pkeys(), {(tid, cid, "source")})
@@ -355,7 +355,7 @@ class Batch(QatenaTestCase):
         vid = self.verb("chain_put", name="Voyager")["id"]
         chains = len(self.chain_ids())
         blades = self.conn.execute(
-            "SELECT COUNT(*) c FROM chain_blades").fetchone()["c"]
+            "SELECT COUNT(*) c FROM blades").fetchone()["c"]
         logs, rows = self.log_count(), len(self.history_ref_rows())
         self.expect_error("duplicate_name", "batch", ops=[
             {"op": "chain_put", "args": {"name": "FreshBatch"}},
@@ -366,7 +366,7 @@ class Batch(QatenaTestCase):
         ])
         self.assertEqual(len(self.chain_ids()), chains)
         self.assertEqual(self.conn.execute(
-            "SELECT COUNT(*) c FROM chain_blades").fetchone()["c"], blades)
+            "SELECT COUNT(*) c FROM blades").fetchone()["c"], blades)
         # the failed batch's spanning tx rolled back both files: no
         # timeline rows, no stored write id
         self.assertEqual(self.log_count(), logs)
@@ -394,7 +394,7 @@ class Batch(QatenaTestCase):
         for o in res["ops"]:
             self.assertEqual(o["write_id"], res["write_id"])
         # the edit row is stamped (visit 5): the post-text rides
-        # historical_chain_blades (double anchor)
+        # historical_blades (double anchor)
         self.assertEqual(
             self.sidecar_rev_rows(bid)[-1],
             ("blade / edit", bid, BLADE_STAMP, BLADE_STAMP, BLADE_STAMP))
@@ -530,7 +530,7 @@ class SystemLogs(QatenaTestCase):
                          [(cid, REBLADE_STAMP, REBLADE_STAMP,
                            REBLADE_STAMP)])
         # the blade rows stamped (visit 5): the texts ride
-        # historical_chain_blades
+        # historical_blades
         self.assertEqual(per_write[w3],
                          [(bid, BLADE_STAMP, BLADE_STAMP, BLADE_STAMP)])
         self.assertEqual(per_write[w4],

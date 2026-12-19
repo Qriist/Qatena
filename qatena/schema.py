@@ -28,17 +28,17 @@ STATEMENTS = [
   PRIMARY KEY (chain_id, intention_id)
 )""",
     "CREATE INDEX IF NOT EXISTS idx_csm_intention ON chain_intention_map (intention_id)",
-    """CREATE TABLE IF NOT EXISTS chain_blades (
+    """CREATE TABLE IF NOT EXISTS blades (
   blade_id TEXT(36) NOT NULL PRIMARY KEY,          -- UUIDv7
   chain_id TEXT(36) NOT NULL REFERENCES chain_headers(chain_id) ON DELETE CASCADE,
   text     TEXT    NOT NULL,
   created  INTEGER NOT NULL,
   updated  INTEGER NOT NULL
 )""",
-    "CREATE INDEX IF NOT EXISTS idx_blades_chain ON chain_blades (chain_id)",
+    "CREATE INDEX IF NOT EXISTS idx_blades_chain ON blades (chain_id)",
     """CREATE TABLE IF NOT EXISTS blade_order (
   chain_id TEXT(36) NOT NULL REFERENCES chain_headers(chain_id) ON DELETE CASCADE,
-  blade_id TEXT(36) NOT NULL REFERENCES chain_blades(blade_id)  ON DELETE CASCADE,
+  blade_id TEXT(36) NOT NULL REFERENCES blades(blade_id)  ON DELETE CASCADE,
   blade_pos INTEGER NOT NULL,
   PRIMARY KEY (chain_id, blade_pos),
   UNIQUE (chain_id, blade_id)
@@ -484,7 +484,7 @@ SIDECAR_STATEMENTS = [
     name       TEXT NOT NULL
 )""",
     # the blade value-address family table (Phase 2 blade-family visit,
-    # ruled 2026-12-07): mirrors the live `chain_blades` row -- a VALUE
+    # ruled 2026-12-07): mirrors the live `blades` row -- a VALUE
     # ADDRESS table "just like in the live db" (membership and the text
     # value are distinct axes; their coexistence here is MIRRORING the
     # live db with deference to reconstruction needs, not conflation) --
@@ -505,7 +505,7 @@ SIDECAR_STATEMENTS = [
     # merge = full automatic append -- deterministic from the verb).
     # No history_refs mirror (the family-table precedent); the table
     # sits outside the full-bijection subject set.
-    """CREATE TABLE IF NOT EXISTS historical_chain_blades (
+    """CREATE TABLE IF NOT EXISTS historical_blades (
     history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
     write_id   TEXT(36) NOT NULL,
     chain_id   TEXT(36) NOT NULL,

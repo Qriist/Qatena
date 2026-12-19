@@ -89,7 +89,7 @@ class AutoexportTests(QatenaTestCase):
         return res["id"]
 
     def _blade_id(self, chain_id, text=None):
-        sql = "SELECT blade_id FROM chain_blades WHERE chain_id = ?"
+        sql = "SELECT blade_id FROM blades WHERE chain_id = ?"
         args = [chain_id]
         if text is not None:
             sql += " AND text = ?"

@@ -147,7 +147,7 @@ class Delete(QatenaTestCase):
             sorted(r[1] for r in self.chain_header_family_rows()),
             ["Alpha", "Beta"])
         # the blade births are stamped (visit 5): their text rides
-        # historical_chain_blades, not the row's value slots
+        # historical_blades, not the row's value slots
         self.assertEqual(
             self.sidecar_rev_rows(uuid=a),
             [("blade / insert", a, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]",

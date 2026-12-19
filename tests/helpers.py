@@ -398,10 +398,10 @@ class QatenaTestCase(unittest.TestCase):
         return [r[0] for r in self.conn.execute(sql, args).fetchall()]
 
     def blade_family_rows(self, history_id=None):
-        """The sidecar's historical_chain_blades rows as
+        """The sidecar's historical_blades rows as
         (history_ordinal, chain_id, blade_id, blade_text, reordered) in
         rowid (insertion) order -- the Phase 2 visit 5 family rows
-        (ruled 2026-12-07, the live chain_blades value-address mirror +
+        (ruled 2026-12-07, the live blades value-address mirror +
         the reordered flag), 1:1 with the claiming main row via the
         history_ordinal PK. The double anchor's second half (the request's
         write_id) is a regular column, read via
@@ -410,7 +410,7 @@ class QatenaTestCase(unittest.TestCase):
         if getattr(self, "_sidecar", None) is None:
             return []
         sql = ("SELECT history_ordinal, chain_id, blade_id, blade_text, "
-               "reordered FROM hist.historical_chain_blades WHERE 1=1")
+               "reordered FROM hist.historical_blades WHERE 1=1")
         args = []
         if history_id is not None:
             sql += " AND history_ordinal=?"
@@ -425,7 +425,7 @@ class QatenaTestCase(unittest.TestCase):
         equal the request that minted its anchor main row."""
         if getattr(self, "_sidecar", None) is None:
             return []
-        sql = ("SELECT write_id FROM hist.historical_chain_blades "
+        sql = ("SELECT write_id FROM hist.historical_blades "
                "WHERE 1=1")
         args = []
         if history_id is not None:

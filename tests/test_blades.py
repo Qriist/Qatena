@@ -6,7 +6,7 @@ from helpers import QatenaTestCase, UUID_RE
 # Phase 2 visit 5 (the blade family): the four blade tokens carry the
 # IN_DISCUSSION stamp in the history row's value slots; the payload
 # (chain_id + blade_id + blade_text + reordered) rides
-# historical_chain_blades, 1:1 with the claiming row.
+# historical_blades, 1:1 with the claiming row.
 BLADE_STAMP = "[PHASE 2][COMPLETE]"
 
 
@@ -123,7 +123,7 @@ class Move(QatenaTestCase):
         # same-chain reposition: the blade row claims ONE stamped row
         # (visit 5 -- the O1 shape's value slots no longer ride the row;
         # the payload -- destination chain, blade, text, reordered=1 for
-        # every same-chain move -- rides historical_chain_blades), and
+        # every same-chain move -- rides historical_blades), and
         # the order change itself is recorded by the historical_blade_order
         # snapshot (a genuine rebuild: the post-verb slot list, anchored
         # on the move row)
@@ -204,7 +204,7 @@ class Delete(QatenaTestCase):
         # blade_delete claims the SUBJECT ROW ONLY (ruling 2026-12-01
         # 18:11, "cascades ride on the verb") -- ONE stamped row for the
         # deleted blade (visit 5: the forensic text no longer rides the
-        # row; the DYING text rides historical_chain_blades with the
+        # row; the DYING text rides historical_blades with the
         # reorder flag). The blade was NOT at its chain's tail ([a, b,
         # c], a at 0) -- a genuine rebuild: the twin carries the
         # post-verb slot list, anchored on the delete row. The
@@ -279,7 +279,7 @@ class AutoLink(QatenaTestCase):
         bid = insert(self, cid, "the anvil glows")["blade"]["id"]
         self.assertEqual(self.pkeys(), {(bid, tid, "name-ref")})
         # the insert mints its ONE row (stamped, visit 5 -- the text
-        # rides historical_chain_blades); the autolinked
+        # rides historical_blades); the autolinked
         # name-ref is a disk-only consequence (ruled 2026-12-02, one
         # user-requestable verb = one history_id; explicit reblade_put is
         # the first-class path)

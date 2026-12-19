@@ -18,7 +18,7 @@ class Bootstrap(QatenaTestCase):
         tables = {r["name"] for r in self.conn.execute(
             "SELECT name FROM sqlite_master WHERE type='table'")}
         expected = {
-            "chain_headers", "chain_intentions", "chain_intention_map", "chain_blades",
+            "chain_headers", "chain_intentions", "chain_intention_map", "blades",
             "blade_order", "ruling_order", "reblades", "reblade_kinds",
             "history_refs",
             "open_item_states", "open_items", "ruling_states", "rulings",
@@ -569,11 +569,11 @@ class SidecarDdl(unittest.TestCase):
 
     def test_historical_chain_blades_columns(self):
         # the blade family table (Phase 2 visit 5, ruled 2026-12-07):
-        # the live chain_blades value-address mirror -- the endpoints +
+        # the live blades value-address mirror -- the endpoints +
         # the text + the reordered flag; every claiming blade history
         # row gets exactly one family row
         cols = {r["name"]: r["type"] for r in self.conn.execute(
-            "PRAGMA table_info(historical_chain_blades)")}
+            "PRAGMA table_info(historical_blades)")}
         self.assertEqual(
             list(cols),
             ["history_ordinal", "write_id", "chain_id", "blade_id",
@@ -582,7 +582,7 @@ class SidecarDdl(unittest.TestCase):
         self.assertEqual(cols["chain_id"], "TEXT(36)")
         self.assertEqual(cols["blade_id"], "TEXT(36)")
         notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
-            "PRAGMA table_info(historical_chain_blades)")}
+            "PRAGMA table_info(historical_blades)")}
         self.assertEqual(notnull["write_id"], 1)
         self.assertEqual(notnull["chain_id"], 1)
         self.assertEqual(notnull["blade_id"], 1)
@@ -593,11 +593,11 @@ class SidecarDdl(unittest.TestCase):
         # history_ordinal is the PK (1:1 with the claiming history row) and
         # the DDL carries the FK onto the sidecar's history
         pk = [r["name"] for r in self.conn.execute(
-            "PRAGMA table_info(historical_chain_blades)") if r["pk"]]
+            "PRAGMA table_info(historical_blades)") if r["pk"]]
         self.assertEqual(pk, ["history_ordinal"])
         sql = self.conn.execute(
             "SELECT sql FROM sqlite_master WHERE type = 'table' "
-            "AND name = 'historical_chain_blades'").fetchone()["sql"]
+            "AND name = 'historical_blades'").fetchone()["sql"]
         self.assertIn("REFERENCES history(history_ordinal)", sql)
 
     def test_historical_reblades_columns(self):

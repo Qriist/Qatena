@@ -163,7 +163,7 @@ IN_SCOPE = {
     "chain_headers": ("chain_id",),
     "chain_intentions": ("intention_id",),
     "chain_intention_map": ("chain_id", "intention_id"),
-    "chain_blades": ("blade_id",),
+    "blades": ("blade_id",),
     "open_items": ("open_item_id",),
     "rulings": ("ruling_id",),
     "reblades": ("src_uuid", "dst_uuid", "kind"),
@@ -261,7 +261,7 @@ class StressBijection(unittest.TestCase):
             for pos in range(n):
                 bid = new_uuid7()
                 conn.execute(
-                    "INSERT INTO chain_blades "
+                    "INSERT INTO blades "
                     "(blade_id, chain_id, text, created, updated) VALUES (?, ?, ?, ?, ?)",
                     (bid, self.chain_ids[c], self._text(rng, pools), now, now))
                 conn.execute(
@@ -410,8 +410,8 @@ class StressBijection(unittest.TestCase):
         resolved from the post state."""
         new_headers = [k[0] for k in post["chain_headers"]
                        if k not in pre["chain_headers"]]
-        new_blades = [k[0] for k in post["chain_blades"]
-                      if k not in pre["chain_blades"]]
+        new_blades = [k[0] for k in post["blades"]
+                      if k not in pre["blades"]]
         new_oi = [k[0] for k in post["open_items"]
                   if k not in pre["open_items"]]
         out, r_out = [], []
@@ -593,11 +593,11 @@ class StressBijection(unittest.TestCase):
                               if k[0] == ncid]:
                         added["chain_intention_map"].remove(k)
                         mod_count -= 1
-                    travelers = [k for k in changed["chain_blades"]
-                                 if pre_t["chain_blades"][k][1] == src
-                                 and post_t["chain_blades"][k][1] == ncid]
+                    travelers = [k for k in changed["blades"]
+                                 if pre_t["blades"][k][1] == src
+                                 and post_t["blades"][k][1] == ncid]
                     for k in travelers:
-                        changed["chain_blades"].remove(k)
+                        changed["blades"].remove(k)
                         mod_count -= 1
                     tset = {t[0] for t in travelers}
                     for k in [k for k in added["reblades"]
@@ -606,10 +606,10 @@ class StressBijection(unittest.TestCase):
                         mod_count -= 1
                 elif ov == "chain_merge":
                     fold, into = om["fold_id"], om["into_id"]
-                    for k in [k for k in changed["chain_blades"]
-                              if pre_t["chain_blades"][k][1] == fold
-                              and post_t["chain_blades"][k][1] == into]:
-                        changed["chain_blades"].remove(k)
+                    for k in [k for k in changed["blades"]
+                              if pre_t["blades"][k][1] == fold
+                              and post_t["blades"][k][1] == into]:
+                        changed["blades"].remove(k)
                         mod_count -= 1
                     pre_fold_map = {k[1] for k in pre_t["chain_intention_map"]
                                     if k[0] == fold}
@@ -656,9 +656,9 @@ class StressBijection(unittest.TestCase):
                     # the doomed chain's blades: every pre-verb slot of
                     # it dies with the header (its post order is gone)
                     dead = set(pre_o.get(dcid, []))
-                    for k in [k for k in removed["chain_blades"]
+                    for k in [k for k in removed["blades"]
                               if k[0] in dead]:
-                        removed["chain_blades"].remove(k)
+                        removed["blades"].remove(k)
                         mod_count -= 1
                     for k in [k for k in removed["chain_intention_map"]
                               if k[0] == dcid]:
@@ -702,8 +702,8 @@ class StressBijection(unittest.TestCase):
                     if ov == "blade_edit":
                         written = {oa["id"]}
                     else:  # the blade(s) inserted into this op's chain
-                        written = {k[0] for k in added["chain_blades"]
-                                   if post_t["chain_blades"][k][1]
+                        written = {k[0] for k in added["blades"]
+                                   if post_t["blades"][k][1]
                                    == oa.get("chain")}
                     for k in [k for k in added["reblades"]
                               if k[2] == "name-ref" and k[0] in written]:
@@ -1049,7 +1049,7 @@ class StressBijection(unittest.TestCase):
     def _alive(self, table, eid):
         idcol = {"chain_headers": "chain_id",
                   "rulings": "ruling_id",
-                  "chain_blades": "blade_id"}.get(table, "id")
+                  "blades": "blade_id"}.get(table, "id")
         return self.main.execute(
             f"SELECT 1 FROM {table} WHERE {idcol} = ?", (eid,)).fetchone() is not None
 
@@ -1069,7 +1069,7 @@ class StressBijection(unittest.TestCase):
     def _first_blade(self):
         """First live blade in feed order. None if the registry holds none."""
         for bid in self.blade_reg:
-            if self._alive("chain_blades", bid):
+            if self._alive("blades", bid):
                 return bid
         return None
 
@@ -1122,11 +1122,11 @@ class StressBijection(unittest.TestCase):
         r = self._q(
             "SELECT r.src_uuid, r.dst_uuid, r.kind FROM reblades r "
             "WHERE (EXISTS (SELECT 1 FROM chain_headers h WHERE h.chain_id = r.dst_uuid) "
-            "   OR EXISTS (SELECT 1 FROM chain_blades b WHERE b.blade_id = r.dst_uuid) "
+            "   OR EXISTS (SELECT 1 FROM blades b WHERE b.blade_id = r.dst_uuid) "
             "   OR EXISTS (SELECT 1 FROM chain_intentions i WHERE i.intention_id = r.dst_uuid) "
             "   OR EXISTS (SELECT 1 FROM open_items o WHERE o.open_item_id = r.dst_uuid)) "
             "  AND (EXISTS (SELECT 1 FROM chain_headers h2 WHERE h2.chain_id = r.src_uuid) "
-            "   OR EXISTS (SELECT 1 FROM chain_blades b2 WHERE b2.blade_id = r.src_uuid) "
+            "   OR EXISTS (SELECT 1 FROM blades b2 WHERE b2.blade_id = r.src_uuid) "
             "   OR EXISTS (SELECT 1 FROM chain_intentions i2 WHERE i2.intention_id = r.src_uuid) "
             "   OR EXISTS (SELECT 1 FROM open_items o2 WHERE o2.open_item_id = r.src_uuid)) "
             "ORDER BY r.src_uuid, r.kind, r.dst_uuid LIMIT 1")
@@ -1135,13 +1135,13 @@ class StressBijection(unittest.TestCase):
             dst_live = self._qa(
                 "SELECT COUNT(*) c FROM reblades r WHERE "
                 "(EXISTS (SELECT 1 FROM chain_headers h WHERE h.chain_id = r.dst_uuid) "
-                " OR EXISTS (SELECT 1 FROM chain_blades b WHERE b.blade_id = r.dst_uuid) "
+                " OR EXISTS (SELECT 1 FROM blades b WHERE b.blade_id = r.dst_uuid) "
                 " OR EXISTS (SELECT 1 FROM chain_intentions i WHERE i.intention_id = r.dst_uuid) "
                 " OR EXISTS (SELECT 1 FROM open_items o WHERE o.open_item_id = r.dst_uuid))")[0]["c"]
             src_live = self._qa(
                 "SELECT COUNT(*) c FROM reblades r WHERE "
                 "(EXISTS (SELECT 1 FROM chain_headers h WHERE h.chain_id = r.src_uuid) "
-                " OR EXISTS (SELECT 1 FROM chain_blades b WHERE b.blade_id = r.src_uuid) "
+                " OR EXISTS (SELECT 1 FROM blades b WHERE b.blade_id = r.src_uuid) "
                 " OR EXISTS (SELECT 1 FROM chain_intentions i WHERE i.intention_id = r.src_uuid) "
                 " OR EXISTS (SELECT 1 FROM open_items o WHERE o.open_item_id = r.src_uuid))")[0]["c"]
             first = self._qa(
@@ -1270,7 +1270,7 @@ class StressBijection(unittest.TestCase):
                     {"id": b14,
                      "text": f"the {target} again {self._next_nonce()}"},
                     {})
-        b15 = self._q("SELECT blade_id, text FROM chain_blades WHERE blade_id = ?",
+        b15 = self._q("SELECT blade_id, text FROM blades WHERE blade_id = ?",
                       (self._first_blade(),))
         self._write("S15 blade_edit identical text (zero-event)",
                     "blade_edit", {"id": b15["blade_id"], "text": b15["text"]}, {})
@@ -1310,11 +1310,11 @@ class StressBijection(unittest.TestCase):
             "SELECT src_uuid FROM reblades")}
         b20_id = None
         for bid in self.blade_reg:
-            if bid not in rb_srcs and self._alive("chain_blades", bid):
+            if bid not in rb_srcs and self._alive("blades", bid):
                 b20_id = bid
                 break
         self.assertIsNotNone(b20_id, "the fixture needs a reblade-free blade")
-        b20 = self._q("SELECT blade_id, chain_id FROM chain_blades WHERE blade_id = ?",
+        b20 = self._q("SELECT blade_id, chain_id FROM blades WHERE blade_id = ?",
                       (b20_id,))
         c20 = self._other_chain(b20["chain_id"])
         self._write("S20a reblade_put (blade -> chain)", "reblade_put",
@@ -1734,7 +1734,7 @@ class StressBijection(unittest.TestCase):
                             {"same_chain": True, "touched": [s]})
             elif action == "delete":
                 b = self._first_blade()
-                bchain = self._q("SELECT chain_id FROM chain_blades "
+                bchain = self._q("SELECT chain_id FROM blades "
                                  "WHERE blade_id = ?", (b,))["chain_id"]
                 self._write(f"T{i:02d} random blade_delete", "blade_delete",
                             {"id": b}, {"touched": [bchain]})

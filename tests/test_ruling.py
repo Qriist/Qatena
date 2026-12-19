@@ -61,7 +61,7 @@ SPLIT_STAMP = "[PHASE 2][COMPLETE]"
 
 # the blade family's stamp (Phase 2 visit 5: the blade op rows are
 # stamped COMPLETE -- confirmed 2026-12-09; the payload -- chain_id +
-# blade_id + blade_text + reordered -- rides historical_chain_blades)
+# blade_id + blade_text + reordered -- rides historical_blades)
 BLADE_STAMP = "[PHASE 2][COMPLETE]"
 
 # the intention family's stamp (COMPLETE -- confirmed 2026-12-06; the
@@ -1504,7 +1504,7 @@ class HostSideRulings(QatenaTestCase):
                         rulings=[{"name": "Rule B"}])
         bid, rid = res["blade"]["id"], res["rulings"][0]["id"]
         # the host primary is stamped (visit 5 -- the payload rides
-        # historical_chain_blades), then the ride-along in array order
+        # historical_blades), then the ride-along in array order
         rows = _rows_for_wid(self, res["write_id"])
         self.assertEqual(rows, [
             ("blade / insert", bid, BLADE_STAMP, BLADE_STAMP, BLADE_STAMP),
