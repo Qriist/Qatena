@@ -85,12 +85,14 @@ class QatenaTestCase(unittest.TestCase):
 
     # -- storage-level queries ----------------------------------------------
     def positions(self, chain_id):
+        # walk 2 pass C: blade_order.chain_id ordinalized -- vBlade_order
+        # renders the uuid under the existing key.
         return [r["blade_id"] for r in self.conn.execute(
-            "SELECT blade_id FROM blade_order WHERE chain_id=? ORDER BY blade_pos", (chain_id,))]
+            "SELECT blade_id FROM vBlade_order WHERE chain_id=? ORDER BY blade_pos", (chain_id,))]
 
     def assert_gapless(self, chain_id):
         pos = [r["blade_pos"] for r in self.conn.execute(
-            "SELECT blade_pos FROM blade_order WHERE chain_id=? ORDER BY blade_pos", (chain_id,))]
+            "SELECT blade_pos FROM vBlade_order WHERE chain_id=? ORDER BY blade_pos", (chain_id,))]
         self.assertEqual(pos, list(range(len(pos))))
 
     # -- timeline (SPEC 3.17, three-id model) --------------------------------
@@ -176,10 +178,21 @@ class QatenaTestCase(unittest.TestCase):
         # slot (consumers pin the responses' write_id strings; the
         # value-shaped pins stay untouched -- the op 3 precedent); the
         # write_id filter accepts a uuid string.
-        sql = ("SELECT t.history_ordinal, u.uuid, t.chain_id, t.blade_id, t.blade_pos "
+        # walk-2 op 4: the twin stores write_uuid_ordinal -- JOIN-RENDER
+        # the uuid string via the sidecar registry under the write_id
+        # slot (consumers pin the responses' write_id strings; the
+        # value-shaped pins stay untouched -- the op 3 precedent); the
+        # write_id filter accepts a uuid string.
+        # walk 2 pass C: the twin's chain_id ordinalized -- the chain
+        # endpoint resolves through the SIDECAR registry (a second
+        # historical_uuids JOIN), rendered under the existing key.
+        sql = ("SELECT t.history_ordinal, u.uuid, c.uuid AS chain_id, "
+               "t.blade_id, t.blade_pos "
                "FROM hist.historical_blade_order t "
                "JOIN hist.historical_uuids u "
-               "ON u.uuid_ordinal = t.write_uuid_ordinal WHERE 1=1")
+               "ON u.uuid_ordinal = t.write_uuid_ordinal "
+               "JOIN hist.historical_uuids c "
+               "ON c.uuid_ordinal = t.chain_uuid_ordinal WHERE 1=1")
         args = []
         if history_id is not None:
             sql += " AND t.history_ordinal=?"
@@ -188,7 +201,7 @@ class QatenaTestCase(unittest.TestCase):
             sql += " AND u.uuid=?"
             args.append(write_id)
         if chain_id is not None:
-            sql += " AND chain_id=?"
+            sql += " AND c.uuid=?"
             args.append(chain_id)
         sql += " ORDER BY t.rowid"
         return [tuple(r) for r in
@@ -368,13 +381,17 @@ class QatenaTestCase(unittest.TestCase):
         attach_sidecar was never called."""
         if getattr(self, "_sidecar", None) is None:
             return []
-        sql = ("SELECT history_ordinal, chain_id "
-               "FROM hist.historical_chain_intention_map WHERE 1=1")
+        # walk 2 pass C: the map family's chain_id ordinalized --
+        # JOIN-RENDER the uuid string via the sidecar registry.
+        sql = ("SELECT f.history_ordinal, c.uuid AS chain_id "
+               "FROM hist.historical_chain_intention_map f "
+               "JOIN hist.historical_uuids c "
+               "ON c.uuid_ordinal = f.chain_uuid_ordinal WHERE 1=1")
         args = []
         if history_id is not None:
             sql += " AND history_ordinal=?"
             args.append(history_id)
-        sql += " ORDER BY rowid"
+        sql += " ORDER BY f.rowid"
         return [tuple(r) for r in
                 self.conn.execute(sql, args).fetchall()]
 
@@ -414,10 +431,21 @@ class QatenaTestCase(unittest.TestCase):
         # walk-2 op 4: the table stores write_uuid_ordinal -- JOIN-RENDER
         # the uuid string under the write_id slot (consumers pin the
         # responses' write_id strings -- the op 3 precedent).
-        sql = ("SELECT m.history_ordinal, u.uuid, m.chain_id, m.to_intention_id "
+        # walk-2 op 4: the table stores write_uuid_ordinal -- JOIN-RENDER
+        # the uuid string under the write_id slot (consumers pin the
+        # responses' write_id strings -- the op 3 precedent).
+        # walk 2 pass C: BOTH non-subject endpoints ordinalized --
+        # chain_uuid_ordinal + to_intention_uuid_ordinal -- each
+        # JOIN-RENDERed via the sidecar registry.
+        sql = ("SELECT m.history_ordinal, u.uuid, c.uuid AS chain_id, "
+               "d.uuid AS to_intention_id "
                "FROM hist.historical_intention_moves m "
                "JOIN hist.historical_uuids u "
-               "ON u.uuid_ordinal = m.write_uuid_ordinal WHERE 1=1")
+               "ON u.uuid_ordinal = m.write_uuid_ordinal "
+               "JOIN hist.historical_uuids c "
+               "ON c.uuid_ordinal = m.chain_uuid_ordinal "
+               "JOIN hist.historical_uuids d "
+               "ON d.uuid_ordinal = m.to_intention_uuid_ordinal WHERE 1=1")
         args = []
         if history_id is not None:
             sql += " AND m.history_ordinal=?"
@@ -659,7 +687,9 @@ class QatenaTestCase(unittest.TestCase):
         return {(p[0], p[1], p[2]) for p in self.reblades(**where)}
 
     def chain_ids(self, name=None):
-        sql, args = "SELECT chain_id FROM chains", ()
+        # walk 2 pass C (2026-12-19): chains PK ordinalized -- read
+        # through vChains (renders the uuid under the existing key).
+        sql, args = "SELECT chain_id FROM vChains", ()
         if name is not None:
             sql, args = sql + " WHERE chain_name=?", (name,)
         return [r["chain_id"] for r in self.conn.execute(sql, args)]

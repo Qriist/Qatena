@@ -224,10 +224,12 @@ class Merge(QatenaTestCase):
             # walk-2 op 4: ordinal storage -- registry JOIN-RENDER of
             # the uuid string (the pin compares the response's string)
             [tuple(r) for r in self.conn.execute(
-                "SELECT m.history_ordinal, u.uuid, m.into_uuid "
+                "SELECT m.history_ordinal, u.uuid, i.uuid AS into_uuid "
                 "FROM hist.historical_chain_merges m "
                 "JOIN hist.historical_uuids u "
-                "ON u.uuid_ordinal = m.write_uuid_ordinal").fetchall()],
+                "ON u.uuid_ordinal = m.write_uuid_ordinal "
+                "JOIN hist.historical_uuids i "
+                "ON i.uuid_ordinal = m.into_uuid_ordinal").fetchall()],
             [(self.history_ref_rows(res["write_id"])[0][0],
               res["write_id"], vid)])
 
@@ -266,10 +268,12 @@ class Merge(QatenaTestCase):
             # walk-2 op 4: ordinal storage -- registry JOIN-RENDER of
             # the uuid string (the pin compares the response's string)
             [tuple(r) for r in self.conn.execute(
-                "SELECT m.history_ordinal, u.uuid, m.into_uuid "
+                "SELECT m.history_ordinal, u.uuid, i.uuid AS into_uuid "
                 "FROM hist.historical_chain_merges m "
                 "JOIN hist.historical_uuids u "
-                "ON u.uuid_ordinal = m.write_uuid_ordinal").fetchall()],
+                "ON u.uuid_ordinal = m.write_uuid_ordinal "
+                "JOIN hist.historical_uuids i "
+                "ON i.uuid_ordinal = m.into_uuid_ordinal").fetchall()],
             [(self.history_ref_rows(res["write_id"])[0][0],
               res["write_id"], vid)])
 
@@ -304,7 +308,7 @@ class ChainDelete(QatenaTestCase):
         self.assertIn("write_id", res)
         self.assertEqual(self.chain_ids("Doomed"), [])
         blades = self.conn.execute(
-            "SELECT COUNT(*) c FROM blades WHERE chain_id=?", (cid,)).fetchone()["c"]
+            "SELECT COUNT(*) c FROM vBlades WHERE chain_id=?", (cid,)).fetchone()["c"]
         self.assertEqual(blades, 0)
         # outgoing cascade-deleted; incoming preserved and reported
         self.assertEqual(self.pkeys(), {(tid, cid, "source")})

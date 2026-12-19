@@ -76,9 +76,14 @@ class Base(unittest.TestCase):
             "ruling": new_uuid7(),
         }
         conn = self.conn
+        # walk 2 pass C (2026-12-19): chains PK ordinalized -- the
+        # fixture registers the chain uuid into `uuids` first (lockstep,
+        # the pass-A/B precedent); the map / blades / blade_order chain
+        # sides carry the ordinal.
+        cord = register_uuid(conn, f["chain"])
         conn.execute(
-            "INSERT INTO chains (chain_id, chain_name, created, updated) "
-            "VALUES (?,?,?,?)", (f["chain"], "Alpha", now, now))
+            "INSERT INTO chains (chain_uuid_ordinal, chain_name, created, updated) "
+            "VALUES (?,?,?,?)", (cord, "Alpha", now, now))
         # walk 2 pass B (2026-12-19): intention_id ordinalizes -- the
         # fixture registers the uuid into `uuids` first (lockstep) and
         # INSERTs the ordinal; the map's intention side rides with it.
@@ -88,22 +93,22 @@ class Base(unittest.TestCase):
             "created, updated) VALUES (?,?,?,?)",
             (iord, "Sec", now, now))
         conn.execute(
-            "INSERT INTO chain_intention_map (chain_id, intention_uuid_ordinal) "
-            "VALUES (?,?)", (f["chain"], iord))
+            "INSERT INTO chain_intention_map (chain_uuid_ordinal, intention_uuid_ordinal) "
+            "VALUES (?,?)", (cord, iord))
         conn.execute(
-            "INSERT INTO blades (blade_id, chain_id, blade_body, created, "
-            "updated) VALUES (?,?,?,?,?)", (f["blade1"], f["chain"],
+            "INSERT INTO blades (blade_id, chain_uuid_ordinal, blade_body, created, "
+            "updated) VALUES (?,?,?,?,?)", (f["blade1"], cord,
             "first blade", now, now))
         conn.execute(
-            "INSERT INTO blades (blade_id, chain_id, blade_body, created, "
-            "updated) VALUES (?,?,?,?,?)", (f["blade2"], f["chain"],
+            "INSERT INTO blades (blade_id, chain_uuid_ordinal, blade_body, created, "
+            "updated) VALUES (?,?,?,?,?)", (f["blade2"], cord,
             "second blade", now, now))
         conn.execute(
-            "INSERT INTO blade_order (chain_id, blade_id, blade_pos) "
-            "VALUES (?,?,?)", (f["chain"], f["blade1"], 0))
+            "INSERT INTO blade_order (chain_uuid_ordinal, blade_id, blade_pos) "
+            "VALUES (?,?,?)", (cord, f["blade1"], 0))
         conn.execute(
-            "INSERT INTO blade_order (chain_id, blade_id, blade_pos) "
-            "VALUES (?,?,?)", (f["chain"], f["blade2"], 1))
+            "INSERT INTO blade_order (chain_uuid_ordinal, blade_id, blade_pos) "
+            "VALUES (?,?,?)", (cord, f["blade2"], 1))
         # normalization step 2: the live row carries the register's
         # ORDINAL -- resolve the seeded value's ordinal here.
         kinds = {r["reblade_kind"]: r["reblade_kind_ordinal"]
@@ -510,7 +515,7 @@ class FurnishMythos(Base):
         # an unresolvable uppercase UUID is still UUID-shaped: the stack
         # path decides (not_found), the malformed gate does not overreach
         cid = self.conn.execute(
-            "SELECT chain_id FROM chains LIMIT 1").fetchone()["chain_id"]
+            "SELECT chain_id FROM vChains LIMIT 1").fetchone()["chain_id"]
         p, e = self._furnish(cid.upper(), out)
         self.assertTrue(e)
         self.assertEqual(self._code(p), "not_found")

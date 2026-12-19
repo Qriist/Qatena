@@ -472,18 +472,19 @@ class SidecarDdl(unittest.TestCase):
         # NO FK -- the history-car rule; the anchor equality is value
         # equality against history.write_uuid_ordinal)
         self.assertEqual(
-            list(cols), ["history_ordinal", "write_uuid_ordinal", "chain_id",
+            list(cols), ["history_ordinal", "write_uuid_ordinal",
+                         "chain_uuid_ordinal",
                          "blade_id", "blade_pos"])
         self.assertEqual(cols["history_ordinal"], "INTEGER")
         self.assertEqual(cols["write_uuid_ordinal"], "INTEGER")
-        self.assertEqual(cols["chain_id"], "TEXT (36)")
+        self.assertEqual(cols["chain_uuid_ordinal"], "INTEGER")
         self.assertEqual(cols["blade_id"], "TEXT (36)")
         self.assertEqual(cols["blade_pos"], "INTEGER")
         notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
             "PRAGMA table_info(historical_blade_order)")}
         self.assertEqual(notnull["history_ordinal"], 1)
         self.assertEqual(notnull["write_uuid_ordinal"], 0)
-        self.assertEqual(notnull["chain_id"], 0)
+        self.assertEqual(notnull["chain_uuid_ordinal"], 0)
         self.assertEqual(notnull["blade_id"], 0)
         self.assertEqual(notnull["blade_pos"], 1)
 
@@ -610,11 +611,12 @@ class SidecarDdl(unittest.TestCase):
         # walk-2 op 4: the write anchor is write_uuid_ordinal (INTEGER,
         # NO FK -- the history-car rule)
         self.assertEqual(
-            list(cols), ["history_ordinal", "write_uuid_ordinal", "chain_id"])
+            list(cols), ["history_ordinal", "write_uuid_ordinal",
+                         "chain_uuid_ordinal"])
         notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
             "PRAGMA table_info(historical_chain_intention_map)")}
         self.assertEqual(notnull["write_uuid_ordinal"], 1)
-        self.assertEqual(notnull["chain_id"], 1)
+        self.assertEqual(notnull["chain_uuid_ordinal"], 1)
 
     def test_historical_chain_intention_map_pk_and_fk(self):
         pk = [r["name"] for r in self.conn.execute(
@@ -681,16 +683,17 @@ class SidecarDdl(unittest.TestCase):
         # NO FK -- the history-car rule)
         self.assertEqual(
             list(cols),
-            ["history_ordinal", "write_uuid_ordinal", "chain_id", "blade_id",
+            ["history_ordinal", "write_uuid_ordinal", "chain_uuid_ordinal",
+             "blade_id",
              "blade_body_ordinal", "reordered"])
         self.assertEqual(cols["write_uuid_ordinal"], "INTEGER")
-        self.assertEqual(cols["chain_id"], "TEXT(36)")
+        self.assertEqual(cols["chain_uuid_ordinal"], "INTEGER")
         self.assertEqual(cols["blade_id"], "TEXT(36)")
         self.assertEqual(cols["blade_body_ordinal"], "INTEGER")
         notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
             "PRAGMA table_info(historical_blades)")}
         self.assertEqual(notnull["write_uuid_ordinal"], 1)
-        self.assertEqual(notnull["chain_id"], 1)
+        self.assertEqual(notnull["chain_uuid_ordinal"], 1)
         self.assertEqual(notnull["blade_id"], 1)
         self.assertEqual(notnull["blade_body_ordinal"], 1)
         self.assertEqual(notnull["reordered"], 1)
@@ -967,13 +970,13 @@ class SidecarDdl(unittest.TestCase):
         # NO FK -- the history-car rule)
         self.assertEqual(
             list(cols),
-            ["history_ordinal", "write_uuid_ordinal", "into_uuid"])
+            ["history_ordinal", "write_uuid_ordinal", "into_uuid_ordinal"])
         self.assertEqual(cols["write_uuid_ordinal"], "INTEGER")
-        self.assertEqual(cols["into_uuid"], "TEXT(36)")
+        self.assertEqual(cols["into_uuid_ordinal"], "INTEGER")
         notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
             "PRAGMA table_info(historical_chain_merges)")}
         self.assertEqual(notnull["write_uuid_ordinal"], 1)
-        self.assertEqual(notnull["into_uuid"], 1)
+        self.assertEqual(notnull["into_uuid_ordinal"], 1)
 
     def test_historical_chain_merges_pk_and_fk(self):
         # history_ordinal is the PK (1:1 with the claiming driver row) and

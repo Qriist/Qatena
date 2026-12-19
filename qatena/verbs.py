@@ -66,7 +66,8 @@ def _resolve_endpoint(conn, uuid):
         if space == "blade":
             row = conn.execute(
                 "SELECT h.chain_name AS name FROM blades b "
-                "JOIN chains h ON h.chain_id = b.chain_id WHERE b.blade_id = ?",
+                "JOIN chains h ON h.chain_uuid_ordinal = b.chain_uuid_ordinal "
+                "WHERE b.blade_id = ?",
                 (uuid,),
             ).fetchone()
         else:
@@ -86,6 +87,13 @@ def _resolve_endpoint(conn, uuid):
                 row = conn.execute(
                     f"SELECT i.{name_col} AS name FROM intentions i "
                     "WHERE i.intention_uuid_ordinal = "
+                    "(SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (uuid,)
+                ).fetchone()
+            elif table == "chains":
+                # walk 2 pass C: the same shape
+                row = conn.execute(
+                    f"SELECT c.{name_col} AS name FROM chains c "
+                    "WHERE c.chain_uuid_ordinal = "
                     "(SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (uuid,)
                 ).fetchone()
             else:
@@ -172,19 +180,23 @@ def _ordered_blades(conn, chain_id):
     return conn.execute(
         "SELECT b.blade_id AS id, b.blade_body AS text, o.blade_pos AS pos "
         "FROM blades b "
-        "JOIN blade_order o ON o.chain_id = b.chain_id AND o.blade_id = b.blade_id "
-        "WHERE b.chain_id = ? ORDER BY o.blade_pos",
+        "JOIN blade_order o ON o.chain_uuid_ordinal = b.chain_uuid_ordinal AND o.blade_id = b.blade_id "
+        "WHERE b.chain_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) "
+        "ORDER BY o.blade_pos",
         (chain_id,),
     ).fetchall()
 
 
 def _rebuild_order(conn, chain_id, blade_ids):
     """Re-establish gapless 0..n-1 order for a chain (SPEC 1.8)."""
-    conn.execute("DELETE FROM blade_order WHERE chain_id = ?", (chain_id,))
+    # walk 2 pass C: the chain side is an ordinal (the chain exists --
+    # resolved caller-side; the resolver is a cached lookup here)
+    cid_ord = _main_uuid_ordinal(conn, chain_id)
+    conn.execute("DELETE FROM blade_order WHERE chain_uuid_ordinal = ?", (cid_ord,))
     for pos, bid in enumerate(blade_ids):
         conn.execute(
-            "INSERT INTO blade_order (chain_id, blade_id, blade_pos) VALUES (?, ?, ?)",
-            (chain_id, bid, pos),
+            "INSERT INTO blade_order (chain_uuid_ordinal, blade_id, blade_pos) VALUES (?, ?, ?)",
+            (cid_ord, bid, pos),
         )
 
 
@@ -194,14 +206,14 @@ def _intention_names(conn, chain_id):
         for r in conn.execute(
             "SELECT s.intention_name AS name FROM chain_intention_map m "
             "JOIN intentions s ON s.intention_uuid_ordinal = m.intention_uuid_ordinal "
-            "WHERE m.chain_id = ? ORDER BY s.intention_name COLLATE NOCASE",
+            "WHERE m.chain_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) ORDER BY s.intention_name COLLATE NOCASE",
             (chain_id,),
         )
     ]
 
 
 def _chain_composite(conn, chain_id):
-    h = conn.execute("SELECT * FROM chains WHERE chain_id = ?", (chain_id,)).fetchone()
+    h = conn.execute("SELECT c.*, u.uuid AS chain_id FROM chains c JOIN uuids u ON u.uuid_ordinal = c.chain_uuid_ordinal WHERE c.chain_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (chain_id,)).fetchone()
     return {
         "id": h["chain_id"],
         "name": h["chain_name"],
@@ -219,9 +231,9 @@ def _resolve_chain_ref(conn, ref):
     """Resolve a single string that is a chain id or name (spec 3.3-3.7)."""
     if not isinstance(ref, str) or not ref:
         raise VerbError("validation_failed", "chain reference must be a non-empty string")
-    row = conn.execute("SELECT * FROM chains WHERE chain_id = ?", (ref,)).fetchone()
+    row = conn.execute("SELECT c.*, u.uuid AS chain_id FROM chains c JOIN uuids u ON u.uuid_ordinal = c.chain_uuid_ordinal WHERE c.chain_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (ref,)).fetchone()
     if row is None:
-        row = conn.execute("SELECT * FROM chains WHERE chain_name = ?", (ref,)).fetchone()
+        row = conn.execute("SELECT c.*, u.uuid AS chain_id FROM chains c JOIN uuids u ON u.uuid_ordinal = c.chain_uuid_ordinal WHERE c.chain_name = ?", (ref,)).fetchone()
     if row is None:
         raise VerbError("not_found", f"chain {ref!r} not found")
     return row
@@ -234,7 +246,7 @@ def _find_chain(conn, args, id_key, name_key):
     if i is not None and not isinstance(i, str):
         raise VerbError("validation_failed", f"{id_key} must be a uuid string")
     if i:
-        row = conn.execute("SELECT * FROM chains WHERE chain_id = ?", (i,)).fetchone()
+        row = conn.execute("SELECT c.*, u.uuid AS chain_id FROM chains c JOIN uuids u ON u.uuid_ordinal = c.chain_uuid_ordinal WHERE c.chain_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (i,)).fetchone()
         if row is None:
             raise VerbError("not_found", f"chain {i} not found")
         if n is not None:
@@ -247,7 +259,7 @@ def _find_chain(conn, args, id_key, name_key):
         return row
     if n is not None:
         _need_str(n, name_key)
-        return conn.execute("SELECT * FROM chains WHERE chain_name = ?", (n,)).fetchone()
+        return conn.execute("SELECT c.*, u.uuid AS chain_id FROM chains c JOIN uuids u ON u.uuid_ordinal = c.chain_uuid_ordinal WHERE c.chain_name = ?", (n,)).fetchone()
     return None
 
 
@@ -318,7 +330,8 @@ class _Tx:
         for cid in dict.fromkeys(chain_ids):
             ids = [r["blade_id"] for r in conn.execute(
                 "SELECT blade_id FROM blade_order "
-                "WHERE chain_id = ? ORDER BY blade_pos", (cid,))]
+                "WHERE chain_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) "
+                "ORDER BY blade_pos", (cid,))]
             self._current["snapshots"].append((cid, ids))
 
     def snapshot_ruling_order(self, conn, parent_ids):
@@ -422,7 +435,7 @@ def _mint_events(conn, write_id, tx):
         # (the visit-2 precedent #5 -- structurally: no payload is set);
         # the blade family (visit 5) -- `blade / insert`, `blade /
         # edit`, `blade / move`, `blade / delete` ->
-        # historical_blades (the live-row mirror: chain_id +
+        # historical_blades (the live-row mirror: chain_uuid_ordinal +
         # blade_id + blade_body_ordinal -- walk 1 pass 2: the body
         # rides historical_freeform -- + the reordered flag; every
         # claiming row gets exactly one family row, PK 1:1); the ruling family
@@ -451,15 +464,20 @@ def _mint_events(conn, write_id, tx):
                         _op_token("intention", "attach")):
                 conn.execute(
                     "INSERT INTO hist.historical_chain_intention_map "
-                    "(history_ordinal, write_uuid_ordinal, chain_id) "
+                    "(history_ordinal, write_uuid_ordinal, chain_uuid_ordinal) "
                     "VALUES (?, ?, ?)",
-                    (hid, hist_ord, *family))
+                    # walk 2 pass C: the chain endpoint is a sidecar-space
+                    # ordinal (the move-note precedent -- historical_uuids)
+                    (hid, hist_ord, _history_uuid_ordinal(conn, family[0])))
             elif op == _op_token("intention", "move"):
                 conn.execute(
                     "INSERT INTO hist.historical_intention_moves "
-                    "(history_ordinal, write_uuid_ordinal, chain_id, to_intention_id) "
+                    "(history_ordinal, write_uuid_ordinal, chain_uuid_ordinal, to_intention_uuid_ordinal) "
                     "VALUES (?, ?, ?, ?)",
-                    (hid, hist_ord, *family))
+                    # walk 2 pass C: both non-subject endpoints are
+                    # sidecar-space ordinals (the historical_uuids registry)
+                    (hid, hist_ord, _history_uuid_ordinal(conn, family[0]),
+                     _history_uuid_ordinal(conn, family[1])))
             elif op == _op_token("open_item", "put"):
                 conn.execute(
                     "INSERT INTO hist.historical_open_items "
@@ -483,16 +501,21 @@ def _mint_events(conn, write_id, tx):
                 # row); replay re-fires the verb with `into` recovered.
                 conn.execute(
                     "INSERT INTO hist.historical_chain_merges "
-                    "(history_ordinal, write_uuid_ordinal, into_uuid) "
+                    "(history_ordinal, write_uuid_ordinal, into_uuid_ordinal) "
                     "VALUES (?, ?, ?)",
-                    (hid, hist_ord, *family))
+                    # walk 2 pass C: the survivor's uuid is a sidecar-space
+                    # ordinal (the historical_uuids registry)
+                    (hid, hist_ord, _history_uuid_ordinal(conn, family[0])))
             elif op in (_op_token("blade_insert"), _op_token("blade_edit"),
                         _op_token("blade_move"), _op_token("blade_delete")):
                 conn.execute(
                     "INSERT INTO hist.historical_blades "
-                    "(history_ordinal, write_uuid_ordinal, chain_id, blade_id, "
+                    "(history_ordinal, write_uuid_ordinal, chain_uuid_ordinal, blade_id, "
                     "blade_body_ordinal, reordered) VALUES (?, ?, ?, ?, ?, ?)",
-                    (hid, hist_ord, *family))
+                    # walk 2 pass C: the chain endpoint is a sidecar-space
+                    # ordinal; blade_id stays TEXT until pass D
+                    (hid, hist_ord, _history_uuid_ordinal(conn, family[0]),
+                     family[1], family[2], family[3]))
             elif op in (_op_token("reblade_put"),
                         _op_token("reblade_delete")):
                 conn.execute(
@@ -563,9 +586,11 @@ def _mint_events(conn, write_id, tx):
             for pos, bid in enumerate(ids):
                 conn.execute(
                     "INSERT INTO hist.historical_blade_order "
-                    "(history_ordinal, write_uuid_ordinal, chain_id, blade_id, blade_pos) "
+                    "(history_ordinal, write_uuid_ordinal, chain_uuid_ordinal, blade_id, blade_pos) "
                     "VALUES (?, ?, ?, ?, ?)",
-                    (anchor, hist_ord, cid, bid, pos))
+                    # walk 2 pass C: the chain endpoint is a sidecar-space
+                    # ordinal; blade_id stays TEXT until pass D
+                    (anchor, hist_ord, _history_uuid_ordinal(conn, cid), bid, pos))
         # historical_ruling_order (the fourth ordering axis, ruled
         # 2026-12-03): the same parity invariants verbatim -- the
         # complete post-verb slot lists of the touched parents, every row
@@ -1048,17 +1073,19 @@ def _map_intentions(conn, tx, chain_id, members, chain_name, mint_rows=True):
     no-op check everywhere: an already-mapped membership (INSERT OR
     IGNORE, rowcount 0) mints NOTHING. The row sits UNDER THE
     INTENTION (the subject, the detach mirror), value slots NULL ->
-    the chain's name; the chain endpoint (chain_id -- the typed
+    the chain's name; the chain endpoint (chain_uuid_ordinal -- the typed
     replay datum) rides historical_chain_intention_map (the visit-3
     family). Returns changed = any map row inserted (it gates the
     owning chain's updated sidekick)."""
     changed = False
+    # walk 2 pass C: the map's chain side is an ordinal too
+    cid_ord = _main_uuid_ordinal(conn, chain_id)
     for sid, _mname, _flag in members:
         # walk 2 pass B: the map's intention side is an ordinal
         sid_ord = _main_uuid_ordinal(conn, sid)
         cur = conn.execute(
-            "INSERT OR IGNORE INTO chain_intention_map (chain_id, intention_uuid_ordinal) VALUES (?, ?)",
-            (chain_id, sid_ord),
+            "INSERT OR IGNORE INTO chain_intention_map (chain_uuid_ordinal, intention_uuid_ordinal) VALUES (?, ?)",
+            (cid_ord, sid_ord),
         )
         if cur.rowcount == 1:  # a membership newly mapped to this chain
             changed = True
@@ -1101,13 +1128,13 @@ def _h_chain_put(conn, args, tx):
         raise VerbError("validation_failed", "id must be a uuid string")
     row = None
     if i:
-        row = conn.execute("SELECT * FROM chains WHERE chain_id = ?", (i,)).fetchone()
+        row = conn.execute("SELECT c.*, u.uuid AS chain_id FROM chains c JOIN uuids u ON u.uuid_ordinal = c.chain_uuid_ordinal WHERE c.chain_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (i,)).fetchone()
         if row is None:
             raise VerbError("not_found", f"chain {i} not found")
         # SPEC 3.1: renames are chain_put(id, new name) — a name that differs
         # from the resolved name is a rename, not a validation failure.
     elif name is not None:
-        row = conn.execute("SELECT * FROM chains WHERE chain_name = ?", (name,)).fetchone()
+        row = conn.execute("SELECT c.*, u.uuid AS chain_id FROM chains c JOIN uuids u ON u.uuid_ordinal = c.chain_uuid_ordinal WHERE c.chain_name = ?", (name,)).fetchone()
     if row is None and name is None:
         raise VerbError("validation_failed", "name is required to create a chain")
     # Ride-alongs lead (ruled 2026-12-02): the supplied intention entities
@@ -1127,9 +1154,12 @@ def _h_chain_put(conn, args, tx):
     tx.set_anchor()
     if row is None:
         cid = new_uuid7()
+        # walk 2 pass C: lockstep registration -- the new chain's uuid
+        # seats in the registry before the row references it
+        cid_ord = _main_uuid_ordinal(conn, cid)
         conn.execute(
-            "INSERT INTO chains (chain_id, chain_name, created, updated) VALUES (?, ?, ?, ?)",
-            (cid, name, tx.now, tx.now),
+            "INSERT INTO chains (chain_uuid_ordinal, chain_name, created, updated) VALUES (?, ?, ?, ?)",
+            (cid_ord, name, tx.now, tx.now),
         )
         idx = len(tx.revisions)
         _rev(tx, cid, "name", None, name)  # the primary: a first appearance is a change
@@ -1141,12 +1171,13 @@ def _h_chain_put(conn, args, tx):
         renamed = name is not None and row["chain_name"].casefold() != name.casefold()
         if renamed:
             dup = conn.execute(
-                "SELECT chain_id FROM chains WHERE chain_name = ? AND chain_id <> ?", (name, cid)
+                "SELECT u.uuid AS chain_id FROM chains c JOIN uuids u ON u.uuid_ordinal = c.chain_uuid_ordinal "
+                "WHERE c.chain_name = ? AND c.chain_uuid_ordinal <> (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (name, cid)
             ).fetchone()
             if dup is not None:
                 raise VerbError("duplicate_name", f"chain name {name!r} is taken (id {dup['chain_id']})")
             conn.execute(
-                "UPDATE chains SET chain_name = ?, updated = ? WHERE chain_id = ?",
+                "UPDATE chains SET chain_name = ?, updated = ? WHERE chain_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)",
                 (name, tx.now, cid),
             )
             idx = len(tx.revisions)
@@ -1165,7 +1196,7 @@ def _h_chain_put(conn, args, tx):
         # the 2026-12-01 timestamp guard).
         map_changed = _map_intentions(conn, tx, cid, members, final_name)
         if ent_changed or map_changed:
-            conn.execute("UPDATE chains SET updated = ? WHERE chain_id = ?",
+            conn.execute("UPDATE chains SET updated = ? WHERE chain_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)",
                          (tx.now, cid))
     # The host-side `rulings` array (ruled 2026-12-03, §4.2): entries
     # upserted by NAME (rulings are created by name, host side), each
@@ -1200,7 +1231,7 @@ def _h_chain_delete(conn, args, tx):
     # history rows for the cascade (cascades ride on the verb).
     blade_ids = [
         r["blade_id"] for r in conn.execute(
-            "SELECT blade_id FROM blades WHERE chain_id = ?", (cid,))
+            "SELECT blade_id FROM blades WHERE chain_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (cid,))
     ]
     # The ruling cascade (ruled 2026-12-03: the trigger set is EXACTLY the
     # three delete verbs): the chain and its cascade blades die as
@@ -1211,10 +1242,10 @@ def _h_chain_delete(conn, args, tx):
     conn.execute("DELETE FROM reblades WHERE src_uuid = ?", (cid,))  # outgoing (header)
     conn.execute(
         "DELETE FROM reblades WHERE src_uuid IN "
-        "(SELECT blade_id FROM blades WHERE chain_id = ?)",
+        "(SELECT blade_id FROM blades WHERE chain_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?))",
         (cid,),
     )
-    conn.execute("DELETE FROM chains WHERE chain_id = ?", (cid,))   # blades + map cascade
+    conn.execute("DELETE FROM chains WHERE chain_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (cid,))   # blades + map cascade
     tx.deleted.add(cid)
     _rev(tx, cid, "name", cname, None)  # survives the entity (the forensic surface)
     for bid in blade_ids:  # cascade blades: the delete set only, no rows
@@ -1231,7 +1262,7 @@ def _h_chain_split(conn, args, tx):
         raise VerbError("validation_failed", "blades must be a non-empty array of uuids")
     name = args.get("name")
     _need_str(name, "name")
-    dup = conn.execute("SELECT chain_id FROM chains WHERE chain_name = ?", (name,)).fetchone()
+    dup = conn.execute("SELECT u.uuid AS chain_id FROM chains c JOIN uuids u ON u.uuid_ordinal = c.chain_uuid_ordinal WHERE c.chain_name = ?", (name,)).fetchone()
     if dup is not None:
         raise VerbError("duplicate_name", f"chain name {name!r} is taken (id {dup['chain_id']})")
     by_id = {b["id"]: b for b in _ordered_blades(conn, sid)}
@@ -1239,7 +1270,7 @@ def _h_chain_split(conn, args, tx):
     for bid in blades_arg:
         if not isinstance(bid, str) or bid not in by_id:
             existing = conn.execute(
-                "SELECT chain_id FROM blades WHERE blade_id = ?",
+                "SELECT blade_id FROM blades WHERE blade_id = ?",
                 ((bid,) if isinstance(bid, str) else (None,)),
             ).fetchone()
             if existing is None:
@@ -1308,7 +1339,7 @@ def _h_chain_split(conn, args, tx):
             "SELECT w.uuid AS intention_id, s.intention_name, s.no_autolink FROM chain_intention_map m "
             "JOIN intentions s ON s.intention_uuid_ordinal = m.intention_uuid_ordinal "
             "JOIN uuids w ON w.uuid_ordinal = s.intention_uuid_ordinal "
-            "WHERE m.chain_id = ? ORDER BY s.intention_name COLLATE NOCASE", (sid,))
+            "WHERE m.chain_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) ORDER BY s.intention_name COLLATE NOCASE", (sid,))
     ]
     # Phase 2: the effective chain_put. The header birth IS recorded
     # by the `chain / split` driver row (phase 3a): the new chain's
@@ -1323,9 +1354,11 @@ def _h_chain_split(conn, args, tx):
     # on replay by re-firing the verb). The ride-along entity mints of
     # phase 1 are the write's other rows.
     nid = new_uuid7()
+    # walk 2 pass C: lockstep registration (the split's new header)
+    nid_ord = _main_uuid_ordinal(conn, nid)
     conn.execute(
-        "INSERT INTO chains (chain_id, chain_name, created, updated) VALUES (?, ?, ?, ?)",
-        (nid, name, tx.now, tx.now),
+        "INSERT INTO chains (chain_uuid_ordinal, chain_name, created, updated) VALUES (?, ?, ?, ?)",
+        (nid_ord, name, tx.now, tx.now),
     )
     _map_intentions(conn, tx, nid, inherited + members, name, mint_rows=False)
     # Phase 3: the split proper.
@@ -1381,8 +1414,8 @@ def _h_chain_split(conn, args, tx):
     moved_set = set(moved)
     for bid in moved:
         conn.execute(
-            "UPDATE blades SET chain_id = ?, updated = ? WHERE blade_id = ?",
-            (nid, tx.now, bid),
+            "UPDATE blades SET chain_uuid_ordinal = ?, updated = ? WHERE blade_id = ?",
+            (_main_uuid_ordinal(conn, nid), tx.now, bid),
         )
     # 3c: name-refs from the traveling blades to THE SPLIT'S OWN SUPPLIED
     # INTENTIONS (registry semantics: word-boundary exact, no_autolink
@@ -1462,8 +1495,8 @@ def _h_chain_merge(conn, args, tx):
     for bid in did_ids:  # appended in the dissolved chain's order
         # (the travel is a derived consequence -- NO rows, ruled 2026-12-02)
         conn.execute(
-            "UPDATE blades SET chain_id = ?, updated = ? WHERE blade_id = ?",
-            (vid, tx.now, bid),
+            "UPDATE blades SET chain_uuid_ordinal = ?, updated = ? WHERE blade_id = ?",
+            (_main_uuid_ordinal(conn, vid), tx.now, bid),
         )
     _rebuild_order(conn, vid, vid_ids + did_ids)
     # intention memberships are unioned into the survivor
@@ -1474,14 +1507,14 @@ def _h_chain_merge(conn, args, tx):
         for r in conn.execute(
             "SELECT m.intention_uuid_ordinal, i.intention_name FROM chain_intention_map m "
             "JOIN intentions i ON i.intention_uuid_ordinal = m.intention_uuid_ordinal "
-            "WHERE m.chain_id = ? ORDER BY i.intention_name COLLATE NOCASE", (did,)
+            "WHERE m.chain_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) ORDER BY i.intention_name COLLATE NOCASE", (did,)
         )
     ]
     for sec_id, _sname in fold_secs:
         # (the map union is a derived consequence -- NO rows, ruled 2026-12-02)
         conn.execute(
-            "INSERT OR IGNORE INTO chain_intention_map (chain_id, intention_uuid_ordinal) VALUES (?, ?)",
-            (vid, sec_id),
+            "INSERT OR IGNORE INTO chain_intention_map (chain_uuid_ordinal, intention_uuid_ordinal) VALUES (?, ?)",
+            (_main_uuid_ordinal(conn, vid), sec_id),
         )
     # reblades aimed at the dissolved header are retargeted onto the
     # survivor: the dst change is the death + birth pair the framework's
@@ -1576,7 +1609,7 @@ def _h_chain_merge(conn, args, tx):
         # else: clash-dedupe -- the remove half only
     # the fold's map rows die with the header (cascade; NO rows -- ruled
     # 2026-12-02; the driver claims the dissolved header)
-    conn.execute("DELETE FROM chains WHERE chain_id = ?", (did,))   # stops resolving
+    conn.execute("DELETE FROM chains WHERE chain_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (did,))   # stops resolving
     # the fold's ruling slots die with the header (the relinked rulings'
     # slots now live under the survivor; the deduped ones' drop)
     conn.execute("DELETE FROM ruling_order WHERE parent_id = ?", (did,))
@@ -1608,8 +1641,8 @@ def _h_blade_insert(conn, args, tx):
         )
     bid = new_uuid7()
     conn.execute(
-        "INSERT INTO blades (blade_id, chain_id, blade_body, created, updated) VALUES (?, ?, ?, ?, ?)",
-        (bid, cid, text, tx.now, tx.now),
+        "INSERT INTO blades (blade_id, chain_uuid_ordinal, blade_body, created, updated) VALUES (?, ?, ?, ?, ?)",
+        (bid, _main_uuid_ordinal(conn, cid), text, tx.now, tx.now),
     )
     # Shift gate (visit 5, ruled 2026-12-07): a mid-chain insert shifts
     # existing blades (full reorder + twin snapshot); a tail append
@@ -1627,10 +1660,10 @@ def _h_blade_insert(conn, args, tx):
         _rebuild_order(conn, cid, ids)
     else:
         conn.execute(
-            "INSERT INTO blade_order (chain_id, blade_id, blade_pos) VALUES (?, ?, ?)",
-            (cid, bid, count),
+            "INSERT INTO blade_order (chain_uuid_ordinal, blade_id, blade_pos) VALUES (?, ?, ?)",
+            (_main_uuid_ordinal(conn, cid), bid, count),
         )
-    conn.execute("UPDATE chains SET updated = ? WHERE chain_id = ?", (tx.now, cid))
+    conn.execute("UPDATE chains SET updated = ? WHERE chain_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (tx.now, cid))
     _, minted, candidates = _autolink(conn, tx, bid, text)
     if reordered:
         # the touched chain's post-verb slot list (mid-chain only; a
@@ -1653,7 +1686,7 @@ def _h_blade_edit(conn, args, tx):
     bid = args.get("id")
     if not isinstance(bid, str) or not bid:
         raise VerbError("validation_failed", "id is required (blade uuid)")
-    row = conn.execute("SELECT * FROM blades WHERE blade_id = ?", (bid,)).fetchone()
+    row = conn.execute("SELECT b.*, u.uuid AS chain_id FROM blades b JOIN uuids u ON u.uuid_ordinal = b.chain_uuid_ordinal WHERE b.blade_id = ?", (bid,)).fetchone()
     if row is None:
         raise VerbError("not_found", f"blade {bid} not found")
     text = args.get("text")
@@ -1709,9 +1742,9 @@ def _h_blade_edit(conn, args, tx):
         # walk 1 pass 2: the body rides historical_freeform.
         tx.families[idx] = (cid, bid, _freeform_ordinal(conn, text), 0)
         conn.execute(
-            "UPDATE chains SET updated = ? WHERE chain_id = ?", (tx.now, cid))
+            "UPDATE chains SET updated = ? WHERE chain_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (tx.now, cid))
     pos = conn.execute(
-        "SELECT blade_pos FROM blade_order WHERE chain_id = ? AND blade_id = ?", (cid, bid)
+        "SELECT blade_pos FROM blade_order WHERE chain_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) AND blade_id = ?", (cid, bid)
     ).fetchone()["blade_pos"]
     return {
         "blade": {"id": bid, "pos": pos, "text": text, "chain_id": cid},
@@ -1725,7 +1758,7 @@ def _h_blade_move(conn, args, tx):
     bid = args.get("id")
     if not isinstance(bid, str) or not bid:
         raise VerbError("validation_failed", "id is required (blade uuid)")
-    row = conn.execute("SELECT * FROM blades WHERE blade_id = ?", (bid,)).fetchone()
+    row = conn.execute("SELECT b.*, u.uuid AS chain_id FROM blades b JOIN uuids u ON u.uuid_ordinal = b.chain_uuid_ordinal WHERE b.blade_id = ?", (bid,)).fetchone()
     if row is None:
         raise VerbError("not_found", f"blade {bid} not found")
     src_cid = row["chain_id"]
@@ -1760,15 +1793,15 @@ def _h_blade_move(conn, args, tx):
                           "chain_id": dst_cid}}
     if dst_cid != src_cid:
         conn.execute(
-            "UPDATE blades SET chain_id = ?, updated = ? WHERE blade_id = ?",
-            (dst_cid, tx.now, bid),
+            "UPDATE blades SET chain_uuid_ordinal = ?, updated = ? WHERE blade_id = ?",
+            (_main_uuid_ordinal(conn, dst_cid), tx.now, bid),
         )
         # the travel: the blade row's `chain` field claims the move
         idx = len(tx.revisions)
         _rev(tx, bid, "chain", src_cid, dst_cid, op=_op_token("blade_move"))
         src_ids = [b["id"] for b in _ordered_blades(conn, src_cid)]
         dst_ids = [b["id"] for b in _ordered_blades(conn, dst_cid)]
-        conn.execute("UPDATE chains SET updated = ? WHERE chain_id = ?", (tx.now, src_cid))
+        conn.execute("UPDATE chains SET updated = ? WHERE chain_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (tx.now, src_cid))
         # Shift gate (visit 5, ruled 2026-12-07), per side: the source
         # shifts only when the blade departs from NOT its tail (the
         # remaining blades stay gapless -- a targeted delete); the
@@ -1780,7 +1813,7 @@ def _h_blade_move(conn, args, tx):
             _rebuild_order(conn, src_cid, src_ids)
         else:
             conn.execute(
-                "DELETE FROM blade_order WHERE chain_id = ? AND blade_id = ?",
+                "DELETE FROM blade_order WHERE chain_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) AND blade_id = ?",
                 (src_cid, bid),
             )
         touched = []
@@ -1793,10 +1826,10 @@ def _h_blade_move(conn, args, tx):
             touched.append(dst_cid)
         else:
             conn.execute(
-                "INSERT INTO blade_order (chain_id, blade_id, blade_pos) VALUES (?, ?, ?)",
-                (dst_cid, bid, index),
+                "INSERT INTO blade_order (chain_uuid_ordinal, blade_id, blade_pos) VALUES (?, ?, ?)",
+                (_main_uuid_ordinal(conn, dst_cid), bid, index),
             )
-        conn.execute("UPDATE chains SET updated = ? WHERE chain_id = ?", (tx.now, dst_cid))
+        conn.execute("UPDATE chains SET updated = ? WHERE chain_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (tx.now, dst_cid))
         # walk 1 pass 2: the post-move body rides historical_freeform.
         tx.families[idx] = (dst_cid, bid, _freeform_ordinal(conn, row["blade_body"]),
                             int(src_shift or dst_shift))
@@ -1818,12 +1851,12 @@ def _h_blade_move(conn, args, tx):
         dst_ids = [b for b in pre_src if b != bid]
         dst_ids.insert(index, bid)
         _rebuild_order(conn, dst_cid, dst_ids)
-        conn.execute("UPDATE chains SET updated = ? WHERE chain_id = ?", (tx.now, dst_cid))
+        conn.execute("UPDATE chains SET updated = ? WHERE chain_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (tx.now, dst_cid))
         # snapshot only when the slot list actually changed (provably
         # always true post-J1; the gate stands for parity with the
         # historical shape)
         post = [r["blade_id"] for r in conn.execute(
-            "SELECT blade_id FROM blade_order WHERE chain_id = ? ORDER BY blade_pos",
+            "SELECT blade_id FROM blade_order WHERE chain_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) ORDER BY blade_pos",
             (dst_cid,))]
         if post != pre_dst:
             tx.snapshot_order(conn, [dst_cid])
@@ -1841,7 +1874,7 @@ def _h_blade_delete(conn, args, tx):
     bid = args.get("id")
     if not isinstance(bid, str) or not bid:
         raise VerbError("validation_failed", "id is required (blade uuid)")
-    row = conn.execute("SELECT * FROM blades WHERE blade_id = ?", (bid,)).fetchone()
+    row = conn.execute("SELECT b.*, u.uuid AS chain_id FROM blades b JOIN uuids u ON u.uuid_ordinal = b.chain_uuid_ordinal WHERE b.blade_id = ?", (bid,)).fetchone()
     if row is None:
         raise VerbError("not_found", f"blade {bid} not found")
     cid = row["chain_id"]
@@ -1853,7 +1886,7 @@ def _h_blade_delete(conn, args, tx):
     # remaining blades gapless (a targeted delete, ZERO twin rows); a
     # mid-chain delete shifts the tail up (full reorder + twin).
     pos_row = conn.execute(
-        "SELECT blade_pos FROM blade_order WHERE chain_id = ? AND blade_id = ?",
+        "SELECT blade_pos FROM blade_order WHERE chain_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) AND blade_id = ?",
         (cid, bid)).fetchone()
     at_tail = (pos_row is not None
                and pos_row["blade_pos"] == len(_ordered_blades(conn, cid)) - 1)
@@ -1879,10 +1912,10 @@ def _h_blade_delete(conn, args, tx):
         _rebuild_order(conn, cid, remaining)
     else:
         conn.execute(
-            "DELETE FROM blade_order WHERE chain_id = ? AND blade_id = ?",
+            "DELETE FROM blade_order WHERE chain_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) AND blade_id = ?",
             (cid, bid),
         )
-    conn.execute("UPDATE chains SET updated = ? WHERE chain_id = ?", (tx.now, cid))
+    conn.execute("UPDATE chains SET updated = ? WHERE chain_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (tx.now, cid))
     tx.deleted.add(bid)
     if reordered:
         # the touched chain's post-verb slot list (mid-chain only; may
@@ -2710,13 +2743,14 @@ def _h_get(conn, args):
     uid = args.get("id")
     if not isinstance(uid, str) or not uid:
         raise VerbError("validation_failed", "id is required")
-    if conn.execute("SELECT 1 FROM chains WHERE chain_id = ?", (uid,)).fetchone() is not None:
+    if conn.execute("SELECT 1 FROM chains c WHERE c.chain_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (uid,)).fetchone() is not None:
         rec = _chain_composite(conn, uid)
         size = len(rec["blades"])
     else:
         row = conn.execute(
-            "SELECT b.blade_id AS id, b.chain_id, b.blade_body AS text, b.created, b.updated, h.chain_name AS chain_name "
-            "FROM blades b JOIN chains h ON h.chain_id = b.chain_id WHERE b.blade_id = ?",
+            "SELECT b.blade_id AS id, w.uuid AS chain_id, b.blade_body AS text, b.created, b.updated, h.chain_name AS chain_name "
+            "FROM blades b JOIN chains h ON h.chain_uuid_ordinal = b.chain_uuid_ordinal "
+            "JOIN uuids w ON w.uuid_ordinal = b.chain_uuid_ordinal WHERE b.blade_id = ?",
             (uid,),
         ).fetchone()
         if row is not None:
@@ -2811,9 +2845,15 @@ def _search_rows(conn, space, probes):
         elif space == "blade":
             base = (
                 f"SELECT b.blade_id AS id, b.{vcol} AS v, h.chain_name AS n "
-                "FROM blades b JOIN chains h ON h.chain_id = b.chain_id"
+                "FROM blades b JOIN chains h ON h.chain_uuid_ordinal = b.chain_uuid_ordinal"
             )
             where = f"lower(b.{vcol}) LIKE lower('%' || ? || '%') ESCAPE '\\'"
+        elif space == "chain":
+            # walk 2 pass C: the id renders as the uuid string
+            base = (f"SELECT u.uuid AS id, c.{vcol} AS v, c.{vcol} AS n "
+                    "FROM chains c JOIN uuids u "
+                    "ON u.uuid_ordinal = c.chain_uuid_ordinal")
+            where = f"lower(c.{vcol}) LIKE lower('%' || ? || '%') ESCAPE '\\'"
         elif ncol == vcol:
             base = f"SELECT {idcol} AS id, {vcol} AS v, {vcol} AS n FROM {table}"
             where = f"lower({vcol}) LIKE lower('%' || ? || '%') ESCAPE '\\'"
@@ -2925,15 +2965,16 @@ def _h_list(conn, args):
     where_parts = ["1=1"]
     params = []
     if space == "chain":
-        select = ("SELECT h.chain_id AS chain_id, h.chain_name AS name, "
-                  "h.created AS created, h.updated AS updated FROM chains h WHERE ")
-        from_where = "FROM chains h WHERE "
-        order = "ORDER BY h.created, h.chain_id"
+        select = ("SELECT u.uuid AS chain_id, h.chain_name AS name, "
+                  "h.created AS created, h.updated AS updated FROM chains h "
+                  "JOIN uuids u ON u.uuid_ordinal = h.chain_uuid_ordinal WHERE ")
+        from_where = "FROM chains h JOIN uuids u ON u.uuid_ordinal = h.chain_uuid_ordinal WHERE "
+        order = "ORDER BY h.created, h.chain_uuid_ordinal"
         if "intention" in filt:
             where_parts.append(
                 "EXISTS (SELECT 1 FROM chain_intention_map m "
                 "JOIN intentions s ON s.intention_uuid_ordinal = m.intention_uuid_ordinal "
-                "WHERE m.chain_id = h.chain_id AND s.intention_name = ?)")
+                "WHERE m.chain_uuid_ordinal = h.chain_uuid_ordinal AND s.intention_name = ?)")
             params.append(filt["intention"])
         if "name_prefix" in filt:
             where_parts.append("lower(h.chain_name) LIKE lower(?) ESCAPE '\\'")
@@ -3762,19 +3803,19 @@ def _h_intention_detach(conn, args, tx):
     crow = _resolve_chain_ref(conn, chain)
     cid = crow["chain_id"]
     exists = conn.execute(
-        "SELECT 1 FROM chain_intention_map WHERE chain_id = ? AND intention_uuid_ordinal = "
+        "SELECT 1 FROM chain_intention_map WHERE chain_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) AND intention_uuid_ordinal = "
         "(SELECT uuid_ordinal FROM uuids WHERE uuid = ?)",
         (cid, sid)).fetchone()
     if exists is not None:
         conn.execute(
-            "DELETE FROM chain_intention_map WHERE chain_id = ? AND intention_uuid_ordinal = "
+            "DELETE FROM chain_intention_map WHERE chain_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) AND intention_uuid_ordinal = "
             "(SELECT uuid_ordinal FROM uuids WHERE uuid = ?)",
             (cid, sid))
         conn.execute(
-            "UPDATE chains SET updated = ? WHERE chain_id = ?", (tx.now, cid))
+            "UPDATE chains SET updated = ? WHERE chain_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (tx.now, cid))
         # the membership event's SUBJECT is the intention (ruling
         # 2026-12-06); the visit-3 spin-out stamps the row and the
-        # non-subject endpoint rides the family table (chain_id --
+        # non-subject endpoint rides the family table (chain_uuid_ordinal --
         # the typed replay datum; the chain's name stays derivable)
         idx = len(tx.revisions)
         _rev(tx, sid, "intention", crow["chain_name"], None)
@@ -3795,7 +3836,7 @@ def _h_intention_attach(conn, args, tx):
     INTENTION (the subject, ruling 2026-12-06 -- symmetric with
     detach; field `intention`, NULL -> the chain's name; SPEC 3.17) --
     the intention's entity row is untouched. The visit-3 spin-out
-    stamps the row; the non-subject endpoint (chain_id -- the typed
+    stamps the row; the non-subject endpoint (chain_uuid_ordinal -- the typed
     replay datum) rides historical_chain_intention_map. (User ruling
     2026-12-06: any recorded op needs a visible tool surface -- the
     chain_put ride-along's attach mint hooks in as a LATER step.)
@@ -3808,15 +3849,15 @@ def _h_intention_attach(conn, args, tx):
     crow = _resolve_chain_ref(conn, chain)
     cid = crow["chain_id"]
     exists = conn.execute(
-        "SELECT 1 FROM chain_intention_map WHERE chain_id = ? AND intention_uuid_ordinal = "
+        "SELECT 1 FROM chain_intention_map WHERE chain_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) AND intention_uuid_ordinal = "
         "(SELECT uuid_ordinal FROM uuids WHERE uuid = ?)",
         (cid, sid)).fetchone()
     if exists is None:
         conn.execute(
-            "INSERT INTO chain_intention_map (chain_id, intention_uuid_ordinal) "
-            "VALUES (?, ?)", (cid, _main_uuid_ordinal(conn, sid)))
+            "INSERT INTO chain_intention_map (chain_uuid_ordinal, intention_uuid_ordinal) "
+            "VALUES (?, ?)", (_main_uuid_ordinal(conn, cid), _main_uuid_ordinal(conn, sid)))
         conn.execute(
-            "UPDATE chains SET updated = ? WHERE chain_id = ?", (tx.now, cid))
+            "UPDATE chains SET updated = ? WHERE chain_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (tx.now, cid))
         # the membership event's SUBJECT is the intention (ruling
         # 2026-12-06); the chain endpoint rides the family table
         idx = len(tx.revisions)
@@ -3841,8 +3882,9 @@ def _h_intention_move(conn, args, tx):
     an unresolvable ID stays not_found -- ids reference, they do not mint).
     Each moved chain detaches from the source and attaches to the
     destination; ONE `intention / move` row mints per chain (subject = the
-    source intention, stamped; the two non-subject endpoints -- chain_id +
-    to_intention_id -- ride historical_intention_moves).
+    source intention, stamped; the two non-subject endpoints --
+    chain_uuid_ordinal + to_intention_uuid_ordinal -- ride
+    historical_intention_moves).
 
     Edges (ruled 2026-12-06):
       - to == from (source == destination): a TRUE NO-OP -- zero events,
@@ -3908,7 +3950,8 @@ def _h_intention_move(conn, args, tx):
     for crow in chains:
         cid = crow["chain_id"]
         under = conn.execute(
-            "SELECT 1 FROM chain_intention_map WHERE chain_id = ? "
+            "SELECT 1 FROM chain_intention_map WHERE chain_uuid_ordinal = "
+            "(SELECT uuid_ordinal FROM uuids WHERE uuid = ?) "
             "AND intention_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (cid, sid)).fetchone()
         if under is None:
             # #2 bad data: the chain is not under the source -> deflect
@@ -3917,13 +3960,14 @@ def _h_intention_move(conn, args, tx):
                 f"chain {crow['chain_name']!r} is not mapped to intention "
                 f"{src['intention_name']!r} - nothing to move")
         conn.execute(
-            "DELETE FROM chain_intention_map WHERE chain_id = ? "
+            "DELETE FROM chain_intention_map WHERE chain_uuid_ordinal = "
+            "(SELECT uuid_ordinal FROM uuids WHERE uuid = ?) "
             "AND intention_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (cid, sid))
         conn.execute(
-            "INSERT OR IGNORE INTO chain_intention_map (chain_id, "
-            "intention_uuid_ordinal) VALUES (?, ?)", (cid, _main_uuid_ordinal(conn, dest_id)))
+            "INSERT OR IGNORE INTO chain_intention_map (chain_uuid_ordinal, "
+            "intention_uuid_ordinal) VALUES (?, ?)", (_main_uuid_ordinal(conn, cid), _main_uuid_ordinal(conn, dest_id)))
         conn.execute(
-            "UPDATE chains SET updated = ? WHERE chain_id = ?",
+            "UPDATE chains SET updated = ? WHERE chain_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)",
             (tx.now, cid))
         # the move row: subject = the source intention, stamped; the two
         # non-subject endpoints (the mover + the destination) ride the
@@ -3947,7 +3991,7 @@ def _h_intention_delete(conn, args, tx):
     members = [
         r["chain_name"] for r in conn.execute(
             "SELECT c.chain_name FROM chain_intention_map m "
-            "JOIN chains c ON c.chain_id = m.chain_id "
+            "JOIN chains c ON c.chain_uuid_ordinal = m.chain_uuid_ordinal "
             "WHERE m.intention_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) "
             "ORDER BY c.chain_name COLLATE NOCASE",
             (sid,))
@@ -4034,6 +4078,11 @@ def _resolve_parent(conn, uuid):
             # walk 2 pass B: the same shape
             probe = ("SELECT 1 FROM intentions i WHERE "
                      "i.intention_uuid_ordinal = "
+                     "(SELECT uuid_ordinal FROM uuids WHERE uuid = ?)")
+        elif table == "chains":
+            # walk 2 pass C: the same shape
+            probe = ("SELECT 1 FROM chains c WHERE "
+                     "c.chain_uuid_ordinal = "
                      "(SELECT uuid_ordinal FROM uuids WHERE uuid = ?)")
         else:
             probe = f"SELECT 1 FROM {table} WHERE {idcol} = ?"

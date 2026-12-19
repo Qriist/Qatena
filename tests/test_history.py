@@ -137,11 +137,13 @@ class Base(unittest.TestCase):
             # the write_id slot (the consumers pin the responses'
             # write_id strings -- value-shaped pins hold; the op 3
             # precedent); the write_id filter accepts a uuid string.
-            sql = ("SELECT t.history_ordinal, u.uuid, t.chain_id, "
+            sql = ("SELECT t.history_ordinal, u.uuid, c.uuid AS chain_id, "
                    "t.blade_id, t.blade_pos "
                    "FROM historical_blade_order t "
                    "JOIN historical_uuids u "
-                   "ON u.uuid_ordinal = t.write_uuid_ordinal WHERE 1=1")
+                   "ON u.uuid_ordinal = t.write_uuid_ordinal "
+                   "JOIN historical_uuids c "
+                   "ON c.uuid_ordinal = t.chain_uuid_ordinal WHERE 1=1")
             args = []
             if history_id is not None:
                 sql += " AND t.history_ordinal=?"
@@ -150,7 +152,7 @@ class Base(unittest.TestCase):
                 sql += " AND u.uuid=?"
                 args.append(write_id)
             if chain_id is not None:
-                sql += " AND t.chain_id=?"
+                sql += " AND c.uuid=?"
                 args.append(chain_id)
             return [tuple(r) for r in
                     conn.execute(sql + " ORDER BY t.rowid", args)]
@@ -208,10 +210,12 @@ class Base(unittest.TestCase):
         try:
             # walk-2 op 4: ordinal storage + registry JOIN-RENDER of the
             # uuid string under the write_id slot (the twin precedent).
-            sql = ("SELECT m.history_ordinal, u.uuid, m.into_uuid "
+            sql = ("SELECT m.history_ordinal, u.uuid, i.uuid AS into_uuid "
                    "FROM historical_chain_merges m "
                    "JOIN historical_uuids u "
-                   "ON u.uuid_ordinal = m.write_uuid_ordinal WHERE 1=1")
+                   "ON u.uuid_ordinal = m.write_uuid_ordinal "
+                   "JOIN historical_uuids i "
+                   "ON i.uuid_ordinal = m.into_uuid_ordinal WHERE 1=1")
             args = []
             if history_id is not None:
                 sql += " AND history_ordinal=?"
@@ -769,7 +773,7 @@ class BladeMinting(Base):
                 "SELECT updated FROM blades WHERE blade_id = ?",
                 (c,)).fetchone()[0]
             header_updated = conn.execute(
-                "SELECT updated FROM chains WHERE chain_id = ?",
+                "SELECT updated FROM vChains WHERE chain_id = ?",
                 (a,)).fetchone()[0]
             refs = conn.execute(
                 "SELECT COUNT(*) FROM history_refs").fetchone()[0]
@@ -804,7 +808,7 @@ class BladeMinting(Base):
                 "SELECT updated FROM blades WHERE blade_id = ?",
                 (c,)).fetchone()[0], blade_updated)
             self.assertEqual(conn.execute(
-                "SELECT updated FROM chains WHERE chain_id = ?",
+                "SELECT updated FROM vChains WHERE chain_id = ?",
                 (a,)).fetchone()[0], header_updated)
         finally:
             conn.close()
@@ -1152,7 +1156,7 @@ class ChainMinting(Base):
         conn = db.connect(self.live_path(key))
         try:
             self.assertIsNone(conn.execute(
-                "SELECT 1 FROM chains WHERE chain_id = ?", (cid,)).fetchone())
+                "SELECT 1 FROM vChains WHERE chain_id = ?", (cid,)).fetchone())
             self.assertIsNone(conn.execute(
                 "SELECT 1 FROM blades WHERE blade_id = ?", (b1,)).fetchone())
         finally:
@@ -1179,10 +1183,16 @@ class IntentionMoveMinting(Base):
             # walk-2 op 4: ordinal storage + registry JOIN-RENDER of the
             # uuid string under the write_id slot (the twin precedent).
             return [tuple(r) for r in conn.execute(
-                "SELECT m.history_ordinal, u.uuid, m.chain_id, m.to_intention_id "
+                "SELECT m.history_ordinal, u.uuid, c.uuid AS chain_id, "
+                "d.uuid AS to_intention_id "
                 "FROM historical_intention_moves m "
                 "JOIN historical_uuids u "
-                "ON u.uuid_ordinal = m.write_uuid_ordinal ORDER BY m.rowid")]
+                "ON u.uuid_ordinal = m.write_uuid_ordinal "
+                "JOIN historical_uuids c "
+                "ON c.uuid_ordinal = m.chain_uuid_ordinal "
+                "JOIN historical_uuids d "
+                "ON d.uuid_ordinal = m.to_intention_uuid_ordinal "
+                "ORDER BY m.rowid")]
         finally:
             conn.close()
 

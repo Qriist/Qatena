@@ -89,7 +89,9 @@ class AutoexportTests(QatenaTestCase):
         return res["id"]
 
     def _blade_id(self, chain_id, text=None):
-        sql = "SELECT blade_id FROM blades WHERE chain_id = ?"
+        # walk 2 pass C: blades.chain_id ordinalized -- vBlades renders
+        # the uuid under the existing key.
+        sql = "SELECT blade_id FROM vBlades WHERE chain_id = ?"
         args = [chain_id]
         if text is not None:
             sql += " AND blade_body = ?"

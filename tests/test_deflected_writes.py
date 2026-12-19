@@ -529,9 +529,14 @@ class BootstrapMigration(DeflectedTestCase):
         for stmt in schema.STATEMENTS[:-3]:
             conn.execute(stmt)
         now = db.now_ns()
+        # walk 2 pass C: chains PK ordinalized -- register the uuid into
+        # `uuids` first (lockstep) and INSERT the ordinal.
+        old_cid = new_uuid7()
+        conn.execute("INSERT INTO uuids (uuid) VALUES (?)", (old_cid,))
         conn.execute(
-            "INSERT INTO chains (chain_id, chain_name, created, updated) "
-            "VALUES (?,?,?,?)", (new_uuid7(), "pre-existing", now, now))
+            "INSERT INTO chains (chain_uuid_ordinal, chain_name, created, updated) "
+            "VALUES ((SELECT uuid_ordinal FROM uuids WHERE uuid=?),?,?,?)",
+            (old_cid, "pre-existing", now, now))
         conn.close()
         self.assertIsNone(db.connect(path).execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='deflected_writes'"

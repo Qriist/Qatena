@@ -29,7 +29,8 @@ def load_aliases(conn) -> list:
     """Return the alias registry as dicts: {"alias", "id", "space"}."""
     rows = conn.execute(
         """
-        SELECT chain_name AS alias, chain_id AS id, 'chain' AS space FROM chains
+        SELECT c.chain_name AS alias, w.uuid AS id, 'chain' AS space
+        FROM chains c JOIN uuids w ON w.uuid_ordinal = c.chain_uuid_ordinal
         UNION ALL SELECT i.intention_name, w.uuid AS id, 'intention' FROM intentions i
         JOIN uuids w ON w.uuid_ordinal = i.intention_uuid_ordinal
         WHERE i.no_autolink = 0

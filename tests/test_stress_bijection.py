@@ -236,22 +236,32 @@ class StressBijection(unittest.TestCase):
                 (iord, name, 1 if i % 13 == 7 else 0, now, now))
             self.int_ids.append(iid)
             self.int_names.append(name)
-        self.chain_ids, self.chain_names = [], []
+        # walk 2 pass C (2026-12-19): chains PK ordinalized -- the
+        # fixture registers each chain uuid into `uuids` first
+        # (lockstep, the pass-A/B precedent); the map / blades /
+        # blade_order chain sides carry the ordinal (self.chain_ords
+        # parallels self.chain_ids, feed order).
+        self.chain_ids, self.chain_names, self.chain_ords = [], [], []
         for c in range(N_CHAIN):
             cid = new_uuid7()
             name = f"{WORDS[(c * 3 + 1) % 40]} Node {c:03d}"
+            conn.execute("INSERT OR IGNORE INTO uuids (uuid) VALUES (?)", (cid,))
+            cord = conn.execute(
+                "SELECT uuid_ordinal FROM uuids WHERE uuid = ?",
+                (cid,)).fetchone()["uuid_ordinal"]
             conn.execute(
-                "INSERT INTO chains (chain_id, chain_name, created, updated) "
-                "VALUES (?, ?, ?, ?)", (cid, name, now, now))
+                "INSERT INTO chains (chain_uuid_ordinal, chain_name, created, updated) "
+                "VALUES (?, ?, ?, ?)", (cord, name, now, now))
             self.chain_ids.append(cid)
+            self.chain_ords.append(cord)
             self.chain_names.append(name)
             for sid in rng.sample(self.int_ids,
                                   rng.choice([0, 0, 1, 1, 1, 2, 2, 3])):
                 conn.execute(
                     "INSERT INTO chain_intention_map "
-                    "(chain_id, intention_uuid_ordinal) "
+                    "(chain_uuid_ordinal, intention_uuid_ordinal) "
                     "VALUES (?, (SELECT uuid_ordinal FROM uuids WHERE uuid = ?))",
-                    (cid, sid))
+                    (cord, sid))
         # irregular lengths, exactly N_BLADE blades in total
         lengths = [0] * N_CHAIN
         for c in range(N_CHAIN):
@@ -271,11 +281,11 @@ class StressBijection(unittest.TestCase):
                 bid = new_uuid7()
                 conn.execute(
                     "INSERT INTO blades "
-                    "(blade_id, chain_id, blade_body, created, updated) VALUES (?, ?, ?, ?, ?)",
-                    (bid, self.chain_ids[c], self._text(rng, pools), now, now))
+                    "(blade_id, chain_uuid_ordinal, blade_body, created, updated) VALUES (?, ?, ?, ?, ?)",
+                    (bid, self.chain_ords[c], self._text(rng, pools), now, now))
                 conn.execute(
-                    "INSERT INTO blade_order (chain_id, blade_id, blade_pos) "
-                    "VALUES (?, ?, ?)", (self.chain_ids[c], bid, pos))
+                    "INSERT INTO blade_order (chain_uuid_ordinal, blade_id, blade_pos) "
+                    "VALUES (?, ?, ?)", (self.chain_ords[c], bid, pos))
                 self.blade_ids.append(bid)
         self.oi_ids, self.oi_names = [], []
         for o in range(N_OI):
@@ -396,6 +406,14 @@ class StressBijection(unittest.TestCase):
                        "created, updated FROM vIntentions"),
         "chain_intention_map": ("SELECT chain_id, intention_id "
                                 "FROM vChain_intention_map"),
+        # chains + blades (walk 2 pass C, 2026-12-19): the snapshot
+        # reads vChains / vBlades / vBlade_order so the chain slot
+        # stays value-shaped (the views render the ordinal back to the
+        # uuid string under the API's key -- the pass-B precedent)
+        "chains": ("SELECT chain_id, chain_name, created, updated "
+                   "FROM vChains"),
+        "blades": ("SELECT blade_id, chain_id, blade_body, created, updated "
+                   "FROM vBlades"),
     }
 
     def _snapshot(self):
@@ -410,7 +428,7 @@ class StressBijection(unittest.TestCase):
                 for r in rows}
         orders = {}
         for r in self.main.execute(
-                "SELECT chain_id, blade_id FROM blade_order "
+                "SELECT chain_id, blade_id FROM vBlade_order "
                 "ORDER BY chain_id, blade_pos"):
             orders.setdefault(r["chain_id"], []).append(r["blade_id"])
         rorders = {}
@@ -514,11 +532,15 @@ class StressBijection(unittest.TestCase):
         # walk-2 op 4: the twin stores write_uuid_ordinal -- resolve the
         # response's uuid string through the sidecar registry (the
         # _hist_rows precedent); the selected slots stay write_id-free
+        # walk 2 pass C: the twin's chain side ordinalized -- the
+        # chain endpoint JOIN-RENDERs via the SIDECAR registry.
         return [dict(r) for r in self.hist.execute(
-            "SELECT t.history_ordinal, t.chain_id, t.blade_id, t.blade_pos "
+            "SELECT t.history_ordinal, c.uuid AS chain_id, t.blade_id, t.blade_pos "
             "FROM historical_blade_order t "
             "JOIN historical_uuids u "
             "ON u.uuid_ordinal = t.write_uuid_ordinal "
+            "JOIN historical_uuids c "
+            "ON c.uuid_ordinal = t.chain_uuid_ordinal "
             "WHERE u.uuid = ? ORDER BY t.rowid",
             (wid,))]
 
@@ -1112,20 +1134,23 @@ class StressBijection(unittest.TestCase):
 
     def _orders(self, cid):
         return [r["blade_id"] for r in self.main.execute(
-            "SELECT blade_id FROM blade_order WHERE chain_id = ? ORDER BY blade_pos",
+            "SELECT blade_id FROM vBlade_order WHERE chain_id = ? ORDER BY blade_pos",
             (cid,))]
 
     def _alive(self, table, eid):
+        # walk 2 pass C: chains' PK ordinalized -- liveness reads route
+        # through vChains (renders the uuid under the existing key).
         idcol = {"chains": "chain_id",
                   "rulings": "ruling_id",
                   "blades": "blade_id"}.get(table, "id")
+        tbl = "vChains" if table == "chains" else table
         return self.main.execute(
-            f"SELECT 1 FROM {table} WHERE {idcol} = ?", (eid,)).fetchone() is not None
+            f"SELECT 1 FROM {tbl} WHERE {idcol} = ?", (eid,)).fetchone() is not None
 
     def _chain_counts(self):
         # aggregate only -- no uuid-ordered selection
         return {r["chain_id"]: r["c"] for r in self.main.execute(
-            "SELECT chain_id, COUNT(*) c FROM blade_order GROUP BY chain_id")}
+            "SELECT chain_id, COUNT(*) c FROM vBlade_order GROUP BY chain_id")}
 
     def _first_chain(self, exclude=()):
         """First LIVE chain in feed order (the registry), skipping the
@@ -1190,11 +1215,11 @@ class StressBijection(unittest.TestCase):
         valid reblade_put targets)."""
         r = self._q(
             "SELECT r.src_uuid, r.dst_uuid, r.reblade_kind FROM vReblades r "
-            "WHERE (EXISTS (SELECT 1 FROM chains h WHERE h.chain_id = r.dst_uuid) "
+            "WHERE (EXISTS (SELECT 1 FROM vChains h WHERE h.chain_id = r.dst_uuid) "
             "   OR EXISTS (SELECT 1 FROM blades b WHERE b.blade_id = r.dst_uuid) "
             "   OR EXISTS (SELECT 1 FROM vIntentions i WHERE i.intention_id = r.dst_uuid) "
             "   OR EXISTS (SELECT 1 FROM vOpen_items o WHERE o.open_item_id = r.dst_uuid)) "
-            "  AND (EXISTS (SELECT 1 FROM chains h2 WHERE h2.chain_id = r.src_uuid) "
+            "  AND (EXISTS (SELECT 1 FROM vChains h2 WHERE h2.chain_id = r.src_uuid) "
             "   OR EXISTS (SELECT 1 FROM blades b2 WHERE b2.blade_id = r.src_uuid) "
             "   OR EXISTS (SELECT 1 FROM vIntentions i2 WHERE i2.intention_id = r.src_uuid) "
             "   OR EXISTS (SELECT 1 FROM vOpen_items o2 WHERE o2.open_item_id = r.src_uuid)) "
@@ -1203,13 +1228,13 @@ class StressBijection(unittest.TestCase):
             all_rb = self._qa("SELECT COUNT(*) c FROM reblades")[0]["c"]
             dst_live = self._qa(
                 "SELECT COUNT(*) c FROM reblades r WHERE "
-                "(EXISTS (SELECT 1 FROM chains h WHERE h.chain_id = r.dst_uuid) "
+                "(EXISTS (SELECT 1 FROM vChains h WHERE h.chain_id = r.dst_uuid) "
                 " OR EXISTS (SELECT 1 FROM blades b WHERE b.blade_id = r.dst_uuid) "
                 " OR EXISTS (SELECT 1 FROM vIntentions i WHERE i.intention_id = r.dst_uuid) "
                 " OR EXISTS (SELECT 1 FROM vOpen_items o WHERE o.open_item_id = r.dst_uuid))")[0]["c"]
             src_live = self._qa(
                 "SELECT COUNT(*) c FROM reblades r WHERE "
-                "(EXISTS (SELECT 1 FROM chains h WHERE h.chain_id = r.src_uuid) "
+                "(EXISTS (SELECT 1 FROM vChains h WHERE h.chain_id = r.src_uuid) "
                 " OR EXISTS (SELECT 1 FROM blades b WHERE b.blade_id = r.src_uuid) "
                 " OR EXISTS (SELECT 1 FROM vIntentions i WHERE i.intention_id = r.src_uuid) "
                 " OR EXISTS (SELECT 1 FROM vOpen_items o WHERE o.open_item_id = r.src_uuid))")[0]["c"]
@@ -1253,7 +1278,7 @@ class StressBijection(unittest.TestCase):
                          {"name": "Stress Stratum Two", "no_autolink": 1}]},
                     {"touched": []})
         alpha = self._q(
-            "SELECT chain_id FROM chains WHERE chain_name = 'Stress Alpha'")["chain_id"]
+            "SELECT chain_id FROM vChains WHERE chain_name = 'Stress Alpha'")["chain_id"]
         self._write("S3 chain_put rename", "chain_put",
                     {"id": alpha, "name": "Stress Alpha Renamed"},
                     {"touched": []})
@@ -1326,14 +1351,14 @@ class StressBijection(unittest.TestCase):
                     "blade_insert", {"chain": c1, "text": txt()},
                     {"touched": [c1]})
         c2 = self._chain_with(0)
-        cname = self._q("SELECT chain_name FROM chains WHERE chain_id = ?",
+        cname = self._q("SELECT chain_name FROM vChains WHERE chain_id = ?",
                         (c2,))["chain_name"]
         self._write("S13 blade_insert (text = a chain name verbatim)",
                     "blade_insert",
                     {"chain": c2, "text": f"{cname} {self._next_nonce()}"},
                     {"touched": [c2]})
         b14 = self._first_blade()
-        target = self._q("SELECT chain_name FROM chains WHERE chain_id = ?",
+        target = self._q("SELECT chain_name FROM vChains WHERE chain_id = ?",
                          (self._first_chain(),))["chain_name"]
         self._write("S14 blade_edit (new text: refs minted, stale died)",
                     "blade_edit",
@@ -1384,7 +1409,7 @@ class StressBijection(unittest.TestCase):
                 b20_id = bid
                 break
         self.assertIsNotNone(b20_id, "the fixture needs a reblade-free blade")
-        b20 = self._q("SELECT blade_id, chain_id FROM blades WHERE blade_id = ?",
+        b20 = self._q("SELECT blade_id, chain_id FROM vBlades WHERE blade_id = ?",
                       (b20_id,))
         c20 = self._other_chain(b20["chain_id"])
         self._write("S20a reblade_put (blade -> chain)", "reblade_put",
@@ -1398,7 +1423,7 @@ class StressBijection(unittest.TestCase):
         self._write("S21a chain_put create (dedicated split source)",
                     "chain_put", {"name": "Stress Split Src"}, {})
         ssrc = self._q(
-            "SELECT chain_id FROM chains WHERE chain_name = 'Stress Split Src'")["chain_id"]
+            "SELECT chain_id FROM vChains WHERE chain_name = 'Stress Split Src'")["chain_id"]
         for i in (1, 2):
             self._write(f"S21a.{i} blade_insert (split source blade)",
                         "blade_insert",
@@ -1429,7 +1454,7 @@ class StressBijection(unittest.TestCase):
                      "touched": [intoc, foldc]})
         counts = self._chain_counts()
         mapped = {r["chain_id"] for r in self.main.execute(
-            "SELECT chain_id FROM chain_intention_map")}
+            "SELECT chain_id FROM vChain_intention_map")}
         rsrc = {r["src_uuid"] for r in self.main.execute(
             "SELECT src_uuid FROM reblades")}
         rdst = {r["dst_uuid"] for r in self.main.execute(
@@ -1463,7 +1488,7 @@ class StressBijection(unittest.TestCase):
                      "touched": [intoc3, foldc3]})
         counts = self._chain_counts()
         mapped = {r["chain_id"] for r in self.main.execute(
-            "SELECT chain_id FROM chain_intention_map")}
+            "SELECT chain_id FROM vChain_intention_map")}
         cdel = None
         for cid in self.chain_reg:
             if (self._alive("chains", cid)
@@ -1804,7 +1829,7 @@ class StressBijection(unittest.TestCase):
                             {"same_chain": True, "touched": [s]})
             elif action == "delete":
                 b = self._first_blade()
-                bchain = self._q("SELECT chain_id FROM blades "
+                bchain = self._q("SELECT chain_id FROM vBlades "
                                  "WHERE blade_id = ?", (b,))["chain_id"]
                 self._write(f"T{i:02d} random blade_delete", "blade_delete",
                             {"id": b}, {"touched": [bchain]})

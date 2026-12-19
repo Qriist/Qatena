@@ -9,8 +9,14 @@ the spec (modulo the idempotency keywords).
 """
 
 STATEMENTS = [
+    # chain_uuid_ordinal (walk 2 pass C, user rulings 2026-12-19):
+    # the entity PK is the uuid registry's ORDINAL (FK onto `uuids`;
+    # lockstep registration at mint). The blade / order / map reference
+    # columns ordinalize WITH it (this pass). Views + render boundaries
+    # keep the external key `chain_id` (the uuid string -- the x_id
+    # ruling).
     """CREATE TABLE IF NOT EXISTS chains (
-  chain_id TEXT(36) NOT NULL PRIMARY KEY,          -- UUIDv7
+  chain_uuid_ordinal INTEGER PRIMARY KEY REFERENCES uuids(uuid_ordinal),
   chain_name TEXT NOT NULL UNIQUE COLLATE NOCASE,  -- alias
   created INTEGER NOT NULL,                        -- Unix ns
   updated INTEGER NOT NULL
@@ -31,28 +37,32 @@ STATEMENTS = [
     # walk 2 pass B: the intention side ordinalizes (the chain side
     # rides pass C). The FK onto uuids REPLACES the FK onto intentions
     # (the ON DELETE CASCADE intent is covered by the delete GATE --
-    # a member-less intention is deletable and its map rows are empty;
-    # the chain-side cascade stands until pass C).
+    # a member-less intention is deletable and its map rows are empty).
+    # walk 2 pass C: the chain side ordinalizes with the chains PK.
     """CREATE TABLE IF NOT EXISTS chain_intention_map (
-  chain_id   TEXT(36) NOT NULL REFERENCES chains(chain_id)  ON DELETE CASCADE,
+  chain_uuid_ordinal INTEGER NOT NULL REFERENCES chains(chain_uuid_ordinal) ON DELETE CASCADE,
   intention_uuid_ordinal INTEGER NOT NULL REFERENCES uuids(uuid_ordinal),
-  PRIMARY KEY (chain_id, intention_uuid_ordinal)
+  PRIMARY KEY (chain_uuid_ordinal, intention_uuid_ordinal)
 )""",
     "CREATE INDEX IF NOT EXISTS idx_csm_intention ON chain_intention_map (intention_uuid_ordinal)",
+    # walk 2 pass C: the chain side ordinalizes with the chains PK;
+    # blade_id stays TEXT until pass D (the blade entity pass).
     """CREATE TABLE IF NOT EXISTS blades (
   blade_id TEXT(36) NOT NULL PRIMARY KEY,          -- UUIDv7
-  chain_id TEXT(36) NOT NULL REFERENCES chains(chain_id) ON DELETE CASCADE,
+  chain_uuid_ordinal INTEGER NOT NULL REFERENCES chains(chain_uuid_ordinal) ON DELETE CASCADE,
   blade_body TEXT    NOT NULL,
   created  INTEGER NOT NULL,
   updated  INTEGER NOT NULL
 )""",
-    "CREATE INDEX IF NOT EXISTS idx_blades_chain ON blades (chain_id)",
+    "CREATE INDEX IF NOT EXISTS idx_blades_chain ON blades (chain_uuid_ordinal)",
+    # walk 2 pass C: the chain side ordinalizes with the chains PK;
+    # blade_id stays TEXT until pass D.
     """CREATE TABLE IF NOT EXISTS blade_order (
-  chain_id TEXT(36) NOT NULL REFERENCES chains(chain_id) ON DELETE CASCADE,
+  chain_uuid_ordinal INTEGER NOT NULL REFERENCES chains(chain_uuid_ordinal) ON DELETE CASCADE,
   blade_id TEXT(36) NOT NULL REFERENCES blades(blade_id)  ON DELETE CASCADE,
   blade_pos INTEGER NOT NULL,
-  PRIMARY KEY (chain_id, blade_pos),
-  UNIQUE (chain_id, blade_id)
+  PRIMARY KEY (chain_uuid_ordinal, blade_pos),
+  UNIQUE (chain_uuid_ordinal, blade_id)
 )""",
     # The fourth ordering axis (ruled 2026-12-03, the ruling build): the
     # per-parent slot list of a ruling's live ruled-at parents --
@@ -116,16 +126,24 @@ STATEMENTS = [
     # into the denormalizing surface. The families that already carry
     # denormalized views (vReblades / vOpen_items / vRulings -- the
     # state/kind legs) are NOT re-created here.
-    """CREATE VIEW IF NOT EXISTS vChains AS SELECT * FROM chains""",
-    """CREATE VIEW IF NOT EXISTS vBlades AS SELECT * FROM blades""",
+    """CREATE VIEW IF NOT EXISTS vChains AS
+SELECT u.uuid AS chain_id, c.chain_name, c.created, c.updated
+FROM chains c JOIN uuids u ON u.uuid_ordinal = c.chain_uuid_ordinal""",
+    """CREATE VIEW IF NOT EXISTS vBlades AS
+SELECT b.blade_id, u.uuid AS chain_id, b.blade_body, b.created, b.updated
+FROM blades b JOIN uuids u ON u.uuid_ordinal = b.chain_uuid_ordinal""",
     """CREATE VIEW IF NOT EXISTS vIntentions AS
 SELECT u.uuid AS intention_id, i.intention_name, i.no_autolink, i.created, i.updated
 FROM intentions i JOIN uuids u ON u.uuid_ordinal = i.intention_uuid_ordinal""",
-    """CREATE VIEW IF NOT EXISTS vBlade_order AS SELECT * FROM blade_order""",
+    """CREATE VIEW IF NOT EXISTS vBlade_order AS
+SELECT u.uuid AS chain_id, o.blade_id, o.blade_pos
+FROM blade_order o JOIN uuids u ON u.uuid_ordinal = o.chain_uuid_ordinal""",
     """CREATE VIEW IF NOT EXISTS vRuling_order AS SELECT * FROM ruling_order""",
     """CREATE VIEW IF NOT EXISTS vChain_intention_map AS
-SELECT m.chain_id, u.uuid AS intention_id
-FROM chain_intention_map m JOIN uuids u ON u.uuid_ordinal = m.intention_uuid_ordinal""",
+SELECT w.uuid AS chain_id, u.uuid AS intention_id
+FROM chain_intention_map m
+JOIN uuids u ON u.uuid_ordinal = m.intention_uuid_ordinal
+JOIN uuids w ON w.uuid_ordinal = m.chain_uuid_ordinal""",
     # The view convention (user ruling 2026-12-19): `v<Table>` -- the v
     # prefix disambiguates views from tables in the db viewer. A view
     # denormalizes an ordinal reference back to its register's TEXT
@@ -453,7 +471,7 @@ SIDECAR_STATEMENTS = [
     """CREATE TABLE IF NOT EXISTS historical_blade_order (
     history_ordinal INTEGER NOT NULL,
     write_uuid_ordinal INTEGER,
-    chain_id TEXT (36),
+    chain_uuid_ordinal INTEGER,
     blade_id TEXT (36),
     blade_pos INTEGER NOT NULL
 )""",
@@ -614,7 +632,7 @@ JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal""",
     # endpoint of every `intention / attach` and `intention / detach`
     # history row -- the subject is the INTENTION (the anchor row's
     # uuid, ruling 2026-12-06; "derived on the JOIN walk"), so the
-    # table carries the NON-SUBJECT endpoint only: chain_id (the
+    # table carries the NON-SUBJECT endpoint only: chain_uuid_ordinal (the
     # user-penned DDL minus intention_id). One row per membership
     # event: the attach hook claims each newly inserted map row, the
     # detach claims each popped row. No history rows and no
@@ -623,22 +641,22 @@ JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal""",
     """CREATE TABLE IF NOT EXISTS historical_chain_intention_map (
     history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
     write_uuid_ordinal INTEGER NOT NULL,
-    chain_id   TEXT(36) NOT NULL
+    chain_uuid_ordinal INTEGER NOT NULL
 )""",
     # the intention-move family table (Phase 2 visit-3 extension, ruled
     # 2026-12-06): the two NON-SUBJECT endpoints of every `intention /
     # move` history row -- the subject is the SOURCE intention (the
     # membership being popped; the anchor row's uuid, "derived on the
-    # JOIN walk"), so the table carries chain_id (the mover) +
-    # to_intention_id (the destination) and never the source. One row
+    # JOIN walk"), so the table carries chain_uuid_ordinal (the mover) +
+    # to_intention_uuid_ordinal (the destination) and never the source. One row
     # per moved chain (a batch move = N rows, one per chain). No history
     # rows and no history_refs mirror (the anchor is a pointer, not a
     # claim); the table sits outside the full-bijection subject set.
     """CREATE TABLE IF NOT EXISTS historical_intention_moves (
     history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
     write_uuid_ordinal INTEGER NOT NULL,
-    chain_id        TEXT(36) NOT NULL,
-    to_intention_id TEXT(36) NOT NULL
+    chain_uuid_ordinal        INTEGER NOT NULL,
+    to_intention_uuid_ordinal INTEGER NOT NULL
 )""",
     # the chain-header family table (Phase 2 chain-family visit, ruled
     # 2026-12-06): the post-put name image -- the WIDE SNAPSHOT shape
@@ -716,7 +734,7 @@ JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal""",
     """CREATE TABLE IF NOT EXISTS historical_blades (
     history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
     write_uuid_ordinal INTEGER NOT NULL,
-    chain_id   TEXT(36) NOT NULL,
+    chain_uuid_ordinal INTEGER NOT NULL,
     blade_id   TEXT(36) NOT NULL,
     blade_body_ordinal INTEGER NOT NULL,
     reordered  INTEGER NOT NULL DEFAULT 0
@@ -727,11 +745,12 @@ JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal""",
     # the rendering column keeps the pre-normalization name (blade_body)
     # -- the vHistorical_reblades precedent.
     """CREATE VIEW IF NOT EXISTS vHistorical_blades AS
-SELECT f.history_ordinal, w.uuid AS write_id, f.chain_id, f.blade_id,
+SELECT f.history_ordinal, w.uuid AS write_id, c.uuid AS chain_id, f.blade_id,
   fr.freeform_value AS blade_body, f.reordered
 FROM historical_blades f
 LEFT JOIN historical_freeform fr ON fr.freeform_ordinal = f.blade_body_ordinal
-JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal""",
+JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal
+JOIN historical_uuids c ON c.uuid_ordinal = f.chain_uuid_ordinal""",
     # Phase 2 visit 6 (the reblade family, ruled 2026-12-09): the FLOOR
     # shape for ALL reblades -- the basic family first (rulings have
     # extra rules attached but are fundamentally reblades; their own
@@ -924,7 +943,7 @@ JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal""",
     """CREATE TABLE IF NOT EXISTS historical_chain_merges (
     history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
     write_uuid_ordinal INTEGER NOT NULL,
-    into_uuid  TEXT(36) NOT NULL
+    into_uuid_ordinal INTEGER NOT NULL
 )""",
 ]
 

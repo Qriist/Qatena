@@ -41,14 +41,17 @@ REBLADE_FIDELITIES = ("none", "in", "out", "both")
 def _chain_stack(conn, chain_id):
     """One chain entry: header + sorted intention names + blades in pos order."""
     h = conn.execute(
-        "SELECT chain_id AS id, chain_name AS name FROM chains WHERE chain_id = ?", (chain_id,)
+        "SELECT w.uuid AS id, c.chain_name AS name FROM chains c "
+        "JOIN uuids w ON w.uuid_ordinal = c.chain_uuid_ordinal "
+        "WHERE c.chain_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (chain_id,)
     ).fetchone()
     secs = [
         r["name"]
         for r in conn.execute(
             "SELECT s.intention_name AS name FROM chain_intention_map m "
             "JOIN intentions s ON s.intention_uuid_ordinal = m.intention_uuid_ordinal "
-            "WHERE m.chain_id = ? ORDER BY s.intention_name COLLATE NOCASE",
+            "WHERE m.chain_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) "
+            "ORDER BY s.intention_name COLLATE NOCASE",
             (chain_id,),
         )
     ]
@@ -57,8 +60,8 @@ def _chain_stack(conn, chain_id):
         for b in conn.execute(
             "SELECT b.blade_id AS id, b.blade_body AS text, o.blade_pos AS pos "
             "FROM blades b "
-            "JOIN blade_order o ON o.chain_id = b.chain_id AND o.blade_id = b.blade_id "
-            "WHERE b.chain_id = ? ORDER BY o.blade_pos",
+            "JOIN blade_order o ON o.chain_uuid_ordinal = b.chain_uuid_ordinal AND o.blade_id = b.blade_id "
+            "WHERE b.chain_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) ORDER BY o.blade_pos",
             (chain_id,),
         )
     ]
@@ -159,8 +162,10 @@ def _compute_stack_base(conn, root_uuid):
         chain_ids = [
             r["chain_id"]
             for r in conn.execute(
-                "SELECT chain_id FROM chain_intention_map WHERE intention_uuid_ordinal = "
-                "(SELECT uuid_ordinal FROM uuids WHERE uuid = ?) ORDER BY chain_id",
+                "SELECT w.uuid AS chain_id FROM chain_intention_map m "
+                "JOIN uuids w ON w.uuid_ordinal = m.chain_uuid_ordinal "
+                "WHERE m.intention_uuid_ordinal = "
+                "(SELECT uuid_ordinal FROM uuids WHERE uuid = ?) ORDER BY m.chain_uuid_ordinal",
                 (root_uuid,),
             )
         ]
@@ -179,7 +184,9 @@ def _compute_stack_base(conn, root_uuid):
         }
 
     row = conn.execute(
-        "SELECT chain_id AS id, chain_name AS name FROM chains WHERE chain_id = ?", (root_uuid,)
+        "SELECT w.uuid AS id, c.chain_name AS name FROM chains c "
+        "JOIN uuids w ON w.uuid_ordinal = c.chain_uuid_ordinal "
+        "WHERE c.chain_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (root_uuid,)
     ).fetchone()
     if row is not None:
         chain = _chain_stack(conn, row["id"])
@@ -190,11 +197,12 @@ def _compute_stack_base(conn, root_uuid):
         }
 
     row = conn.execute(
-        "SELECT b.blade_id AS id, b.blade_body AS text, b.chain_id AS chain_id, "
+        "SELECT b.blade_id AS id, b.blade_body AS text, w.uuid AS chain_id, "
         "o.blade_pos AS pos, h.chain_name AS chain_name "
         "FROM blades b "
-        "JOIN blade_order o ON o.chain_id = b.chain_id AND o.blade_id = b.blade_id "
-        "JOIN chains h ON h.chain_id = b.chain_id "
+        "JOIN blade_order o ON o.chain_uuid_ordinal = b.chain_uuid_ordinal AND o.blade_id = b.blade_id "
+        "JOIN chains h ON h.chain_uuid_ordinal = b.chain_uuid_ordinal "
+        "JOIN uuids w ON w.uuid_ordinal = b.chain_uuid_ordinal "
         "WHERE b.blade_id = ?",
         (root_uuid,),
     ).fetchone()
