@@ -461,7 +461,7 @@ def _mint_events(conn, write_id, tx):
         # snapshot); `ruling / put` EDGE rows (field 'ruled-at' -- the
         # split clones + the rescue parent-gains) AND `ruling / move`
         # / `ruling / detach` -> historical_reblades (F5 UNIFIED:
-        # kind='ruled-at', dst_uuid = the parent endpoint; note_ordinal
+        # kind='ruled-at', dst_uuid_ordinal = the parent endpoint; note_ordinal
         # carries the OLD parent's uuid (historical_uuids, walk 1 pass 1)
         # on `ruling / move` rows (ruled 2026-12-18 -- the uniform move
         # shape), NULL elsewhere);
@@ -539,9 +539,13 @@ def _mint_events(conn, write_id, tx):
                         _op_token("reblade_delete")):
                 conn.execute(
                     "INSERT INTO hist.historical_reblades "
-                    "(history_ordinal, write_uuid_ordinal, reblade_kind_ordinal, dst_uuid, note_ordinal) "
+                    "(history_ordinal, write_uuid_ordinal, reblade_kind_ordinal, dst_uuid_ordinal, note_ordinal) "
                     "VALUES (?, ?, ?, ?, ?)",
-                    (hid, hist_ord, *family))
+                    # walk 2 pass F: dst is a sidecar-space ordinal (the
+                    # historical_uuids registry); the family tuple keeps the
+                    # uuid string (pass C precedent)
+                    (hid, hist_ord, family[0],
+                     _history_uuid_ordinal(conn, family[1]), family[2]))
             elif op == _op_token("ruling", "put"):
                 # visit 7: the CONTENT rows (field 'name' -- the wide
                 # snapshot) ride historical_rulings; the EDGE rows
@@ -556,18 +560,26 @@ def _mint_events(conn, write_id, tx):
                 else:
                     conn.execute(
                         "INSERT INTO hist.historical_reblades "
-                        "(history_ordinal, write_uuid_ordinal, reblade_kind_ordinal, dst_uuid, note_ordinal) "
+                        "(history_ordinal, write_uuid_ordinal, reblade_kind_ordinal, dst_uuid_ordinal, note_ordinal) "
                         "VALUES (?, ?, ?, ?, ?)",
-                        (hid, hist_ord, *family))
+                        # walk 2 pass F: dst is a sidecar-space ordinal (the
+                        # historical_uuids registry); the family tuple keeps the
+                        # uuid string (pass C precedent)
+                        (hid, hist_ord, family[0],
+                         _history_uuid_ordinal(conn, family[1]), family[2]))
             elif op in (_op_token("ruling", "move"),
                         _op_token("ruling", "detach")):
                 # visit 7: the edge payloads ride the SAME unified
                 # table (F5 UNIFIED)
                 conn.execute(
                     "INSERT INTO hist.historical_reblades "
-                    "(history_ordinal, write_uuid_ordinal, reblade_kind_ordinal, dst_uuid, note_ordinal) "
+                    "(history_ordinal, write_uuid_ordinal, reblade_kind_ordinal, dst_uuid_ordinal, note_ordinal) "
                     "VALUES (?, ?, ?, ?, ?)",
-                    (hid, hist_ord, *family))
+                    # walk 2 pass F: dst is a sidecar-space ordinal (the
+                    # historical_uuids registry); the family tuple keeps the
+                    # uuid string (pass C precedent)
+                    (hid, hist_ord, family[0],
+                     _history_uuid_ordinal(conn, family[1]), family[2]))
             else:
                 # NO silent default (user ruling 2026-12-06): a family
                 # payload recorded for an op the dispatch does not route
@@ -1133,7 +1145,8 @@ def _autolink(conn, tx, src_blade_id, text):
     """
     exact, candidates = analyze(text, load_aliases(conn))
     minted = mint_name_refs(conn, src_blade_id, exact, tx.now,
-                            _kind_ordinal(conn, "name-ref"))
+                            _kind_ordinal(conn, "name-ref"),
+                            _main_uuid_ordinal)
     # NO history rows for the minted refs (ruled 2026-12-02, one verb =
     # one history_id): the autolink is an automatic consequence inherent
     # to the carrying blade verb -- replay re-fires the verb and the
@@ -1245,9 +1258,11 @@ def _h_chain_delete(conn, args, tx):
         raise VerbError("not_found", "chain not found (id or name required)")
     cid, cname = row["chain_id"], row["chain_name"]
     incoming = conn.execute(
-        "SELECT r.*, k.reblade_kind AS kind FROM reblades r "
+        "SELECT s.uuid AS src_uuid, d.uuid AS dst_uuid, r.note, r.created, k.reblade_kind AS kind FROM reblades r "
         "JOIN reblade_kinds k ON k.reblade_kind_ordinal = r.reblade_kind_ordinal "
-        "WHERE r.dst_uuid = ?", (cid,)).fetchall()
+        "JOIN uuids s ON s.uuid_ordinal = r.src_uuid_ordinal "
+        "JOIN uuids d ON d.uuid_ordinal = r.dst_uuid_ordinal "
+        "WHERE d.uuid = ?", (cid,)).fetchall()
     # the cascade blades' ids: they feed tx.deleted, which is
     # functionally load-bearing -- _run_write executes the
     # autoexport-register cleanup DELETE over it (SPEC 3.18). NO
@@ -1264,11 +1279,11 @@ def _h_chain_delete(conn, args, tx):
     # (inherent, unclaimed). Runs BEFORE the outgoing reblades (the
     # ruled-at edges) are gone.
     killed_rulings = _ruling_cascade(conn, [cid] + blade_ids)
-    conn.execute("DELETE FROM reblades WHERE src_uuid = ?", (cid,))  # outgoing (header)
+    conn.execute("DELETE FROM reblades WHERE src_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (cid,))  # outgoing (header)
     conn.execute(
-        "DELETE FROM reblades WHERE src_uuid IN "
-        "(SELECT g.uuid FROM blades b JOIN uuids g ON g.uuid_ordinal = b.blade_uuid_ordinal "
-        "WHERE b.chain_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?))",
+        "DELETE FROM reblades WHERE src_uuid_ordinal IN "
+        "(SELECT blade_uuid_ordinal FROM blades "
+        "WHERE chain_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?))",
         (cid,),
     )
     conn.execute("DELETE FROM chains WHERE chain_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (cid,))   # blades + map cascade
@@ -1431,7 +1446,7 @@ def _h_chain_split(conn, args, tx):
         # verb-aware ordinal (the move-note datum; user ruling 2026-12-18).
         tx.families[idx] = (ruled_ord, nid, _history_uuid_ordinal(conn, sid))
         conn.execute(
-            "DELETE FROM reblades WHERE src_uuid = ? AND dst_uuid = ? "
+            "DELETE FROM reblades WHERE src_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) AND dst_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) "
             "AND reblade_kind_ordinal = ?",
             (sid, r, ruled_ord))
         _ruled_at_edge(conn, nid, r, tx.now)
@@ -1464,7 +1479,8 @@ def _h_chain_split(conn, args, tx):
                     # disk-only (NO rows -- the autolink consequence,
                     # ruled 2026-12-02; re-derived on replay)
                     mint_name_refs(conn, bid, exact, tx.now,
-                                   _kind_ordinal(conn, "name-ref"))
+                                   _kind_ordinal(conn, "name-ref"),
+                                   _main_uuid_ordinal)
     _rebuild_order(conn, sid, [b["id"] for b in by_id.values() if b["id"] not in moved_set])
     _rebuild_order(conn, nid, moved)
     # the post-verb slot lists of both touched chains (the source may end
@@ -1551,28 +1567,32 @@ def _h_chain_merge(conn, args, tx):
     # survivor: the dst change is the death + birth pair the framework's
     # NULL <-> dst value form already covers (no new op tokens).
     incoming = conn.execute(
-        "SELECT r.*, k.reblade_kind AS kind FROM reblades r "
+        "SELECT s.uuid AS src_uuid, d.uuid AS dst_uuid, r.note, r.created, k.reblade_kind AS kind FROM reblades r "
         "JOIN reblade_kinds k ON k.reblade_kind_ordinal = r.reblade_kind_ordinal "
-        "WHERE r.dst_uuid = ?", (did,)).fetchall()
+        "JOIN uuids s ON s.uuid_ordinal = r.src_uuid_ordinal "
+        "JOIN uuids d ON d.uuid_ordinal = r.dst_uuid_ordinal "
+        "WHERE d.uuid = ?", (did,)).fetchall()
     retargeted = []
     for p in incoming:
         p_ord = _kind_ordinal(conn, p["kind"])
         clash = conn.execute(
-            "SELECT 1 FROM reblades WHERE src_uuid = ? AND dst_uuid = ? "
+            "SELECT 1 FROM reblades WHERE src_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) AND dst_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) "
             "AND reblade_kind_ordinal = ?",
             (p["src_uuid"], vid, p_ord),
         ).fetchone()
         # (the retarget is a derived consequence -- NO rows, ruled 2026-12-02)
         conn.execute(
-            "DELETE FROM reblades WHERE src_uuid = ? AND dst_uuid = ? "
+            "DELETE FROM reblades WHERE src_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) AND dst_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) "
             "AND reblade_kind_ordinal = ?",
             (p["src_uuid"], did, p_ord),
         )
         if clash is None:  # (src, survivor, kind) absent: the new link is born
             conn.execute(
-                "INSERT INTO reblades (src_uuid, dst_uuid, reblade_kind_ordinal, "
+                "INSERT INTO reblades (src_uuid_ordinal, dst_uuid_ordinal, reblade_kind_ordinal, "
                 "note, created) VALUES (?, ?, ?, ?, ?)",
-                (p["src_uuid"], vid, p_ord, p["note"], p["created"]),
+                (_main_uuid_ordinal(conn, p["src_uuid"]),
+                 _main_uuid_ordinal(conn, vid),
+                 p_ord, p["note"], p["created"]),
             )
             retargeted.append(
                 _pd(p["src_uuid"], vid, p["kind"], p["note"], p["created"])
@@ -1595,7 +1615,7 @@ def _h_chain_merge(conn, args, tx):
         if r in have:
             continue  # the duplicate slot is dropped; the original position keeps
         conn.execute(
-            "DELETE FROM reblades WHERE src_uuid = ? AND dst_uuid = ? "
+            "DELETE FROM reblades WHERE src_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) AND dst_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) "
             "AND reblade_kind_ordinal = ?",
             (did, r, ruled_ord))
         _ruled_at_edge(conn, vid, r, tx.now)
@@ -1614,26 +1634,30 @@ def _h_chain_merge(conn, args, tx):
     # the survivor's link (the remove half only). Still DISK-ONLY --
     # NO rows (the one-verb row set is unchanged: the driver alone).
     outgoing = conn.execute(
-        "SELECT r.*, k.reblade_kind AS kind FROM reblades r "
+        "SELECT s.uuid AS src_uuid, d.uuid AS dst_uuid, r.note, r.created, k.reblade_kind AS kind FROM reblades r "
         "JOIN reblade_kinds k ON k.reblade_kind_ordinal = r.reblade_kind_ordinal "
-        "WHERE r.src_uuid = ?", (did,)).fetchall()
+        "JOIN uuids s ON s.uuid_ordinal = r.src_uuid_ordinal "
+        "JOIN uuids d ON d.uuid_ordinal = r.dst_uuid_ordinal "
+        "WHERE s.uuid = ?", (did,)).fetchall()
     for p in outgoing:
         p_ord = _kind_ordinal(conn, p["kind"])
         clash = conn.execute(
-            "SELECT 1 FROM reblades WHERE src_uuid = ? AND dst_uuid = ? "
+            "SELECT 1 FROM reblades WHERE src_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) AND dst_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) "
             "AND reblade_kind_ordinal = ?",
             (vid, p["dst_uuid"], p_ord),
         ).fetchone()
         conn.execute(
-            "DELETE FROM reblades WHERE src_uuid = ? AND dst_uuid = ? "
+            "DELETE FROM reblades WHERE src_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) AND dst_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) "
             "AND reblade_kind_ordinal = ?",
             (did, p["dst_uuid"], p_ord),
         )
         if clash is None:  # (survivor, dst, kind) absent: the new link is born
             conn.execute(
-                "INSERT INTO reblades (src_uuid, dst_uuid, reblade_kind_ordinal, note, created) "
+                "INSERT INTO reblades (src_uuid_ordinal, dst_uuid_ordinal, reblade_kind_ordinal, note, created) "
                 "VALUES (?, ?, ?, ?, ?)",
-                (vid, p["dst_uuid"], p_ord, p["note"], p["created"]),
+                (_main_uuid_ordinal(conn, vid),
+                 _main_uuid_ordinal(conn, p["dst_uuid"]),
+                 p_ord, p["note"], p["created"]),
             )
             retargeted.append(
                 _pd(vid, p["dst_uuid"], p["kind"], p["note"], p["created"]))
@@ -1731,8 +1755,10 @@ def _h_blade_edit(conn, args, tx):
     old_dsts = [
         r["dst_uuid"]
         for r in conn.execute(
-            "SELECT dst_uuid FROM reblades WHERE src_uuid = ? "
-            "AND reblade_kind_ordinal = ?",
+            "SELECT d.uuid AS dst_uuid FROM reblades r "
+            "JOIN uuids d ON d.uuid_ordinal = r.dst_uuid_ordinal "
+            "WHERE r.src_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) "
+            "AND r.reblade_kind_ordinal = ?",
             (bid, _kind_ordinal(conn, "name-ref")),
         )
     ]
@@ -1746,7 +1772,7 @@ def _h_blade_edit(conn, args, tx):
         # (the stale-ref deletion is an autolink consequence -- NO rows,
         # ruled 2026-12-02; the write still claims its one primary below)
         conn.execute(
-            "DELETE FROM reblades WHERE src_uuid = ? AND dst_uuid = ? "
+            "DELETE FROM reblades WHERE src_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) AND dst_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) "
             "AND reblade_kind_ordinal = ?",
             (p["src"], p["dst"], _kind_ordinal(conn, "name-ref")),
         )
@@ -1920,9 +1946,11 @@ def _h_blade_delete(conn, args, tx):
         raise VerbError("not_found", f"blade {bid} not found")
     cid = row["chain_id"]
     incoming = conn.execute(
-        "SELECT r.*, k.reblade_kind AS kind FROM reblades r "
+        "SELECT s.uuid AS src_uuid, d.uuid AS dst_uuid, r.note, r.created, k.reblade_kind AS kind FROM reblades r "
         "JOIN reblade_kinds k ON k.reblade_kind_ordinal = r.reblade_kind_ordinal "
-        "WHERE r.dst_uuid = ?", (bid,)).fetchall()
+        "JOIN uuids s ON s.uuid_ordinal = r.src_uuid_ordinal "
+        "JOIN uuids d ON d.uuid_ordinal = r.dst_uuid_ordinal "
+        "WHERE d.uuid = ?", (bid,)).fetchall()
     # Shift gate (visit 5, ruled 2026-12-07): a TAIL delete leaves the
     # remaining blades gapless (a targeted delete, ZERO twin rows); a
     # mid-chain delete shifts the tail up (full reorder + twin).
@@ -1938,7 +1966,7 @@ def _h_blade_delete(conn, args, tx):
     # with zero live parents die with it (inherent, unclaimed). Runs
     # BEFORE the outgoing reblades (the ruled-at edges) are gone.
     killed_rulings = _ruling_cascade(conn, [bid])
-    conn.execute("DELETE FROM reblades WHERE src_uuid = ?", (bid,))  # outgoing
+    conn.execute("DELETE FROM reblades WHERE src_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (bid,))  # outgoing
     conn.execute("DELETE FROM blades WHERE blade_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (bid,))
     idx = len(tx.revisions)
     _rev(tx, bid, "text", row["blade_body"], None)
@@ -2184,9 +2212,11 @@ def _h_reblade_put(conn, args, tx):
     if _resolve_endpoint(conn, dst) is None:
         raise VerbError("unresolvable_endpoint", f"dst {dst} does not resolve in any entity space")
     existing = conn.execute(
-        "SELECT r.*, k.reblade_kind AS kind FROM reblades r "
+        "SELECT s.uuid AS src_uuid, d.uuid AS dst_uuid, r.note, r.created, k.reblade_kind AS kind FROM reblades r "
         "JOIN reblade_kinds k ON k.reblade_kind_ordinal = r.reblade_kind_ordinal "
-        "WHERE r.src_uuid = ? AND r.dst_uuid = ? "
+        "JOIN uuids s ON s.uuid_ordinal = r.src_uuid_ordinal "
+        "JOIN uuids d ON d.uuid_ordinal = r.dst_uuid_ordinal "
+        "WHERE s.uuid = ? AND d.uuid = ? "
         "AND r.reblade_kind_ordinal = ?",
         (src, dst, ord_kind),
     ).fetchone()
@@ -2206,7 +2236,9 @@ def _h_reblade_put(conn, args, tx):
             if new_note != existing["note"]:
                 conn.execute(
                     "UPDATE reblades SET note = ? "
-                    "WHERE src_uuid = ? AND dst_uuid = ? "
+                    "WHERE src_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) "
+                    "AND dst_uuid_ordinal = "
+                    "(SELECT uuid_ordinal FROM uuids WHERE uuid = ?) "
                     "AND reblade_kind_ordinal = ?",
                     (new_note, src, dst, ord_kind))
                 idx = len(tx.revisions)
@@ -2218,17 +2250,20 @@ def _h_reblade_put(conn, args, tx):
                                     _freeform_ordinal(conn, new_note)
                                     if new_note is not None else 0)
                 existing = conn.execute(
-                    "SELECT r.*, k.reblade_kind AS kind FROM reblades r "
+                    "SELECT s.uuid AS src_uuid, d.uuid AS dst_uuid, r.note, r.created, k.reblade_kind AS kind FROM reblades r "
                     "JOIN reblade_kinds k ON k.reblade_kind_ordinal = r.reblade_kind_ordinal "
-                    "WHERE r.src_uuid = ? AND r.dst_uuid = ? "
+                    "JOIN uuids s ON s.uuid_ordinal = r.src_uuid_ordinal "
+                    "JOIN uuids d ON d.uuid_ordinal = r.dst_uuid_ordinal "
+                    "WHERE s.uuid = ? AND d.uuid = ? "
                     "AND r.reblade_kind_ordinal = ?",
                     (src, dst, ord_kind),
                 ).fetchone()
         return {"reblade": _reblade_dict(existing)}
     conn.execute(
-        "INSERT INTO reblades (src_uuid, dst_uuid, reblade_kind_ordinal, note, created) "
+        "INSERT INTO reblades (src_uuid_ordinal, dst_uuid_ordinal, reblade_kind_ordinal, note, created) "
         "VALUES (?, ?, ?, ?, ?)",
-        (src, dst, ord_kind, note, tx.now),
+        (_main_uuid_ordinal(conn, src), _main_uuid_ordinal(conn, dst),
+        ord_kind, note, tx.now),
     )
     idx = len(tx.revisions)
     _rev(tx, src, kind, None, dst)
@@ -2257,16 +2292,18 @@ def _h_reblade_delete(conn, args, tx):
     _check_kind(conn, kind)
     ord_kind = _kind_ordinal(conn, kind)
     row = conn.execute(
-        "SELECT r.*, k.reblade_kind AS kind FROM reblades r "
+        "SELECT s.uuid AS src_uuid, d.uuid AS dst_uuid, r.note, r.created, k.reblade_kind AS kind FROM reblades r "
         "JOIN reblade_kinds k ON k.reblade_kind_ordinal = r.reblade_kind_ordinal "
-        "WHERE r.src_uuid = ? AND r.dst_uuid = ? "
+        "JOIN uuids s ON s.uuid_ordinal = r.src_uuid_ordinal "
+        "JOIN uuids d ON d.uuid_ordinal = r.dst_uuid_ordinal "
+        "WHERE s.uuid = ? AND d.uuid = ? "
         "AND r.reblade_kind_ordinal = ?",
         (src, dst, ord_kind),
     ).fetchone()
     if row is None:
         raise VerbError("not_found", f"reblade ({src}, {dst}, {kind}) not found")
     conn.execute(
-        "DELETE FROM reblades WHERE src_uuid = ? AND dst_uuid = ? "
+        "DELETE FROM reblades WHERE src_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) AND dst_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) "
         "AND reblade_kind_ordinal = ?",
         (src, dst, ord_kind),
     )
@@ -2616,15 +2653,17 @@ def _h_open_item_delete(conn, args, tx):
     row = _find_open_item(conn, args)
     oid, oname = row["open_item_id"], row["open_item_name"]
     incoming = conn.execute(
-        "SELECT r.*, k.reblade_kind AS kind FROM reblades r "
+        "SELECT s.uuid AS src_uuid, d.uuid AS dst_uuid, r.note, r.created, k.reblade_kind AS kind FROM reblades r "
         "JOIN reblade_kinds k ON k.reblade_kind_ordinal = r.reblade_kind_ordinal "
-        "WHERE r.dst_uuid = ?", (oid,)).fetchall()
+        "JOIN uuids s ON s.uuid_ordinal = r.src_uuid_ordinal "
+        "JOIN uuids d ON d.uuid_ordinal = r.dst_uuid_ordinal "
+        "WHERE d.uuid = ?", (oid,)).fetchall()
     # The ruling cascade (one of the EXACTLY three delete-verb triggers,
     # ruled 2026-12-03): the item dies as a parent; child rulings left
     # with zero live parents die with it (inherent, unclaimed). Runs
     # BEFORE the outgoing reblades (the ruled-at edges) are gone.
     killed_rulings = _ruling_cascade(conn, [oid])
-    conn.execute("DELETE FROM reblades WHERE src_uuid = ?", (oid,))  # outgoing
+    conn.execute("DELETE FROM reblades WHERE src_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (oid,))  # outgoing
     conn.execute("DELETE FROM open_items WHERE open_item_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (oid,))
     tx.deleted.add(oid)
     # SUBJECT ROW ONLY (ruling 2026-12-01 18:11, "cascades ride on the
@@ -3257,10 +3296,13 @@ def _h_reblades_of(conn, args):
         _check_kind(conn, kind)
     rows = []
     ord_kind = _kind_ordinal(conn, kind) if kind is not None else None
-    for col in (["src_uuid", "dst_uuid"] if direction == "both" else [direction == "out" and "src_uuid" or "dst_uuid"]):
-        sql = (f"SELECT r.*, k.reblade_kind AS kind FROM reblades r "
+    for col in (["src_uuid_ordinal", "dst_uuid_ordinal"] if direction == "both" else [direction == "out" and "src_uuid_ordinal" or "dst_uuid_ordinal"]):
+        sql = (f"SELECT s.uuid AS src_uuid, d.uuid AS dst_uuid, r.note, r.created, "
+               f"k.reblade_kind AS kind FROM reblades r "
                f"JOIN reblade_kinds k ON k.reblade_kind_ordinal = r.reblade_kind_ordinal "
-               f"WHERE r.{col} = ?")
+               f"JOIN uuids s ON s.uuid_ordinal = r.src_uuid_ordinal "
+               f"JOIN uuids d ON d.uuid_ordinal = r.dst_uuid_ordinal "
+               f"WHERE r.{col} = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)")
         params = [uid]
         if kind is not None:
             sql += " AND r.reblade_kind_ordinal = ?"
@@ -3304,16 +3346,18 @@ def _neighbors(conn, u, direction, kinds):
         kind_sql = " AND r.reblade_kind_ordinal IN (" + ",".join("?" * len(kinds)) + ")"
         params = [_kind_ordinal(conn, k) for k in kinds]
     join_sql = ("FROM reblades r JOIN reblade_kinds k "
-                "ON k.reblade_kind_ordinal = r.reblade_kind_ordinal")
+                "ON k.reblade_kind_ordinal = r.reblade_kind_ordinal "
+                "JOIN uuids s ON s.uuid_ordinal = r.src_uuid_ordinal "
+                "JOIN uuids d ON d.uuid_ordinal = r.dst_uuid_ordinal")
     if direction in ("out", "both"):
         for r in conn.execute(
-            f"SELECT r.dst_uuid, k.reblade_kind AS kind {join_sql} WHERE r.src_uuid = ?{kind_sql}",
+            f"SELECT d.uuid AS dst_uuid, k.reblade_kind AS kind {join_sql} WHERE s.uuid = ?{kind_sql}",
             (u, *params)
         ):
             out.append((r["dst_uuid"], r["kind"]))
     if direction in ("in", "both"):
         for r in conn.execute(
-            f"SELECT r.src_uuid, k.reblade_kind AS kind {join_sql} WHERE r.dst_uuid = ?{kind_sql}",
+            f"SELECT s.uuid AS src_uuid, k.reblade_kind AS kind {join_sql} WHERE d.uuid = ?{kind_sql}",
             (u, *params)
         ):
             out.append((r["src_uuid"], r["kind"]))
@@ -4069,9 +4113,9 @@ def _h_intention_delete(conn, args, tx):
     ruling_parents = [
         r["ruling_name"] for r in conn.execute(
             "SELECT ru.ruling_name FROM reblades rb "
-            "JOIN rulings ru ON ru.ruling_uuid_ordinal = "
-            "(SELECT uuid_ordinal FROM uuids WHERE uuid = rb.dst_uuid) "
-            "WHERE rb.src_uuid = ? AND rb.reblade_kind_ordinal = ? "
+            "JOIN rulings ru ON ru.ruling_uuid_ordinal = rb.dst_uuid_ordinal "
+            "WHERE rb.src_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) "
+            "AND rb.reblade_kind_ordinal = ? "
             "ORDER BY ru.ruling_name COLLATE NOCASE",
             (sid, _kind_ordinal(conn, RULED_AT)))
     ]
@@ -4237,9 +4281,10 @@ def _ruled_at_edge(conn, parent_id, rid, now):
     freshly minted."""
     ordinal = _kind_ordinal(conn, RULED_AT)
     cur = conn.execute(
-        "INSERT OR IGNORE INTO reblades (src_uuid, dst_uuid, reblade_kind_ordinal, "
+        "INSERT OR IGNORE INTO reblades (src_uuid_ordinal, dst_uuid_ordinal, reblade_kind_ordinal, "
         "note, created) VALUES (?, ?, ?, NULL, ?)",
-        (parent_id, rid, ordinal, now))
+        (_main_uuid_ordinal(conn, parent_id),
+        _main_uuid_ordinal(conn, rid), ordinal, now))
     return cur.rowcount
 
 
@@ -4292,10 +4337,11 @@ def _ruling_cascade(conn, dying_parents):
     for r in conn.execute(
             "SELECT DISTINCT g.uuid AS ruling_id, r.ruling_name FROM rulings r "
             "JOIN uuids g ON g.uuid_ordinal = r.ruling_uuid_ordinal "
-            "JOIN reblades rb ON rb.dst_uuid = g.uuid "
+            "JOIN reblades rb ON rb.dst_uuid_ordinal = g.uuid_ordinal "
             "AND rb.reblade_kind_ordinal = ? "
-            "WHERE rb.src_uuid IN ("
-            + ",".join("?" * len(dying_parents)) + ")",
+            "WHERE rb.src_uuid_ordinal IN ("
+            "SELECT uuid_ordinal FROM uuids WHERE uuid IN ("
+            + ",".join("?" * len(dying_parents)) + "))",
             (_kind_ordinal(conn, RULED_AT), *dying_parents)):
         if r["ruling_id"] in seen:
             continue
@@ -4305,11 +4351,11 @@ def _ruling_cascade(conn, dying_parents):
             "(SELECT uuid_ordinal FROM uuids WHERE uuid = ?)",
             (r["ruling_id"],)).fetchone()["c"]
         if rest == 0:  # every live parent died: the ruling dies with them
-            # the reblades stay TEXT until pass F (the endpoints are NOT
-            # resolved); the rulings DELETE is uuid-gated -- the slots are
+            # walk 2 pass F: the reblade endpoints are ordinals; the sweep
+            # is uuid-gated; the rulings DELETE is uuid-gated -- the slots are
             # already swept above (the sweep-first discipline the bare FK
             # requires)
-            conn.execute("DELETE FROM reblades WHERE src_uuid = ?", (r["ruling_id"],))
+            conn.execute("DELETE FROM reblades WHERE src_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (r["ruling_id"],))
             conn.execute("DELETE FROM rulings WHERE ruling_uuid_ordinal = "
                          "(SELECT uuid_ordinal FROM uuids WHERE uuid = ?)",
                          (r["ruling_id"],))
@@ -4651,7 +4697,7 @@ def _h_ruling_move(conn, args, tx):
         # there is literally nothing to record.
         return _ruling_response(conn, row, [old_parent])
     conn.execute(
-        "DELETE FROM reblades WHERE src_uuid = ? AND dst_uuid = ? "
+        "DELETE FROM reblades WHERE src_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) AND dst_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) "
         "AND reblade_kind_ordinal = ?",
         (old_parent, rid, _kind_ordinal(conn, RULED_AT)))
     _ruled_at_edge(conn, to_parent, rid, tx.now)
@@ -4775,7 +4821,7 @@ def _h_ruling_detach(conn, args, tx):
         tx.families[idx] = (_kind_ordinal(conn, RULED_AT), p, None)  # the dead parent
     for p in detached:
         conn.execute(
-            "DELETE FROM reblades WHERE src_uuid = ? AND dst_uuid = ? "
+            "DELETE FROM reblades WHERE src_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) AND dst_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) "
             "AND reblade_kind_ordinal = ?",
             (p, rid, _kind_ordinal(conn, RULED_AT)))
         _rebuild_ruling_order(
@@ -4818,16 +4864,18 @@ def _h_ruling_delete(conn, args, tx):
     # verb-inherent.
     incoming = [
         r for r in conn.execute(
-            "SELECT r.*, k.reblade_kind AS kind FROM reblades r "
+            "SELECT s.uuid AS src_uuid, d.uuid AS dst_uuid, r.note, r.created, k.reblade_kind AS kind FROM reblades r "
             "JOIN reblade_kinds k ON k.reblade_kind_ordinal = r.reblade_kind_ordinal "
-            "WHERE r.dst_uuid = ? AND r.reblade_kind_ordinal <> ?",
+            "JOIN uuids s ON s.uuid_ordinal = r.src_uuid_ordinal "
+            "JOIN uuids d ON d.uuid_ordinal = r.dst_uuid_ordinal "
+            "WHERE d.uuid = ? AND r.reblade_kind_ordinal <> ?",
             (rid, _kind_ordinal(conn, RULED_AT)))
     ]
     conn.execute(
-        "DELETE FROM reblades WHERE src_uuid = ? AND dst_uuid = ? "
+        "DELETE FROM reblades WHERE src_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) AND dst_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) "
         "AND reblade_kind_ordinal = ?",
         (sole, rid, _kind_ordinal(conn, RULED_AT)))
-    conn.execute("DELETE FROM reblades WHERE src_uuid = ?", (rid,))
+    conn.execute("DELETE FROM reblades WHERE src_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (rid,))
     # the sole parent's slot drops FIRST: the ruling-side FK is a bare
     # REFERENCES (NO ACTION, immediate under foreign_keys=ON), so the
     # ruling row cannot die while a slot still points at it (walk 2

@@ -113,7 +113,8 @@ def analyze(text: str, aliases: list):
     return exact, candidates
 
 
-def mint_name_refs(conn, src_uuid, exact_hits, now, kind_ordinal) -> list:
+def mint_name_refs(conn, src_uuid, exact_hits, now, kind_ordinal,
+                   uuid_ord) -> list:
     """Insert name-ref reblades from src to every exact-matched entity.
 
     INSERT OR IGNORE makes this idempotent on (src, dst, kind). Returns only
@@ -122,8 +123,11 @@ def mint_name_refs(conn, src_uuid, exact_hits, now, kind_ordinal) -> list:
     The caller passes the resolved kind ordinal (normalization step 2,
     user ruling 2026-12-18: reblades carries the register's ORDINAL; the
     caller resolves it through the per-vambrace cache -- autolink cannot
-    import verbs' helper (circular)). The returned dicts keep the VALUE
-    ("name-ref") -- the response vocabulary is unchanged.
+    import verbs' helper (circular)) AND the uuid resolver
+    (walk 2 pass F: both endpoints land as uuids-registry ordinals; same
+    circular-import discipline -- the caller passes verbs'
+    _main_uuid_ordinal). The returned dicts keep the VALUE strings
+    ("name-ref" + the uuids) -- the response vocabulary is unchanged.
     """
     minted = []
     seen = set()
@@ -132,9 +136,10 @@ def mint_name_refs(conn, src_uuid, exact_hits, now, kind_ordinal) -> list:
             continue
         seen.add(hit["id"])
         cur = conn.execute(
-            "INSERT OR IGNORE INTO reblades (src_uuid, dst_uuid, "
+            "INSERT OR IGNORE INTO reblades (src_uuid_ordinal, dst_uuid_ordinal, "
             "reblade_kind_ordinal, created) VALUES (?, ?, ?, ?)",
-            (src_uuid, hit["id"], kind_ordinal, now),
+            (uuid_ord(conn, src_uuid), uuid_ord(conn, hit["id"]),
+             kind_ordinal, now),
         )
         if cur.rowcount:
             minted.append({"src": src_uuid, "dst": hit["id"], "kind": "name-ref"})

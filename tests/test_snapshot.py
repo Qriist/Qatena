@@ -121,14 +121,17 @@ class Base(unittest.TestCase):
                  for r in conn.execute(
                      "SELECT reblade_kind_ordinal, reblade_kind "
                      "FROM reblade_kinds")}
+        # walk 2 pass F (2026-12-19): reblade endpoints ordinalized --
+        # the fixture uses the ordinals already registered for the
+        # chain / blades above (lockstep, the pass-A-E precedent)
         conn.execute(
-            "INSERT INTO reblades (src_uuid, dst_uuid, reblade_kind_ordinal, "
+            "INSERT INTO reblades (src_uuid_ordinal, dst_uuid_ordinal, reblade_kind_ordinal, "
             "note, created) VALUES (?,?,?,?,?)",
-            (f["chain"], f["blade1"], kinds["part-of"], "inner", now))
+            (cord, b1ord, kinds["part-of"], "inner", now))
         conn.execute(
-            "INSERT INTO reblades (src_uuid, dst_uuid, reblade_kind_ordinal, "
+            "INSERT INTO reblades (src_uuid_ordinal, dst_uuid_ordinal, reblade_kind_ordinal, "
             "note, created) VALUES (?,?,?,?,?)",
-            (f["blade2"], f["chain"], kinds["source"], "outer", now))
+            (b2ord, cord, kinds["source"], "outer", now))
         # open_item_state_ordinal (normalization pass 1): the state VALUE
         # resolves to its register ordinal inline; walk 2 pass A: the
         # uuid registers into `uuids` first (lockstep) and the row

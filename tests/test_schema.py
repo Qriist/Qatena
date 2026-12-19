@@ -103,6 +103,36 @@ class Bootstrap(QatenaTestCase):
             "AND tbl_name = 'ruling_order' AND name NOT LIKE 'sqlite_%'")]
         self.assertEqual(user_idx, [])
 
+    def test_reblades_columns(self):
+        # walk 2 pass F (2026-12-19): BOTH endpoint sides ordinalize --
+        # each FKs onto the uuids registry (the shared namespace,
+        # polymorphic endpoints); the kind side keeps its register FK
+        # (normalization step 2); the PK is the triple of ordinals
+        cols = {r["name"]: r["type"] for r in self.conn.execute(
+            "PRAGMA table_info(reblades)")}
+        self.assertEqual(
+            list(cols),
+            ["src_uuid_ordinal", "dst_uuid_ordinal", "reblade_kind_ordinal",
+             "note", "created"])
+        self.assertEqual(cols["src_uuid_ordinal"], "INTEGER")
+        self.assertEqual(cols["dst_uuid_ordinal"], "INTEGER")
+        notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
+            "PRAGMA table_info(reblades)")}
+        self.assertEqual(notnull["src_uuid_ordinal"], 1)
+        self.assertEqual(notnull["dst_uuid_ordinal"], 1)
+        pk = [(r["name"], r["pk"]) for r in self.conn.execute(
+            "PRAGMA table_info(reblades)") if r["pk"]]
+        self.assertEqual(
+            pk,
+            [("src_uuid_ordinal", 1), ("dst_uuid_ordinal", 2),
+             ("reblade_kind_ordinal", 3)])
+        fks = {r["from"]: (r["table"], r["to"]) for r in self.conn.execute(
+            "PRAGMA foreign_key_list(reblades)")}
+        self.assertEqual(fks, {
+            "src_uuid_ordinal": ("uuids", "uuid_ordinal"),
+            "dst_uuid_ordinal": ("uuids", "uuid_ordinal"),
+            "reblade_kind_ordinal": ("reblade_kinds", "reblade_kind_ordinal")})
+
 
 class SeededRegisters(QatenaTestCase):
     def test_reblade_kinds_exact(self):
@@ -758,16 +788,19 @@ class SidecarDdl(unittest.TestCase):
         self.assertEqual(
             list(cols),
             ["history_ordinal", "write_uuid_ordinal", "reblade_kind_ordinal",
-             "dst_uuid", "note_ordinal"])
+             "dst_uuid_ordinal", "note_ordinal"])
         self.assertEqual(cols["write_uuid_ordinal"], "INTEGER")
         self.assertEqual(cols["reblade_kind_ordinal"], "INTEGER")
-        self.assertEqual(cols["dst_uuid"], "TEXT(36)")
+        # walk 2 pass F (2026-12-19): the dst endpoint ordinalizes --
+        # INTEGER, NO FK (the history-car rule; the sidecar resolves via
+        # the sidecar registry at the dispatch boundary)
+        self.assertEqual(cols["dst_uuid_ordinal"], "INTEGER")
         self.assertEqual(cols["note_ordinal"], "INTEGER")
         notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
             "PRAGMA table_info(historical_reblades)")}
         self.assertEqual(notnull["write_uuid_ordinal"], 1)
         self.assertEqual(notnull["reblade_kind_ordinal"], 1)
-        self.assertEqual(notnull["dst_uuid"], 1)
+        self.assertEqual(notnull["dst_uuid_ordinal"], 1)
         self.assertEqual(notnull["note_ordinal"], 0)
         # the FK onto the sidecar's OWN kinds register (the
         # self-contained-lookup pattern); note_ordinal carries NO FK

@@ -117,10 +117,13 @@ def compute_mythos(conn, key):
     spaces["blades"] = blades
     spaces["reblades"] = [
         _rec(r) for r in conn.execute(
-            "SELECT r.src_uuid, r.dst_uuid, k.reblade_kind AS kind, r.note, r.created "
+            "SELECT s.uuid AS src_uuid, d.uuid AS dst_uuid, "
+            "k.reblade_kind AS kind, r.note, r.created "
             "FROM reblades r JOIN reblade_kinds k "
             "ON k.reblade_kind_ordinal = r.reblade_kind_ordinal "
-            "ORDER BY r.src_uuid, r.dst_uuid, k.reblade_kind")
+            "JOIN uuids s ON s.uuid_ordinal = r.src_uuid_ordinal "
+            "JOIN uuids d ON d.uuid_ordinal = r.dst_uuid_ordinal "
+            "ORDER BY s.uuid, d.uuid, k.reblade_kind")
     ]
     spaces["intentions"] = [
         {"id" if k == "intention_id" else k: v for k, v in _rec(r).items()}
@@ -696,15 +699,17 @@ def import_mythos(vambrace_path, key, payload, source_path, saga=None):
                     "VALUES (?, ?, ?)",
                     (_main_uuid_ordinal(conn, rec["chain_id"]),
                      _main_uuid_ordinal(conn, rec["id"]), int(rec["pos"])))
-            # f. reblades (endpoints are NOT resolved: polymorphic by design)
+            # f. reblades (polymorphic endpoints by design; walk 2 pass F:
+            # both endpoints register + land as uuids-registry ordinals)
             for rec in spaces["reblades"]:
                 _need(rec, "reblades", "src_uuid", "dst_uuid", "kind",
                       "created")
                 conn.execute(
-                    "INSERT INTO reblades (src_uuid, dst_uuid, "
+                    "INSERT INTO reblades (src_uuid_ordinal, dst_uuid_ordinal, "
                     "reblade_kind_ordinal, note, created) "
                     "VALUES (?, ?, ?, ?, ?)",
-                    (rec["src_uuid"], rec["dst_uuid"],
+                    (_main_uuid_ordinal(conn, rec["src_uuid"]),
+                     _main_uuid_ordinal(conn, rec["dst_uuid"]),
                      _kind_ordinal(conn, rec["kind"]),
                      rec.get("note"), db.iso_to_ns(rec["created"])))
             # g. open items: all 13 columns, the optional ones NULL

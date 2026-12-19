@@ -1245,15 +1245,15 @@ class StressBijection(unittest.TestCase):
             "   OR EXISTS (SELECT 1 FROM vOpen_items o2 WHERE o2.open_item_id = r.src_uuid)) "
             "ORDER BY r.src_uuid, r.reblade_kind, r.dst_uuid LIMIT 1")
         if r is None:
-            all_rb = self._qa("SELECT COUNT(*) c FROM reblades")[0]["c"]
+            all_rb = self._qa("SELECT COUNT(*) c FROM vReblades")[0]["c"]
             dst_live = self._qa(
-                "SELECT COUNT(*) c FROM reblades r WHERE "
+                "SELECT COUNT(*) c FROM vReblades r WHERE "
                 "(EXISTS (SELECT 1 FROM vChains h WHERE h.chain_id = r.dst_uuid) "
                 " OR EXISTS (SELECT 1 FROM vBlades b WHERE b.blade_id = r.dst_uuid) "
                 " OR EXISTS (SELECT 1 FROM vIntentions i WHERE i.intention_id = r.dst_uuid) "
                 " OR EXISTS (SELECT 1 FROM vOpen_items o WHERE o.open_item_id = r.dst_uuid))")[0]["c"]
             src_live = self._qa(
-                "SELECT COUNT(*) c FROM reblades r WHERE "
+                "SELECT COUNT(*) c FROM vReblades r WHERE "
                 "(EXISTS (SELECT 1 FROM vChains h WHERE h.chain_id = r.src_uuid) "
                 " OR EXISTS (SELECT 1 FROM vBlades b WHERE b.blade_id = r.src_uuid) "
                 " OR EXISTS (SELECT 1 FROM vIntentions i WHERE i.intention_id = r.src_uuid) "
@@ -1422,7 +1422,7 @@ class StressBijection(unittest.TestCase):
                     {"id": bid19, "to_chain": dst, "index": 0},
                     {"touched": [src, dst]})
         rb_srcs = {r["src_uuid"] for r in self.main.execute(
-            "SELECT src_uuid FROM reblades")}
+            "SELECT src_uuid FROM vReblades")}
         b20_id = None
         for bid in self.blade_reg:
             if bid not in rb_srcs and self._alive("blades", bid):
@@ -1476,9 +1476,9 @@ class StressBijection(unittest.TestCase):
         mapped = {r["chain_id"] for r in self.main.execute(
             "SELECT chain_id FROM vChain_intention_map")}
         rsrc = {r["src_uuid"] for r in self.main.execute(
-            "SELECT src_uuid FROM reblades")}
+            "SELECT src_uuid FROM vReblades")}
         rdst = {r["dst_uuid"] for r in self.main.execute(
-            "SELECT dst_uuid FROM reblades")}
+            "SELECT dst_uuid FROM vReblades")}
         efold = None
         for cid in self.chain_reg:
             if (self._alive("chains", cid)

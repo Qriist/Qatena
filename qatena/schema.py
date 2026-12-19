@@ -100,8 +100,13 @@ STATEMENTS = [
   (1, 'name-ref'), (2, 'supersedes'), (3, 'part-of'), (4, 'source'), (5, 'see'),
   (6, 'conflict'), (7, 'depends-on'), (8, 'ruled-at')""",
     """CREATE TABLE IF NOT EXISTS reblades (
-  src_uuid TEXT(36) NOT NULL,   -- endpoint, validated server-side (polymorphic)
-  dst_uuid TEXT(36) NOT NULL,
+  src_uuid_ordinal INTEGER NOT NULL REFERENCES uuids(uuid_ordinal),
+                                             -- endpoint, validated server-side
+                                             -- (polymorphic); walk 2 pass F:
+                                             -- the ordinal into the uuids
+                                             -- registry (the shared namespace)
+  dst_uuid_ordinal INTEGER NOT NULL REFERENCES uuids(uuid_ordinal),
+                                             -- the same walk 2 pass F treatment
   reblade_kind_ordinal INTEGER NOT NULL REFERENCES reblade_kinds(reblade_kind_ordinal),
                                              -- the indexed-value reference (user ruling
                                              -- 2026-12-18: normalization step 2 -- the
@@ -110,7 +115,9 @@ STATEMENTS = [
                                              -- the value vocabulary)
   note     TEXT,
   created  INTEGER NOT NULL,
-  PRIMARY KEY (src_uuid, dst_uuid, reblade_kind_ordinal)
+  PRIMARY KEY (src_uuid_ordinal, dst_uuid_ordinal, reblade_kind_ordinal)
+                                             -- walk 2 pass F: the endpoint
+                                             -- ordinals (uuids registry)
 )""",
     # The uuid registry (content-normalization walk 2's uuid leg; user
     # word 2026-12-19: "add `uuids` to the live table, just for
@@ -174,10 +181,12 @@ JOIN uuids w ON w.uuid_ordinal = m.chain_uuid_ordinal""",
     # "don't strip away the type label in the view. That completely
     # defeats the renames we did" -- `reblade_kind`, never `kind`).
     """CREATE VIEW IF NOT EXISTS vReblades AS
-SELECT r.src_uuid, r.dst_uuid, k.reblade_kind, r.note, r.created
+SELECT s.uuid AS src_uuid, d.uuid AS dst_uuid, k.reblade_kind, r.note, r.created
 FROM reblades r JOIN reblade_kinds k
-  ON k.reblade_kind_ordinal = r.reblade_kind_ordinal""",
-    "CREATE INDEX IF NOT EXISTS idx_reblades_dst ON reblades (dst_uuid)",
+  ON k.reblade_kind_ordinal = r.reblade_kind_ordinal
+JOIN uuids s ON s.uuid_ordinal = r.src_uuid_ordinal
+JOIN uuids d ON d.uuid_ordinal = r.dst_uuid_ordinal""",
+    "CREATE INDEX IF NOT EXISTS idx_reblades_dst ON reblades (dst_uuid_ordinal)",
     # No `logs` table: the timeline lives in the sidecar <key>.history.db
     # (history + genesis, SPEC 3.17, three-id model). The main db carries the
     # live projection plus the 1:1 event mirror below: the SAME history_ordinal
@@ -785,7 +794,7 @@ JOIN historical_uuids g ON g.uuid_ordinal = f.blade_uuid_ordinal""",
     # extra rules attached but are fundamentally reblades; their own
     # shape was the ruling visit's business -- visit 7, ruled
     # 2026-12-18, F5 UNIFIED: the ruled-at parentage rows ride THIS
-    # table with kind='ruled-at', dst_uuid = the PARENT endpoint (the
+    # table with kind='ruled-at', dst_uuid_ordinal = the PARENT endpoint (the
     # subject = the ruling rides the anchor), note NULL -- except
     # `ruling / move` rows, where the OLD parent's uuid rides note
     # (ruled 2026-12-18: the uniform move shape; the transfer's only
@@ -793,7 +802,7 @@ JOIN historical_uuids g ON g.uuid_ordinal = f.blade_uuid_ordinal""",
     # One row per claiming history row (PK 1:1): the kind
     # IS the field (the 2026-11-29 framework convention) moved off the
     # row + the non-subject endpoint (the subject = src rides the
-    # anchor, never repeated) + the reclaimed note. dst_uuid serves
+    # anchor, never repeated) + the reclaimed note. dst_uuid_ordinal serves
     # BOTH verbs: add = the born endpoint, remove = the dead endpoint
     # (replay re-fires the delete by the (src, dst, kind) triple --
     # the edge has no single-uuid identity, so the family row is
@@ -876,7 +885,12 @@ ON historical_freeform (typeof(freeform_value), freeform_value)""",
     history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
     write_uuid_ordinal INTEGER NOT NULL,
     reblade_kind_ordinal INTEGER NOT NULL REFERENCES historical_reblade_kinds(reblade_kind_ordinal),
-    dst_uuid   TEXT(36) NOT NULL,
+    dst_uuid_ordinal INTEGER NOT NULL,
+                                             -- walk 2 pass F: the non-subject
+                                             -- endpoint's sidecar-space ordinal
+                                             -- (historical_uuids; NO FK -- the
+                                             -- history-car rule); resolved at
+                                             -- the flush-dispatch boundary
     note_ordinal INTEGER
 )""",
     # The view convention (user ruling 2026-12-19): `v<Table>` -- the
@@ -892,14 +906,15 @@ ON historical_freeform (typeof(freeform_value), freeform_value)""",
     # row renders the freeform text from historical_freeform. A
     # CLEARED note (note_ordinal = 0) misses both joins -> NULL.
     """CREATE VIEW IF NOT EXISTS vHistorical_reblades AS
-SELECT f.history_ordinal, w.uuid AS write_id, k.reblade_kind, f.dst_uuid,
+SELECT f.history_ordinal, w.uuid AS write_id, k.reblade_kind, dd.uuid AS dst_uuid,
   CASE WHEN k.reblade_kind = 'ruled-at' AND f.note_ordinal IS NOT NULL
        THEN u.uuid ELSE fr.freeform_value END AS note
 FROM historical_reblades f
 JOIN historical_reblade_kinds k ON k.reblade_kind_ordinal = f.reblade_kind_ordinal
 LEFT JOIN historical_freeform fr ON fr.freeform_ordinal = f.note_ordinal
 LEFT JOIN historical_uuids u ON u.uuid_ordinal = f.note_ordinal
-JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal""",
+JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal
+JOIN historical_uuids dd ON dd.uuid_ordinal = f.dst_uuid_ordinal""",
     # Phase 2 visit 7 (the ruling family, ruled 2026-12-18): the WIDE
     # SNAPSHOT (the open_item precedent) of a ruling's content surface
     # -- ruling_name / state / ruling_body, the COMPLETE POST-PUT image as it stands

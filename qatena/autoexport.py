@@ -101,19 +101,24 @@ def _reblade_layer(conn, payload, fidelity):
     # normalization step 2 (user ruling 2026-12-18): the layer renders
     # the kind VALUE via the register JOIN (the sig + payload stay on
     # values; the stored column is the ordinal)
+    # walk 2 pass F: the endpoints are ordinals; the layer renders the
+    # uuid STRINGS via the registry joins (the sig + payload stay on
+    # values; the stored columns are the ordinals)
     _join = ("FROM reblades r JOIN reblade_kinds k "
-             "ON k.reblade_kind_ordinal = r.reblade_kind_ordinal ")
+             "ON k.reblade_kind_ordinal = r.reblade_kind_ordinal "
+             "JOIN uuids s ON s.uuid_ordinal = r.src_uuid_ordinal "
+             "JOIN uuids d ON d.uuid_ordinal = r.dst_uuid_ordinal ")
     if fidelity == "out":
-        sql = (f"SELECT r.src_uuid, r.dst_uuid, k.reblade_kind AS kind, r.note "
-               f"{_join}WHERE r.src_uuid IN ({ph})")
+        sql = (f"SELECT s.uuid AS src_uuid, d.uuid AS dst_uuid, k.reblade_kind AS kind, r.note "
+               f"{_join}WHERE s.uuid IN ({ph})")
         args = list(e)
     elif fidelity == "in":
-        sql = (f"SELECT r.src_uuid, r.dst_uuid, k.reblade_kind AS kind, r.note "
-               f"{_join}WHERE r.dst_uuid IN ({ph})")
+        sql = (f"SELECT s.uuid AS src_uuid, d.uuid AS dst_uuid, k.reblade_kind AS kind, r.note "
+               f"{_join}WHERE d.uuid IN ({ph})")
         args = list(e)
     else:  # both
-        sql = (f"SELECT r.src_uuid, r.dst_uuid, k.reblade_kind AS kind, r.note "
-               f"{_join}WHERE r.src_uuid IN ({ph}) OR r.dst_uuid IN ({ph})")
+        sql = (f"SELECT s.uuid AS src_uuid, d.uuid AS dst_uuid, k.reblade_kind AS kind, r.note "
+               f"{_join}WHERE s.uuid IN ({ph}) OR d.uuid IN ({ph})")
         args = list(e) * 2
     rows = conn.execute(sql, args).fetchall()
     layer = []
