@@ -17,7 +17,7 @@ import unittest
 
 from qatena import db, schema, server, snapshot
 from qatena.uuid7 import new_uuid7
-from helpers import ISO_RE, UUID7_RE
+from helpers import ISO_RE, UUID7_RE, register_uuid
 
 
 class Base(unittest.TestCase):
@@ -115,13 +115,15 @@ class Base(unittest.TestCase):
             "note, created) VALUES (?,?,?,?,?)",
             (f["blade2"], f["chain"], kinds["source"], "outer", now))
         # open_item_state_ordinal (normalization pass 1): the state VALUE
-        # resolves to its register ordinal inline
+        # resolves to its register ordinal inline; walk 2 pass A: the
+        # uuid registers into `uuids` first (lockstep) and the row
+        # INSERTs the ordinal
         conn.execute(
-            "INSERT INTO open_items (open_item_id, open_item_name, open_item_state_ordinal, "
+            "INSERT INTO open_items (open_item_uuid_ordinal, open_item_name, open_item_state_ordinal, "
             "open_item_body, created, updated, freeform_current, freeform_due) "
             "VALUES (?,?, (SELECT open_item_state_ordinal FROM open_item_states "
             "WHERE open_item_state=?), ?,?,?,?,?)",
-            (f["open_item"], "A Task", "open", "task body", now, now,
+            (register_uuid(conn, f["open_item"]), "A Task", "open", "task body", now, now,
              1, "2026-12-01"))
         # ruling_state_ordinal (normalization pass 2): the state VALUE
         # resolves to its register ordinal inline

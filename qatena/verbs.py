@@ -74,9 +74,17 @@ def _resolve_endpoint(conn, uuid):
                      "intentions": "intention_id",
                      "open_items": "open_item_id",
                      "rulings": "ruling_id"}.get(table, "id")
-            row = conn.execute(
-                f"SELECT {name_col} AS name FROM {table} WHERE {idcol} = ?", (uuid,)
-            ).fetchone()
+            if table == "open_items":
+                # walk 2 pass A: ordinal address, uuid-gated (side-effect-free)
+                row = conn.execute(
+                    f"SELECT o.{name_col} AS name FROM open_items o "
+                    "WHERE o.open_item_uuid_ordinal = "
+                    "(SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (uuid,)
+                ).fetchone()
+            else:
+                row = conn.execute(
+                    f"SELECT {name_col} AS name FROM {table} WHERE {idcol} = ?", (uuid,)
+                ).fetchone()
         if row is not None:
             return {"space": space, "name": row["name"]}
     return None
@@ -2325,6 +2333,8 @@ def _oi_render(conn, row):
         v = row[k]
         if v is None:
             continue
+        if k == "open_item_uuid_ordinal":
+            continue  # the storage ordinal never leaks (walk 2 pass A)
         if k == "open_item_state_ordinal":
             out["state"] = conn.execute(
                 "SELECT open_item_state FROM open_item_states "
@@ -2376,14 +2386,14 @@ def _h_open_item_put(conn, args, tx):
 
     row = None
     if i is not None:
-        row = conn.execute("SELECT * FROM open_items WHERE open_item_id = ?", (i,)).fetchone()
+        row = conn.execute("SELECT o.*, u.uuid AS open_item_id FROM open_items o JOIN uuids u ON u.uuid_ordinal = o.open_item_uuid_ordinal WHERE o.open_item_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (i,)).fetchone()
         if row is None:
             # hard guard: an id that does not resolve to an open item is
             # rejected, with or without a name (creation needs a non-empty
             # name; an id-addressed put never mints).
             raise VerbError("not_found", f"id {i} does not resolve to an open item")
     elif name is not None:
-        row = conn.execute("SELECT * FROM open_items WHERE open_item_name = ?", (name,)).fetchone()
+        row = conn.execute("SELECT o.*, u.uuid AS open_item_id FROM open_items o JOIN uuids u ON u.uuid_ordinal = o.open_item_uuid_ordinal WHERE o.open_item_name = ?", (name,)).fetchone()
 
     state, sets = _oi_validate_fields(conn, args)
 
@@ -2391,13 +2401,16 @@ def _h_open_item_put(conn, args, tx):
     if row is None:
         # Mint: always through a non-empty name.
         oid = new_uuid7()
+        # walk 2 pass A: lockstep registration -- the new item's
+        # uuid seats in the registry before the row references it
+        oid_ord = _main_uuid_ordinal(conn, oid)
         final_state = state if state is not None else "open"
         conn.execute(
-            "INSERT INTO open_items (open_item_id, open_item_name, open_item_state_ordinal, open_item_body, created, updated, "
+            "INSERT INTO open_items (open_item_uuid_ordinal, open_item_name, open_item_state_ordinal, open_item_body, created, updated, "
             "freeform_current, freeform_pending, freeform_total, "
             "freeform_next, freeform_last, freeform_due, freeform_priority) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (oid, name, _open_item_state_ordinal(conn, final_state),
+            (oid_ord, name, _open_item_state_ordinal(conn, final_state),
              sets.get("text"), tx.now, tx.now,
              sets.get("current"), sets.get("pending"), sets.get("total"),
              sets.get("next"), sets.get("last"), sets.get("due"), sets.get("priority")),
@@ -2412,7 +2425,7 @@ def _h_open_item_put(conn, args, tx):
         idx = len(tx.revisions)
         _rev(tx, oid, "name", None, name)
         fresh = conn.execute(
-            "SELECT * FROM open_items WHERE open_item_id = ?", (oid,)).fetchone()
+            "SELECT o.*, u.uuid AS open_item_id FROM open_items o JOIN uuids u ON u.uuid_ordinal = o.open_item_uuid_ordinal WHERE o.open_item_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (oid,)).fetchone()
         tx.families[idx] = _oi_family_row(conn, fresh)
         final_name, created = name, True
     else:
@@ -2423,7 +2436,7 @@ def _h_open_item_put(conn, args, tx):
         if renamed:
             # id-addressed put with a differing name = rename (as chain_put).
             dup = conn.execute(
-                "SELECT open_item_id FROM open_items WHERE open_item_name = ? AND open_item_id <> ?", (name, oid)
+                "SELECT u.uuid AS open_item_id FROM open_items o JOIN uuids u ON u.uuid_ordinal = o.open_item_uuid_ordinal WHERE o.open_item_name = ? AND o.open_item_uuid_ordinal <> (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (name, oid)
             ).fetchone()
             if dup is not None:
                 raise VerbError("duplicate_name", f"open item name {name!r} is taken (id {dup['open_item_id']})")
@@ -2438,7 +2451,7 @@ def _h_open_item_put(conn, args, tx):
         if changed:
             cols = ", ".join(c + " = ?" for c, _ in changed)
             conn.execute(
-                f"UPDATE open_items SET {cols}, updated = ? WHERE open_item_id = ?",
+                f"UPDATE open_items SET {cols}, updated = ? WHERE open_item_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)",
                 [v for _, v in changed] + [tx.now, oid],
             )
             # Row-grain event: the modified row mints exactly ONE
@@ -2454,7 +2467,7 @@ def _h_open_item_put(conn, args, tx):
                 (tx.op, oid, "name", row["open_item_name"],
                  name if renamed else row["open_item_name"]))
             fresh = conn.execute(
-                "SELECT * FROM open_items WHERE open_item_id = ?", (oid,)).fetchone()
+                "SELECT o.*, u.uuid AS open_item_id FROM open_items o JOIN uuids u ON u.uuid_ordinal = o.open_item_uuid_ordinal WHERE o.open_item_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (oid,)).fetchone()
             tx.families[idx] = _oi_family_row(conn, fresh)
         # A no-op put changes nothing: no row event, updated untouched.
         final_name = name if renamed else row["open_item_name"]
@@ -2469,7 +2482,7 @@ def _h_open_item_put(conn, args, tx):
         # A no-op put mints no row event and no family row, but its
         # response still renders the live row.
         fresh = conn.execute(
-            "SELECT * FROM open_items WHERE open_item_id = ?", (oid,)).fetchone()
+            "SELECT o.*, u.uuid AS open_item_id FROM open_items o JOIN uuids u ON u.uuid_ordinal = o.open_item_uuid_ordinal WHERE o.open_item_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (oid,)).fetchone()
     out = _oi_render(conn, fresh)
     if i is None:
         # Name-addressed call (the mint path: fresh mint or found-existing):
@@ -2489,7 +2502,7 @@ def _find_open_item(conn, args):
     if i is not None:
         if not isinstance(i, str) or not _UUID_RE.match(i):
             raise VerbError("validation_failed", "id must be a uuid string")
-        row = conn.execute("SELECT * FROM open_items WHERE open_item_id = ?", (i,)).fetchone()
+        row = conn.execute("SELECT o.*, u.uuid AS open_item_id FROM open_items o JOIN uuids u ON u.uuid_ordinal = o.open_item_uuid_ordinal WHERE o.open_item_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (i,)).fetchone()
         if row is None:
             raise VerbError("not_found", f"open item {i} not found")
         if n is not None:
@@ -2502,7 +2515,7 @@ def _find_open_item(conn, args):
         return row
     if n is not None:
         _need_str(n, "name")
-        row = conn.execute("SELECT * FROM open_items WHERE open_item_name = ?", (n,)).fetchone()
+        row = conn.execute("SELECT o.*, u.uuid AS open_item_id FROM open_items o JOIN uuids u ON u.uuid_ordinal = o.open_item_uuid_ordinal WHERE o.open_item_name = ?", (n,)).fetchone()
         if row is None:
             raise VerbError("not_found", f"open item {n!r} not found")
         return row
@@ -2522,7 +2535,7 @@ def _h_open_item_delete(conn, args, tx):
     # BEFORE the outgoing reblades (the ruled-at edges) are gone.
     killed_rulings = _ruling_cascade(conn, [oid])
     conn.execute("DELETE FROM reblades WHERE src_uuid = ?", (oid,))  # outgoing
-    conn.execute("DELETE FROM open_items WHERE open_item_id = ?", (oid,))
+    conn.execute("DELETE FROM open_items WHERE open_item_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (oid,))
     tx.deleted.add(oid)
     # SUBJECT ROW ONLY (ruling 2026-12-01 18:11, "cascades ride on the
     # verb"): the deleted row mints exactly ONE history_id -- the family
@@ -2661,7 +2674,7 @@ _INTENTION_GET_SELECT = (
     "no_autolink AS no_autolink, created AS created, updated AS updated "
     "FROM intentions")
 _OPEN_ITEM_GET_SELECT = (
-    "SELECT o.open_item_id AS open_item_id, o.open_item_name AS name, "
+    "SELECT u.uuid AS open_item_id, o.open_item_name AS name, "
     "k.open_item_state AS state, o.open_item_body AS text, "
     "o.created AS created, o.updated AS updated, "
     "freeform_current AS freeform_current, freeform_pending AS freeform_pending, "
@@ -2669,7 +2682,8 @@ _OPEN_ITEM_GET_SELECT = (
     "freeform_last AS freeform_last, freeform_due AS freeform_due, "
     "freeform_priority AS freeform_priority "
     "FROM open_items o JOIN open_item_states k "
-    "ON k.open_item_state_ordinal = o.open_item_state_ordinal")
+    "ON k.open_item_state_ordinal = o.open_item_state_ordinal "
+    "JOIN uuids u ON u.uuid_ordinal = o.open_item_uuid_ordinal")
 _RULING_GET_SELECT = (
     "SELECT r.ruling_id AS ruling_id, r.ruling_name AS name, "
     "k.ruling_state AS state, r.ruling_body AS body, "
@@ -2701,7 +2715,8 @@ def _h_get(conn, args):
                        "open_items": _OPEN_ITEM_GET_SELECT,
                        "rulings": _RULING_GET_SELECT}.get(
                     table, f"SELECT * FROM {table}")
-                row = conn.execute(f"{sel} WHERE {idcol} = ?", (uid,)).fetchone()
+                where = {"open_items": "o.open_item_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)"}.get(table, f"{idcol} = ?")
+                row = conn.execute(f"{sel} WHERE {where}", (uid,)).fetchone()
                 if row is not None:
                     rec = _bare(row)
                     if idcol != "id":
@@ -2765,7 +2780,13 @@ def _search_rows(conn, space, probes):
                  "intentions": "intention_id",
                  "open_items": "open_item_id",
                  "rulings": "ruling_id"}.get(table, "id")
-        if space == "blade":
+        if space == "open_item":
+            # walk 2 pass A: the id renders as the uuid string
+            base = (f"SELECT u.uuid AS id, o.{vcol} AS v, o.{ncol} AS n "
+                    "FROM open_items o JOIN uuids u "
+                    "ON u.uuid_ordinal = o.open_item_uuid_ordinal")
+            where = f"lower({vcol}) LIKE lower('%' || ? || '%') ESCAPE '\\'"
+        elif space == "blade":
             base = (
                 f"SELECT b.blade_id AS id, b.{vcol} AS v, h.chain_name AS n "
                 "FROM blades b JOIN chains h ON h.chain_id = b.chain_id"
@@ -2929,12 +2950,13 @@ def _h_list(conn, args):
         # normalization pass 1: open_items carries the state ORDINAL --
         # the list select JOINs the register and renders the VALUE under
         # the API's "state" key (ruling joins the normalization in pass 2)
-        select = (f"SELECT o.open_item_id, o.open_item_name AS name, k.open_item_state AS state, "
+        select = (f"SELECT u.uuid AS open_item_id, o.open_item_name AS name, k.open_item_state AS state, "
                   "o.open_item_body AS text, "
                   "o.created, o.updated, o.freeform_current, o.freeform_pending, "
                   "o.freeform_total, o.freeform_next, o.freeform_last, o.freeform_due, "
                   "o.freeform_priority FROM open_items o JOIN open_item_states k "
-                  "ON k.open_item_state_ordinal = o.open_item_state_ordinal WHERE "
+                  "ON k.open_item_state_ordinal = o.open_item_state_ordinal "
+                  "JOIN uuids u ON u.uuid_ordinal = o.open_item_uuid_ordinal WHERE "
                   if space == "open_item" else (
                   "SELECT r.ruling_id, r.ruling_name AS name, k.ruling_state AS state, "
                   "r.ruling_body AS body, r.created, r.updated "
@@ -3292,26 +3314,33 @@ def _h_history(conn, args):
             ps.append(limit)
         return conn.execute(sql, ps).fetchall()
 
-    def _write_meta(write_ord):
+    def _write_meta(write_id):
         """(ops, created) of one request's event rows; a request with no
         sidecar rows (the bare conn stores nothing) carries ([], None).
-        Walk 2 op 3: keyed by the registry ORDINAL (the timeline stores
-        the ordinal; the uuid string renders at the response boundary)."""
+        Walk 2 op 3 + pass A fix: keyed by the write_id STRING -- the
+        main and sidecar registries hold DIFFERENT ordinal sequences
+        (sidecar-only registrations like move-notes vs main-only ones
+        like entity mints), so the resolver bridges: the uuid resolves
+        to the sidecar's ordinal for the query."""
+        w_ord = _history_uuid_ordinal(conn, write_id)
         row = conn.execute(
             "SELECT MAX(timestamp) AS created FROM hist.history "
-            "WHERE write_uuid_ordinal = ?", (write_ord,)).fetchone()
+            "WHERE write_uuid_ordinal = ?", (w_ord,)).fetchone()
         if row is None:
             return [], None
         ops = []
         for r in conn.execute(
                 "SELECT op FROM hist.history WHERE write_uuid_ordinal = ? "
-                "ORDER BY history_ordinal", (write_ord,)):
+                "ORDER BY history_ordinal", (w_ord,)):
             if r["op"] not in ops:
                 ops.append(r["op"])
         return ops, row["created"]
 
-    def _write_rows(write_ord):
-        """ALL of one request's event rows, across every uuid it touched."""
+    def _write_rows(write_id):
+        """ALL of one request's event rows, across every uuid it touched.
+        Walk 2 op 3 + pass A fix: the write_id STRING (the resolver
+        bridges the ordinal spaces -- see _write_meta)."""
+        w_ord = _history_uuid_ordinal(conn, write_id)
         return [
             {
                 "uuid": r["uuid"],
@@ -3325,7 +3354,7 @@ def _h_history(conn, args):
                 "SELECT subject_uuid AS uuid, field, op, old_val, new_val, "
                 "timestamp AS created "
                 "FROM hist.history WHERE write_uuid_ordinal = ? ORDER BY history_ordinal",
-                (write_ord,))
+                (w_ord,))
         ]
 
     def _trace(rows):
@@ -3346,7 +3375,9 @@ def _h_history(conn, args):
                 "WHERE r.subject_uuid = ? GROUP BY r.write_uuid_ordinal",
                 (uid,))
         ]
-        metas = {wid: _write_meta(wid) for wid, _uuid, _ in cand}
+        # the metas key on the uuid STRING (the ordinal spaces differ
+        # between the registries -- _write_meta bridges)
+        metas = {uuid: _write_meta(uuid) for _ord, uuid, _ in cand}
         if rows:
             # the same time window as the history page: a range over
             # the request's created; a NULL created is excluded from a
@@ -3355,25 +3386,25 @@ def _h_history(conn, args):
             hi = max(r["created"] for r in rows)
             entries = [
                 e for e in cand
-                if metas[e[0]][1] is not None and lo <= metas[e[0]][1] <= hi
+                if metas[e[1]][1] is not None and lo <= metas[e[1]][1] <= hi
             ]
             # created DESC, ties by emission (first history_ordinal) DESC
-            entries.sort(key=lambda e: (-metas[e[0]][1], -e[2]))
+            entries.sort(key=lambda e: (-metas[e[1]][1], -e[2]))
         else:
             # default 20 entries, (created DESC NULLS LAST, emission DESC)
             entries = sorted(
                 cand,
-                key=lambda e: (metas[e[0]][1] is None,
-                               -(metas[e[0]][1] or 0), -e[2]))
+                key=lambda e: (metas[e[1]][1] is None,
+                               -(metas[e[1]][1] or 0), -e[2]))
             entries = entries[:20]
         out = []
-        for wid, uuid, _first in entries:
-            ops, created = metas[wid]
+        for _ord, uuid, _first in entries:
+            ops, created = metas[uuid]
             out.append({
                 "write_id": uuid,  # the uuid STRING (registry JOIN)
                 "ops": ops,
                 "created": ns_to_iso(created) if created is not None else None,
-                "rows": _write_rows(wid),
+                "rows": _write_rows(uuid),
             })
         return out
 
@@ -3961,9 +3992,14 @@ def _resolve_parent(conn, uuid):
                  "open_items": "open_item_id",
                  "intentions": "intention_id",
                  "blades": "blade_id"}.get(table, "id")
-        if conn.execute(
-            f"SELECT 1 FROM {table} WHERE {idcol} = ?", (uuid,)
-        ).fetchone() is not None:
+        if table == "open_items":
+            # walk 2 pass A: ordinal address, uuid-gated (side-effect-free)
+            probe = ("SELECT 1 FROM open_items o WHERE "
+                     "o.open_item_uuid_ordinal = "
+                     "(SELECT uuid_ordinal FROM uuids WHERE uuid = ?)")
+        else:
+            probe = f"SELECT 1 FROM {table} WHERE {idcol} = ?"
+        if conn.execute(probe, (uuid,)).fetchone() is not None:
             return space
     return None
 

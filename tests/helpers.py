@@ -47,6 +47,19 @@ UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]
 UUID7_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
 
 
+def register_uuid(conn, uuid):
+    """Register a uuid into the MAIN-db `uuids` registry and return its
+    ordinal (walk 2 pass A, 2026-12-19). Mirrors verbs._main_uuid_ordinal's
+    registration (INSERT OR IGNORE + lookup) WITHOUT the per-vambrace
+    cache -- fixtures register on demand; same spanning tx as the INSERT
+    that references the ordinal. Returns the uuid string unchanged for
+    call sites that need it back."""
+    conn.execute("INSERT OR IGNORE INTO uuids (uuid) VALUES (?)", (uuid,))
+    return conn.execute(
+        "SELECT uuid_ordinal FROM uuids WHERE uuid = ?",
+        (uuid,)).fetchone()["uuid_ordinal"]
+
+
 class QatenaTestCase(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.mkdtemp(prefix="qatena-test-")
@@ -678,13 +691,19 @@ class QatenaTestCase(unittest.TestCase):
         # the direct-SQL fixture resolves the state VALUE to its
         # register ordinal inline (the seed ordinals are deterministic;
         # the subselect keeps the call site value-shaped).
+        # walk 2 pass A (2026-12-19): open_item_id ordinalizes -- the
+        # direct-SQL fixture registers the uuid into the `uuids` registry
+        # first (lockstep, mirroring the mint path) and INSERTs the
+        # ordinal; the helper still RETURNS the uuid string (call sites
+        # stay value-shaped).
         oid, now = new_uuid7(), self._now()
+        oordinal = register_uuid(self.conn, oid)
         self.conn.execute(
-            "INSERT INTO open_items (open_item_id,open_item_name,"
+            "INSERT INTO open_items (open_item_uuid_ordinal,open_item_name,"
             "open_item_state_ordinal,open_item_body,created,updated) "
             "VALUES (?,?, (SELECT open_item_state_ordinal FROM open_item_states "
             "WHERE open_item_state=?), ?,?,?)",
-            (oid, name, state, text, now, now))
+            (oordinal, name, state, text, now, now))
         return oid
 
     def insert_ruling(self, name, state="active", body=None):

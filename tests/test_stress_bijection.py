@@ -273,15 +273,21 @@ class StressBijection(unittest.TestCase):
             oid = new_uuid7()
             name = f"Task {WORDS[o % 40]} {o:02d}"
             # open_item_state_ordinal (normalization pass 1): the state
-            # VALUE resolves to its register ordinal inline
+            # VALUE resolves to its register ordinal inline; walk 2
+            # pass A: the uuid registers into `uuids` first (lockstep,
+            # mirroring the mint path) and the row INSERTs the ordinal
+            conn.execute("INSERT OR IGNORE INTO uuids (uuid) VALUES (?)", (oid,))
+            oid_ord = conn.execute(
+                "SELECT uuid_ordinal FROM uuids WHERE uuid = ?",
+                (oid,)).fetchone()["uuid_ordinal"]
             conn.execute(
-                "INSERT INTO open_items (open_item_id, open_item_name, open_item_state_ordinal, "
+                "INSERT INTO open_items (open_item_uuid_ordinal, open_item_name, open_item_state_ordinal, "
                 "open_item_body, created, updated, "
                 "freeform_current, freeform_pending, freeform_total, "
                 "freeform_next, freeform_last, freeform_due, freeform_priority) "
                 "VALUES (?, ?, (SELECT open_item_state_ordinal FROM open_item_states "
                 "WHERE open_item_state=?), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (oid, name, rng.choice(["open", "shelved", "resolved"]),
+                (oid_ord, name, rng.choice(["open", "shelved", "resolved"]),
                  None if rng.random() < 0.2
                  else self._text(rng, self.int_names + self.chain_names, 40, 80, 0.1),
                  now, now,
@@ -1170,11 +1176,11 @@ class StressBijection(unittest.TestCase):
             "WHERE (EXISTS (SELECT 1 FROM chains h WHERE h.chain_id = r.dst_uuid) "
             "   OR EXISTS (SELECT 1 FROM blades b WHERE b.blade_id = r.dst_uuid) "
             "   OR EXISTS (SELECT 1 FROM intentions i WHERE i.intention_id = r.dst_uuid) "
-            "   OR EXISTS (SELECT 1 FROM open_items o WHERE o.open_item_id = r.dst_uuid)) "
+            "   OR EXISTS (SELECT 1 FROM vOpen_items o WHERE o.open_item_id = r.dst_uuid)) "
             "  AND (EXISTS (SELECT 1 FROM chains h2 WHERE h2.chain_id = r.src_uuid) "
             "   OR EXISTS (SELECT 1 FROM blades b2 WHERE b2.blade_id = r.src_uuid) "
             "   OR EXISTS (SELECT 1 FROM intentions i2 WHERE i2.intention_id = r.src_uuid) "
-            "   OR EXISTS (SELECT 1 FROM open_items o2 WHERE o2.open_item_id = r.src_uuid)) "
+            "   OR EXISTS (SELECT 1 FROM vOpen_items o2 WHERE o2.open_item_id = r.src_uuid)) "
             "ORDER BY r.src_uuid, r.reblade_kind, r.dst_uuid LIMIT 1")
         if r is None:
             all_rb = self._qa("SELECT COUNT(*) c FROM reblades")[0]["c"]
@@ -1183,13 +1189,13 @@ class StressBijection(unittest.TestCase):
                 "(EXISTS (SELECT 1 FROM chains h WHERE h.chain_id = r.dst_uuid) "
                 " OR EXISTS (SELECT 1 FROM blades b WHERE b.blade_id = r.dst_uuid) "
                 " OR EXISTS (SELECT 1 FROM intentions i WHERE i.intention_id = r.dst_uuid) "
-                " OR EXISTS (SELECT 1 FROM open_items o WHERE o.open_item_id = r.dst_uuid))")[0]["c"]
+                " OR EXISTS (SELECT 1 FROM vOpen_items o WHERE o.open_item_id = r.dst_uuid))")[0]["c"]
             src_live = self._qa(
                 "SELECT COUNT(*) c FROM reblades r WHERE "
                 "(EXISTS (SELECT 1 FROM chains h WHERE h.chain_id = r.src_uuid) "
                 " OR EXISTS (SELECT 1 FROM blades b WHERE b.blade_id = r.src_uuid) "
                 " OR EXISTS (SELECT 1 FROM intentions i WHERE i.intention_id = r.src_uuid) "
-                " OR EXISTS (SELECT 1 FROM open_items o WHERE o.open_item_id = r.src_uuid))")[0]["c"]
+                " OR EXISTS (SELECT 1 FROM vOpen_items o WHERE o.open_item_id = r.src_uuid))")[0]["c"]
             first = self._qa(
                 "SELECT r.src_uuid, r.dst_uuid, r.reblade_kind "
                 "FROM vReblades r "
@@ -1483,7 +1489,7 @@ class StressBijection(unittest.TestCase):
                     {"action": "put", "name": "Stress Task One",
                      "state": "shelved"}, {})
         oiid = self._q(
-            "SELECT open_item_id FROM open_items WHERE open_item_name = 'Stress Task One'")["open_item_id"]
+            "SELECT open_item_id FROM vOpen_items WHERE open_item_name = 'Stress Task One'")["open_item_id"]
         oi_tgt = self._first_chain()
         self._write("S29a reblade_put (outgoing from the open item)",
                     "reblade_put",
@@ -1609,7 +1615,7 @@ class StressBijection(unittest.TestCase):
                     "blade_delete", {"id": rb1},
                     {"touched": [rk2]})
         rk3 = self._q(
-            "SELECT open_item_id FROM open_items ORDER BY open_item_name LIMIT 1")["open_item_id"]
+            "SELECT open_item_id FROM vOpen_items ORDER BY open_item_name LIMIT 1")["open_item_id"]
         self._write("R14 ruling put (under an open item)", "ruling",
                     {"action": "put", "name": "Stress Ruling Item",
                      "parents": [rk3]},
@@ -1668,8 +1674,8 @@ class StressBijection(unittest.TestCase):
                     {"chain": hb1, "text": txt(),
                      "rulings": [{"name": "Host Rule C"}]},
                     {"touched": [hb1], "r_touched": ["__host__"]})
-        hoi = self._q("SELECT open_item_id FROM open_items ORDER BY open_item_name LIMIT 1")["open_item_id"]
-        hoin = self._q("SELECT open_item_name FROM open_items WHERE open_item_id = ?",
+        hoi = self._q("SELECT open_item_id FROM vOpen_items ORDER BY open_item_name LIMIT 1")["open_item_id"]
+        hoin = self._q("SELECT open_item_name FROM vOpen_items WHERE open_item_id = ?",
                        (hoi,))["open_item_name"]
         self._write("R20 open_item put (host-side ruling: an existing "
                     "entry's state change claims its O1 row)", "open_item",

@@ -149,8 +149,13 @@ FROM reblades r JOIN reblade_kinds k
   open_item_state TEXT NOT NULL UNIQUE
 )""",
     "INSERT OR IGNORE INTO open_item_states (open_item_state_ordinal, open_item_state) VALUES (1, 'open'), (2, 'shelved'), (3, 'resolved')",
+    # open_item_uuid_ordinal (walk 2 pass A, user rulings 2026-12-19):
+    # the entity PK is the uuid registry's ORDINAL (FK onto `uuids`;
+    # lockstep registration at mint). The views + render boundaries
+    # keep the external key `open_item_id` (the uuid string -- user
+    # ruling: retain rendering as x_id where it already exists).
     """CREATE TABLE IF NOT EXISTS open_items (
-  open_item_id TEXT(36) NOT NULL PRIMARY KEY,
+  open_item_uuid_ordinal INTEGER PRIMARY KEY REFERENCES uuids(uuid_ordinal),
   open_item_name    TEXT    NOT NULL UNIQUE COLLATE NOCASE,
   open_item_state_ordinal INTEGER NOT NULL REFERENCES open_item_states(open_item_state_ordinal),
                                              -- the indexed-value reference (normalization
@@ -172,12 +177,13 @@ FROM reblades r JOIN reblade_kinds k
     # denormalized CHECK/REVIEW surface; NO stripping aliases (the view
     # exposes the register's disambiguated column name as-is).
     """CREATE VIEW IF NOT EXISTS vOpen_items AS
-SELECT o.open_item_id, o.open_item_name, k.open_item_state, o.open_item_body,
+SELECT u.uuid AS open_item_id, o.open_item_name, k.open_item_state, o.open_item_body,
        o.created, o.updated, o.freeform_current, o.freeform_pending,
        o.freeform_total, o.freeform_next, o.freeform_last, o.freeform_due,
        o.freeform_priority
 FROM open_items o JOIN open_item_states k
-  ON k.open_item_state_ordinal = o.open_item_state_ordinal""",
+  ON k.open_item_state_ordinal = o.open_item_state_ordinal
+JOIN uuids u ON u.uuid_ordinal = o.open_item_uuid_ordinal""",
     """CREATE TABLE IF NOT EXISTS ruling_states (
   ruling_state_ordinal INTEGER PRIMARY KEY,  -- dense value ordinal (Phase 3
                                              -- normalization, "like history"; the

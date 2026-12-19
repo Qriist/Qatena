@@ -36,8 +36,8 @@ import sqlite3
 
 from . import autoexport, db, schema, uuid7
 from .verbs import (_OP_TOKENS, _bare, _intention_names, _kind_ordinal,
-                    _open_item_state_ordinal, _op_token, _phase2_stamp,
-                    _register_write_id,
+                    _main_uuid_ordinal, _open_item_state_ordinal,
+                    _op_token, _phase2_stamp, _register_write_id,
                     _ruling_state_ordinal, _vambrace_op_row, next_history_id)
 
 ALLOWED_FORMATS = autoexport.ALLOWED_FORMATS
@@ -128,13 +128,14 @@ def compute_mythos(conn, key):
     spaces["open_items"] = [
         {"id" if k == "open_item_id" else k: v for k, v in _rec(r).items()}
         for r in conn.execute(
-            "SELECT o.open_item_id AS open_item_id, o.open_item_name AS name, "
+            "SELECT u.uuid AS open_item_id, o.open_item_name AS name, "
             "k.open_item_state AS state, o.open_item_body AS text, o.created, o.updated, "
             "o.freeform_current, o.freeform_pending, "
             "o.freeform_total, o.freeform_next, o.freeform_last, o.freeform_due, "
             "o.freeform_priority FROM open_items o JOIN open_item_states k "
             "ON k.open_item_state_ordinal = o.open_item_state_ordinal "
-            "ORDER BY o.created, o.open_item_id")
+            "JOIN uuids u ON u.uuid_ordinal = o.open_item_uuid_ordinal "
+            "ORDER BY o.created, o.open_item_uuid_ordinal")
     ]
     spaces["rulings"] = [
         {"id" if k == "ruling_id" else k: v for k, v in _rec(r).items()}
@@ -701,12 +702,12 @@ def import_mythos(vambrace_path, key, payload, source_path, saga=None):
                 _need(rec, "open_items", "id", "name", "state", "created",
                       "updated")
                 conn.execute(
-                    "INSERT INTO open_items (open_item_id, open_item_name, open_item_state_ordinal, open_item_body, created, "
+                    "INSERT INTO open_items (open_item_uuid_ordinal, open_item_name, open_item_state_ordinal, open_item_body, created, "
                     "updated, freeform_current, freeform_pending, "
                     "freeform_total, freeform_next, freeform_last, "
                     "freeform_due, freeform_priority) "
                     "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (rec["id"], rec["name"],
+                    (_main_uuid_ordinal(conn, rec["id"]), rec["name"],
                      _open_item_state_ordinal(conn, rec["state"]), rec.get("text"),
                      db.iso_to_ns(rec["created"]),
                      db.iso_to_ns(rec["updated"]),

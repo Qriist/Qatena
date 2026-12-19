@@ -15,7 +15,7 @@ import os
 from qatena import db, schema, server
 from qatena.verbs import canon_args
 from qatena.uuid7 import new_uuid7
-from helpers import QatenaTestCase, ISO_RE, UUID7_RE
+from helpers import QatenaTestCase, ISO_RE, UUID7_RE, register_uuid
 
 
 class DeflectedTestCase(QatenaTestCase):
@@ -247,12 +247,14 @@ class AutoClear(DeflectedTestCase):
         self.assertEqual(len(self.rows(state="pending")), 1)
         now = db.now_ns()
         # open_item_state_ordinal (normalization pass 1): the fixture
-        # state VALUE resolves to its register ordinal inline
+        # state VALUE resolves to its register ordinal inline;
+        # walk 2 pass A: the uuid registers into `uuids` first
+        # (lockstep) and the row INSERTs the ordinal
         self.conn.execute(
-            "INSERT INTO open_items (open_item_id, open_item_name, open_item_state_ordinal, "
+            "INSERT INTO open_items (open_item_uuid_ordinal, open_item_name, open_item_state_ordinal, "
             "open_item_body, created, updated) "
             "VALUES (?, ?, (SELECT open_item_state_ordinal FROM open_item_states WHERE open_item_state=?), ?, ?, ?)",
-            (tid, "An item", "open", None, now, now))
+            (register_uuid(self.conn, tid), "An item", "open", None, now, now))
         self.conn.commit()
         self.route("reblade_put", kind="see", dst=tid, src=chain["id"])  # succeeds; key order differs
         self.assertEqual(len(self.rows(state="pending")), 0)
@@ -328,10 +330,10 @@ class AutoClear(DeflectedTestCase):
         # (open_item_state_ordinal, normalization pass 1)
         now = db.now_ns()
         self.conn.execute(
-            "INSERT INTO open_items (open_item_id, open_item_name, open_item_state_ordinal, "
+            "INSERT INTO open_items (open_item_uuid_ordinal, open_item_name, open_item_state_ordinal, "
             "open_item_body, created, updated) "
             "VALUES (?, ?, (SELECT open_item_state_ordinal FROM open_item_states WHERE open_item_state=?), ?, ?, ?)",
-            (tid, "An item", "open", None, now, now))
+            (register_uuid(self.conn, tid), "An item", "open", None, now, now))
         self.conn.commit()
         # identical re-issue now succeeds and pays off the row
         p1, e1 = self.route("reblade_put", src=chain["id"], dst=tid, kind="see")

@@ -84,7 +84,7 @@ class PutAddressing(QatenaTestCase):
         self.assertEqual(res["text"], "body")
         self.assertEqual(res["freeform_current"], 5)
         self.assertEqual(len(self.conn.execute(
-            "SELECT open_item_id FROM open_items WHERE open_item_name=?", ("Alpha",)).fetchall()), 1)
+            "SELECT u.uuid AS open_item_id FROM open_items o JOIN uuids u ON u.uuid_ordinal = o.open_item_uuid_ordinal WHERE o.open_item_name=?", ("Alpha",)).fetchall()), 1)
 
     def test_name_addressed_found_applies_supplied_fields(self):
         self.verb("open_item", action="put", name="Alpha")
@@ -92,7 +92,7 @@ class PutAddressing(QatenaTestCase):
         self.assertIs(res["created"], False)
         self.assertEqual(res["freeform_total"], 9)
         self.assertEqual(len(self.conn.execute(
-            "SELECT open_item_id FROM open_items WHERE open_item_name=?", ("Alpha",)).fetchall()), 1)
+            "SELECT u.uuid AS open_item_id FROM open_items o JOIN uuids u ON u.uuid_ordinal = o.open_item_uuid_ordinal WHERE o.open_item_name=?", ("Alpha",)).fetchall()), 1)
 
     def test_id_addressed_has_no_created_marker(self):
         oid = self.verb("open_item", action="put", name="Alpha")["id"]
@@ -133,7 +133,7 @@ class PutRename(QatenaTestCase):
         res = self.verb("open_item", action="put", id=oid, name="Beta")
         self.assertEqual((res["id"], res["name"]), (oid, "Beta"))
         self.assertEqual(
-            self.conn.execute("SELECT open_item_id FROM open_items WHERE open_item_name=?",
+            self.conn.execute("SELECT u.uuid AS open_item_id FROM open_items o JOIN uuids u ON u.uuid_ordinal = o.open_item_uuid_ordinal WHERE o.open_item_name=?",
                               ("Alpha",)).fetchall(), [])
 
     def test_rename_to_taken_name_duplicate(self):
@@ -143,7 +143,7 @@ class PutRename(QatenaTestCase):
         self.expect_error("duplicate_name", "open_item",
                           action="put", id=oid, name="alpha")
         self.assertEqual(self.conn.execute(
-            "SELECT open_item_id FROM open_items WHERE open_item_name=?", ("Beta",)).fetchall()[0]["open_item_id"],
+            "SELECT u.uuid AS open_item_id FROM open_items o JOIN uuids u ON u.uuid_ordinal = o.open_item_uuid_ordinal WHERE o.open_item_name=?", ("Beta",)).fetchall()[0]["open_item_id"],
             oid)
 
     def test_case_variant_of_own_name_is_not_a_rename(self):
@@ -151,7 +151,7 @@ class PutRename(QatenaTestCase):
         res = self.verb("open_item", action="put", id=oid, name="alpha")
         self.assertEqual(res["name"], "Alpha")
         self.assertEqual(len(self.conn.execute(
-            "SELECT open_item_id FROM open_items").fetchall()), 1)
+            "SELECT u.uuid AS open_item_id FROM open_items o JOIN uuids u ON u.uuid_ordinal = o.open_item_uuid_ordinal").fetchall()), 1)
 
 
 class PutClearing(QatenaTestCase):
@@ -164,7 +164,7 @@ class PutClearing(QatenaTestCase):
         self.assertNotIn("freeform_current", res)
         self.assertNotIn("freeform_due", res)
         row = self.conn.execute(
-            "SELECT open_item_body, freeform_current, freeform_due FROM open_items WHERE open_item_id=?",
+            "SELECT open_item_body, freeform_current, freeform_due FROM open_items WHERE open_item_uuid_ordinal=(SELECT uuid_ordinal FROM uuids WHERE uuid=?)",
             (oid,)).fetchone()
         self.assertEqual((row["open_item_body"], row["freeform_current"], row["freeform_due"]),
                          (None, None, None))
@@ -190,10 +190,10 @@ class PutNoOp(QatenaTestCase):
         self.attach_sidecar()
         oid = self.verb("open_item", action="put", name="Alpha")["id"]
         before = self.conn.execute(
-            "SELECT updated FROM open_items WHERE open_item_id=?", (oid,)).fetchone()["updated"]
+            "SELECT updated FROM open_items WHERE open_item_uuid_ordinal=(SELECT uuid_ordinal FROM uuids WHERE uuid=?)", (oid,)).fetchone()["updated"]
         res = self.verb("open_item", action="put", id=oid)  # true no-op
         after = self.conn.execute(
-            "SELECT updated FROM open_items WHERE open_item_id=?", (oid,)).fetchone()["updated"]
+            "SELECT updated FROM open_items WHERE open_item_uuid_ordinal=(SELECT uuid_ordinal FROM uuids WHERE uuid=?)", (oid,)).fetchone()["updated"]
         self.assertEqual(before, after)
         # the put still carries its minted write_id, but a no-op stores no
         # event rows: the stored-write count stays flat at the mint's one
@@ -217,11 +217,11 @@ class PutNoOp(QatenaTestCase):
         self.attach_sidecar()
         oid = self.verb("open_item", action="put", name="Alpha")["id"]
         before = self.conn.execute(
-            "SELECT updated FROM open_items WHERE open_item_id=?", (oid,)).fetchone()["updated"]
+            "SELECT updated FROM open_items WHERE open_item_uuid_ordinal=(SELECT uuid_ordinal FROM uuids WHERE uuid=?)", (oid,)).fetchone()["updated"]
         time.sleep(0.002)  # ensure a strictly later nanosecond
         res = self.verb("open_item", action="put", id=oid, state="shelved")
         after = self.conn.execute(
-            "SELECT updated FROM open_items WHERE open_item_id=?", (oid,)).fetchone()["updated"]
+            "SELECT updated FROM open_items WHERE open_item_uuid_ordinal=(SELECT uuid_ordinal FROM uuids WHERE uuid=?)", (oid,)).fetchone()["updated"]
         self.assertGreater(after, before)
         # a field change mints ONE event for the modified row -- Phase 2
         # visit 2: the put's value slots carry the spin-out stamp (the
@@ -410,7 +410,7 @@ class Timeline(QatenaTestCase):
               None, None, None, None)])
         self.assertIsNone(
             self.conn.execute(
-                "SELECT open_item_body FROM open_items WHERE open_item_id=?", (oid,),
+                "SELECT open_item_body FROM open_items WHERE open_item_uuid_ordinal=(SELECT uuid_ordinal FROM uuids WHERE uuid=?)", (oid,),
             ).fetchone()["open_item_body"])
 
     def test_delete_mints_one_stamped_event(self):
