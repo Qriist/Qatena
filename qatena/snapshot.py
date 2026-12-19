@@ -35,7 +35,8 @@ import secrets
 import sqlite3
 
 from . import autoexport, db, schema, uuid7
-from .verbs import (_OP_TOKENS, _bare, _intention_names, _kind_ordinal,
+from .verbs import (_OP_TOKENS, _bare, _history_uuid_ordinal,
+                    _intention_names, _kind_ordinal,
                     _main_uuid_ordinal, _open_item_state_ordinal,
                     _op_token, _phase2_stamp, _register_write_id,
                     _ruling_state_ordinal, _vambrace_op_row, next_history_id)
@@ -777,16 +778,20 @@ def import_mythos(vambrace_path, key, payload, source_path, saga=None):
             # vambrace's uuid -- the mythos payload carries the
             # exported key) -- stamped.
             stamp = _phase2_stamp(op)
+            # walk 2 pass G: the subject is the NEW own key -- the
+            # resolvers register it on-demand, both registries. (The
+            # source key stays TEXT in historical_vambrace_ops.source_uuid
+            # -- the vambrace family is the normalization exception.)
             conn.execute(
                 "INSERT INTO hist.history (history_ordinal, write_uuid_ordinal, "
-                "write_rank_ordinal, op, subject_uuid, field, old_val, new_val, timestamp) "
+                "write_rank_ordinal, op, subject_uuid_ordinal, field, old_val, new_val, timestamp) "
                 "VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?)",
-                (hid, hist_ord, op, key, stamp, stamp, stamp,
-                 db.now_ns()))
+                (hid, hist_ord, op, _history_uuid_ordinal(conn, key),
+                 stamp, stamp, stamp, db.now_ns()))
             conn.execute(
                 "INSERT INTO history_refs (history_ordinal, write_uuid_ordinal, "
-                "write_rank_ordinal, subject_uuid) VALUES (?, ?, 1, ?)",
-                (hid, main_ord, key))
+                "write_rank_ordinal, subject_uuid_ordinal) VALUES (?, ?, 1, ?)",
+                (hid, main_ord, _main_uuid_ordinal(conn, key)))
             conn.execute(
                 "INSERT INTO hist.genesis (kind, detail, history_ordinal, created) "
                 "VALUES ('acquire', ?, ?, ?)",

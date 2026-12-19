@@ -119,12 +119,16 @@ class Base(unittest.TestCase):
         uuid string (the pins stay value-shaped)."""
         sconn = db.connect(self.sidecar_path(key))
         try:
+            # walk-2 pass G: subject_uuid_ordinal -- JOIN-RENDER the
+            # subject uuid string via the sidecar registry.
             return [tuple(r) for r in sconn.execute(
-                "SELECT h.subject_uuid, h.field, h.old_val, h.new_val, "
+                "SELECT s.uuid, h.field, h.old_val, h.new_val, "
                 "u.uuid, h.op "
                 "FROM history h "
                 "JOIN historical_uuids u "
                 "ON u.uuid_ordinal = h.write_uuid_ordinal "
+                "JOIN historical_uuids s "
+                "ON s.uuid_ordinal = h.subject_uuid_ordinal "
                 "ORDER BY h.history_ordinal")]
         finally:
             sconn.close()
@@ -137,9 +141,12 @@ class Base(unittest.TestCase):
         main registry (the write_id parameter stays a uuid string)."""
         conn = db.connect(self._dbpath(key))
         try:
+            # walk-2 pass G: subject_uuid_ordinal -- render via the
+            # main registry.
             return [r["subject_uuid"] for r in conn.execute(
-                "SELECT r.subject_uuid FROM history_refs r "
+                "SELECT s.uuid AS subject_uuid FROM history_refs r "
                 "JOIN uuids u ON u.uuid_ordinal = r.write_uuid_ordinal "
+                "JOIN uuids s ON s.uuid_ordinal = r.subject_uuid_ordinal "
                 "WHERE u.uuid = ?",
                 (write_id,))]
         finally:
@@ -328,10 +335,14 @@ class Saga(Base):
         try:
             total = sconn.execute(
                 "SELECT COUNT(*) FROM history").fetchone()[0]
+            # walk-2 pass G: subject_uuid_ordinal -- render via the
+            # sidecar registry.
             row = sconn.execute(
-                "SELECT subject_uuid, field, old_val, new_val, op FROM "
-                "history "
-                "WHERE history_ordinal = ?", (pre + 1,)).fetchone()
+                "SELECT s.uuid AS subject_uuid, h.field, h.old_val, "
+                "h.new_val, h.op FROM history h "
+                "JOIN historical_uuids s "
+                "ON s.uuid_ordinal = h.subject_uuid_ordinal "
+                "WHERE h.history_ordinal = ?", (pre + 1,)).fetchone()
         finally:
             sconn.close()
         # exactly ONE row minted, at the next dense history_ordinal; the
@@ -1639,8 +1650,10 @@ class Acquire(Base):
                 [(r["history_ordinal"], r["write_rank_ordinal"],
                   r["subject_uuid"])
                  for r in conn.execute(
-                    "SELECT history_ordinal, write_rank_ordinal, subject_uuid "
-                    "FROM history_refs")],
+                    "SELECT r.history_ordinal, r.write_rank_ordinal, "
+                    "s.uuid AS subject_uuid FROM history_refs r "
+                    "JOIN uuids s ON s.uuid_ordinal = "
+                    "r.subject_uuid_ordinal")],
                 [(1, 1, key2)])
             self.assertEqual(
                 [r["write_id"] for r in conn.execute(
@@ -1661,10 +1674,12 @@ class Acquire(Base):
             rev = sconn.execute(
                 "SELECT h.history_ordinal, u.uuid AS write_id, "
                 "h.write_rank_ordinal, h.op, "
-                "h.subject_uuid, "
+                "sb.uuid AS subject_uuid, "
                 "h.field, h.old_val, h.new_val FROM history h "
                 "JOIN historical_uuids u "
                 "ON u.uuid_ordinal = h.write_uuid_ordinal "
+                "JOIN historical_uuids sb "
+                "ON sb.uuid_ordinal = h.subject_uuid_ordinal "
                 "ORDER BY h.history_ordinal"
             ).fetchall()
             self.assertEqual(

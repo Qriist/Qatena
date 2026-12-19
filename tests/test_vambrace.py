@@ -109,9 +109,10 @@ class Equip(VambraceTestCase):
             # stores write_uuid_ordinal onto the main registry)
             row = conn.execute(
                 "SELECT r.history_ordinal, u.uuid AS write_id, "
-                "r.write_rank_ordinal, r.subject_uuid "
+                "r.write_rank_ordinal, s.uuid AS subject_uuid "
                 "FROM history_refs r "
                 "JOIN uuids u ON u.uuid_ordinal = r.write_uuid_ordinal "
+                "JOIN uuids s ON s.uuid_ordinal = r.subject_uuid_ordinal "
                 "WHERE r.history_ordinal = 1").fetchone()
             self.assertIsNotNone(row)
             self.assertEqual((row["history_ordinal"], row["write_rank_ordinal"],
@@ -129,10 +130,12 @@ class Equip(VambraceTestCase):
             rev = sconn.execute(
                 "SELECT h.history_ordinal, u.uuid AS write_id, "
                 "h.write_rank_ordinal, h.op, "
-                "h.subject_uuid, h.field, "
+                "sb.uuid AS subject_uuid, h.field, "
                 "h.old_val, h.new_val FROM history h "
                 "JOIN historical_uuids u "
                 "ON u.uuid_ordinal = h.write_uuid_ordinal "
+                "JOIN historical_uuids sb "
+                "ON sb.uuid_ordinal = h.subject_uuid_ordinal "
                 "ORDER BY h.history_ordinal"
             ).fetchall()
             self.assertEqual(len(rev), 1)

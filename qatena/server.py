@@ -19,6 +19,8 @@ from .verbs import (
     _OP_TOKENS,
     _WRITE_DISPATCH,
     _hist_attached,
+    _history_uuid_ordinal,
+    _main_uuid_ordinal,
     _op_token,
     _phase2_stamp,
     _register_write_id,
@@ -1719,15 +1721,18 @@ def _call_equip(armory_dir, arguments):
                 stamp = _phase2_stamp(op)
                 if stamp is not None:
                     field, old, new = stamp, stamp, stamp
+                # (walk 2 pass G: the subject is the vambrace's own key --
+                # the resolvers register it on-demand, both registries.)
                 conn.execute(
                     "INSERT INTO hist.history (history_ordinal, write_uuid_ordinal, "
-                    "write_rank_ordinal, op, subject_uuid, field, old_val, new_val, "
+                    "write_rank_ordinal, op, subject_uuid_ordinal, field, old_val, new_val, "
                     "timestamp) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (hid, hist_ord, i, op, uuid, field, old, new, now))
+                    (hid, hist_ord, i, op, _history_uuid_ordinal(conn, uuid),
+                     field, old, new, now))
                 conn.execute(
                     "INSERT INTO history_refs (history_ordinal, write_uuid_ordinal, "
-                    "write_rank_ordinal, subject_uuid) VALUES (?, ?, ?, ?)",
-                    (hid, main_ord, i, uuid))
+                    "write_rank_ordinal, subject_uuid_ordinal) VALUES (?, ?, ?, ?)",
+                    (hid, main_ord, i, _main_uuid_ordinal(conn, uuid)))
                 # the family row (1:1 with the claiming history row):
                 # the equip birth is self-identifying (source_uuid =
                 # self); the saga ride-along carries the value only.
@@ -1919,16 +1924,18 @@ def _saga_tx(conn, key, saga):
             # Phase 2 visit 1: the slot set is spun out to
             # historical_vambrace_ops (the saga column) -- stamped.
             stamp = _phase2_stamp(op)
+            # walk 2 pass G: the subject is the vambrace's own key --
+            # the resolvers register it on-demand, both registries.
             conn.execute(
                 "INSERT INTO hist.history (history_ordinal, write_uuid_ordinal, "
-                "write_rank_ordinal, op, subject_uuid, field, old_val, new_val, timestamp) "
+                "write_rank_ordinal, op, subject_uuid_ordinal, field, old_val, new_val, timestamp) "
                 "VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?)",
-                (hid, hist_ord, op, key, stamp, stamp, stamp,
-                 db.now_ns()))
+                (hid, hist_ord, op, _history_uuid_ordinal(conn, key),
+                 stamp, stamp, stamp, db.now_ns()))
             conn.execute(
                 "INSERT INTO history_refs (history_ordinal, write_uuid_ordinal, "
-                "write_rank_ordinal, subject_uuid) VALUES (?, ?, 1, ?)",
-                (hid, main_ord, key))
+                "write_rank_ordinal, subject_uuid_ordinal) VALUES (?, ?, 1, ?)",
+                (hid, main_ord, _main_uuid_ordinal(conn, key)))
             _vambrace_op_row(conn, hid, op, saga=saga)
         conn.execute("COMMIT")
     except BaseException:

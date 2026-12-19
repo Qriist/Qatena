@@ -32,14 +32,16 @@ class Bootstrap(QatenaTestCase):
         self.assertEqual(
             list(cols),
             ["history_ordinal", "write_uuid_ordinal", "write_rank_ordinal",
-             "subject_uuid"])
+             "subject_uuid_ordinal"])
         self.assertEqual(cols["write_uuid_ordinal"], "INTEGER")
         self.assertEqual(cols["write_rank_ordinal"], "INTEGER")
+        # walk-2 pass G: the subject is a registry ordinal (FK uuids)
+        self.assertEqual(cols["subject_uuid_ordinal"], "INTEGER")
         notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
             "PRAGMA table_info(history_refs)")}
         self.assertEqual(notnull["write_uuid_ordinal"], 1)
         self.assertEqual(notnull["write_rank_ordinal"], 1)
-        self.assertEqual(notnull["subject_uuid"], 1)
+        self.assertEqual(notnull["subject_uuid_ordinal"], 1)
         self.assertEqual(
             self.conn.execute("SELECT COUNT(*) c FROM chains").fetchone()["c"], 0)
 
@@ -412,10 +414,13 @@ class SidecarDdl(unittest.TestCase):
         self.assertEqual(
             list(cols),
             ["history_ordinal", "write_uuid_ordinal", "write_rank_ordinal", "op",
-             "subject_uuid",
+             "subject_uuid_ordinal",
              "field", "old_val", "new_val", "timestamp"])
         self.assertEqual(cols["write_uuid_ordinal"], "INTEGER")
         self.assertEqual(cols["write_rank_ordinal"], "INTEGER")
+        # walk-2 pass G: the subject is a registry ordinal (FK
+        # historical_uuids)
+        self.assertEqual(cols["subject_uuid_ordinal"], "INTEGER")
         self.assertEqual(cols["op"], "TEXT")
         self.assertNotIn("id", cols)
         self.assertNotIn("log_id", cols)
@@ -424,7 +429,7 @@ class SidecarDdl(unittest.TestCase):
         self.assertEqual(notnull["write_uuid_ordinal"], 1)
         self.assertEqual(notnull["write_rank_ordinal"], 1)
         self.assertEqual(notnull["op"], 1)
-        self.assertEqual(notnull["subject_uuid"], 1)
+        self.assertEqual(notnull["subject_uuid_ordinal"], 1)
         self.assertEqual(notnull["field"], 1)
         self.assertEqual(notnull["timestamp"], 1)
 

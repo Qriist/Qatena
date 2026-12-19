@@ -192,8 +192,10 @@ class ImportBirth(Base):
             self.assertEqual(
                 [(r["history_ordinal"], r["write_rank_ordinal"], r["subject_uuid"])
                  for r in conn.execute(
-                    "SELECT history_ordinal, write_rank_ordinal, subject_uuid "
-                    "FROM history_refs")],
+                    "SELECT r.history_ordinal, r.write_rank_ordinal, "
+                    "s.uuid AS subject_uuid FROM history_refs r "
+                    "JOIN uuids s ON s.uuid_ordinal = "
+                    "r.subject_uuid_ordinal")],
                 [(1, 1, new_key)])
             self.assertEqual(
                 [r["write_id"] for r in conn.execute(
@@ -209,10 +211,12 @@ class ImportBirth(Base):
             rev = sconn.execute(
                 "SELECT h.history_ordinal, u.uuid AS write_id, "
                 "h.write_rank_ordinal, h.op, "
-                "h.subject_uuid, h.field, "
+                "sb.uuid AS subject_uuid, h.field, "
                 "h.old_val, h.new_val FROM history h "
                 "JOIN historical_uuids u "
                 "ON u.uuid_ordinal = h.write_uuid_ordinal "
+                "JOIN historical_uuids sb "
+                "ON sb.uuid_ordinal = h.subject_uuid_ordinal "
                 "ORDER BY h.history_ordinal"
             ).fetchall()
             self.assertEqual(

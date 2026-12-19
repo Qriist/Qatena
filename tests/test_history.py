@@ -114,13 +114,18 @@ class Base(unittest.TestCase):
             # JOIN-RENDER the uuid string under the write_id position --
             # consumers pin it against the responses' write_id strings
             # (value-shaped pins hold).
+            # walk-2 pass G: history stores subject_uuid_ordinal (INTEGER,
+            # FK onto historical_uuids); JOIN-RENDER the subject uuid
+            # string under the subject_uuid position (sidecar registry).
             return [tuple(r) for r in conn.execute(
-                "SELECT h.subject_uuid, h.field, h.old_val, h.new_val, "
+                "SELECT s.uuid, h.field, h.old_val, h.new_val, "
                 "h.history_ordinal, "
                 "u.uuid, h.write_rank_ordinal, h.op, h.timestamp "
                 "FROM history h "
                 "JOIN historical_uuids u "
                 "ON u.uuid_ordinal = h.write_uuid_ordinal "
+                "JOIN historical_uuids s "
+                "ON s.uuid_ordinal = h.subject_uuid_ordinal "
                 "ORDER BY h.history_ordinal")]
         finally:
             conn.close()
@@ -380,10 +385,13 @@ class Birth(Base):
         try:
             # walk-2 op 3: JOIN-RENDER the uuid string under write_id
             # (compared against the sidecar's rendered write_id below)
+            # walk-2 pass G: subject_uuid_ordinal -- render via the main
+            # registry (uuids).
             ref = conn.execute(
-                "SELECT u.uuid AS write_id, r.subject_uuid "
+                "SELECT u.uuid AS write_id, s.uuid AS subject_uuid "
                 "FROM history_refs r "
                 "JOIN uuids u ON u.uuid_ordinal = r.write_uuid_ordinal "
+                "JOIN uuids s ON s.uuid_ordinal = r.subject_uuid_ordinal "
                 "WHERE r.history_ordinal = 1").fetchone()
             self.assertEqual(ref["subject_uuid"], key)
         finally:
@@ -481,16 +489,29 @@ class Span(Base):
         woid_hist = conn.execute(
             "SELECT uuid_ordinal FROM hist.historical_uuids WHERE uuid = ?",
             (wid,)).fetchone()[0]
+        # walk-2 pass G: subject is stored as subject_uuid_ordinal --
+        # register the subject into BOTH registries (lockstep, op 3
+        # precedent) and insert the per-file assigned ordinals.
+        conn.execute("INSERT INTO uuids (uuid) VALUES (?)", (uuid,))
+        soid_main = conn.execute(
+            "SELECT uuid_ordinal FROM uuids WHERE uuid = ?",
+            (uuid,)).fetchone()[0]
+        conn.execute(
+            "INSERT INTO hist.historical_uuids (uuid) VALUES (?)", (uuid,))
+        soid_hist = conn.execute(
+            "SELECT uuid_ordinal FROM hist.historical_uuids WHERE uuid = ?",
+            (uuid,)).fetchone()[0]
         conn.execute(
             "INSERT INTO history_refs (history_ordinal, write_uuid_ordinal, "
             "write_rank_ordinal, "
-            "subject_uuid) VALUES (2, ?, 1, ?)", (woid_main, uuid))
+            "subject_uuid_ordinal) VALUES (2, ?, 1, ?)",
+            (woid_main, soid_main))
         conn.execute(
             "INSERT INTO hist.history (history_ordinal, write_uuid_ordinal, "
             "write_rank_ordinal, "
-            "op, subject_uuid, field, old_val, new_val, timestamp) "
+            "op, subject_uuid_ordinal, field, old_val, new_val, timestamp) "
             "VALUES (2, ?, 1, ?, ?, 'text', NULL, 'x', ?)",
-            (woid_hist, "span_test", uuid, db.now_ns()))
+            (woid_hist, "span_test", soid_hist, db.now_ns()))
         return conn
 
     def test_rollback_covers_both_files(self):
@@ -554,8 +575,10 @@ class AcquireGenesis(Base):
         try:
             self.assertEqual(
                 [r["subject_uuid"] for r in conn.execute(
-                    "SELECT subject_uuid FROM history_refs "
-                    "WHERE history_ordinal = 1")],
+                    "SELECT s.uuid AS subject_uuid FROM history_refs r "
+                    "JOIN uuids s ON s.uuid_ordinal = "
+                    "r.subject_uuid_ordinal "
+                    "WHERE r.history_ordinal = 1")],
                 [key])
         finally:
             conn.close()
@@ -1683,11 +1706,13 @@ class HistoryResponse(Base):
             woid = conn.execute(
                 "SELECT uuid_ordinal FROM uuids WHERE uuid = ?",
                 (ghost,)).fetchone()[0]
+            # walk-2 pass G: subject_uuid_ordinal -- the ghost was
+            # registered above (main registry), so the ordinal resolves.
             conn.execute("INSERT INTO history_refs "
                          "(history_ordinal, write_uuid_ordinal, "
                          "write_rank_ordinal, "
-                         "subject_uuid) "
-                         "VALUES (9999, ?, 1, ?)", (woid, ghost))
+                         "subject_uuid_ordinal) "
+                         "VALUES (9999, ?, 1, ?)", (woid, woid))
         finally:
             conn.close()
         payload, is_error = self.r(key, "history", id=ghost)
@@ -1788,13 +1813,24 @@ class HistoryResponse(Base):
             woid = conn.execute(
                 "SELECT uuid_ordinal FROM historical_uuids WHERE uuid = ?",
                 (owid,)).fetchone()[0]
+            # walk-2 pass G: subject_uuid_ordinal -- the sidecar history's
+            # subject resolves through the SIDECAR registry; cid was
+            # registered there by the real writes' mint path (resolve,
+            # registering on demand if somehow absent).
+            conn.execute(
+                "INSERT OR IGNORE INTO historical_uuids (uuid) VALUES (?)",
+                (cid,))
+            soid = conn.execute(
+                "SELECT uuid_ordinal FROM historical_uuids WHERE uuid = ?",
+                (cid,)).fetchone()[0]
             conn.execute(
                 "INSERT INTO history (history_ordinal, write_uuid_ordinal, "
                 "write_rank_ordinal, "
-                "op, subject_uuid, field, old_val, new_val, timestamp) "
+                "op, subject_uuid_ordinal, field, old_val, new_val, "
+                "timestamp) "
                 "VALUES (999999, ?, 1, 'chain / put', ?, 'name', 'B', "
                 "'ORPHAN', ?)",
-                (woid, cid, db.now_ns()))
+                (woid, soid, db.now_ns()))
         finally:
             conn.close()
         payload, is_error = self.r(key, "history", id=cid)

@@ -100,8 +100,11 @@ class OneShotExportTests(QatenaTestCase):
         # events + content writes that touch it; a sig-gated re-export or a
         # one-shot furnish mints nothing. Walk-2 op 3: counts
         # write_uuid_ordinal directly (pure count)
+        # walk-2 pass G: subject_uuid_ordinal -- uuid-gated subselect
         return self.conn.execute(
-            "SELECT COUNT(DISTINCT write_uuid_ordinal) c FROM history_refs WHERE subject_uuid = ?",
+            "SELECT COUNT(DISTINCT write_uuid_ordinal) c FROM history_refs "
+            "WHERE subject_uuid_ordinal = "
+            "(SELECT uuid_ordinal FROM uuids WHERE uuid = ?)",
             (root,)).fetchone()["c"]
 
     def _register_row(self, root, emit_path):

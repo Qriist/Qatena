@@ -113,8 +113,11 @@ class AutoexportTests(QatenaTestCase):
         # event rows minted on this subject uuid (content writes only --
         # register / deregister mint NO timeline event, ruled
         # 2026-12-04); a sig-gated re-export mints nothing
+        # walk-2 pass G: subject_uuid_ordinal -- uuid-gated subselect
+        # (side-effect-free; root is a registered entity)
         return self.conn.execute(
-            "SELECT COUNT(*) c FROM history_refs WHERE subject_uuid = ?",
+            "SELECT COUNT(*) c FROM history_refs WHERE subject_uuid_ordinal "
+            "= (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)",
             (root,)).fetchone()["c"]
 
     def _register_row(self, root, emit_path):

@@ -401,6 +401,11 @@ def _mint_events(conn, write_id, tx):
     # the uuid string lives in the registries.
     main_ord = _main_uuid_ordinal(conn, write_id)
     hist_ord = _history_uuid_ordinal(conn, write_id)
+    # walk 2 pass G: each row's SUBJECT uuid resolves through the same
+    # resolvers at the INSERT boundary (entity mints already registered
+    # lockstep in passes A-F, so these are cached lookups in practice;
+    # register-on-demand stands as the net). The handler tuples keep the
+    # subject as a uuid STRING; only the rows store the ordinal.
     first = next_history_id(conn)
     for i, (op, uuid, field, old, new) in enumerate(tx.revisions, 1):
         hid = first + i - 1
@@ -417,13 +422,14 @@ def _mint_events(conn, write_id, tx):
             field, old, new = stamp, stamp, stamp
         conn.execute(
             "INSERT INTO hist.history (history_ordinal, write_uuid_ordinal, write_rank_ordinal, "
-            "op, subject_uuid, field, old_val, new_val, timestamp) "
+            "op, subject_uuid_ordinal, field, old_val, new_val, timestamp) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (hid, hist_ord, i, op, uuid, field, old, new, tx.now))
+            (hid, hist_ord, i, op, _history_uuid_ordinal(conn, uuid),
+             field, old, new, tx.now))
         conn.execute(
             "INSERT INTO history_refs (history_ordinal, write_uuid_ordinal, write_rank_ordinal, "
-            "subject_uuid) VALUES (?, ?, ?, ?)",
-            (hid, main_ord, i, uuid))
+            "subject_uuid_ordinal) VALUES (?, ?, ?, ?)",
+            (hid, main_ord, i, _main_uuid_ordinal(conn, uuid)))
         # family row (the spun-out op's wide snapshot), anchored on this
         # revision's minted history_ordinal + the request's write_uuid_ordinal
         # (the double anchor -- ordinal-to-ordinal, walk 2 op 4), landed in the
@@ -3199,7 +3205,9 @@ def _h_list(conn, args):
         if "uuid" in filt:
             where_parts.append(
                 "EXISTS (SELECT 1 FROM history_refs hr "
-                "WHERE hr.write_uuid_ordinal = l.write_ord AND hr.subject_uuid = ?)")
+                "WHERE hr.write_uuid_ordinal = l.write_ord "
+                "AND hr.subject_uuid_ordinal = "
+                "(SELECT uuid_ordinal FROM uuids WHERE uuid = ?))")
             params.append(filt["uuid"])
         if "since" in filt:
             where_parts.append("l.created >= ?")
@@ -3225,18 +3233,23 @@ def _h_list(conn, args):
                         "created": ns_to_iso(e["created"]),
                     }
                     for e in conn.execute(
-                        "SELECT subject_uuid AS uuid, field, op, old_val, new_val, "
-                        "timestamp AS created "
-                        "FROM hist.history WHERE write_uuid_ordinal = ? "
-                        "ORDER BY history_ordinal", (wid,))
+                        "SELECT s.uuid AS uuid, r.field AS field, r.op AS op, "
+                        "r.old_val AS old_val, r.new_val AS new_val, "
+                        "r.timestamp AS created "
+                        "FROM hist.history r "
+                        "JOIN hist.historical_uuids s "
+                        "ON s.uuid_ordinal = r.subject_uuid_ordinal "
+                        "WHERE r.write_uuid_ordinal = ? "
+                        "ORDER BY r.history_ordinal", (wid,))
                 ]
             else:
                 events = [
                     {"uuid": x["uuid"]}
                     for x in conn.execute(
-                        "SELECT subject_uuid AS uuid FROM history_refs "
-                        "WHERE write_uuid_ordinal = ? "
-                        "ORDER BY history_ordinal", (wid,))
+                        "SELECT s.uuid AS uuid FROM history_refs r "
+                        "JOIN uuids s ON s.uuid_ordinal = r.subject_uuid_ordinal "
+                        "WHERE r.write_uuid_ordinal = ? "
+                        "ORDER BY r.history_ordinal", (wid,))
                 ]
             ops = []
             for e in events:
@@ -3428,8 +3441,9 @@ def _h_history(conn, args):
     dissolved entities, and never counted by count / total. history =
     the limit-governed page of event rows (default 20), newest first;
     each row is self-describing (field, old, new, op, write_id,
-    write_index, history_id, created) -- a plain WHERE h.subject_uuid = ? query:
-    no join, no body. trace = every request touching the UUID via
+    write_index, history_id, created) -- a plain WHERE on the subject ordinal
+    (the id resolves through the sidecar's uuid registry): no join on the
+    page itself, no body. trace = every request touching the UUID via
     history_refs, each deepened with that request's event rows (the
     field deltas across every uuid the request touched) -- the write is
     the why, one truth. Window: the same time window as the history page
@@ -3471,7 +3485,9 @@ def _h_history(conn, args):
             "r.history_ordinal AS history_id, r.timestamp AS created "
             "FROM hist.history r "
             "JOIN hist.historical_uuids u ON u.uuid_ordinal = r.write_uuid_ordinal "
-            "WHERE r.subject_uuid = ? ORDER BY r.timestamp DESC, r.history_ordinal DESC")
+            "WHERE r.subject_uuid_ordinal = "
+            "(SELECT uuid_ordinal FROM hist.historical_uuids WHERE uuid = ?) "
+            "ORDER BY r.timestamp DESC, r.history_ordinal DESC")
         ps = [uid]
         if limit is not None:
             sql += " LIMIT ?"
@@ -3515,9 +3531,13 @@ def _h_history(conn, args):
                 "created": ns_to_iso(r["created"]),
             }
             for r in conn.execute(
-                "SELECT subject_uuid AS uuid, field, op, old_val, new_val, "
-                "timestamp AS created "
-                "FROM hist.history WHERE write_uuid_ordinal = ? ORDER BY history_ordinal",
+                "SELECT s.uuid AS uuid, r.field AS field, r.op AS op, "
+                "r.old_val AS old_val, r.new_val AS new_val, "
+                "r.timestamp AS created "
+                "FROM hist.history r "
+                "JOIN hist.historical_uuids s "
+                "ON s.uuid_ordinal = r.subject_uuid_ordinal "
+                "WHERE r.write_uuid_ordinal = ? ORDER BY r.history_ordinal",
                 (w_ord,))
         ]
 
@@ -3536,7 +3556,9 @@ def _h_history(conn, args):
                 "MIN(r.history_ordinal) AS first "
                 "FROM history_refs r "
                 "JOIN uuids u ON u.uuid_ordinal = r.write_uuid_ordinal "
-                "WHERE r.subject_uuid = ? GROUP BY r.write_uuid_ordinal",
+                "WHERE r.subject_uuid_ordinal = "
+                "(SELECT uuid_ordinal FROM uuids WHERE uuid = ?) "
+                "GROUP BY r.write_uuid_ordinal",
                 (uid,))
         ]
         # the metas key on the uuid STRING (the ordinal spaces differ
@@ -3606,7 +3628,8 @@ def _h_history(conn, args):
         total = (
             conn.execute(
                 "SELECT COUNT(*) c FROM hist.history r "
-                "WHERE r.subject_uuid = ?",
+                "WHERE r.subject_uuid_ordinal = "
+                "(SELECT uuid_ordinal FROM hist.historical_uuids WHERE uuid = ?)",
                 (uid,)).fetchone()["c"]
             if attached else 0)
         return len(rows), total

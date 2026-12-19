@@ -131,14 +131,20 @@ class QatenaTestCase(unittest.TestCase):
         filter accepts a uuid string."""
         if getattr(self, "_sidecar", None) is None:
             return []
+        # walk-2 pass G: history stores subject_uuid_ordinal (INTEGER, FK
+        # onto historical_uuids); this helper JOIN-RENDERS the subject uuid
+        # string under the subject_uuid position -- the pins stay VALUE-shaped
+        # -- and the uuid filter accepts a uuid string (sidecar registry).
         sql = ("SELECT h.history_ordinal, u.uuid, h.write_rank_ordinal, h.op, "
-               "h.subject_uuid, h.field, "
+               "s.uuid, h.field, "
                "h.old_val, h.new_val, h.timestamp "
                "FROM hist.history h "
                "JOIN hist.historical_uuids u "
-               "ON u.uuid_ordinal = h.write_uuid_ordinal")
+               "ON u.uuid_ordinal = h.write_uuid_ordinal "
+               "JOIN hist.historical_uuids s "
+               "ON s.uuid_ordinal = h.subject_uuid_ordinal")
         if uuid is not None:
-            sql += " WHERE h.subject_uuid = ?"
+            sql += " WHERE s.uuid = ?"
         rows = self.conn.execute(
             sql + " ORDER BY h.history_ordinal",
             (uuid,) if uuid is not None else ()).fetchall()
@@ -154,11 +160,15 @@ class QatenaTestCase(unittest.TestCase):
         onto uuids); this helper JOIN-RENDERS the uuid string under the
         write_id position -- the pins stay VALUE-shaped (consumers filter
         with the responses' write_id strings)."""
+        # walk-2 pass G: the subject is stored as subject_uuid_ordinal
+        # (INTEGER, FK onto uuids); JOIN-RENDER the uuid string under the
+        # subject_uuid position -- the pins stay VALUE-shaped (op 3 precedent).
         sql, args = (
             "SELECT r.history_ordinal, u.uuid, r.write_rank_ordinal, "
-            "r.subject_uuid "
+            "s.uuid "
             "FROM history_refs r "
-            "JOIN uuids u ON u.uuid_ordinal = r.write_uuid_ordinal", ())
+            "JOIN uuids u ON u.uuid_ordinal = r.write_uuid_ordinal "
+            "JOIN uuids s ON s.uuid_ordinal = r.subject_uuid_ordinal", ())
         if write_id is not None:
             sql, args = sql + " WHERE u.uuid=?", (write_id,)
         return [tuple(r) for r in

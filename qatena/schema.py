@@ -199,10 +199,13 @@ JOIN uuids d ON d.uuid_ordinal = r.dst_uuid_ordinal""",
                                              -- (walk 2 op 3); indexed, NOT unique; the uuid
                                              -- string lives in the `uuids` registry
   write_rank_ordinal INTEGER NOT NULL,        -- the event's 1-based ordinal within its request
-  subject_uuid TEXT(36) NOT NULL          -- the SUBJECT entity; deliberately NOT a foreign key
+  subject_uuid_ordinal INTEGER NOT NULL
+    REFERENCES uuids(uuid_ordinal)         -- the SUBJECT entity as a registry ordinal
+                                             -- (walk 2 pass G); the uuid string lives
+                                             -- in the `uuids` registry
 )""",
     "CREATE INDEX IF NOT EXISTS idx_history_refs_write_uuid_ordinal ON history_refs (write_uuid_ordinal)",
-    "CREATE INDEX IF NOT EXISTS idx_history_refs_subject_uuid ON history_refs (subject_uuid, write_uuid_ordinal)",
+    "CREATE INDEX IF NOT EXISTS idx_history_refs_subject_uuid ON history_refs (subject_uuid_ordinal, write_uuid_ordinal)",
     """CREATE TABLE IF NOT EXISTS open_item_states (
   open_item_state_ordinal INTEGER PRIMARY KEY,  -- dense value ordinal (Phase 3
                                              -- normalization, "like history"; the
@@ -471,7 +474,11 @@ SIDECAR_STATEMENTS = [
                                              -- sidecar's `historical_uuids` register
   write_rank_ordinal INTEGER NOT NULL,   -- the event's 1-based ordinal within its request
   op          TEXT NOT NULL,        -- the verb that produced this event (a batch's op, per op)
-  subject_uuid TEXT(36) NOT NULL,   -- the SUBJECT entity the field belongs to
+  subject_uuid_ordinal INTEGER NOT NULL
+    REFERENCES historical_uuids(uuid_ordinal),
+                                      -- the SUBJECT entity as a registry ordinal
+                                      -- (walk 2 pass G); the uuid string lives in
+                                      -- the sidecar's `historical_uuids` register
   field       TEXT NOT NULL,        -- the content field name ('intention' for membership, kind for reblades)
   old_val     TEXT,                 -- NULL = absent before
   new_val     TEXT,                 -- NULL = absent after
@@ -480,7 +487,7 @@ SIDECAR_STATEMENTS = [
                                      -- is not unique to this table)
 )""",
     "CREATE INDEX IF NOT EXISTS idx_history_write_uuid_ordinal ON history (write_uuid_ordinal)",
-    "CREATE INDEX IF NOT EXISTS idx_history_subject_uuid ON history (subject_uuid, field, timestamp)",
+    "CREATE INDEX IF NOT EXISTS idx_history_subject_uuid ON history (subject_uuid_ordinal, field, timestamp)",
     # the blade-order snapshot log (user-penned DDL, 2026-12-01 ruling):
     # a strictly append-only copy of the post-verb slot lists of every
     # chain whose order a successful verb changes, tagged with the
