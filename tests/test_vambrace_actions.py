@@ -1618,10 +1618,10 @@ class Acquire(Base):
             # birth event under the new key + its 1:1 history_refs
             # mirror (the source's timeline is not imported)
             self.assertEqual(
-                [(r["history_ordinal"], r["write_ordinal"],
+                [(r["history_ordinal"], r["write_rank_ordinal"],
                   r["subject_uuid"])
                  for r in conn.execute(
-                    "SELECT history_ordinal, write_ordinal, subject_uuid "
+                    "SELECT history_ordinal, write_rank_ordinal, subject_uuid "
                     "FROM history_refs")],
                 [(1, 1, key2)])
             self.assertEqual(
@@ -1638,12 +1638,12 @@ class Acquire(Base):
         sconn = db.connect(os.path.join(self.armory, key2 + ".history.db"))
         try:
             rev = sconn.execute(
-                "SELECT history_ordinal, write_id, write_ordinal, op, "
+                "SELECT history_ordinal, write_id, write_rank_ordinal, op, "
                 "subject_uuid, "
                 "field, old_val, new_val FROM history ORDER BY history_ordinal"
             ).fetchall()
             self.assertEqual(
-                [(r["history_ordinal"], r["write_ordinal"], r["op"],
+                [(r["history_ordinal"], r["write_rank_ordinal"], r["op"],
                   r["subject_uuid"],
                   r["field"], r["old_val"], r["new_val"]) for r in rev],
                 [(1, 1, "vambrace / acquire", key2, "[PHASE 2][COMPLETE]",

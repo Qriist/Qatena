@@ -132,7 +132,7 @@ FROM reblades r JOIN reblade_kinds k
     """CREATE TABLE IF NOT EXISTS history_refs (
   history_ordinal INTEGER PRIMARY KEY,      -- dense per-event ordinal, global emission order
   write_id    TEXT(36) NOT NULL,            -- the request's UUIDv7; indexed, NOT unique
-  write_ordinal INTEGER NOT NULL,        -- the event's 1-based ordinal within its request
+  write_rank_ordinal INTEGER NOT NULL,        -- the event's 1-based ordinal within its request
   subject_uuid TEXT(36) NOT NULL          -- the SUBJECT entity; deliberately NOT a foreign key
 )""",
     "CREATE INDEX IF NOT EXISTS idx_history_refs_write ON history_refs (write_id)",
@@ -386,7 +386,7 @@ SIDECAR_STATEMENTS = [
     """CREATE TABLE IF NOT EXISTS history (
   history_ordinal INTEGER PRIMARY KEY, -- dense per-event ordinal, append-only, global emission order
   write_id    TEXT(36) NOT NULL,    -- the request's UUIDv7; every event of the request shares it
-  write_ordinal INTEGER NOT NULL,   -- the event's 1-based ordinal within its request
+  write_rank_ordinal INTEGER NOT NULL,   -- the event's 1-based ordinal within its request
   op          TEXT NOT NULL,        -- the verb that produced this event (a batch's op, per op)
   subject_uuid TEXT(36) NOT NULL,   -- the SUBJECT entity the field belongs to
   field       TEXT NOT NULL,        -- the content field name ('intention' for membership, kind for reblades)

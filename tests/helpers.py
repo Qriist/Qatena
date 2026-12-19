@@ -7,11 +7,11 @@ invariants (blade_order gaplessness, timeline counts) — never to drive
 behavior under test.
 
 Timeline helpers (SPEC 3.17, three-id model): the main db carries the
-1:1 event mirror `history_refs(history_ordinal, write_id, write_ordinal,
+1:1 event mirror `history_refs(history_ordinal, write_id, write_rank_ordinal,
 subject_uuid)` (subject uuid only, no op/created); the event detail
 (op, field, old/new) lives in the sidecar `<key>.history.db` table
 `history`. write_id is a UUIDv7 minted once per write request;
-write_ordinal is the event's 1-based ordinal within the request;
+write_rank_ordinal is the event's 1-based ordinal within the request;
 history_ordinal is the dense per-event PK shared 1:1 by both files.
 (Tool RESPONSE keys keep the pre-rename names -- write_index /
 history_id / uuid -- via SQL aliases; only the column names changed.)
@@ -95,13 +95,13 @@ class QatenaTestCase(unittest.TestCase):
 
     def sidecar_history_rows(self, uuid=None):
         """The sidecar's event rows as full tuples
-        (history_ordinal, write_id, write_ordinal, op, subject_uuid,
+        (history_ordinal, write_id, write_rank_ordinal, op, subject_uuid,
         field, old_val, new_val, timestamp) in history_ordinal
         (emission) order -- empty when attach_sidecar was never called.
         Tuple POSITIONS are stable across the stage-1 column rename."""
         if getattr(self, "_sidecar", None) is None:
             return []
-        sql = ("SELECT history_ordinal, write_id, write_ordinal, op, "
+        sql = ("SELECT history_ordinal, write_id, write_rank_ordinal, op, "
                "subject_uuid, field, "
                "old_val, new_val, timestamp FROM hist.history")
         if uuid is not None:
@@ -113,12 +113,12 @@ class QatenaTestCase(unittest.TestCase):
 
     def history_ref_rows(self, write_id=None):
         """The main db's 1:1 mirror as (history_ordinal, write_id,
-        write_ordinal, subject_uuid) in history_ordinal order. The mirror
+        write_rank_ordinal, subject_uuid) in history_ordinal order. The mirror
         carries the subject uuid only (no op, no created) -- the event
         detail lives in the sidecar's history. write_id is the request's
         UUIDv7; a zero-event request mints but records no row."""
         sql, args = (
-            "SELECT history_ordinal, write_id, write_ordinal, subject_uuid "
+            "SELECT history_ordinal, write_id, write_rank_ordinal, subject_uuid "
             "FROM history_refs", ())
         if write_id is not None:
             sql, args = sql + " WHERE write_id=?", (write_id,)

@@ -80,7 +80,7 @@ Per write the test asserts:
       columns (excluded); blade_order is outside the subject set
       (claimed by the snapshot instead).
   (b) every history row's subject_uuid is a live (pre or post) entity;
-      the write_ordinal sequence is 1..N; the history_ordinal run is
+      the write_rank_ordinal sequence is 1..N; the history_ordinal run is
       dense; and the main history_refs mirror matches the sidecar
       row-for-row.
   (c) historical_blade_order: SHIFT-GATED (visit 5, ruled 2026-12-07) --
@@ -477,7 +477,7 @@ class StressBijection(unittest.TestCase):
 
     def _hist_rows(self, wid):
         return [dict(r) for r in self.hist.execute(
-            "SELECT history_ordinal, write_ordinal, op, subject_uuid, "
+            "SELECT history_ordinal, write_rank_ordinal, op, subject_uuid, "
             "field, old_val, new_val "
             "FROM history WHERE write_id = ? ORDER BY history_ordinal", (wid,))]
 
@@ -801,9 +801,9 @@ class StressBijection(unittest.TestCase):
             for r in rows:
                 self.assertIn(r["subject_uuid"], pks,
                               f"{label}: {r} names a dead or foreign uuid")
-            self.assertEqual([r["write_ordinal"] for r in rows],
+            self.assertEqual([r["write_rank_ordinal"] for r in rows],
                              list(range(1, len(rows) + 1)),
-                              f"{label}: write_ordinal must run 1..N")
+                              f"{label}: write_rank_ordinal must run 1..N")
             if rows:
                 first = rows[0]["history_ordinal"]
                 self.assertEqual(

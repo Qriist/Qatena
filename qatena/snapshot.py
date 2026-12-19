@@ -758,13 +758,13 @@ def import_mythos(vambrace_path, key, payload, source_path, saga=None):
             stamp = _phase2_stamp(op)
             conn.execute(
                 "INSERT INTO hist.history (history_ordinal, write_id, "
-                "write_ordinal, op, subject_uuid, field, old_val, new_val, timestamp) "
+                "write_rank_ordinal, op, subject_uuid, field, old_val, new_val, timestamp) "
                 "VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?)",
                 (hid, write_id, op, key, stamp, stamp, stamp,
                  db.now_ns()))
             conn.execute(
                 "INSERT INTO history_refs (history_ordinal, write_id, "
-                "write_ordinal, subject_uuid) VALUES (?, ?, 1, ?)",
+                "write_rank_ordinal, subject_uuid) VALUES (?, ?, 1, ?)",
                 (hid, write_id, key))
             conn.execute(
                 "INSERT INTO hist.genesis (kind, detail, history_ordinal, created) "

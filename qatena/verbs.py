@@ -10,7 +10,7 @@ Structural rules implemented here (SPEC 1):
   * one transaction per write verb: BEGIN IMMEDIATE ... COMMIT, ROLLBACK on
     any failure (SPEC 1.4)
   * system-minted ids on every write: one write_id (UUIDv7) per request +
-    one history_ordinal / write_ordinal per event (the sidecar history rows + the
+    one history_ordinal / write_rank_ordinal per event (the sidecar history rows + the
     main 1:1 history_refs mirror when the sidecar is attached), same
     spanning transaction (SPEC 1.5)
   * auto-linking on blade text writes, incl. reconciliation on blade_edit
@@ -340,7 +340,7 @@ def _mint_events(conn, write_id, tx):
     """Mint the request's events (SPEC 3.17, three-id model). Inside the
     request's spanning tx: per event, a dense global history_ordinal (minted
     in-tx as next_history_id, then +1 per subsequent event), the event's
-    1-based write_ordinal, and the one write_id -- a row in the sidecar
+    1-based write_rank_ordinal, and the one write_id -- a row in the sidecar
     history and its 1:1 mirror in the main history_refs (same history_ordinal,
     subject uuid only), in the same tx so the two files never fall out of
     sync. A zero-event request mints nothing (the write_id is
@@ -364,12 +364,12 @@ def _mint_events(conn, write_id, tx):
         if stamp is not None:
             field, old, new = stamp, stamp, stamp
         conn.execute(
-            "INSERT INTO hist.history (history_ordinal, write_id, write_ordinal, "
+            "INSERT INTO hist.history (history_ordinal, write_id, write_rank_ordinal, "
             "op, subject_uuid, field, old_val, new_val, timestamp) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (hid, write_id, i, op, uuid, field, old, new, tx.now))
         conn.execute(
-            "INSERT INTO history_refs (history_ordinal, write_id, write_ordinal, "
+            "INSERT INTO history_refs (history_ordinal, write_id, write_rank_ordinal, "
             "subject_uuid) VALUES (?, ?, ?, ?)",
             (hid, write_id, i, uuid))
         # family row (the spun-out op's wide snapshot), anchored on this
@@ -3219,7 +3219,7 @@ def _h_history(conn, args):
             return []
         sql = (
             "SELECT r.field AS field, r.old_val AS old, r.new_val AS new, "
-            "r.op AS op, r.write_id AS write_id, r.write_ordinal AS write_index, "
+            "r.op AS op, r.write_id AS write_id, r.write_rank_ordinal AS write_index, "
             "r.history_ordinal AS history_id, r.timestamp AS created "
             "FROM hist.history r "
             "WHERE r.subject_uuid = ? ORDER BY r.timestamp DESC, r.history_ordinal DESC")

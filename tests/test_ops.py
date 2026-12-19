@@ -387,7 +387,7 @@ class Batch(QatenaTestCase):
         ])
         self.assertEqual(len(res["ops"]), 3)
         # one write_id per request: every per-op result carries it, and
-        # the batch's events share it with write_ordinal 1..N in dispatch
+        # the batch's events share it with write_rank_ordinal 1..N in dispatch
         # order (each op carrying its own family op; the positionally-
         # identical same-chain move is a TRUE NO-OP -- 2026-12-01 ruling:
         # zero rows -- so the index runs 1..2)
@@ -452,7 +452,7 @@ class Batch(QatenaTestCase):
             self.assertEqual(o["write_id"], res["write_id"])
         self.assertEqual(res["ops"][0]["blade"]["pos"], 0)
         self.assertEqual(res["ops"][1]["blade"]["pos"], 1)
-        # only the real move's O1 row mints (write_ordinal 1); the no-op
+        # only the real move's O1 row mints (write_rank_ordinal 1); the no-op
         # move mints nothing
         self.assertEqual(
             [(r[2], r[4], r[3]) for r in

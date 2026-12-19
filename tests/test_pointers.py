@@ -193,7 +193,7 @@ class TimelineMinting(QatenaTestCase):
         res = self.verb("reblade_delete", src=cid, dst=tid, kind="see")
         # the chain birth (stamped, visit 4), the add then the remove
         # (both stamped, visit 6 -- the kind + dst ride the family
-        # table), each write carrying its own event with write_ordinal 1
+        # table), each write carrying its own event with write_rank_ordinal 1
         self.assertEqual(
             self.sidecar_rev_rows(),
             [("chain / put", cid, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]",

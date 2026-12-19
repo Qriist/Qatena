@@ -106,11 +106,11 @@ class Equip(VambraceTestCase):
             # history_refs row + the birth event row + the genesis row
             # (SPEC 3.17, three-id model)
             row = conn.execute(
-                "SELECT history_ordinal, write_id, write_ordinal, "
+                "SELECT history_ordinal, write_id, write_rank_ordinal, "
                 "subject_uuid "
                 "FROM history_refs WHERE history_ordinal = 1").fetchone()
             self.assertIsNotNone(row)
-            self.assertEqual((row["history_ordinal"], row["write_ordinal"],
+            self.assertEqual((row["history_ordinal"], row["write_rank_ordinal"],
                               row["subject_uuid"]), (1, 1, key))
             self.assertRegex(row["write_id"], KEY_RE)
             birth_wid = row["write_id"]
@@ -122,14 +122,14 @@ class Equip(VambraceTestCase):
         sconn = db.connect(os.path.join(self.armory, key + ".history.db"))
         try:
             rev = sconn.execute(
-                "SELECT history_ordinal, write_id, write_ordinal, op, "
+                "SELECT history_ordinal, write_id, write_rank_ordinal, op, "
                 "subject_uuid, field, "
                 "old_val, new_val FROM history ORDER BY history_ordinal"
             ).fetchall()
             self.assertEqual(len(rev), 1)
             self.assertEqual(rev[0]["history_ordinal"], 1)
             self.assertEqual(rev[0]["write_id"], birth_wid)  # 1:1 mirror
-            self.assertEqual(rev[0]["write_ordinal"], 1)
+            self.assertEqual(rev[0]["write_rank_ordinal"], 1)
             self.assertEqual(rev[0]["op"], "vambrace / equip")
             self.assertEqual(rev[0]["subject_uuid"], key)
             # Phase 2 visit 1: the spun-out op's value slots carry the

@@ -1691,7 +1691,7 @@ def _call_equip(armory_dir, arguments):
         # of a fresh lineage. One write_id (UUIDv7) for the whole request;
         # per event, a dense global history_ordinal (minted in-tx via
         # next_history_id, then +1 per event), the event's 1-based
-        # write_ordinal, and the row's 1:1 twin in the main history_refs --
+        # write_rank_ordinal, and the row's 1:1 twin in the main history_refs --
         # sidecar and mirror land in one spanning tx over both files, so
         # the two never fall out of sync. Order: event 1 = the birth
         # event under the vambrace's own key, event 2 = the supplied
@@ -1718,12 +1718,12 @@ def _call_equip(armory_dir, arguments):
                     field, old, new = stamp, stamp, stamp
                 conn.execute(
                     "INSERT INTO hist.history (history_ordinal, write_id, "
-                    "write_ordinal, op, subject_uuid, field, old_val, new_val, "
+                    "write_rank_ordinal, op, subject_uuid, field, old_val, new_val, "
                     "timestamp) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (hid, write_id, i, op, uuid, field, old, new, now))
                 conn.execute(
                     "INSERT INTO history_refs (history_ordinal, write_id, "
-                    "write_ordinal, subject_uuid) VALUES (?, ?, ?, ?)",
+                    "write_rank_ordinal, subject_uuid) VALUES (?, ?, ?, ?)",
                     (hid, write_id, i, uuid))
                 # the family row (1:1 with the claiming history row):
                 # the equip birth is self-identifying (source_uuid =
@@ -1894,7 +1894,7 @@ def _saga_tx(conn, key, saga):
     value rides 1:1 in hist.historical_vambrace_ops -- new-value-only, so
     the old value is derivable under function replay) -- the sidecar history
     row + its 1:1 history_refs mirror (dense history_ordinal via next_history_id,
-    write_ordinal 1). A label equal to the current
+    write_rank_ordinal 1). A label equal to the current
     value is a zero-event write: the write_id is minted but unrecorded,
     never clawed back (a change is not an event). Returns
     (saga, write_id)."""
@@ -1916,13 +1916,13 @@ def _saga_tx(conn, key, saga):
             stamp = _phase2_stamp(op)
             conn.execute(
                 "INSERT INTO hist.history (history_ordinal, write_id, "
-                "write_ordinal, op, subject_uuid, field, old_val, new_val, timestamp) "
+                "write_rank_ordinal, op, subject_uuid, field, old_val, new_val, timestamp) "
                 "VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?)",
                 (hid, write_id, op, key, stamp, stamp, stamp,
                  db.now_ns()))
             conn.execute(
                 "INSERT INTO history_refs (history_ordinal, write_id, "
-                "write_ordinal, subject_uuid) VALUES (?, ?, 1, ?)",
+                "write_rank_ordinal, subject_uuid) VALUES (?, ?, 1, ?)",
                 (hid, write_id, key))
             _vambrace_op_row(conn, hid, op, saga=saga)
         conn.execute("COMMIT")

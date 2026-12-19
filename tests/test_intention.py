@@ -403,7 +403,7 @@ class Move(QatenaTestCase):
                          [(hid, res["write_id"], cid, mid)])
         self.assertEqual(self.intention_moves_write_ids(hid),
                          [res["write_id"]])
-        # one row, write_ordinal 1, under the request's write_id
+        # one row, write_rank_ordinal 1, under the request's write_id
         refs = self.history_ref_rows(res["write_id"])
         self.assertEqual([r[2] for r in refs], [1])
         self.assertEqual([r[3] for r in refs], [sid])
@@ -432,7 +432,7 @@ class Move(QatenaTestCase):
         self.assertEqual(self.conn.execute(
             "SELECT COUNT(*) FROM chain_intention_map "
             "WHERE intention_id = ?", (sid,)).fetchone()[0], 0)
-        # N move rows under ONE write_id, write_ordinal spanning 1..N
+        # N move rows under ONE write_id, write_rank_ordinal spanning 1..N
         refs = self.history_ref_rows(res["write_id"])
         self.assertEqual([r[2] for r in refs], [1, 2, 3])
         self.assertEqual([r[3] for r in refs], [sid, sid, sid])

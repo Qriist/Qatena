@@ -157,6 +157,6 @@ class Delete(QatenaTestCase):
             self.sidecar_rev_rows(uuid=b),
             [("blade / insert", b, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]",
               "[PHASE 2][COMPLETE]")])
-        # exactly one mirror row: the subject header, write_ordinal 1
+        # exactly one mirror row: the subject header, write_rank_ordinal 1
         refs = self.history_ref_rows(res["write_id"])
         self.assertEqual([(r[2], r[3]) for r in refs], [(1, cid)])

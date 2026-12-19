@@ -105,7 +105,7 @@ class Base(unittest.TestCase):
     def rev_rows(self, path):
         """All event rows of a sidecar's `history` table, as
         (subject_uuid, field, old_val, new_val, history_ordinal,
-        write_id, write_ordinal, op, timestamp) in history_ordinal
+        write_id, write_rank_ordinal, op, timestamp) in history_ordinal
         (emission) order. Tuple POSITIONS are stable across the
         stage-1 column rename."""
         conn = db.connect(path)
@@ -113,7 +113,7 @@ class Base(unittest.TestCase):
             return [tuple(r) for r in conn.execute(
                 "SELECT subject_uuid, field, old_val, new_val, "
                 "history_ordinal, "
-                "write_id, write_ordinal, op, timestamp "
+                "write_id, write_rank_ordinal, op, timestamp "
                 "FROM history ORDER BY history_ordinal")]
         finally:
             conn.close()
@@ -397,7 +397,7 @@ class Birth(Base):
         self.assertEqual(
             [r[1] for r in self.chain_header_family_rows(key)], ["A"])
         self.assertEqual([r[4] for r in rows], [2])
-        self.assertEqual([r[6] for r in rows], [1])  # write_ordinal 1
+        self.assertEqual([r[6] for r in rows], [1])  # write_rank_ordinal 1
         # the write itself still landed
         conn = db.connect(self.live_path(key))
         try:
@@ -425,11 +425,11 @@ class Span(Base):
         wid, uuid = new_uuid7(), new_uuid7()
         conn.execute(
             "INSERT INTO history_refs (history_ordinal, write_id, "
-            "write_ordinal, "
+            "write_rank_ordinal, "
             "subject_uuid) VALUES (2, ?, 1, ?)", (wid, uuid))
         conn.execute(
             "INSERT INTO hist.history (history_ordinal, write_id, "
-            "write_ordinal, "
+            "write_rank_ordinal, "
             "op, subject_uuid, field, old_val, new_val, timestamp) "
             "VALUES (2, ?, 1, ?, ?, 'text', NULL, 'x', ?)",
             (wid, "span_test", uuid, db.now_ns()))
@@ -1182,7 +1182,7 @@ class IntentionMoveMinting(Base):
         self.assertEqual(len(put), 1)
         self.assertEqual(len(move), 1)
         # emission order: the put ride-along (LOWER history_ordinal)
-        # precedes the move row; the write spans both (write_ordinal 1, 2)
+        # precedes the move row; the write spans both (write_rank_ordinal 1, 2)
         self.assertEqual(put[0][7], "intention / put")
         self.assertLess(put[0][4], move[0][4])
         refs = [r for r in rows if r[5] == res["write_id"]]
@@ -1481,7 +1481,7 @@ class BatchMinting(Base):
             (cid, CHAIN_STAMP, CHAIN_STAMP, CHAIN_STAMP),
         ]))
         # every row of the batch carries the batch's one write_id, with
-        # write_ordinal 1..3 in dispatch order, and each op's own recorded
+        # write_rank_ordinal 1..3 in dispatch order, and each op's own recorded
         # token as the event's op (not the literal "batch")
         self.assertTrue(all(r[5] == write_id for r in rows))
         self.assertEqual(sorted(r[6] for r in rows), [1, 2, 3])
@@ -1608,7 +1608,7 @@ class HistoryResponse(Base):
         conn = db.connect(self.live_path(key))
         try:
             conn.execute("INSERT INTO history_refs "
-                         "(history_ordinal, write_id, write_ordinal, "
+                         "(history_ordinal, write_id, write_rank_ordinal, "
                          "subject_uuid) "
                          "VALUES (9999, ?, 1, ?)", (ghost, ghost))
         finally:
@@ -1702,7 +1702,7 @@ class HistoryResponse(Base):
         try:
             conn.execute(
                 "INSERT INTO history (history_ordinal, write_id, "
-                "write_ordinal, "
+                "write_rank_ordinal, "
                 "op, subject_uuid, field, old_val, new_val, timestamp) "
                 "VALUES (999999, ?, 1, 'chain / put', ?, 'name', 'B', "
                 "'ORPHAN', ?)",
