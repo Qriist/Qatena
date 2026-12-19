@@ -107,6 +107,21 @@ class SeededRegisters(QatenaTestCase):
         got = {r["ruling_state"] for r in self.conn.execute("SELECT ruling_state FROM ruling_states")}
         self.assertEqual(got, {"active", "retracted", "corrected", "final"})
 
+    def test_uuids_placeholder_columns(self):
+        # the live uuid registry (walk 2's uuid leg; born 2026-12-19 as
+        # placeholder parity with the sidecar's historical_uuids --
+        # user word): same shape, born empty, nothing writes it yet
+        cols = {r["name"]: r["type"] for r in self.conn.execute(
+            "PRAGMA table_info(uuids)")}
+        self.assertEqual(list(cols), ["uuid_ordinal", "uuid"])
+        self.assertEqual(cols["uuid_ordinal"], "INTEGER")
+        self.assertEqual(cols["uuid"], "TEXT")
+        pk = [r["name"] for r in self.conn.execute(
+            "PRAGMA table_info(uuids)") if r["pk"]]
+        self.assertEqual(pk, ["uuid_ordinal"])
+        n = self.conn.execute("SELECT COUNT(*) FROM uuids").fetchone()[0]
+        self.assertEqual(n, 0)
+
 
 class Uuid7(QatenaTestCase):
     def test_format(self):

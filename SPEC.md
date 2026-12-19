@@ -250,6 +250,18 @@ CREATE TABLE reblades (
 );
 CREATE INDEX idx_reblades_dst ON reblades (dst_uuid);
 
+-- The uuid registry (content-normalization walk 2's uuid leg; user word
+-- 2026-12-19: "add `uuids` to the live table, just for placeholder
+-- parity"). Same shape as the sidecar's historical_uuids (the
+-- self-contained-lookup pattern: the registry lives in each db for
+-- whatever that db looks up). BORN EMPTY as a placeholder -- walk 2
+-- fills it (lockstep birth registration + every entity reference ->
+-- ordinal); until then nothing writes it.
+CREATE TABLE uuids (
+  uuid_ordinal INTEGER PRIMARY KEY,
+  uuid         TEXT NOT NULL UNIQUE
+);
+
 -- The view convention (user ruling 2026-12-19): `v<Table>` -- the v prefix
 -- disambiguates views from tables in the db viewer. A view denormalizes an
 -- ordinal reference back to its register's TEXT value: the CHECK/REVIEW
