@@ -636,30 +636,88 @@ class SidecarDdl(unittest.TestCase):
         # moved off the row; normalization step 2, ruled 2026-12-18:
         # the row carries reblade_kind_ordinal, FK onto the sidecar's
         # self-contained register) + the non-subject endpoint (the
-        # subject = src rides the anchor) + the reclaimed note; every
-        # claiming reblade history row gets exactly one family row
+        # subject = src rides the anchor) + the polymorphic note ordinal
+        # (content normalization walk 1, pass 1, ruled 2026-12-19:
+        # note -> note_ordinal; reblade rows point at historical_freeform,
+        # moved ruled-at rows at historical_uuids; NO FK -- the
+        # history-car rule); every claiming reblade history row gets
+        # exactly one family row
         cols = {r["name"]: r["type"] for r in self.conn.execute(
             "PRAGMA table_info(historical_reblades)")}
         self.assertEqual(
             list(cols),
             ["history_ordinal", "write_id", "reblade_kind_ordinal",
-             "dst_uuid", "note"])
+             "dst_uuid", "note_ordinal"])
         self.assertEqual(cols["write_id"], "TEXT(36)")
         self.assertEqual(cols["reblade_kind_ordinal"], "INTEGER")
         self.assertEqual(cols["dst_uuid"], "TEXT(36)")
+        self.assertEqual(cols["note_ordinal"], "INTEGER")
         notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
             "PRAGMA table_info(historical_reblades)")}
         self.assertEqual(notnull["write_id"], 1)
         self.assertEqual(notnull["reblade_kind_ordinal"], 1)
         self.assertEqual(notnull["dst_uuid"], 1)
-        self.assertEqual(notnull["note"], 0)
+        self.assertEqual(notnull["note_ordinal"], 0)
         # the FK onto the sidecar's OWN kinds register (the
-        # self-contained-lookup pattern)
+        # self-contained-lookup pattern); note_ordinal carries NO FK
+        # (polymorphic + verb-aware -- the history-car rule)
         sql = self.conn.execute(
             "SELECT sql FROM sqlite_master WHERE type = 'table' "
             "AND name = 'historical_reblades'").fetchone()["sql"]
         self.assertIn(
             "REFERENCES historical_reblade_kinds(reblade_kind_ordinal)", sql)
+        self.assertNotIn("REFERENCES historical_freeform", sql)
+        self.assertNotIn("REFERENCES historical_uuids", sql)
+
+    def test_historical_freeform_columns(self):
+        # the freeform register (content normalization walk 1, pass 1,
+        # ruled 2026-12-19): ONE raw register for everything the user
+        # passes; born empty (no seeds); deliberate FK-less shape
+        # (the history-car rule)
+        cols = {r["name"]: r["type"] for r in self.conn.execute(
+            "PRAGMA table_info(historical_freeform)")}
+        self.assertEqual(list(cols),
+                         ["freeform_ordinal", "freeform_text"])
+        self.assertEqual(cols["freeform_ordinal"], "INTEGER")
+        self.assertEqual(cols["freeform_text"], "TEXT")
+        notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
+            "PRAGMA table_info(historical_freeform)")}
+        self.assertEqual(notnull["freeform_text"], 1)
+        pk = [r["name"] for r in self.conn.execute(
+            "PRAGMA table_info(historical_freeform)") if r["pk"]]
+        self.assertEqual(pk, ["freeform_ordinal"])
+        sql = self.conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' "
+            "AND name = 'historical_freeform'").fetchone()["sql"]
+        self.assertNotIn("REFERENCES", sql)
+        # born empty -- no seeds
+        n = self.conn.execute(
+            "SELECT COUNT(*) FROM historical_freeform").fetchone()[0]
+        self.assertEqual(n, 0)
+
+    def test_historical_uuids_columns(self):
+        # the uuid registry (content normalization walk 1, pass 1;
+        # born for the move-note datum, walk 2 extends it): deliberate
+        # FK-less shape (the history-car rule)
+        cols = {r["name"]: r["type"] for r in self.conn.execute(
+            "PRAGMA table_info(historical_uuids)")}
+        self.assertEqual(list(cols), ["uuid_ordinal", "uuid"])
+        self.assertEqual(cols["uuid_ordinal"], "INTEGER")
+        self.assertEqual(cols["uuid"], "TEXT")
+        notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
+            "PRAGMA table_info(historical_uuids)")}
+        self.assertEqual(notnull["uuid"], 1)
+        pk = [r["name"] for r in self.conn.execute(
+            "PRAGMA table_info(historical_uuids)") if r["pk"]]
+        self.assertEqual(pk, ["uuid_ordinal"])
+        sql = self.conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' "
+            "AND name = 'historical_uuids'").fetchone()["sql"]
+        self.assertNotIn("REFERENCES", sql)
+        # born empty -- no seeds
+        n = self.conn.execute(
+            "SELECT COUNT(*) FROM historical_uuids").fetchone()[0]
+        self.assertEqual(n, 0)
 
     def test_historical_reblade_kinds_columns_and_seed(self):
         # the sidecar's self-contained kinds register (normalization

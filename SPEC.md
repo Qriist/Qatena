@@ -49,7 +49,7 @@ the autoexport child process' single small per-export transaction (§3.18).
 
 The timeline is system-minted and lives in TWO files of the vambrace: the sidecar
 `<key>.history.db` (the `history` event rows + the `genesis` birth frames + the
-`historical_blade_order` / `historical_ruling_order` snapshot logs + the Phase 2 family tables (`historical_vambrace_ops` — visit 1; `historical_open_items` — visit 2; `historical_intentions` / `historical_chain_intention_map` / `historical_intention_moves` — visit 3 + its extension; `historical_chains` — visit 4; `historical_blades` — visit 5; `historical_reblades` — visit 6; `historical_rulings` — visit 7; `historical_chain_merges` — field-sweep gap-fix, 2026-12-18; `historical_reblade_kinds` — Phase 3 normalization step 2, 2026-12-18: the sidecar's OWN seeded kinds register — the self-contained-lookup pattern; `historical_open_item_states` / `historical_ruling_states` — Phase 3 normalization passes 1 / 2, 2026-12-19: the sidecar's OWN seeded states registers — the same pattern), §3.17) and the main db's `history_refs` —
+`historical_blade_order` / `historical_ruling_order` snapshot logs + the Phase 2 family tables (`historical_vambrace_ops` — visit 1; `historical_open_items` — visit 2; `historical_intentions` / `historical_chain_intention_map` / `historical_intention_moves` — visit 3 + its extension; `historical_chains` — visit 4; `historical_blades` — visit 5; `historical_reblades` — visit 6; `historical_rulings` — visit 7; `historical_chain_merges` — field-sweep gap-fix, 2026-12-18; `historical_reblade_kinds` — Phase 3 normalization step 2, 2026-12-18: the sidecar's OWN seeded kinds register — the self-contained-lookup pattern; `historical_open_item_states` / `historical_ruling_states` — Phase 3 normalization passes 1 / 2, 2026-12-19: the sidecar's OWN seeded states registers — the same pattern; `historical_freeform` / `historical_uuids` — content normalization walk 1, pass 1, 2026-12-19: the raw freeform register + the uuid registry — no FKs, verb-aware ordinals), §3.17) and the main db's `history_refs` —
 a 1:1 mirror of the sidecar's event keys, landed in the SAME spanning transaction.
 
 **Three ids.**
@@ -482,6 +482,8 @@ The CHECK surfaces read the new views `vRulings` (main) + `vHistorical_rulings`
 pass-0 correction). `deflected_writes` remains off-limits until its own pass.
 
 Convention home: §3.17 "Response keys vs storage columns."
+
+**Content normalization — the two-walk plan + walk 1 pass 1 (user rulings 2026-12-19): the reblade pass.** CONTENT NORMALIZATION runs as two walks, each type-driven, walking every family per family. Walk 1 = the FREEFORM type (sidecar-only; live content stays raw — user: "Qatena isn't about filling in structured forms; rather, the goal is freeform note taking"); walk 2 = the UUID type (both dbs). Freeform walk FIRST; uuid leg LAST ("Don't mix. We'll want to do the uuid leg last as that touches more integral stuff"). Walk 1 family order: reblade → blade → intention → chain → open_item → ruling. The VAMBRACE family is EXCLUDED — deliberate exception (user: "There's scant few rows that get recorded and it just complicates things"). History rows' value slots (`field` / `old_val` / `new_val`) are IGNORED: "ignore them. They carry nothing useful and will be dropped soon." The freeform leg: a SINGLE `historical_freeform` register ("the history db is append-only and mostly lax on constraints, it's sufficient to use a single historical_freeform register for everything"), values = "essentially ANYTHING the user passes" (names + bodies + notes + saga); PK0 semantics (the visit-2 record): cleared = 0, absent = NULL; it is a RAW table ("what pattern??? it's a raw table" — no standalone register pass; born with walk 1's first family). **WALK 1 PASS 1 (the reblade pass) BUILT** (§3.17 DDLs): (1) `historical_freeform (freeform_ordinal INTEGER PRIMARY KEY, freeform_text TEXT NOT NULL UNIQUE)` — no FK; (2) `historical_uuids (uuid_ordinal INTEGER PRIMARY KEY, uuid TEXT NOT NULL UNIQUE)` — no FK, born NOW for the move-note datum; walk 2 extends it (the live `uuids` register — user: "No need to make it complicated. the uuid table can be `uuids`, with `uuid_ordinal` and `uuid` columns" — per-db like the lookup tables; lockstep birth registration arrives in walk 2; on-demand INSERT OR IGNORE registration keeps assignments consistent meanwhile); (3) `historical_reblades.note TEXT` → `note_ordinal INTEGER` — NO FK (user: "There's zero reason to use FKs in the history car so zero reason to constraint a verb-aware ordinal"), POLYMORPHIC: reblade rows → the freeform register; moved ruled-at rows (`ruling / move` + the split's move dispositions) → the uuid registry (user: "The note_ordinal will point at historical_uuids for moved ruled-at reblades"); PK0: cleared = 0, absent = NULL; remove / clone / detach / rescue rows stay NULL; (4) `vHistorical_reblades` extended with op-aware CASE resolution; (5) verbs.py gained the verb-aware resolvers `_freeform_ordinal` / `_uuid_ordinal` (registration INSERT OR IGNORE + lookup; per-vambrace caches; the `_hist_attached` guard → None on bare conns). VERB-AWARE ORDINAL: the ordinal is assigned by the VERB at write time (vs seeded register values) — replay is verb-aware. Gate protocol: the full suite + stress seeds 999 / 862065475 + battery 88/88 + ref suite 81 (in flight at this entry's write time).
 
 *The `terms` space is dropped (5 item 4, RESOLVED): entryless chains + stratum intentions replace it — see §5 item 4.*
 
@@ -1355,12 +1357,50 @@ INSERT OR IGNORE INTO historical_reblade_kinds (reblade_kind_ordinal, reblade_ki
   (1, 'name-ref'), (2, 'supersedes'), (3, 'part-of'), (4, 'source'), (5, 'see'),
   (6, 'conflict'), (7, 'depends-on'), (8, 'ruled-at');
 
+-- Content normalization (walk 1, pass 1; user rulings 2026-12-19): the RAW
+-- freeform register -- ONE register for everything ("the history db is
+-- append-only and mostly lax on constraints, it's sufficient to use a
+-- single historical_freeform register for everything"), values =
+-- "essentially ANYTHING the user passes" (names + bodies + notes +
+-- saga). A raw table ("what pattern??? it's a raw table" -- no seeding,
+-- no standalone pass; born with the first family that needs it). PK0
+-- semantics (the visit-2 record): a CLEARED value carries ordinal 0
+-- (absent from the register -- the register holds only real values
+-- >= 1); an ABSENT value is NULL. NO FK: the history car uses none
+-- ("zero reason to use FKs in the history car so zero reason to
+-- constraint a verb-aware ordinal") -- the ordinal is assigned
+-- VERB-AWARE at write time (the resolver registers on demand,
+-- INSERT OR IGNORE + lookup).
+CREATE TABLE IF NOT EXISTS historical_freeform (
+  freeform_ordinal INTEGER PRIMARY KEY,
+  freeform_text    TEXT NOT NULL UNIQUE
+);
+
+-- The uuid registry (content-normalization walk 1, pass 1; the uuid LEG
+-- of walk 2 builds on it). Born NOW for the move-note datum (the moved
+-- ruled-at reblade rows carry the OLD parent's uuid -- user ruling
+-- 2026-12-18 -- here as a verb-aware ordinal). Walk 2 extends it: the
+-- live `uuids` register + lockstep birth registration + every entity
+-- reference -> ordinal. Until then, registration is ON-DEMAND (INSERT
+-- OR IGNORE + lookup) -- the lookup finds existing registrations, so
+-- assignments stay consistent. NO FK (the history-car rule).
+CREATE TABLE IF NOT EXISTS historical_uuids (
+  uuid_ordinal INTEGER PRIMARY KEY,
+  uuid         TEXT NOT NULL UNIQUE
+);
+
+-- note_ordinal: the POLYMORPHIC reference (walk 1, pass 1). Reblade rows
+-- (reblade / put, / delete): the note text rides historical_freeform
+-- (PK0: cleared = 0, absent = NULL). Moved ruled-at rows (ruling / move
+-- + the split's move dispositions): the OLD parent's uuid rides
+-- historical_uuids. The view (vHistorical_reblades) resolves both ways
+-- op-aware. NO FK (the history-car rule -- verb-aware ordinals).
 CREATE TABLE IF NOT EXISTS historical_reblades (
   history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
   write_id   TEXT(36) NOT NULL,
   reblade_kind_ordinal INTEGER NOT NULL REFERENCES historical_reblade_kinds(reblade_kind_ordinal),
   dst_uuid   TEXT(36) NOT NULL,
-  note       TEXT
+  note_ordinal INTEGER
 );
 
 -- The view convention (user ruling 2026-12-19, SPEC §2): the denormalized
@@ -1371,11 +1411,21 @@ CREATE TABLE IF NOT EXISTS historical_reblades (
 -- correction 2026-12-19, verbatim: "Don't strip away the type label in
 -- the view. That completely defeats the renames we did"; the rule
 -- generalizes: the future passes' state views expose `open_item_state` /
--- `ruling_state`, never bare `state`).
+-- `ruling_state`, never bare `state`). Walk 1 pass 1 (user rulings
+-- 2026-12-19): the note resolves OP-AWARE -- moved ruled-at rows
+-- (kind 'ruled-at' with a non-NULL note_ordinal; clone/detach rows
+-- carry NULL and reblade_put cannot carry ruled-at, protected_kind)
+-- render the OLD parent's uuid from historical_uuids; every other row
+-- renders the freeform text from historical_freeform. A CLEARED note
+-- (note_ordinal = 0) misses both joins -> NULL.
 CREATE VIEW IF NOT EXISTS vHistorical_reblades AS
-SELECT f.history_ordinal, f.write_id, k.reblade_kind, f.dst_uuid, f.note
-FROM historical_reblades f JOIN historical_reblade_kinds k
-  ON k.reblade_kind_ordinal = f.reblade_kind_ordinal;
+SELECT f.history_ordinal, f.write_id, k.reblade_kind, f.dst_uuid,
+  CASE WHEN k.reblade_kind = 'ruled-at' AND f.note_ordinal IS NOT NULL
+       THEN u.uuid ELSE fr.freeform_text END AS note
+FROM historical_reblades f
+JOIN historical_reblade_kinds k ON k.reblade_kind_ordinal = f.reblade_kind_ordinal
+LEFT JOIN historical_freeform fr ON fr.freeform_ordinal = f.note_ordinal
+LEFT JOIN historical_uuids u ON u.uuid_ordinal = f.note_ordinal;
 
 -- Phase 2 visit 7 (the ruling family, ruled 2026-12-18): the WIDE
 -- SNAPSHOT (the open_item precedent) of a ruling's content surface --
@@ -1556,8 +1606,10 @@ RESOLVED: one edge-lifecycle table, the kind as the discriminator;
 dst_uuid = the parent endpoint — the HID subject is ALWAYS the ruling,
 user ruling 2026-12-18, so the column reads as "the endpoint that is
 not the HID subject"; note NULL, except a `ruling / move` row's note =
-the OLD parent's uuid — the transfer's only datum unrecoverable from
-the live table after the fact); `ruling / delete` mints ZERO family
+the OLD parent's uuid (the note slot is `note_ordinal` since content
+normalization walk 1, pass 1, user rulings 2026-12-19 -- moved ruled-at
+rows' `note_ordinal` points at `historical_uuids`) — the transfer's only
+datum unrecoverable from the live table after the fact); `ruling / delete` mints ZERO family
 rows (the visit-2 precedent — replay re-fires by uuid); the pen birth
 rides the intention family (the carrier build, op `intention / put`);
 the `ruling_order` twin is LOCKED, unchanged. The four ruling tokens
@@ -1699,16 +1751,19 @@ modifies no in-scope row mints nothing — a true no-op is not an event.
   `reblade_kind_ordinal` -- the capture feeds the ordinal it wrote live) , dst_uuid (the non-subject endpoint: add = the
   born endpoint, remove = the dead endpoint -- replay re-fires by the
   (src, dst, kind) triple; the edge has no single-uuid identity, so the
-  family row is load-bearing), and the reclaimed note (add carries the note
-  as given; remove's note is NULL, ruled 2026-12-09 -- replay doesn't care,
-  and caching the live note onto an otherwise straightforward delete would
-  make it care). `reblade_put` is idempotent on `(src, dst, kind)` — an
+  family row is load-bearing), and the reclaimed note -- stored as
+  `note_ordinal` since content normalization walk 1, pass 1 (user rulings
+  2026-12-19): the note TEXT rides `historical_freeform` (PK0: cleared =
+  0, absent = NULL; NO FK -- the history-car rule); add carries the note
+  as given; remove's note stays NULL (`note_ordinal` NULL), ruled
+  2026-12-09 -- replay doesn't care, and caching the live note onto an
+  otherwise straightforward delete would make it care). `reblade_put` is idempotent on `(src, dst, kind)` — an
   existing edge is RETURNED with its note untouched -- unless the note
   itself changed: CREATE-OR-UPDATE (ruled 2026-12-09), a re-add with a
   DIFFERENT note updates the live row (the note is presence-masked --
   omit = unchanged, explicit null clears) -> ONE O1-style claim
   (field=kind, old==new) + the family row's POST-IMAGE (the kind ordinal, dst, the
-  new note); an identical re-add is a true no-op (ZERO rows). The
+  new note as its freeform ordinal); an identical re-add is a true no-op (ZERO rows). The
   cascades (delete/dissolve outgoing sweeps, merge retarget pairs) ride
   the verb.
 - **`open_item` `put`** — one row per MODIFIED `open_items` row. A no-op put mints nothing. Phase 2 visit 2 (ruled + built 2026-12-05, `aadda0b`; confirmed 2026-12-05):
@@ -1812,7 +1867,10 @@ modifies no in-scope row mints nothing — a true no-op is not an event.
   `reblade_kind_ordinal` (seed ordinal 8; the capture feeds the ordinal it
   wrote live) — dst_uuid = the parent endpoint — "the endpoint that is not
   the HID subject"; note NULL, except a `ruling / move` row's note = the OLD
-  parent's uuid — the transfer's only unrecoverable datum, the old edge's death
+  parent's uuid (the note slot is `note_ordinal` since content normalization
+  walk 1, pass 1, user rulings 2026-12-19 -- moved ruled-at rows'
+  `note_ordinal` points at `historical_uuids`) — the transfer's only
+  unrecoverable datum, the old edge's death
   being verb-inherent / unclaimed / re-derived on re-fire); `ruling / delete`
   mints ZERO family rows (the visit-2 precedent — the stamped forensic row
   carries op + uuid only, replay re-fires by uuid).
@@ -1924,7 +1982,7 @@ funnel); the views `vRulings` / `vHistorical_rulings` expose `ruling_state` AS-I
 NO-stripping rule travels); the API boundary is UNCHANGED (the response key `state`,
 the tool param `state=` on values, the mint default `active`, the plain-value/
 no-state-machine guards — value-level). THE NORMALIZATION SEQUENCE IS COMPLETE
-(all three legs: reblades pass 0, open_item pass 1, ruling pass 2). See §2.
+(all three legs: reblades pass 0, open_item pass 1, ruling pass 2). See §2. CONTENT NORMALIZATION walk 1, pass 1 (user rulings 2026-12-19): `historical_reblades.note` -> `note_ordinal` (polymorphic -- `historical_freeform` for reblade rows, `historical_uuids` for moved ruled-at rows; NO FK -- the history-car rule); the API boundary is UNCHANGED -- `reblade_put`'s `note` param stays a string VALUE and the `note` rendering is unaffected (the CHECK surface `vHistorical_reblades` resolves op-aware).
 
 No live state in the response: current state is `get`'s single plane, and this
 shape carries no `include_live`.

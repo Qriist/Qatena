@@ -626,12 +626,48 @@ FROM historical_open_items f JOIN historical_open_item_states k
     """INSERT OR IGNORE INTO historical_reblade_kinds (reblade_kind_ordinal, reblade_kind) VALUES
   (1, 'name-ref'), (2, 'supersedes'), (3, 'part-of'), (4, 'source'), (5, 'see'),
   (6, 'conflict'), (7, 'depends-on'), (8, 'ruled-at')""",
+    # The freeform register (content-normalization walk 1, pass 1, ruled
+    # 2026-12-19): ONE register for everything the user passes (names +
+    # bodies + notes + saga) -- the history db is append-only and lax on
+    # constraints, so a single register suffices ("it's a raw table" --
+    # no seeding, no standalone pass; born with the first family that
+    # needs it). PK0 semantics (the visit-2 record): a CLEARED value
+    # carries ordinal 0 (absent from the register -- the register holds
+    # only real values >= 1); an ABSENT value is NULL. NO FKs: the
+    # history car uses none ("zero reason to use FKs in the history car
+    # so zero reason to constraint a verb-aware ordinal") -- the
+    # ordinal is assigned VERB-AWARE at write time (the resolver
+    # registers on demand, INSERT OR IGNORE + lookup).
+    """CREATE TABLE IF NOT EXISTS historical_freeform (
+    freeform_ordinal INTEGER PRIMARY KEY,
+    freeform_text    TEXT NOT NULL UNIQUE
+)""",
+    # The uuid registry (content-normalization walk 1, pass 1; the
+    # uuid LEG of walk 2 builds on it). Born NOW for the move-note
+    # datum (the moved ruled-at reblade rows carry the OLD parent's
+    # uuid -- user ruling 2026-12-18 -- here as a verb-aware ordinal).
+    # Walk 2 extends it: the live `uuids` register + lockstep birth
+    # registration + every entity reference -> ordinal. Until then,
+    # registration is ON-DEMAND (INSERT OR IGNORE + lookup) -- the
+    # lookup finds existing registrations, so assignments stay
+    # consistent. NO FK (the history-car rule).
+    """CREATE TABLE IF NOT EXISTS historical_uuids (
+    uuid_ordinal INTEGER PRIMARY KEY,
+    uuid         TEXT NOT NULL UNIQUE
+)""",
+    # note_ordinal: the POLYMORPHIC reference (walk 1, pass 1).
+    # Reblade rows (reblade / put, / delete): the note text rides
+    # historical_freeform (PK0: cleared = 0, absent = NULL). Moved
+    # ruled-at rows (ruling / move + the split's move dispositions):
+    # the OLD parent's uuid rides historical_uuids. The view
+    # (vHistorical_reblades) resolves both ways op-aware. NO FK
+    # (the history-car rule -- verb-aware ordinals).
     """CREATE TABLE IF NOT EXISTS historical_reblades (
     history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
     write_id   TEXT(36) NOT NULL,
     reblade_kind_ordinal INTEGER NOT NULL REFERENCES historical_reblade_kinds(reblade_kind_ordinal),
     dst_uuid   TEXT(36) NOT NULL,
-    note       TEXT
+    note_ordinal INTEGER
 )""",
     # The view convention (user ruling 2026-12-19): `v<Table>` -- the
     # denormalized CHECK/REVIEW surface for the sidecar family table
@@ -639,10 +675,20 @@ FROM historical_open_items f JOIN historical_open_item_states k
     # value-shaped). Production rendering keeps the JOIN shape. NO
     # stripping aliases -- the register's disambiguated column name
     # (`reblade_kind`) is exposed as-is (the user's correction).
+    # Walk 1 pass 1: note resolves OP-AWARE -- moved ruled-at rows
+    # (kind 'ruled-at' with a non-NULL note_ordinal; clone/detach rows
+    # carry NULL and reblade_put cannot carry ruled-at, protected_kind)
+    # render the OLD parent's uuid from historical_uuids; every other
+    # row renders the freeform text from historical_freeform. A
+    # CLEARED note (note_ordinal = 0) misses both joins -> NULL.
     """CREATE VIEW IF NOT EXISTS vHistorical_reblades AS
-SELECT f.history_ordinal, f.write_id, k.reblade_kind, f.dst_uuid, f.note
-FROM historical_reblades f JOIN historical_reblade_kinds k
-  ON k.reblade_kind_ordinal = f.reblade_kind_ordinal""",
+SELECT f.history_ordinal, f.write_id, k.reblade_kind, f.dst_uuid,
+  CASE WHEN k.reblade_kind = 'ruled-at' AND f.note_ordinal IS NOT NULL
+       THEN u.uuid ELSE fr.freeform_text END AS note
+FROM historical_reblades f
+JOIN historical_reblade_kinds k ON k.reblade_kind_ordinal = f.reblade_kind_ordinal
+LEFT JOIN historical_freeform fr ON fr.freeform_ordinal = f.note_ordinal
+LEFT JOIN historical_uuids u ON u.uuid_ordinal = f.note_ordinal""",
     # Phase 2 visit 7 (the ruling family, ruled 2026-12-18): the WIDE
     # SNAPSHOT (the open_item precedent) of a ruling's content surface
     # -- ruling_name / state / ruling_body, the COMPLETE POST-PUT image as it stands

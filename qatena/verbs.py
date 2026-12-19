@@ -405,9 +405,10 @@ def _mint_events(conn, write_id, tx):
         # snapshot); `ruling / put` EDGE rows (field 'ruled-at' -- the
         # split clones + the rescue parent-gains) AND `ruling / move`
         # / `ruling / detach` -> historical_reblades (F5 UNIFIED:
-        # kind='ruled-at', dst_uuid = the parent endpoint; the note
-        # carries the OLD parent on `ruling / move` rows (ruled
-        # 2026-12-18 -- the uniform move shape), NULL elsewhere);
+        # kind='ruled-at', dst_uuid = the parent endpoint; note_ordinal
+        # carries the OLD parent's uuid (historical_uuids, walk 1 pass 1)
+        # on `ruling / move` rows (ruled 2026-12-18 -- the uniform move
+        # shape), NULL elsewhere);
         # `ruling / delete` mints ZERO family rows (the visit-2
         # precedent #5). The pen birth rides the intention family
         # (op `intention / put`).
@@ -470,7 +471,7 @@ def _mint_events(conn, write_id, tx):
                         _op_token("reblade_delete")):
                 conn.execute(
                     "INSERT INTO hist.historical_reblades "
-                    "(history_ordinal, write_id, reblade_kind_ordinal, dst_uuid, note) "
+                    "(history_ordinal, write_id, reblade_kind_ordinal, dst_uuid, note_ordinal) "
                     "VALUES (?, ?, ?, ?, ?)",
                     (hid, write_id, *family))
             elif op == _op_token("ruling", "put"):
@@ -487,7 +488,7 @@ def _mint_events(conn, write_id, tx):
                 else:
                     conn.execute(
                         "INSERT INTO hist.historical_reblades "
-                        "(history_ordinal, write_id, reblade_kind_ordinal, dst_uuid, note) "
+                        "(history_ordinal, write_id, reblade_kind_ordinal, dst_uuid, note_ordinal) "
                         "VALUES (?, ?, ?, ?, ?)",
                         (hid, write_id, *family))
             elif op in (_op_token("ruling", "move"),
@@ -496,7 +497,7 @@ def _mint_events(conn, write_id, tx):
                 # table (F5 UNIFIED)
                 conn.execute(
                     "INSERT INTO hist.historical_reblades "
-                    "(history_ordinal, write_id, reblade_kind_ordinal, dst_uuid, note) "
+                    "(history_ordinal, write_id, reblade_kind_ordinal, dst_uuid, note_ordinal) "
                     "VALUES (?, ?, ?, ?, ?)",
                     (hid, write_id, *family))
             else:
@@ -711,8 +712,10 @@ _PHASE2_STAMPS = {
     # pass (fundamentally reblades with extra rules attached; their own
     # shape is the ruling visit's business). add / remove each claim
     # ONE history row + ONE historical_reblades family row (the kind --
-    # the field, moved off the row -- + dst_uuid + the reclaimed note;
-    # remove's note is NULL, ruled 2026-12-09 -- replay doesn't care,
+    # the field, moved off the row -- + dst_uuid + the reclaimed note
+    # (walk 1 pass 1: the note text rides historical_freeform as a
+    # verb-aware ordinal); remove's note is NULL, ruled 2026-12-09 --
+    # replay doesn't care,
     # and caching the live note onto an otherwise straightforward
     # delete would make it care). dst_uuid serves both verbs (born /
     # dead endpoint -- the edge has no single-uuid identity, so the
@@ -733,7 +736,8 @@ _PHASE2_STAMPS = {
     # principle holds, the anchor uuid = the ruling; direction from
     # the op token: put = born (the split clones + the rescue
     # parent-gains), detach = dead, move = the new-value parent with
-    # the OLD parent riding note (ruled 2026-12-18 -- the uniform
+    # the OLD parent riding note_ordinal (historical_uuids -- walk 1
+    # pass 1; ruled 2026-12-18 -- the uniform
     # ruling / move shape, standalone AND split dispositions; ruled-at
     # notes are never user-facing otherwise). delete
     # mints ZERO family rows (the visit-2 precedent #5 -- replay
@@ -1322,7 +1326,9 @@ def _h_chain_split(conn, args, tx):
         # parent rides dst_uuid, the OLD parent (the source chain here)
         # rides note -- one row shape per op token, no call-site
         # exceptions (Phase 3 normalizes note into the same lookup pool).
-        tx.families[idx] = (ruled_ord, nid, sid)
+        # Walk 1 pass 1: the old parent rides historical_uuids as a
+        # verb-aware ordinal (the move-note datum; user ruling 2026-12-18).
+        tx.families[idx] = (ruled_ord, nid, _uuid_ordinal(conn, sid))
         conn.execute(
             "DELETE FROM reblades WHERE src_uuid = ? AND dst_uuid = ? "
             "AND reblade_kind_ordinal = ?",
@@ -1920,6 +1926,61 @@ def _ruling_state_ordinal(conn, value):
     return ordinal
 
 
+# The freeform resolver (content-normalization walk 1, pass 1, ruled
+# 2026-12-19): VERB-AWARE registration -- unlike the static lookups
+# above, this register carries NO seeds; the verb REGISTERS the value
+# on demand (INSERT OR IGNORE + lookup) inside the spanning tx, and the
+# per-vambrace cache makes repeat registrations free within the process.
+# Register-specific (the resolver discipline: no generic funnel).
+# Targets the SIDECAR (hist.*). PK0 lives at the call sites (a CLEARED
+# value mints ordinal 0 directly; an ABSENT one is NULL -- neither
+# touches the register).
+_FREEFORM_CACHE = {}
+
+
+def _freeform_ordinal(conn, text):
+    if not _hist_attached(conn):
+        return None  # bare unit-level conn: no family row mints anyway
+    path = conn.execute("PRAGMA database_list").fetchone()[2]
+    cache = _FREEFORM_CACHE.setdefault(path, {})
+    ordinal = cache.get(text)
+    if ordinal is None:
+        conn.execute(
+            "INSERT OR IGNORE INTO hist.historical_freeform (freeform_text) "
+            "VALUES (?)", (text,))
+        ordinal = conn.execute(
+            "SELECT freeform_ordinal FROM hist.historical_freeform "
+            "WHERE freeform_text = ?", (text,)).fetchone()["freeform_ordinal"]
+        cache[text] = ordinal
+    return ordinal
+
+
+# The uuid resolver (content-normalization walk 1, pass 1; the uuid leg
+# of walk 2 builds on it): same verb-aware shape as _freeform_ordinal --
+# on-demand registration (INSERT OR IGNORE + lookup; the lookup finds
+# existing registrations, so assignments stay consistent until walk 2's
+# lockstep birth registration lands). Register-specific; targets the
+# SIDECAR (hist.*).
+_UUID_CACHE = {}
+
+
+def _uuid_ordinal(conn, value):
+    if not _hist_attached(conn):
+        return None  # bare unit-level conn: no family row mints anyway
+    path = conn.execute("PRAGMA database_list").fetchone()[2]
+    cache = _UUID_CACHE.setdefault(path, {})
+    ordinal = cache.get(value)
+    if ordinal is None:
+        conn.execute(
+            "INSERT OR IGNORE INTO hist.historical_uuids (uuid) VALUES (?)",
+            (value,))
+        ordinal = conn.execute(
+            "SELECT uuid_ordinal FROM hist.historical_uuids "
+            "WHERE uuid = ?", (value,)).fetchone()["uuid_ordinal"]
+        cache[value] = ordinal
+    return ordinal
+
+
 def _h_reblade_put(conn, args, tx):
     src, dst = args.get("src"), args.get("dst")
     kind, note = args.get("kind"), args.get("note")
@@ -1976,7 +2037,12 @@ def _h_reblade_put(conn, args, tx):
                     (new_note, src, dst, ord_kind))
                 idx = len(tx.revisions)
                 tx.revisions.append((tx.op, src, kind, kind, kind))
-                tx.families[idx] = (ord_kind, dst, new_note)
+                # walk 1 pass 1: the POST-IMAGE note rides the freeform
+                # register -- PK0 (a clear mints ordinal 0; the register
+                # holds only real values >= 1).
+                tx.families[idx] = (ord_kind, dst,
+                                    _freeform_ordinal(conn, new_note)
+                                    if new_note is not None else 0)
                 existing = conn.execute(
                     "SELECT r.*, k.reblade_kind AS kind FROM reblades r "
                     "JOIN reblade_kinds k ON k.reblade_kind_ordinal = r.reblade_kind_ordinal "
@@ -1994,8 +2060,10 @@ def _h_reblade_put(conn, args, tx):
     _rev(tx, src, kind, None, dst)
     # the family row (visit 6): the kind ORDINAL (normalization step 2)
     # + dst + the note (the reclaimed loss); the subject (src) rides the
-    # anchor, never repeated
-    tx.families[idx] = (ord_kind, dst, note)
+    # anchor, never repeated. Walk 1 pass 1: the note text rides
+    # historical_freeform as a verb-aware ORDINAL (absent = NULL).
+    tx.families[idx] = (ord_kind, dst,
+                        _freeform_ordinal(conn, note) if note is not None else None)
     return {"reblade": _pd(src, dst, kind, note, tx.now)}
 
 
@@ -4238,8 +4306,10 @@ def _h_ruling_move(conn, args, tx):
     # 2026-12-18: ruled-at rows never use note otherwise; the transfer is
     # verb-aware, so the old parent's edge death is verb-inherent -- this
     # note is the transfer's only lossless datum, unrecoverable from the
-    # live table after the fact).
-    tx.families[idx] = (_kind_ordinal(conn, RULED_AT), to_parent, old_parent)
+    # live table after the fact). Walk 1 pass 1: the old parent rides
+    # historical_uuids as a verb-aware ordinal (user ruling 2026-12-18).
+    tx.families[idx] = (_kind_ordinal(conn, RULED_AT), to_parent,
+                        _uuid_ordinal(conn, old_parent))
     # both parents (the emptied one contributes nothing), anchored by
     # the move row
     tx.snapshot_ruling_order(conn, [old_parent, to_parent])
