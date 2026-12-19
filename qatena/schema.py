@@ -10,7 +10,7 @@ the spec (modulo the idempotency keywords).
 
 STATEMENTS = [
     """CREATE TABLE IF NOT EXISTS chain_headers (
-  id      TEXT(36) NOT NULL PRIMARY KEY,           -- UUIDv7
+  chain_id TEXT(36) NOT NULL PRIMARY KEY,          -- UUIDv7
   name    TEXT    NOT NULL UNIQUE COLLATE NOCASE,  -- alias
   created INTEGER NOT NULL,                        -- Unix ns
   updated INTEGER NOT NULL
@@ -23,21 +23,21 @@ STATEMENTS = [
   updated     INTEGER NOT NULL
 )""",
     """CREATE TABLE IF NOT EXISTS chain_intention_map (
-  chain_id   TEXT(36) NOT NULL REFERENCES chain_headers(id)  ON DELETE CASCADE,
+  chain_id   TEXT(36) NOT NULL REFERENCES chain_headers(chain_id)  ON DELETE CASCADE,
   intention_id TEXT(36) NOT NULL REFERENCES chain_intentions(intention_id) ON DELETE CASCADE,
   PRIMARY KEY (chain_id, intention_id)
 )""",
     "CREATE INDEX IF NOT EXISTS idx_csm_intention ON chain_intention_map (intention_id)",
     """CREATE TABLE IF NOT EXISTS chain_blades (
   blade_id TEXT(36) NOT NULL PRIMARY KEY,          -- UUIDv7
-  chain_id TEXT(36) NOT NULL REFERENCES chain_headers(id) ON DELETE CASCADE,
+  chain_id TEXT(36) NOT NULL REFERENCES chain_headers(chain_id) ON DELETE CASCADE,
   text     TEXT    NOT NULL,
   created  INTEGER NOT NULL,
   updated  INTEGER NOT NULL
 )""",
     "CREATE INDEX IF NOT EXISTS idx_blades_chain ON chain_blades (chain_id)",
     """CREATE TABLE IF NOT EXISTS blade_order (
-  chain_id TEXT(36) NOT NULL REFERENCES chain_headers(id) ON DELETE CASCADE,
+  chain_id TEXT(36) NOT NULL REFERENCES chain_headers(chain_id) ON DELETE CASCADE,
   blade_id TEXT(36) NOT NULL REFERENCES chain_blades(blade_id)  ON DELETE CASCADE,
   pos      INTEGER NOT NULL,
   PRIMARY KEY (chain_id, pos),

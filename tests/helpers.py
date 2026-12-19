@@ -527,10 +527,10 @@ class QatenaTestCase(unittest.TestCase):
         return {(p[0], p[1], p[2]) for p in self.reblades(**where)}
 
     def chain_ids(self, name=None):
-        sql, args = "SELECT id FROM chain_headers", ()
+        sql, args = "SELECT chain_id FROM chain_headers", ()
         if name is not None:
             sql, args = sql + " WHERE name=?", (name,)
-        return [r["id"] for r in self.conn.execute(sql, args)]
+        return [r["chain_id"] for r in self.conn.execute(sql, args)]
 
     def intention_ids(self, name=None):
         """The chain_intentions ids (name-filtered when supplied; the

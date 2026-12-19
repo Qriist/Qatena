@@ -41,7 +41,7 @@ REBLADE_FIDELITIES = ("none", "in", "out", "both")
 def _chain_stack(conn, chain_id):
     """One chain entry: header + sorted intention names + blades in pos order."""
     h = conn.execute(
-        "SELECT id, name FROM chain_headers WHERE id = ?", (chain_id,)
+        "SELECT chain_id AS id, name FROM chain_headers WHERE chain_id = ?", (chain_id,)
     ).fetchone()
     secs = [
         r["name"]
@@ -170,7 +170,7 @@ def _compute_stack_base(conn, root_uuid):
         }
 
     row = conn.execute(
-        "SELECT id, name FROM chain_headers WHERE id = ?", (root_uuid,)
+        "SELECT chain_id AS id, name FROM chain_headers WHERE chain_id = ?", (root_uuid,)
     ).fetchone()
     if row is not None:
         chain = _chain_stack(conn, row["id"])
@@ -185,7 +185,7 @@ def _compute_stack_base(conn, root_uuid):
         "o.pos AS pos, h.name AS chain_name "
         "FROM chain_blades b "
         "JOIN blade_order o ON o.chain_id = b.chain_id AND o.blade_id = b.blade_id "
-        "JOIN chain_headers h ON h.id = b.chain_id "
+        "JOIN chain_headers h ON h.chain_id = b.chain_id "
         "WHERE b.blade_id = ?",
         (root_uuid,),
     ).fetchone()

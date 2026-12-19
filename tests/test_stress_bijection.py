@@ -160,7 +160,7 @@ NONCE = [f"nonce{j:03d}" for j in range(300)]
 # the sidecar historical_blade_order snapshot instead; ruling_order the
 # same, via historical_ruling_order).
 IN_SCOPE = {
-    "chain_headers": ("id",),
+    "chain_headers": ("chain_id",),
     "chain_intentions": ("intention_id",),
     "chain_intention_map": ("chain_id", "intention_id"),
     "chain_blades": ("blade_id",),
@@ -234,7 +234,7 @@ class StressBijection(unittest.TestCase):
             cid = new_uuid7()
             name = f"{WORDS[(c * 3 + 1) % 40]} Node {c:03d}"
             conn.execute(
-                "INSERT INTO chain_headers (id, name, created, updated) "
+                "INSERT INTO chain_headers (chain_id, name, created, updated) "
                 "VALUES (?, ?, ?, ?)", (cid, name, now, now))
             self.chain_ids.append(cid)
             self.chain_names.append(name)
@@ -1047,7 +1047,9 @@ class StressBijection(unittest.TestCase):
             (cid,))]
 
     def _alive(self, table, eid):
-        idcol = {"rulings": "ruling_id", "chain_blades": "blade_id"}.get(table, "id")
+        idcol = {"chain_headers": "chain_id",
+                  "rulings": "ruling_id",
+                  "chain_blades": "blade_id"}.get(table, "id")
         return self.main.execute(
             f"SELECT 1 FROM {table} WHERE {idcol} = ?", (eid,)).fetchone() is not None
 
@@ -1119,11 +1121,11 @@ class StressBijection(unittest.TestCase):
         valid reblade_put targets)."""
         r = self._q(
             "SELECT r.src_uuid, r.dst_uuid, r.kind FROM reblades r "
-            "WHERE (EXISTS (SELECT 1 FROM chain_headers h WHERE h.id = r.dst_uuid) "
+            "WHERE (EXISTS (SELECT 1 FROM chain_headers h WHERE h.chain_id = r.dst_uuid) "
             "   OR EXISTS (SELECT 1 FROM chain_blades b WHERE b.blade_id = r.dst_uuid) "
             "   OR EXISTS (SELECT 1 FROM chain_intentions i WHERE i.intention_id = r.dst_uuid) "
             "   OR EXISTS (SELECT 1 FROM open_items o WHERE o.open_item_id = r.dst_uuid)) "
-            "  AND (EXISTS (SELECT 1 FROM chain_headers h2 WHERE h2.id = r.src_uuid) "
+            "  AND (EXISTS (SELECT 1 FROM chain_headers h2 WHERE h2.chain_id = r.src_uuid) "
             "   OR EXISTS (SELECT 1 FROM chain_blades b2 WHERE b2.blade_id = r.src_uuid) "
             "   OR EXISTS (SELECT 1 FROM chain_intentions i2 WHERE i2.intention_id = r.src_uuid) "
             "   OR EXISTS (SELECT 1 FROM open_items o2 WHERE o2.open_item_id = r.src_uuid)) "
@@ -1132,13 +1134,13 @@ class StressBijection(unittest.TestCase):
             all_rb = self._qa("SELECT COUNT(*) c FROM reblades")[0]["c"]
             dst_live = self._qa(
                 "SELECT COUNT(*) c FROM reblades r WHERE "
-                "(EXISTS (SELECT 1 FROM chain_headers h WHERE h.id = r.dst_uuid) "
+                "(EXISTS (SELECT 1 FROM chain_headers h WHERE h.chain_id = r.dst_uuid) "
                 " OR EXISTS (SELECT 1 FROM chain_blades b WHERE b.blade_id = r.dst_uuid) "
                 " OR EXISTS (SELECT 1 FROM chain_intentions i WHERE i.intention_id = r.dst_uuid) "
                 " OR EXISTS (SELECT 1 FROM open_items o WHERE o.open_item_id = r.dst_uuid))")[0]["c"]
             src_live = self._qa(
                 "SELECT COUNT(*) c FROM reblades r WHERE "
-                "(EXISTS (SELECT 1 FROM chain_headers h WHERE h.id = r.src_uuid) "
+                "(EXISTS (SELECT 1 FROM chain_headers h WHERE h.chain_id = r.src_uuid) "
                 " OR EXISTS (SELECT 1 FROM chain_blades b WHERE b.blade_id = r.src_uuid) "
                 " OR EXISTS (SELECT 1 FROM chain_intentions i WHERE i.intention_id = r.src_uuid) "
                 " OR EXISTS (SELECT 1 FROM open_items o WHERE o.open_item_id = r.src_uuid))")[0]["c"]
@@ -1181,7 +1183,7 @@ class StressBijection(unittest.TestCase):
                          {"name": "Stress Stratum Two", "no_autolink": 1}]},
                     {"touched": []})
         alpha = self._q(
-            "SELECT id FROM chain_headers WHERE name = 'Stress Alpha'")["id"]
+            "SELECT chain_id FROM chain_headers WHERE name = 'Stress Alpha'")["chain_id"]
         self._write("S3 chain_put rename", "chain_put",
                     {"id": alpha, "name": "Stress Alpha Renamed"},
                     {"touched": []})
@@ -1254,14 +1256,14 @@ class StressBijection(unittest.TestCase):
                     "blade_insert", {"chain": c1, "text": txt()},
                     {"touched": [c1]})
         c2 = self._chain_with(0)
-        cname = self._q("SELECT name FROM chain_headers WHERE id = ?",
+        cname = self._q("SELECT name FROM chain_headers WHERE chain_id = ?",
                         (c2,))["name"]
         self._write("S13 blade_insert (text = a chain name verbatim)",
                     "blade_insert",
                     {"chain": c2, "text": f"{cname} {self._next_nonce()}"},
                     {"touched": [c2]})
         b14 = self._first_blade()
-        target = self._q("SELECT name FROM chain_headers WHERE id = ?",
+        target = self._q("SELECT name FROM chain_headers WHERE chain_id = ?",
                          (self._first_chain(),))["name"]
         self._write("S14 blade_edit (new text: refs minted, stale died)",
                     "blade_edit",
@@ -1326,7 +1328,7 @@ class StressBijection(unittest.TestCase):
         self._write("S21a chain_put create (dedicated split source)",
                     "chain_put", {"name": "Stress Split Src"}, {})
         ssrc = self._q(
-            "SELECT id FROM chain_headers WHERE name = 'Stress Split Src'")["id"]
+            "SELECT chain_id FROM chain_headers WHERE name = 'Stress Split Src'")["chain_id"]
         for i in (1, 2):
             self._write(f"S21a.{i} blade_insert (split source blade)",
                         "blade_insert",

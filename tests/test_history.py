@@ -701,7 +701,7 @@ class BladeMinting(Base):
                 "SELECT updated FROM chain_blades WHERE blade_id = ?",
                 (c,)).fetchone()[0]
             header_updated = conn.execute(
-                "SELECT updated FROM chain_headers WHERE id = ?",
+                "SELECT updated FROM chain_headers WHERE chain_id = ?",
                 (a,)).fetchone()[0]
             refs = conn.execute(
                 "SELECT COUNT(*) FROM history_refs").fetchone()[0]
@@ -736,7 +736,7 @@ class BladeMinting(Base):
                 "SELECT updated FROM chain_blades WHERE blade_id = ?",
                 (c,)).fetchone()[0], blade_updated)
             self.assertEqual(conn.execute(
-                "SELECT updated FROM chain_headers WHERE id = ?",
+                "SELECT updated FROM chain_headers WHERE chain_id = ?",
                 (a,)).fetchone()[0], header_updated)
         finally:
             conn.close()
@@ -1083,7 +1083,7 @@ class ChainMinting(Base):
         conn = db.connect(self.live_path(key))
         try:
             self.assertIsNone(conn.execute(
-                "SELECT 1 FROM chain_headers WHERE id = ?", (cid,)).fetchone())
+                "SELECT 1 FROM chain_headers WHERE chain_id = ?", (cid,)).fetchone())
             self.assertIsNone(conn.execute(
                 "SELECT 1 FROM chain_blades WHERE blade_id = ?", (b1,)).fetchone())
         finally:

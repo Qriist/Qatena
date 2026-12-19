@@ -480,7 +480,7 @@ class Move(QatenaTestCase):
         before = self.log_count()
         pre = self.max_history_id()
         bumped = self.conn.execute(
-            "SELECT updated FROM chain_headers WHERE id = ?",
+            "SELECT updated FROM chain_headers WHERE chain_id = ?",
             (cid,)).fetchone()["updated"]
         res = self.verb("intention", action="move", name="Vault",
                         chain="Alpha", to_intention="Vault")
@@ -491,7 +491,7 @@ class Move(QatenaTestCase):
         self.assertEqual(self.history_ref_rows(res["write_id"]), [])
         self.assertEqual(self.section_names(cid), ["Vault"])
         self.assertEqual(self.conn.execute(
-            "SELECT updated FROM chain_headers WHERE id = ?",
+            "SELECT updated FROM chain_headers WHERE chain_id = ?",
             (cid,)).fetchone()["updated"], bumped)
         # the id form addresses the same edge
         res = self.verb("intention", action="move",

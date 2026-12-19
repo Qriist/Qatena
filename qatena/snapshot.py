@@ -90,8 +90,10 @@ def compute_mythos(conn, key):
     # chains: the composite as `list` renders it -- the bare header plus
     # the sorted intention names (blades ride their own space, with pos)
     spaces["chains"] = [
-        dict(_rec(r), intentions=_intention_names(conn, r["id"]))
-        for r in conn.execute("SELECT * FROM chain_headers ORDER BY created, id")
+        {"id" if k == "chain_id" else k: v for k, v in
+         dict(_rec(r), intentions=_intention_names(conn, r["chain_id"])).items()}
+        for r in conn.execute(
+            "SELECT * FROM chain_headers ORDER BY created, chain_id")
     ]
     blades = []
     for r in conn.execute(
@@ -100,8 +102,8 @@ def compute_mythos(conn, key):
         "h.name AS chain_name "
         "FROM chain_blades b "
         "JOIN blade_order o ON o.chain_id = b.chain_id AND o.blade_id = b.blade_id "
-        "JOIN chain_headers h ON h.id = b.chain_id "
-        "ORDER BY h.created, h.id, o.pos"
+        "JOIN chain_headers h ON h.chain_id = b.chain_id "
+        "ORDER BY h.created, h.chain_id, o.pos"
     ):
         rec = _rec(r)
         rec["chain"] = rec.pop("chain_name")
@@ -629,7 +631,7 @@ def import_mythos(vambrace_path, key, payload, source_path, saga=None):
                 _need(rec, "chains", "id", "name", "created", "updated")
                 conn.execute(
                     "INSERT INTO chain_headers "
-                    "(id, name, created, updated) VALUES (?, ?, ?, ?)",
+                    "(chain_id, name, created, updated) VALUES (?, ?, ?, ?)",
                     (rec["id"], rec["name"],
                      db.iso_to_ns(rec["created"]),
                      db.iso_to_ns(rec["updated"])))
