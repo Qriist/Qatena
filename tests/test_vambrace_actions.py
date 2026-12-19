@@ -121,12 +121,16 @@ class Base(unittest.TestCase):
         try:
             # walk-2 pass G: subject_uuid_ordinal -- JOIN-RENDER the
             # subject uuid string via the sidecar registry.
+            # walk-2 pass H: op_id -- JOIN-RENDER the token string
+            # through the seeded register (value-shaped pins hold).
             return [tuple(r) for r in sconn.execute(
                 "SELECT s.uuid, h.field, h.old_val, h.new_val, "
-                "u.uuid, h.op "
+                "u.uuid, o.op_class || ' / ' || o.op_action "
                 "FROM history h "
                 "JOIN historical_uuids u "
                 "ON u.uuid_ordinal = h.write_uuid_ordinal "
+                "JOIN historical_ops o "
+                "ON o.op_id = h.op_id "
                 "JOIN historical_uuids s "
                 "ON s.uuid_ordinal = h.subject_uuid_ordinal "
                 "ORDER BY h.history_ordinal")]
@@ -337,11 +341,15 @@ class Saga(Base):
                 "SELECT COUNT(*) FROM history").fetchone()[0]
             # walk-2 pass G: subject_uuid_ordinal -- render via the
             # sidecar registry.
+            # walk-2 pass H: op_id -- JOIN-RENDER the token string.
             row = sconn.execute(
                 "SELECT s.uuid AS subject_uuid, h.field, h.old_val, "
-                "h.new_val, h.op FROM history h "
+                "h.new_val, o.op_class || ' / ' || o.op_action AS op "
+                "FROM history h "
                 "JOIN historical_uuids s "
                 "ON s.uuid_ordinal = h.subject_uuid_ordinal "
+                "JOIN historical_ops o "
+                "ON o.op_id = h.op_id "
                 "WHERE h.history_ordinal = ?", (pre + 1,)).fetchone()
         finally:
             sconn.close()
@@ -1671,13 +1679,17 @@ class Acquire(Base):
         try:
             # walk-2 op 3: JOIN-RENDER the write uuid via the sidecar
             # registry
+            # walk-2 pass H: op_id -- JOIN-RENDER the token string.
             rev = sconn.execute(
                 "SELECT h.history_ordinal, u.uuid AS write_id, "
-                "h.write_rank_ordinal, h.op, "
+                "h.write_rank_ordinal, "
+                "o.op_class || ' / ' || o.op_action AS op, "
                 "sb.uuid AS subject_uuid, "
                 "h.field, h.old_val, h.new_val FROM history h "
                 "JOIN historical_uuids u "
                 "ON u.uuid_ordinal = h.write_uuid_ordinal "
+                "JOIN historical_ops o "
+                "ON o.op_id = h.op_id "
                 "JOIN historical_uuids sb "
                 "ON sb.uuid_ordinal = h.subject_uuid_ordinal "
                 "ORDER BY h.history_ordinal"

@@ -465,6 +465,34 @@ SIDECAR_STATEMENTS = [
   history_ordinal INTEGER,      -- the birth event (1 on a fresh lineage); the rows are the truth, this is the index
   created    INTEGER NOT NULL    -- Unix ns
 )""",
+    # the op-token register (walk 2 pass H, user rulings 2026-12-19):
+    # stage 2 of the two-stage op-token ruling (2026-12-03) -- the
+    # lookup register with DISTINCT class / action fields; history.op_id
+    # records the normalized lookup index. The (class, action) pairs
+    # mirror verbs.py's CLOSED vocabulary (_OP_TOKENS + _OP_CLASSES x
+    # the action verbs' action enums -- 2026-12-01 ruling: the
+    # vocabulary is closed, no new tokens); seeds are EXPLICIT dense
+    # ordinals in (op_class, op_action) sorted order (the
+    # historical_reblade_kinds seeded-register pattern -- the register
+    # is seeded at every sidecar bootstrap and FROZEN per vambrace;
+    # the op value is SEEDED, not verb-aware).
+    """CREATE TABLE IF NOT EXISTS historical_ops (
+  op_id     INTEGER PRIMARY KEY,  -- rowid alias, dense
+  op_class  TEXT NOT NULL,
+  op_action TEXT NOT NULL,
+  UNIQUE (op_class, op_action)
+)""",
+    """INSERT OR IGNORE INTO historical_ops (op_id, op_class, op_action) VALUES
+  (1, 'blade', 'delete'), (2, 'blade', 'edit'), (3, 'blade', 'insert'),
+  (4, 'blade', 'move'), (5, 'chain', 'delete'), (6, 'chain', 'merge'),
+  (7, 'chain', 'put'), (8, 'chain', 'split'), (9, 'intention', 'attach'),
+  (10, 'intention', 'delete'), (11, 'intention', 'detach'),
+  (12, 'intention', 'move'), (13, 'intention', 'put'),
+  (14, 'intention', 'rename'), (15, 'open_item', 'delete'),
+  (16, 'open_item', 'put'), (17, 'reblade', 'delete'), (18, 'reblade', 'put'),
+  (19, 'ruling', 'delete'), (20, 'ruling', 'detach'), (21, 'ruling', 'move'),
+  (22, 'ruling', 'put'), (23, 'vambrace', 'acquire'),
+  (24, 'vambrace', 'equip'), (25, 'vambrace', 'saga')""",
     """CREATE TABLE IF NOT EXISTS history (
   history_ordinal INTEGER PRIMARY KEY, -- dense per-event ordinal, append-only, global emission order
   write_uuid_ordinal INTEGER NOT NULL REFERENCES historical_uuids(uuid_ordinal),
@@ -473,7 +501,13 @@ SIDECAR_STATEMENTS = [
                                              -- shares it; the uuid string lives in the
                                              -- sidecar's `historical_uuids` register
   write_rank_ordinal INTEGER NOT NULL,   -- the event's 1-based ordinal within its request
-  op          TEXT NOT NULL,        -- the verb that produced this event (a batch's op, per op)
+  op_id       INTEGER NOT NULL REFERENCES historical_ops(op_id),
+                                     -- the event's op token as its register ordinal
+                                     -- (walk 2 pass H; the timeline table carries
+                                     -- FKs -- the op-3 shape; the register is
+                                     -- SEEDED, not verb-aware -- the
+                                     -- historical_reblade_kinds precedent). The
+                                     -- rendered vocabulary stays `class / action`.
   subject_uuid_ordinal INTEGER NOT NULL
     REFERENCES historical_uuids(uuid_ordinal),
                                       -- the SUBJECT entity as a registry ordinal

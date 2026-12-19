@@ -406,6 +406,9 @@ def _mint_events(conn, write_id, tx):
     # lockstep in passes A-F, so these are cached lookups in practice;
     # register-on-demand stands as the net). The handler tuples keep the
     # subject as a uuid STRING; only the rows store the ordinal.
+    # walk 2 pass H: the op token likewise -- the revision tuples
+    # keep the token STRING; the row stores its historical_ops
+    # ordinal (seeded register -- _op_id fails closed on a miss).
     first = next_history_id(conn)
     for i, (op, uuid, field, old, new) in enumerate(tx.revisions, 1):
         hid = first + i - 1
@@ -422,9 +425,9 @@ def _mint_events(conn, write_id, tx):
             field, old, new = stamp, stamp, stamp
         conn.execute(
             "INSERT INTO hist.history (history_ordinal, write_uuid_ordinal, write_rank_ordinal, "
-            "op, subject_uuid_ordinal, field, old_val, new_val, timestamp) "
+            "op_id, subject_uuid_ordinal, field, old_val, new_val, timestamp) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (hid, hist_ord, i, op, _history_uuid_ordinal(conn, uuid),
+            (hid, hist_ord, i, _op_id(conn, op), _history_uuid_ordinal(conn, uuid),
              field, old, new, tx.now))
         conn.execute(
             "INSERT INTO history_refs (history_ordinal, write_uuid_ordinal, write_rank_ordinal, "
@@ -2174,6 +2177,44 @@ def _main_uuid_ordinal(conn, value):
     return ordinal
 
 
+# The op-token resolver (walk 2 pass H, user rulings 2026-12-19): stage 2
+# of the two-stage op-token ruling -- history.op records the register
+# ORDINAL of the event's `class / action` token. Register-specific (the
+# resolver discipline: no generic funnel). The register is SEEDED at
+# sidecar bootstrap and FROZEN per vambrace -- the vocabulary is CLOSED
+# (2026-12-01 ruling), so unlike the value registers' validation_failed
+# a miss is a CODE BUG and RAISES fail-closed; there is NO verb-aware
+# registration here. The token STRING remains the vocabulary source:
+# _OP_TOKENS / _OP_CLASSES stay; the rendered vocabulary stays
+# `class / action`.
+_OP_CACHE = {}
+
+
+def _op_id(conn, token):
+    if not _hist_attached(conn):
+        return None  # bare unit-level conn: no history row mints anyway
+    path = conn.execute("PRAGMA database_list").fetchone()[2]
+    cache = _OP_CACHE.setdefault(path, {})
+    ordinal = cache.get(token)
+    if ordinal is None:
+        cls, sep, action = token.partition(" / ")
+        if not sep or not cls or not action:
+            raise RuntimeError(
+                f"op token {token!r} is not `class / action` form -- "
+                "tokens are minted by _OP_TOKENS / _op_token")
+        row = conn.execute(
+            "SELECT op_id FROM hist.historical_ops "
+            "WHERE op_class = ? AND op_action = ?", (cls, action)).fetchone()
+        if row is None:
+            raise RuntimeError(
+                f"op token {token!r} is absent from the historical_ops "
+                "register -- the vocabulary is CLOSED (2026-12-01 ruling); "
+                "an unknown token is a code bug")
+        ordinal = row["op_id"]
+        cache[token] = ordinal
+    return ordinal
+
+
 def _register_write_id(conn, write_id):
     """Lockstep birth registration (walk 2 op 2): the request's uuid
     into BOTH registries (main always; sidecar when attached -- the
@@ -2903,13 +2944,19 @@ def _search_rows(conn, space, probes):
         if not _hist_attached(conn):
             return {}
         out = {}
+        # walk 2 pass H: the op column renders through the register --
+        # the probe hits the `class / action` TOKEN STRING (the
+        # pre-normalization probe semantics), never the ordinal.
+        op_expr = "o.op_class || ' / ' || o.op_action"
         for vcol in _LOG_PROBE_COLUMNS:
+            src = op_expr if vcol == "op" else "r." + vcol
             for probe in probes:
                 for r in conn.execute(
-                    "SELECT u.uuid AS id, r." + vcol + " AS v, r.op AS n "
+                    "SELECT u.uuid AS id, (" + src + ") AS v, (" + op_expr + ") AS n "
                     "FROM hist.history r "
+                    "JOIN hist.historical_ops o ON o.op_id = r.op_id "
                     "JOIN hist.historical_uuids u ON u.uuid_ordinal = r.write_uuid_ordinal "
-                    "WHERE lower(r." + vcol + ") LIKE lower('%' || ? || '%') ESCAPE '\\'",
+                    "WHERE lower((" + src + ")) LIKE lower('%' || ? || '%') ESCAPE '\\'",
                     (_like_escaped(probe),),
                 ):
                     v = r["v"]
@@ -3233,10 +3280,12 @@ def _h_list(conn, args):
                         "created": ns_to_iso(e["created"]),
                     }
                     for e in conn.execute(
-                        "SELECT s.uuid AS uuid, r.field AS field, r.op AS op, "
+                        "SELECT s.uuid AS uuid, r.field AS field, "
+                        "o.op_class || ' / ' || o.op_action AS op, "
                         "r.old_val AS old_val, r.new_val AS new_val, "
                         "r.timestamp AS created "
                         "FROM hist.history r "
+                        "JOIN hist.historical_ops o ON o.op_id = r.op_id "
                         "JOIN hist.historical_uuids s "
                         "ON s.uuid_ordinal = r.subject_uuid_ordinal "
                         "WHERE r.write_uuid_ordinal = ? "
@@ -3481,9 +3530,11 @@ def _h_history(conn, args):
             return []
         sql = (
             "SELECT r.field AS field, r.old_val AS old, r.new_val AS new, "
-            "r.op AS op, u.uuid AS write_id, r.write_rank_ordinal AS write_index, "
+            "o.op_class || ' / ' || o.op_action AS op, "
+            "u.uuid AS write_id, r.write_rank_ordinal AS write_index, "
             "r.history_ordinal AS history_id, r.timestamp AS created "
             "FROM hist.history r "
+            "JOIN hist.historical_ops o ON o.op_id = r.op_id "
             "JOIN hist.historical_uuids u ON u.uuid_ordinal = r.write_uuid_ordinal "
             "WHERE r.subject_uuid_ordinal = "
             "(SELECT uuid_ordinal FROM hist.historical_uuids WHERE uuid = ?) "
@@ -3510,8 +3561,11 @@ def _h_history(conn, args):
             return [], None
         ops = []
         for r in conn.execute(
-                "SELECT op FROM hist.history WHERE write_uuid_ordinal = ? "
-                "ORDER BY history_ordinal", (w_ord,)):
+                "SELECT o.op_class || ' / ' || o.op_action AS op "
+                "FROM hist.history h "
+                "JOIN hist.historical_ops o ON o.op_id = h.op_id "
+                "WHERE h.write_uuid_ordinal = ? "
+                "ORDER BY h.history_ordinal", (w_ord,)):
             if r["op"] not in ops:
                 ops.append(r["op"])
         return ops, row["created"]
@@ -3531,10 +3585,12 @@ def _h_history(conn, args):
                 "created": ns_to_iso(r["created"]),
             }
             for r in conn.execute(
-                "SELECT s.uuid AS uuid, r.field AS field, r.op AS op, "
+                "SELECT s.uuid AS uuid, r.field AS field, "
+                "o.op_class || ' / ' || o.op_action AS op, "
                 "r.old_val AS old_val, r.new_val AS new_val, "
                 "r.timestamp AS created "
                 "FROM hist.history r "
+                "JOIN hist.historical_ops o ON o.op_id = r.op_id "
                 "JOIN hist.historical_uuids s "
                 "ON s.uuid_ordinal = r.subject_uuid_ordinal "
                 "WHERE r.write_uuid_ordinal = ? ORDER BY r.history_ordinal",

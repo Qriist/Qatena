@@ -21,6 +21,7 @@ from .verbs import (
     _hist_attached,
     _history_uuid_ordinal,
     _main_uuid_ordinal,
+    _op_id,
     _op_token,
     _phase2_stamp,
     _register_write_id,
@@ -1725,9 +1726,9 @@ def _call_equip(armory_dir, arguments):
                 # the resolvers register it on-demand, both registries.)
                 conn.execute(
                     "INSERT INTO hist.history (history_ordinal, write_uuid_ordinal, "
-                    "write_rank_ordinal, op, subject_uuid_ordinal, field, old_val, new_val, "
+                    "write_rank_ordinal, op_id, subject_uuid_ordinal, field, old_val, new_val, "
                     "timestamp) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (hid, hist_ord, i, op, _history_uuid_ordinal(conn, uuid),
+                    (hid, hist_ord, i, _op_id(conn, op), _history_uuid_ordinal(conn, uuid),
                      field, old, new, now))
                 conn.execute(
                     "INSERT INTO history_refs (history_ordinal, write_uuid_ordinal, "
@@ -1928,9 +1929,9 @@ def _saga_tx(conn, key, saga):
             # the resolvers register it on-demand, both registries.
             conn.execute(
                 "INSERT INTO hist.history (history_ordinal, write_uuid_ordinal, "
-                "write_rank_ordinal, op, subject_uuid_ordinal, field, old_val, new_val, timestamp) "
+                "write_rank_ordinal, op_id, subject_uuid_ordinal, field, old_val, new_val, timestamp) "
                 "VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?)",
-                (hid, hist_ord, op, _history_uuid_ordinal(conn, key),
+                (hid, hist_ord, _op_id(conn, op), _history_uuid_ordinal(conn, key),
                  stamp, stamp, stamp, db.now_ns()))
             conn.execute(
                 "INSERT INTO history_refs (history_ordinal, write_uuid_ordinal, "

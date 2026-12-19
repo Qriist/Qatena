@@ -127,13 +127,18 @@ class Equip(VambraceTestCase):
         sconn = db.connect(os.path.join(self.armory, key + ".history.db"))
         try:
             # walk-2 op 3: JOIN-RENDER via the sidecar registry
+            # walk-2 pass H: op_id -- JOIN-RENDER the token string
+            # through the seeded register (value-shaped pins hold).
             rev = sconn.execute(
                 "SELECT h.history_ordinal, u.uuid AS write_id, "
-                "h.write_rank_ordinal, h.op, "
+                "h.write_rank_ordinal, "
+                "o.op_class || ' / ' || o.op_action AS op, "
                 "sb.uuid AS subject_uuid, h.field, "
                 "h.old_val, h.new_val FROM history h "
                 "JOIN historical_uuids u "
                 "ON u.uuid_ordinal = h.write_uuid_ordinal "
+                "JOIN historical_ops o "
+                "ON o.op_id = h.op_id "
                 "JOIN historical_uuids sb "
                 "ON sb.uuid_ordinal = h.subject_uuid_ordinal "
                 "ORDER BY h.history_ordinal"

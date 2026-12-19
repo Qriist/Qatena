@@ -117,13 +117,19 @@ class Base(unittest.TestCase):
             # walk-2 pass G: history stores subject_uuid_ordinal (INTEGER,
             # FK onto historical_uuids); JOIN-RENDER the subject uuid
             # string under the subject_uuid position (sidecar registry).
+            # walk-2 pass H: op_id (FK onto the seeded historical_ops
+            # register) -- JOIN-RENDER the token string under the op
+            # position (value-shaped pins hold).
             return [tuple(r) for r in conn.execute(
                 "SELECT s.uuid, h.field, h.old_val, h.new_val, "
                 "h.history_ordinal, "
-                "u.uuid, h.write_rank_ordinal, h.op, h.timestamp "
+                "u.uuid, h.write_rank_ordinal, "
+                "o.op_class || ' / ' || o.op_action, h.timestamp "
                 "FROM history h "
                 "JOIN historical_uuids u "
                 "ON u.uuid_ordinal = h.write_uuid_ordinal "
+                "JOIN historical_ops o "
+                "ON o.op_id = h.op_id "
                 "JOIN historical_uuids s "
                 "ON s.uuid_ordinal = h.subject_uuid_ordinal "
                 "ORDER BY h.history_ordinal")]
@@ -506,12 +512,18 @@ class Span(Base):
             "write_rank_ordinal, "
             "subject_uuid_ordinal) VALUES (2, ?, 1, ?)",
             (woid_main, soid_main))
+        # walk-2 pass H: op_id (FK onto the seeded historical_ops
+        # register) -- resolve a real token at INSERT time. The span
+        # test never reads the op value (row counts only), so any
+        # registered token carries it; 'chain / put' is as good as any.
         conn.execute(
             "INSERT INTO hist.history (history_ordinal, write_uuid_ordinal, "
             "write_rank_ordinal, "
-            "op, subject_uuid_ordinal, field, old_val, new_val, timestamp) "
-            "VALUES (2, ?, 1, ?, ?, 'text', NULL, 'x', ?)",
-            (woid_hist, "span_test", soid_hist, db.now_ns()))
+            "op_id, subject_uuid_ordinal, field, old_val, new_val, timestamp) "
+            "VALUES (2, ?, 1, "
+            "(SELECT op_id FROM hist.historical_ops WHERE op_class='chain' "
+            "AND op_action='put'), ?, 'text', NULL, 'x', ?)",
+            (woid_hist, soid_hist, db.now_ns()))
         return conn
 
     def test_rollback_covers_both_files(self):
@@ -1823,12 +1835,16 @@ class HistoryResponse(Base):
             soid = conn.execute(
                 "SELECT uuid_ordinal FROM historical_uuids WHERE uuid = ?",
                 (cid,)).fetchone()[0]
+            # walk-2 pass H: op_id -- resolve the token through the
+            # seeded register at INSERT time.
             conn.execute(
                 "INSERT INTO history (history_ordinal, write_uuid_ordinal, "
                 "write_rank_ordinal, "
-                "op, subject_uuid_ordinal, field, old_val, new_val, "
+                "op_id, subject_uuid_ordinal, field, old_val, new_val, "
                 "timestamp) "
-                "VALUES (999999, ?, 1, 'chain / put', ?, 'name', 'B', "
+                "VALUES (999999, ?, 1, "
+                "(SELECT op_id FROM historical_ops WHERE op_class='chain' "
+                "AND op_action='put'), ?, 'name', 'B', "
                 "'ORPHAN', ?)",
                 (woid, soid, db.now_ns()))
         finally:

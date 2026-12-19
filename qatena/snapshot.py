@@ -38,7 +38,7 @@ from . import autoexport, db, schema, uuid7
 from .verbs import (_OP_TOKENS, _bare, _history_uuid_ordinal,
                     _intention_names, _kind_ordinal,
                     _main_uuid_ordinal, _open_item_state_ordinal,
-                    _op_token, _phase2_stamp, _register_write_id,
+                    _op_id, _op_token, _phase2_stamp, _register_write_id,
                     _ruling_state_ordinal, _vambrace_op_row, next_history_id)
 
 ALLOWED_FORMATS = autoexport.ALLOWED_FORMATS
@@ -784,9 +784,9 @@ def import_mythos(vambrace_path, key, payload, source_path, saga=None):
             # -- the vambrace family is the normalization exception.)
             conn.execute(
                 "INSERT INTO hist.history (history_ordinal, write_uuid_ordinal, "
-                "write_rank_ordinal, op, subject_uuid_ordinal, field, old_val, new_val, timestamp) "
+                "write_rank_ordinal, op_id, subject_uuid_ordinal, field, old_val, new_val, timestamp) "
                 "VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?)",
-                (hid, hist_ord, op, _history_uuid_ordinal(conn, key),
+                (hid, hist_ord, _op_id(conn, op), _history_uuid_ordinal(conn, key),
                  stamp, stamp, stamp, db.now_ns()))
             conn.execute(
                 "INSERT INTO history_refs (history_ordinal, write_uuid_ordinal, "

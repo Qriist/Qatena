@@ -530,13 +530,19 @@ class StressBijection(unittest.TestCase):
         # via the sidecar registry; wid stays the response's uuid string
         # walk-2 pass G: subject_uuid_ordinal -- the subject JOIN-RENDERs
         # via the sidecar registry too; consumers keep seeing uuid strings.
+        # walk-2 pass H: op_id (FK onto the seeded historical_ops) --
+        # JOIN-RENDER the token string under the op key; the model's
+        # matchers keep seeing the `class / action` tokens.
         return [dict(r) for r in self.hist.execute(
-            "SELECT h.history_ordinal, h.write_rank_ordinal, h.op, "
+            "SELECT h.history_ordinal, h.write_rank_ordinal, "
+            "o.op_class || ' / ' || o.op_action AS op, "
             "s.uuid AS subject_uuid, "
             "h.field, h.old_val, h.new_val "
             "FROM history h "
             "JOIN historical_uuids u "
             "ON u.uuid_ordinal = h.write_uuid_ordinal "
+            "JOIN historical_ops o "
+            "ON o.op_id = h.op_id "
             "JOIN historical_uuids s "
             "ON s.uuid_ordinal = h.subject_uuid_ordinal "
             "WHERE u.uuid = ? ORDER BY h.history_ordinal", (wid,))]

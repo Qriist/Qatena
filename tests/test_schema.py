@@ -413,22 +413,28 @@ class SidecarDdl(unittest.TestCase):
             "PRAGMA table_info(history)")}
         self.assertEqual(
             list(cols),
-            ["history_ordinal", "write_uuid_ordinal", "write_rank_ordinal", "op",
-             "subject_uuid_ordinal",
+            ["history_ordinal", "write_uuid_ordinal", "write_rank_ordinal",
+             "op_id", "subject_uuid_ordinal",
              "field", "old_val", "new_val", "timestamp"])
         self.assertEqual(cols["write_uuid_ordinal"], "INTEGER")
         self.assertEqual(cols["write_rank_ordinal"], "INTEGER")
         # walk-2 pass G: the subject is a registry ordinal (FK
         # historical_uuids)
         self.assertEqual(cols["subject_uuid_ordinal"], "INTEGER")
-        self.assertEqual(cols["op"], "TEXT")
+        # walk-2 pass H: the op is a register ordinal (FK
+        # historical_ops) -- the timeline-FK shape
+        self.assertEqual(cols["op_id"], "INTEGER")
+        sql = self.conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' "
+            "AND name = 'history'").fetchone()["sql"]
+        self.assertIn("REFERENCES historical_ops(op_id)", sql)
         self.assertNotIn("id", cols)
         self.assertNotIn("log_id", cols)
         notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
             "PRAGMA table_info(history)")}
         self.assertEqual(notnull["write_uuid_ordinal"], 1)
         self.assertEqual(notnull["write_rank_ordinal"], 1)
-        self.assertEqual(notnull["op"], 1)
+        self.assertEqual(notnull["op_id"], 1)
         self.assertEqual(notnull["subject_uuid_ordinal"], 1)
         self.assertEqual(notnull["field"], 1)
         self.assertEqual(notnull["timestamp"], 1)
@@ -934,6 +940,35 @@ class SidecarDdl(unittest.TestCase):
             (1, "name-ref"), (2, "supersedes"), (3, "part-of"),
             (4, "source"), (5, "see"), (6, "conflict"), (7, "depends-on"),
             (8, "ruled-at")])
+
+    def test_historical_ops_columns_and_seed(self):
+        # the sidecar's self-contained op register (walk-2 pass H):
+        # seeded at bootstrap with explicit dense ordinals over the
+        # CLOSED verb vocabulary; history.op_id FKs onto it
+        cols = {r["name"]: r["type"] for r in self.conn.execute(
+            "PRAGMA table_info(historical_ops)")}
+        self.assertEqual(list(cols),
+                         ["op_id", "op_class", "op_action"])
+        notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
+            "PRAGMA table_info(historical_ops)")}
+        self.assertEqual(notnull["op_class"], 1)
+        self.assertEqual(notnull["op_action"], 1)
+        pk = [r["name"] for r in self.conn.execute(
+            "PRAGMA table_info(historical_ops)") if r["pk"]]
+        self.assertEqual(pk, ["op_id"])
+        sql = self.conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' "
+            "AND name = 'historical_ops'").fetchone()["sql"]
+        self.assertIn("UNIQUE (op_class, op_action)", sql)
+        n = self.conn.execute(
+            "SELECT COUNT(*) FROM historical_ops").fetchone()[0]
+        self.assertEqual(n, 25)
+        # known pairs (the register seeds sorted by (op_class,
+        # op_action): blade/delete leads; vambrace/saga is the 25th)
+        got = [(r["op_class"], r["op_action"]) for r in self.conn.execute(
+            "SELECT op_class, op_action FROM historical_ops "
+            "WHERE op_id IN (1, 25) ORDER BY op_id")]
+        self.assertEqual(got, [("blade", "delete"), ("vambrace", "saga")])
 
     def test_historical_reblades_pk_and_fk(self):
         # history_ordinal is the PK (1:1 with the claiming history row) and

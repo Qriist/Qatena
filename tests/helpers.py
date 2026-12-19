@@ -135,12 +135,18 @@ class QatenaTestCase(unittest.TestCase):
         # onto historical_uuids); this helper JOIN-RENDERS the subject uuid
         # string under the subject_uuid position -- the pins stay VALUE-shaped
         # -- and the uuid filter accepts a uuid string (sidecar registry).
-        sql = ("SELECT h.history_ordinal, u.uuid, h.write_rank_ordinal, h.op, "
+        # walk-2 pass H: history stores op_id (INTEGER, FK onto the
+        # seeded historical_ops register); JOIN-RENDER the token string
+        # under the op position -- the pins stay VALUE-shaped.
+        sql = ("SELECT h.history_ordinal, u.uuid, h.write_rank_ordinal, "
+               "o.op_class || ' / ' || o.op_action, "
                "s.uuid, h.field, "
                "h.old_val, h.new_val, h.timestamp "
                "FROM hist.history h "
                "JOIN hist.historical_uuids u "
                "ON u.uuid_ordinal = h.write_uuid_ordinal "
+               "JOIN hist.historical_ops o "
+               "ON o.op_id = h.op_id "
                "JOIN hist.historical_uuids s "
                "ON s.uuid_ordinal = h.subject_uuid_ordinal")
         if uuid is not None:
