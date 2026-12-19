@@ -45,7 +45,7 @@ class DeflectedTestCase(QatenaTestCase):
         for k, v in where.items():
             sql += f" AND {k} = ?"
             params.append(v)
-        return self.conn.execute(sql + " ORDER BY id", params).fetchall()
+        return self.conn.execute(sql + " ORDER BY deflected_write_ordinal", params).fetchall()
 
     def stored_writes(self):
         # deflection mints no timeline row and occupies no write id
@@ -377,7 +377,7 @@ class ListSpace(DeflectedTestCase):
     def test_cleared_record_shape(self):
         self._fail()
         row = self.rows()[0]
-        self.verb("deflected_write", action="clear", id=row["id"])
+        self.verb("deflected_write", action="clear", id=row["deflected_write_ordinal"])
         rec = self.verb("list", space="deflected_write")["items"][0]
         self.assertEqual(rec["state"], "cleared")
         self.assertRegex(rec["cleared_at"], ISO_RE)
@@ -389,7 +389,7 @@ class ListSpace(DeflectedTestCase):
                                        filter={"state": "pending"})["items"]), 1)
         self.assertEqual(len(self.verb("list", space="deflected_write",
                                        filter={"state": "cleared"})["items"]), 0)
-        self.verb("deflected_write", action="clear", id=row["id"])
+        self.verb("deflected_write", action="clear", id=row["deflected_write_ordinal"])
         self.assertEqual(len(self.verb("list", space="deflected_write",
                                        filter={"state": "cleared"})["items"]), 1)
         self.assertEqual(len(self.verb("list", space="deflected_write",
@@ -420,8 +420,8 @@ class ListSpace(DeflectedTestCase):
             self.route("blade_insert", chain="C1", text=f"b{i}", index=1)  # 3 pending rows
         res = self.verb("list", space="deflected_write", limit=2, offset=0)
         ids = [r["id"] for r in res["items"]]
-        all_ids = [r["id"] for r in self.rows()]
-        self.assertEqual(ids, all_ids[:2])  # ORDER BY id ASC
+        all_ids = [r["deflected_write_ordinal"] for r in self.rows()]
+        self.assertEqual(ids, all_ids[:2])  # ORDER BY deflected_write_ordinal ASC
         res = self.verb("list", space="deflected_write", limit=5, offset=2)
         self.assertEqual([r["id"] for r in res["items"]], all_ids[2:])
 
@@ -436,10 +436,10 @@ class ClearTool(DeflectedTestCase):
 
     def test_clear_by_id(self):
         row = self._pending_row()
-        res = self.verb("deflected_write", action="clear", id=row["id"])
+        res = self.verb("deflected_write", action="clear", id=row["deflected_write_ordinal"])
         self.assertEqual(set(res), {"cleared", "count", "write_id"})
         self.assertEqual(res["count"], 1)
-        self.assertEqual(res["cleared"][0]["id"], row["id"])
+        self.assertEqual(res["cleared"][0]["id"], row["deflected_write_ordinal"])
         self.assertEqual(res["cleared"][0]["state"], "cleared")
         self.assertRegex(res["cleared"][0]["cleared_at"], ISO_RE)
         self.assertEqual(len(self.rows(state="pending")), 0)
@@ -458,13 +458,13 @@ class ClearTool(DeflectedTestCase):
         gid = rows[0]["group_id"]
         res = self.verb("deflected_write", action="clear", group_id=gid)
         self.assertEqual(res["count"], 2)
-        self.assertEqual(sorted(r["id"] for r in res["cleared"]), sorted(r["id"] for r in rows))
+        self.assertEqual(sorted(r["id"] for r in res["cleared"]), sorted(r["deflected_write_ordinal"] for r in rows))
         self.assertEqual(len(self.rows(state="pending")), 0)
 
     def test_both_or_neither_validation_failed(self):
         row = self._pending_row()
         self.expect_error("validation_failed", "deflected_write",
-                          action="clear", id=row["id"], group_id=row["group_id"] or "g")
+                          action="clear", id=row["deflected_write_ordinal"], group_id=row["group_id"] or "g")
         # neither (row is single: group_id None — pass id=None explicitly is absent, so
         # use a group row)
         self.route("batch", ops=[
@@ -474,7 +474,7 @@ class ClearTool(DeflectedTestCase):
         gid = next(r["group_id"] for r in self.rows() if r["group_id"] is not None)
         self.expect_error("validation_failed", "deflected_write", action="clear")
         self.expect_error("validation_failed", "deflected_write",
-                          action="clear", id=row["id"], group_id=gid)
+                          action="clear", id=row["deflected_write_ordinal"], group_id=gid)
         # nothing was cleared
         self.assertEqual(len(self.rows(state="pending")), 3)
 
@@ -491,10 +491,10 @@ class ClearTool(DeflectedTestCase):
 
     def test_idempotent_on_already_cleared(self):
         row = self._pending_row()
-        first = self.verb("deflected_write", action="clear", id=row["id"])
-        second = self.verb("deflected_write", action="clear", id=row["id"])
+        first = self.verb("deflected_write", action="clear", id=row["deflected_write_ordinal"])
+        second = self.verb("deflected_write", action="clear", id=row["deflected_write_ordinal"])
         self.assertEqual(second["count"], 1)
-        self.assertEqual(second["cleared"][0]["id"], row["id"])
+        self.assertEqual(second["cleared"][0]["id"], row["deflected_write_ordinal"])
         self.assertEqual(second["cleared"][0]["state"], "cleared")
         # same cleared_at (not re-stamped by the idempotent pass)
         self.assertEqual(first["cleared"][0]["cleared_at"], second["cleared"][0]["cleared_at"])

@@ -1517,7 +1517,7 @@ class StressBijection(unittest.TestCase):
             self.assertEqual(res["error"]["code"], "protected_kind")
             rows = self._qa(
                 "SELECT op, state, group_id, error FROM deflected_writes "
-                "ORDER BY id DESC LIMIT 5")
+                "ORDER BY deflected_write_ordinal DESC LIMIT 5")
             self.assertEqual(
                 [r["op"] for r in rows],
                 ["reblade_delete", "reblade_put", "ruling", "ruling",
@@ -1685,18 +1685,18 @@ class StressBijection(unittest.TestCase):
             self.assertTrue(is_err, res)
             self.assertEqual(res["error"]["code"], "invalid_index")
             row = self._q(
-                "SELECT id, op, state, group_id FROM deflected_writes "
-                "ORDER BY id DESC LIMIT 1")
+                "SELECT deflected_write_ordinal, op, state, group_id FROM deflected_writes "
+                "ORDER BY deflected_write_ordinal DESC LIMIT 1")
             self.assertEqual(
                 (row["op"], row["state"], row["group_id"]),
                 ("blade_move", "pending", None),
                 "the deflection cache must park the failed write's args")
             res, is_err = server._call_routed(self._tmp, "deflected_write", {
-                "action": "clear", "id": row["id"], "vambrace": self._key})
+                "action": "clear", "id": row["deflected_write_ordinal"], "vambrace": self._key})
             self.assertFalse(is_err, res)
             self.assertEqual(
-                self._q("SELECT state FROM deflected_writes WHERE id = ?",
-                        (row["id"],))["state"], "cleared")
+                self._q("SELECT state FROM deflected_writes WHERE deflected_write_ordinal = ?",
+                        (row["deflected_write_ordinal"],))["state"], "cleared")
 
         # -- seeded random tail: the same invariants over scale -----------
         for i in range(30):

@@ -42,6 +42,18 @@ class Bootstrap(QatenaTestCase):
         self.assertEqual(
             self.conn.execute("SELECT COUNT(*) c FROM chain_headers").fetchone()["c"], 0)
 
+    def test_deflected_writes_columns(self):
+        # 2026-12-18 naming pass (digit-based ordinals): the dense id
+        # column is deflected_write_ordinal -- NOT a UUID, never a
+        # reblade endpoint; the API/render term stays "id" (deferred pass)
+        cols = {r["name"]: r["type"] for r in self.conn.execute(
+            "PRAGMA table_info(deflected_writes)")}
+        self.assertEqual(
+            list(cols),
+            ["deflected_write_ordinal", "created", "group_id", "op",
+             "args", "error", "state", "cleared_at"])
+        self.assertEqual(cols["deflected_write_ordinal"], "INTEGER")
+
     def test_ruling_order_columns(self):
         # the fourth ordering axis (ruled 2026-12-03): the main-db slot
         # table, essentially identical to blade_order -- the parent is

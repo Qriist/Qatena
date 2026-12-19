@@ -1627,7 +1627,7 @@ class ServerPath(QatenaTestCase):
             else:
                 sql += f" AND {k} = ?"
                 args.append(v)
-        return self.conn.execute(sql + " ORDER BY id", args).fetchall()
+        return self.conn.execute(sql + " ORDER BY deflected_write_ordinal", args).fetchall()
 
     def test_sole_pen_refusal_deflected(self):
         c1 = self._mk_chain("Alpha")

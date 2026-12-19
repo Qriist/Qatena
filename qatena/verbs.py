@@ -2586,7 +2586,7 @@ def _h_list(conn, args):
     elif space == "deflected_write":
         select = "SELECT * FROM deflected_writes WHERE "
         from_where = "FROM deflected_writes WHERE "
-        order = "ORDER BY id"
+        order = "ORDER BY deflected_write_ordinal"
         if "state" in filt:
             where_parts.append("state = ?")
             params.append(filt["state"])
@@ -3011,7 +3011,10 @@ def _h_history(conn, args):
 
 def _deflected_record(row):
     """A deflected_writes row as a bare record: NULLs omitted, ns rendered
-    ISO-8601 at the surface, args re-parsed from canonical JSON to an object."""
+    ISO-8601 at the surface, args re-parsed from canonical JSON to an object.
+    The ordinal column renders under its API key 'id' (the dedicated API
+    pass -- user ruling 2026-12-18: the API returns the actual type, e.g.
+    chain_id -- is deferred until the columns are solidified)."""
     rec = {}
     for k in row.keys():
         v = row[k]
@@ -3024,7 +3027,7 @@ def _deflected_record(row):
                 v = json.loads(v)
             except (TypeError, ValueError):
                 pass  # leave the raw canonical string (should never happen)
-        rec[k] = v
+        rec["id" if k == "deflected_write_ordinal" else k] = v
     return rec
 
 
@@ -3050,8 +3053,9 @@ def _h_deflected_write(conn, args, tx):
     if (row_id is None) == (group_id is None):
         raise VerbError("validation_failed", "deflected_write clear requires exactly one of id or group_id")
     if row_id is not None:
-        cond, where = "id = ?", (row_id,)
-        target = f"id {row_id}"
+        cond, where = "deflected_write_ordinal = ?", (row_id,)
+        target = f"id {row_id}"  # the message speaks the API's term; the
+                                 # column is the ordinal (API pass deferred)
     else:
         cond, where = "group_id = ?", (group_id,)
         target = f"group {group_id}"

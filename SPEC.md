@@ -342,7 +342,7 @@ speculative indexes. `search` is LIKE-probe based in v1 (FTS5 is a later optimiz
 
 ```sql
 CREATE TABLE IF NOT EXISTS deflected_writes (
-  id          INTEGER PRIMARY KEY AUTOINCREMENT,  -- dense id; NOT a UUID; never a reblade endpoint
+  deflected_write_ordinal  INTEGER PRIMARY KEY AUTOINCREMENT,  -- dense ordinal (digit-based, per the 2026-12-18 naming convention: <thing>_ordinal); NOT a UUID; never a reblade endpoint
   created     INTEGER NOT NULL,                   -- Unix ns
   group_id    TEXT(36),                           -- UUIDv7; shared by the ops of one failed batch; NULL for a single call
   op          TEXT    NOT NULL,                   -- verb name; for batch rows: the op's name
@@ -1648,7 +1648,14 @@ stands on this.
   touched). Same time window as the history page when history rows exist; else
   default 20, as before.
 
-**Response keys vs storage columns.** The API contract is KEPT: the `history` verb still renders the `write_index` / `history_id` keys and the genesis frames' `history_id`, `list`'s log space still renders and filters on the entity's `uuid` key (the `uuid` filter key stays) — the Stage 1 naming pass (user directive 2026-12-18) renamed only the `history` / `history_refs` STORAGE columns (`history_ordinal` / `write_ordinal` / `subject_uuid`); the SQL reads through aliases (e.g. `r.write_ordinal AS write_index`), so the response shapes are unchanged. Stage 1b (same day, user directive) extended the rename to every OTHER column that directly corresponds to `history.history_ordinal` and shares its exact name — the ten family tables' own PK columns, the two order twins' anchor columns, and `genesis.history_ordinal` — while the response keys stay: the genesis frames' `history_id` key and the history rows' `history_id` key render through `history_ordinal AS history_id` aliases.
+**Response keys vs storage columns.** The API contract is KEPT: the `history` verb still renders the `write_index` / `history_id` keys and the genesis frames' `history_id`, `list`'s log space still renders and filters on the entity's `uuid` key (the `uuid` filter key stays) — the Stage 1 naming pass (user directive 2026-12-18) renamed only the `history` / `history_refs` STORAGE columns (`history_ordinal` / `write_ordinal` / `subject_uuid`); the SQL reads through aliases (e.g. `r.write_ordinal AS write_index`), so the response shapes are unchanged. Stage 1b (same day, user directive) extended the rename to every OTHER column that directly corresponds to `history.history_ordinal` and shares its exact name — the ten family tables' own PK columns, the two order twins' anchor columns, and `genesis.history_ordinal` — while the response keys stay: the genesis frames' `history_id` key and the history rows' `history_id` key render through `history_ordinal AS history_id` aliases. Stage 2 (same day, user
+ruling 2026-12-18 — the ordinals stage, under the governing convention "ids that
+are uuid-based can retain the '<thing>_id' moniker. The rare ids that are
+digit-based will be `<thing>_ordinal`.") renamed the ONE remaining digit-based
+ID column: `deflected_writes.id` → `deflected_write_ordinal` (AUTOINCREMENT kept,
+column stays first). The deflected-row renderer maps the column BACK to the `id`
+response key (the bare records under `list` space `deflected_write` and the clear
+response), and the `deflected_write` tool's `id` parameter is unchanged — the API pass is deferred (user ruling 2026-12-18).
 
 No live state in the response: current state is `get`'s single plane, and this
 shape carries no `include_live`.
@@ -2109,7 +2116,9 @@ satisfying write's own rows already record the op.
 **Read** — the generic `list` verb, space `deflected_write` (filters `state` / `since` /
 `until`; other keys warned-and-ignored; `search` does **not** probe `args`). Records are
 bare — NULLs omitted, ns rendered ISO, `args` re-parsed from canonical JSON to an object
-— `ORDER BY id`, standard `limit` / `offset`.
+— `ORDER BY deflected_write_ordinal`, standard `limit` / `offset`. The row RENDERS
+under its `id` key: the record mapper maps the storage column back to the API's
+term (the API pass is deferred — §3.17's "Response keys vs storage columns").
 
 **Erase** — this verb, `action: "clear"`, the only v1 action (action-driven, open_item
 pattern — growth slot). **Exactly one of `id` / `group_id`** (both or neither →
@@ -2118,7 +2127,9 @@ Idempotent on already-cleared rows (returned, no error); nothing matches → `no
 Flips `pending` → `cleared` + `cleared_at`; one small RW transaction; no `history` rows
 (the cleared rows are the record). Response: `{ "cleared": [ …bare rows… ], "count":
 <rows addressed>, "write_id": … }` — `count` is rows addressed, including rows an
-auto-clear already flipped.
+auto-clear already flipped. The `id` parameter and the error text keep the API's
+term — they address the row's `deflected_write_ordinal` storage column (Stage 2
+renamed the column only; the API pass is deferred).
 
 **`replay` is REJECTED** (user-directed; a standing invariant, not a deferred item).
 Blind re-drive of stored ops risks semantic mangling: creative work is not financial

@@ -128,7 +128,7 @@ STATEMENTS = [
   PRIMARY KEY (root_uuid, emit_path)
 )""",
     """CREATE TABLE IF NOT EXISTS deflected_writes (
-  id          INTEGER PRIMARY KEY AUTOINCREMENT,  -- dense id, like the timeline's write id; NOT a UUID; never a reblade endpoint
+  deflected_write_ordinal INTEGER PRIMARY KEY AUTOINCREMENT,  -- dense ordinal (digit-based, per the 2026-12-18 naming convention: <thing>_ordinal); NOT a UUID; never a reblade endpoint
   created     INTEGER NOT NULL,                   -- Unix ns
   group_id    TEXT(36),                           -- UUIDv7; shared by the ops of one failed batch; NULL for a single call
   op          TEXT    NOT NULL,                   -- verb name; for batch rows: the op's name

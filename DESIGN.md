@@ -300,6 +300,8 @@ The armory verb `vambrace` (multi-vambrace routing, above) hosts **10 actions**:
   content-write call (verb + canonical args) is parked per-vambrace in the `deflected_writes`
   table — read through `list` (space `deflected_write`), auto-cleared in-transaction by an
   identical successful write. Memory, not an execution queue: `replay` is rejected (SPEC §3.20).
+  The row's storage column is `deflected_write_ordinal` (the dense digit-based id, Stage 2 naming
+  pass, user ruling 2026-12-18); records render under the API's `id` key — the API pass is deferred.
 
 **Reads**
 - `get` — any UUID; chains return composite (header + ordered blades + intention names), others bare

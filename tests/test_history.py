@@ -1403,8 +1403,8 @@ class NeverMints(Base):
         conn = db.connect(self.live_path(key))
         try:
             dw_id = conn.execute(
-                "SELECT id FROM deflected_writes WHERE state = 'pending'"
-            ).fetchone()["id"]
+                "SELECT deflected_write_ordinal FROM deflected_writes WHERE state = 'pending'"
+            ).fetchone()["deflected_write_ordinal"]
         finally:
             conn.close()
         self.assertIsNotNone(dw_id)
