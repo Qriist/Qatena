@@ -67,7 +67,7 @@ BLADE_STAMP = "[PHASE 2][COMPLETE]"
 # the intention family's stamp (COMPLETE -- confirmed 2026-12-06; the
 # pen birth rides this token since the 2026-12-18 carrier ruling: the
 # pen is an intention row, its name + no_autolink ride
-# historical_chain_intentions)
+# historical_intentions)
 INTENTION_STAMP = "[PHASE 2][COMPLETE]"
 
 # the ruling family's stamp (Phase 2 visit 7, ruled 2026-12-18: the four
@@ -483,10 +483,10 @@ class RulingDetach(QatenaTestCase):
         self.assertEqual(len(pen), 1)
         pen = pen[0]
         # the pen birth rides the INTENTION family (user ruling
-        # 2026-12-18: the pen is a chain_intentions row, not a chain):
+        # 2026-12-18: the pen is a intentions row, not a chain):
         # op intention / put -- a COMPLETE-stamped token (the intention
         # family is confirmed); its name + no_autolink ride
-        # historical_chain_intentions, NOT the chain-header family
+        # historical_intentions, NOT the chain-header family
         self.assertEqual(rows, [
             ("intention / put", pen, INTENTION_STAMP, INTENTION_STAMP,
              INTENTION_STAMP),
@@ -724,7 +724,7 @@ class RulingDelete(QatenaTestCase):
 
 class IntentionParent(QatenaTestCase):
     """Intentions are valid ruling parents (user ruling 2026-12-18): the
-    parent-resolution space gains chain_intentions, and the verb surface
+    parent-resolution space gains intentions, and the verb surface
     treats an intention parent like any other -- the same rows, edges,
     slots, and snapshots, behind the same gates."""
 
@@ -1031,7 +1031,7 @@ class OrphanPenIntention(QatenaTestCase):
         res = self.verb("intention", action="delete", id=pen)
         self.assertEqual(res["id"], pen)
         self.assertIsNone(self.conn.execute(
-            "SELECT 1 FROM chain_intentions WHERE intention_id = ?",
+            "SELECT 1 FROM intentions WHERE intention_id = ?",
             (pen,)).fetchone())
         # the next orphanage re-mints the pen (lookup-then-birth): a
         # NEW uuid stands under the same name
@@ -1395,7 +1395,7 @@ class SplitRulings(QatenaTestCase):
         # the intention ride-along row carries the NEW intention's uuid
         # (the entity mint, family op `intention`)
         iid = self.conn.execute(
-            "SELECT intention_id FROM chain_intentions WHERE name = 'Fresh Stratum'"
+            "SELECT intention_id FROM intentions WHERE name = 'Fresh Stratum'"
         ).fetchone()["intention_id"]
         rows = _rows_for_wid(self, res["write_id"])
         self.assertEqual(rows[0],

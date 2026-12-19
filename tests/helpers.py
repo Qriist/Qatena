@@ -242,11 +242,11 @@ class QatenaTestCase(unittest.TestCase):
         return [r[0] for r in self.conn.execute(sql, args).fetchall()]
 
     def intention_family_rows(self, history_id=None):
-        """The sidecar's historical_chain_intentions rows as
+        """The sidecar's historical_intentions rows as
         (history_ordinal, name, no_autolink) in rowid (insertion) order --
         the Phase 2 visit 3 family rows (ruled 2026-12-06, wide
         snapshot): the COMPLETE POST-PUT image of the claimed
-        chain_intentions row's ENTIRE content surface (name +
+        intentions row's ENTIRE content surface (name +
         no_autolink; the subject uuid rides the anchor row -- "derived
         on the JOIN walk", so the table carries no intention_id), 1:1
         with the claiming main row via the history_ordinal PK. The double
@@ -257,7 +257,7 @@ class QatenaTestCase(unittest.TestCase):
         if getattr(self, "_sidecar", None) is None:
             return []
         sql = ("SELECT history_ordinal, name, no_autolink "
-               "FROM hist.historical_chain_intentions WHERE 1=1")
+               "FROM hist.historical_intentions WHERE 1=1")
         args = []
         if history_id is not None:
             sql += " AND history_ordinal=?"
@@ -272,7 +272,7 @@ class QatenaTestCase(unittest.TestCase):
         equal the request that minted its anchor main row."""
         if getattr(self, "_sidecar", None) is None:
             return []
-        sql = ("SELECT write_id FROM hist.historical_chain_intentions "
+        sql = ("SELECT write_id FROM hist.historical_intentions "
                "WHERE 1=1")
         args = []
         if history_id is not None:
@@ -533,21 +533,21 @@ class QatenaTestCase(unittest.TestCase):
         return [r["chain_id"] for r in self.conn.execute(sql, args)]
 
     def intention_ids(self, name=None):
-        """The chain_intentions ids (name-filtered when supplied; the
+        """The intentions ids (name-filtered when supplied; the
         name is UNIQUE COLLATE NOCASE, so a name lookup yields 0 or 1)."""
-        sql, args = "SELECT intention_id FROM chain_intentions", ()
+        sql, args = "SELECT intention_id FROM intentions", ()
         if name is not None:
             sql, args = sql + " WHERE name=?", (name,)
         return [r["intention_id"] for r in self.conn.execute(sql, args)]
 
     def section_names(self, chain_id):
         return [r["name"] for r in self.conn.execute(
-            "SELECT s.name FROM chain_intention_map m JOIN chain_intentions s ON s.intention_id=m.intention_id "
+            "SELECT s.name FROM chain_intention_map m JOIN intentions s ON s.intention_id=m.intention_id "
             "WHERE m.chain_id=? ORDER BY s.name COLLATE NOCASE", (chain_id,))]
 
     def section_no_autolink(self, name):
         r = self.conn.execute(
-            "SELECT no_autolink FROM chain_intentions WHERE name=?", (name,)).fetchone()
+            "SELECT no_autolink FROM intentions WHERE name=?", (name,)).fetchone()
         return r["no_autolink"] if r else None
 
     # -- direct inserts for spaces with no v1 write verb ---------------------
@@ -585,7 +585,7 @@ class QatenaTestCase(unittest.TestCase):
     def insert_section(self, name, no_autolink=0):
         sid, now = new_uuid7(), self._now()
         self.conn.execute(
-            "INSERT INTO chain_intentions "
+            "INSERT INTO intentions "
             "(intention_id,name,no_autolink,created,updated) "
             "VALUES (?,?,?,?,?)",
             (sid, name, no_autolink, now, now))

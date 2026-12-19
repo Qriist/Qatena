@@ -348,7 +348,7 @@ class AutoexportTests(QatenaTestCase):
         c2 = self._make_chain("Beta", ("b1",), intentions=[{"name": "Arc"},
                                                          {"name": "Side"}])
         arc = self.conn.execute(
-            "SELECT intention_id FROM chain_intentions WHERE name = 'Arc'").fetchone()["intention_id"]
+            "SELECT intention_id FROM intentions WHERE name = 'Arc'").fetchone()["intention_id"]
         out_sec = os.path.join(self._tmp, "arc.md")
         out_chain = os.path.join(self._tmp, "beta.md")
         p, e = self._register(arc, out_sec, emit_format="md")

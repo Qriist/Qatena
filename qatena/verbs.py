@@ -53,7 +53,7 @@ class VerbError(Exception):
 # and state registers are NOT endpoints.
 _ENDPOINTS = (
     ("chain", "chains", "name"),
-    ("intention", "chain_intentions", "name"),
+    ("intention", "intentions", "name"),
     ("blade", "blades", None),   # no name column; reported as its chain's name
     ("open_item", "open_items", "name"),
     ("ruling", "rulings", "name"),
@@ -71,7 +71,7 @@ def _resolve_endpoint(conn, uuid):
             ).fetchone()
         else:
             idcol = {"chains": "chain_id",
-                     "chain_intentions": "intention_id",
+                     "intentions": "intention_id",
                      "open_items": "open_item_id",
                      "rulings": "ruling_id"}.get(table, "id")
             row = conn.execute(
@@ -178,7 +178,7 @@ def _intention_names(conn, chain_id):
         r["name"]
         for r in conn.execute(
             "SELECT s.name FROM chain_intention_map m "
-            "JOIN chain_intentions s ON s.intention_id = m.intention_id "
+            "JOIN intentions s ON s.intention_id = m.intention_id "
             "WHERE m.chain_id = ? ORDER BY s.name COLLATE NOCASE",
             (chain_id,),
         )
@@ -272,7 +272,7 @@ class _Tx:
         # revision's INDEX -> its family row's column VALUES (visit 2:
         # open_item / put -> historical_open_items, the wide snapshot:
         # the complete post-put image of the row's ten content columns;
-        # visit 3: intention / put -> historical_chain_intentions, the
+        # visit 3: intention / put -> historical_intentions, the
         # wide snapshot of name + no_autolink), landed by _mint_events
         # in the same spanning tx, anchored on the revision's minted
         # history_ordinal (+ the request's write_id, the double anchor). A
@@ -380,7 +380,7 @@ def _mint_events(conn, write_id, tx):
         # the full-bijection subject set. The op picks the table:
         # visit 2 `open_item / put` -> historical_open_items (the ten
         # content columns); visit 3 `intention / put` AND
-        # `intention / rename` -> historical_chain_intentions (name +
+        # `intention / rename` -> historical_intentions (name +
         # no_autolink -- the row's entire content surface; ride-along
         # mints land here too; the rename's post-image -- the new name
         # + the traveling flag -- rides the SAME table); `intention /
@@ -416,7 +416,7 @@ def _mint_events(conn, write_id, tx):
             if op in (_op_token("intention", "put"),
                       _op_token("intention", "rename")):
                 conn.execute(
-                    "INSERT INTO hist.historical_chain_intentions "
+                    "INSERT INTO hist.historical_intentions "
                     "(history_ordinal, write_id, name, no_autolink) "
                     "VALUES (?, ?, ?, ?)",
                     (hid, write_id, *family))
@@ -628,7 +628,7 @@ _PHASE2_STAMPS = {
     # + attach + move -- CONFIRMED by the user 2026-12-06 ("good to
     # flip the intention family to COMPLETE"; the stamp flip landed
     # the same day): the put's AND the rename's
-    # payload live in historical_chain_intentions (the wide snapshot:
+    # payload live in historical_intentions (the wide snapshot:
     # name + no_autolink -- the row's entire content surface; ride-along
     # mints land there too, the family op; the rename's post-image -- the
     # new name + the traveling flag -- rides the SAME table); the
@@ -947,19 +947,19 @@ def _intention_entries(conn, tx, intentions):
         if no_autolink is not None and no_autolink not in (0, 1):
             raise VerbError("validation_failed", f"intention no_autolink must be 0 or 1, got {no_autolink!r}")
         row = conn.execute(
-            "SELECT intention_id, no_autolink FROM chain_intentions WHERE name = ?", (name,)
+            "SELECT intention_id, no_autolink FROM intentions WHERE name = ?", (name,)
         ).fetchone()
         if row is None:
             sid = new_uuid7()
             conn.execute(
-                "INSERT INTO chain_intentions (intention_id, name, no_autolink, created, updated) "
+                "INSERT INTO intentions (intention_id, name, no_autolink, created, updated) "
                 "VALUES (?, ?, ?, ?, ?)",
                 (sid, name, no_autolink or 0, tx.now, tx.now),
             )
             # The name always mints (a first appearance is a change),
             # family op `intention / put`; the visit-3 spin-out records
             # the POST-MINT snapshot (name + no_autolink) in
-            # historical_chain_intentions, anchored at flush.
+            # historical_intentions, anchored at flush.
             idx = len(tx.revisions)
             _rev(tx, sid, "name", None, name, op=_op_token("intention", "put"))
             tx.families[idx] = (name, no_autolink or 0)
@@ -969,7 +969,7 @@ def _intention_entries(conn, tx, intentions):
             entity_changed = False
             if no_autolink is not None and row["no_autolink"] != no_autolink:
                 conn.execute(
-                    "UPDATE chain_intentions SET no_autolink = ?, updated = ? WHERE intention_id = ?",
+                    "UPDATE intentions SET no_autolink = ?, updated = ? WHERE intention_id = ?",
                     (no_autolink, tx.now, sid),
                 )
                 entity_changed = True
@@ -1261,7 +1261,7 @@ def _h_chain_split(conn, args, tx):
         (r["intention_id"], r["name"], r["no_autolink"])
         for r in conn.execute(
             "SELECT s.intention_id, s.name, s.no_autolink FROM chain_intention_map m "
-            "JOIN chain_intentions s ON s.intention_id = m.intention_id "
+            "JOIN intentions s ON s.intention_id = m.intention_id "
             "WHERE m.chain_id = ? ORDER BY s.name COLLATE NOCASE", (sid,))
     ]
     # Phase 2: the effective chain_put. The header birth IS recorded
@@ -1416,7 +1416,7 @@ def _h_chain_merge(conn, args, tx):
         (r["intention_id"], r["name"])
         for r in conn.execute(
             "SELECT m.intention_id, i.name FROM chain_intention_map m "
-            "JOIN chain_intentions i ON i.intention_id = m.intention_id "
+            "JOIN intentions i ON i.intention_id = m.intention_id "
             "WHERE m.chain_id = ? ORDER BY i.name COLLATE NOCASE", (did,)
         )
     ]
@@ -2381,7 +2381,7 @@ def _h_get(conn, args):
             rec, size = _bare(row), 1
         else:
             rec, size = None, 0
-            for table, idcol in (("chain_intentions", "intention_id"),
+            for table, idcol in (("intentions", "intention_id"),
                                 ("open_items", "open_item_id"), ("rulings", "ruling_id")):
                 row = conn.execute(f"SELECT * FROM {table} WHERE {idcol} = ?", (uid,)).fetchone()
                 if row is not None:
@@ -2410,7 +2410,7 @@ _SEARCH_SPACES = ("chain", "blade", "intention", "open_item", "ruling", "log")
 _SEARCH_SOURCES = {
     "chain": [("chains", "name", "name")],
     "blade": [("blades", "text", "chain_name")],
-    "intention": [("chain_intentions", "name", "name")],
+    "intention": [("intentions", "name", "name")],
     "open_item": [("open_items", "name", "name"), ("open_items", "text", "name")],
     "ruling": [("rulings", "name", "name"), ("rulings", "body", "name")],
 }
@@ -2443,7 +2443,7 @@ def _search_rows(conn, space, probes):
     out = {}
     for table, vcol, ncol in _SEARCH_SOURCES[space]:
         idcol = {"chains": "chain_id",
-                 "chain_intentions": "intention_id",
+                 "intentions": "intention_id",
                  "open_items": "open_item_id",
                  "rulings": "ruling_id"}.get(table, "id")
         if space == "blade":
@@ -2569,7 +2569,7 @@ def _h_list(conn, args):
         if "intention" in filt:
             where_parts.append(
                 "EXISTS (SELECT 1 FROM chain_intention_map m "
-                "JOIN chain_intentions s ON s.intention_id = m.intention_id "
+                "JOIN intentions s ON s.intention_id = m.intention_id "
                 "WHERE m.chain_id = h.chain_id AND s.name = ?)")
             params.append(filt["intention"])
         if "name_prefix" in filt:
@@ -2587,7 +2587,7 @@ def _h_list(conn, args):
                 ]
             return rec
     elif space in ("intention", "open_item", "ruling"):
-        table = {"intention": "chain_intentions", "open_item": "open_items", "ruling": "rulings"}[space]
+        table = {"intention": "intentions", "open_item": "open_items", "ruling": "rulings"}[space]
         select = f"SELECT * FROM {table} WHERE "
         from_where = f"FROM {table} WHERE "
         order = {"intention": "ORDER BY created, intention_id",
@@ -3141,7 +3141,7 @@ def _find_intention(conn, args):
         if not isinstance(i, str):
             raise VerbError("validation_failed", "id must be a uuid string")
         row = conn.execute(
-            "SELECT * FROM chain_intentions WHERE intention_id = ?", (i,)).fetchone()
+            "SELECT * FROM intentions WHERE intention_id = ?", (i,)).fetchone()
         if row is None:
             raise VerbError("not_found", f"intention {i} not found")
         if n is not None:
@@ -3154,7 +3154,7 @@ def _find_intention(conn, args):
     if n is not None:
         _need_str(n, "name")
         row = conn.execute(
-            "SELECT * FROM chain_intentions WHERE name = ?", (n,)).fetchone()
+            "SELECT * FROM intentions WHERE name = ?", (n,)).fetchone()
         if row is None:
             raise VerbError("not_found", f"intention {n!r} not found")
         return row
@@ -3194,7 +3194,7 @@ def _h_intention_put(conn, args, tx):
     row = None
     if i is not None:
         row = conn.execute(
-            "SELECT * FROM chain_intentions WHERE intention_id = ?", (i,)).fetchone()
+            "SELECT * FROM intentions WHERE intention_id = ?", (i,)).fetchone()
         if row is None:
             raise VerbError(
                 "not_found", f"id {i} does not resolve to an intention")
@@ -3205,18 +3205,18 @@ def _h_intention_put(conn, args, tx):
                 f"intention id {i} is named {row['name']!r}, not {name!r}")
     elif name is not None:
         row = conn.execute(
-            "SELECT * FROM chain_intentions WHERE name = ?", (name,)).fetchone()
+            "SELECT * FROM intentions WHERE name = ?", (name,)).fetchone()
     if row is None:
         sid = new_uuid7()
         conn.execute(
-            "INSERT INTO chain_intentions (intention_id, name, no_autolink, "
+            "INSERT INTO intentions (intention_id, name, no_autolink, "
             "created, updated) VALUES (?, ?, ?, ?, ?)",
             (sid, name, no_autolink or 0, tx.now, tx.now),
         )
         # The name always mints on a fresh mint (a first appearance is a
         # change); the visit-3 spin-out records the POST-MINT snapshot
         # (name + no_autolink -- the row's entire content surface) in
-        # historical_chain_intentions, anchored on this revision's
+        # historical_intentions, anchored on this revision's
         # minted history_ordinal at flush.
         idx = len(tx.revisions)
         _rev(tx, sid, "name", None, name)
@@ -3240,7 +3240,7 @@ def _h_intention_put(conn, args, tx):
             # presence-masked diffing reproduces exactly the change.
             cols = ", ".join(c + " = ?" for c, _ in changed)
             conn.execute(
-                f"UPDATE chain_intentions SET {cols}, updated = ? WHERE intention_id = ?",
+                f"UPDATE intentions SET {cols}, updated = ? WHERE intention_id = ?",
                 [v for _, v in changed] + [tx.now, sid],
             )
             idx = len(tx.revisions)
@@ -3249,7 +3249,7 @@ def _h_intention_put(conn, args, tx):
                  row["name"], row["name"]))
             tx.families[idx] = (row["name"], no_autolink)
     fresh = conn.execute(
-        "SELECT * FROM chain_intentions WHERE intention_id = ?", (sid,)).fetchone()
+        "SELECT * FROM intentions WHERE intention_id = ?", (sid,)).fetchone()
     out = _intention_rec(fresh)
     if i is None:
         out["created"] = created
@@ -3270,7 +3270,7 @@ def _h_intention_rename(conn, args, tx):
             "validation_failed", "new_name is required (non-empty string)")
     sid = row["intention_id"]
     dup = conn.execute(
-        "SELECT intention_id FROM chain_intentions WHERE name = ? AND intention_id <> ?",
+        "SELECT intention_id FROM intentions WHERE name = ? AND intention_id <> ?",
         (new_name, sid)).fetchone()
     if dup is not None:
         raise VerbError(
@@ -3279,7 +3279,7 @@ def _h_intention_rename(conn, args, tx):
     old = row["name"]
     if old.casefold() != new_name.casefold():
         conn.execute(
-            "UPDATE chain_intentions SET name = ?, updated = ? WHERE intention_id = ?",
+            "UPDATE intentions SET name = ?, updated = ? WHERE intention_id = ?",
             (new_name, tx.now, sid),
         )
         # visit 3 spin-out: the rename's post-image rides the SAME
@@ -3290,7 +3290,7 @@ def _h_intention_rename(conn, args, tx):
         _rev(tx, sid, "name", old, new_name)  # the name row (SPEC 3.17)
         tx.families[idx] = (new_name, row["no_autolink"])
     fresh = conn.execute(
-        "SELECT * FROM chain_intentions WHERE intention_id = ?", (sid,)).fetchone()
+        "SELECT * FROM intentions WHERE intention_id = ?", (sid,)).fetchone()
     return _intention_rec(fresh)
 
 
@@ -3423,12 +3423,12 @@ def _h_intention_move(conn, args, tx):
     dest = None
     if _UUID_RE.match(to):
         dest = conn.execute(
-            "SELECT * FROM chain_intentions WHERE intention_id = ?", (to,)).fetchone()
+            "SELECT * FROM intentions WHERE intention_id = ?", (to,)).fetchone()
         if dest is None:
             raise VerbError("not_found", f"to_intention {to} not found")
     else:
         dest = conn.execute(
-            "SELECT * FROM chain_intentions WHERE name = ?",
+            "SELECT * FROM intentions WHERE name = ?",
             (to,)).fetchone()
     # #1 to == from: a true no-op (zero events)
     if dest is not None and dest["intention_id"] == sid:
@@ -3439,7 +3439,7 @@ def _h_intention_move(conn, args, tx):
     if dest is None:
         dest_id = new_uuid7()
         conn.execute(
-            "INSERT INTO chain_intentions (intention_id, name, no_autolink, "
+            "INSERT INTO intentions (intention_id, name, no_autolink, "
             "created, updated) VALUES (?, ?, ?, ?, ?)",
             (dest_id, to, 0, tx.now, tx.now))
         idx = len(tx.revisions)
@@ -3526,7 +3526,7 @@ def _h_intention_delete(conn, args, tx):
             f"intention {sname!r} is not empty: {n} ruling parent(s): "
             f"{few}{more}")
     rec = _intention_rec(row)
-    conn.execute("DELETE FROM chain_intentions WHERE intention_id = ?", (sid,))
+    conn.execute("DELETE FROM intentions WHERE intention_id = ?", (sid,))
     tx.deleted.add(sid)
     # the deleted row claims ONE forensic event (the J6 precedent: the
     # row's identity field -> NULL; the 2026-12-01 full-bijection ruling
@@ -3555,7 +3555,7 @@ _PARENT_SPACES = (
     ("chain", "chains"),
     ("blade", "blades"),
     ("open_item", "open_items"),
-    ("intention", "chain_intentions"),
+    ("intention", "intentions"),
 )
 
 
@@ -3565,7 +3565,7 @@ def _resolve_parent(conn, uuid):
     for space, table in _PARENT_SPACES:
         idcol = {"chains": "chain_id",
                  "open_items": "open_item_id",
-                 "chain_intentions": "intention_id",
+                 "intentions": "intention_id",
                  "blades": "blade_id"}.get(table, "id")
         if conn.execute(
             f"SELECT 1 FROM {table} WHERE {idcol} = ?", (uuid,)
@@ -4045,7 +4045,7 @@ def _h_ruling_detach(conn, args, tx):
     post = [p for p in live if p not in set(detached)]
 
     o_row = conn.execute(
-        "SELECT intention_id FROM chain_intentions WHERE name = ?", (ORPHAN_PEN,)
+        "SELECT intention_id FROM intentions WHERE name = ?", (ORPHAN_PEN,)
     ).fetchone()
     if o_row is not None and live == [o_row["intention_id"]] and o_row["intention_id"] in detached:
         raise VerbError(
@@ -4066,7 +4066,7 @@ def _h_ruling_detach(conn, args, tx):
             # no_autolink=1 (the backbone pattern).
             orphaned_id = new_uuid7()
             conn.execute(
-                "INSERT INTO chain_intentions (intention_id, name, no_autolink, "
+                "INSERT INTO intentions (intention_id, name, no_autolink, "
                 "created, updated) VALUES (?, ?, 1, ?, ?)",
                 (orphaned_id, ORPHAN_PEN, tx.now, tx.now))
             idx = len(tx.revisions)

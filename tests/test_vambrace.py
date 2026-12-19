@@ -20,7 +20,7 @@ KEY_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]
 REBLADE_KINDS = {"name-ref", "supersedes", "part-of", "source", "see",
                  "conflict", "depends-on", "ruled-at"}
 VAMBRACE_TABLES = {
-    "chains", "chain_intentions", "chain_intention_map", "blades",
+    "chains", "intentions", "chain_intention_map", "blades",
     "blade_order", "reblades", "reblade_kinds", "history_refs",
 }
 

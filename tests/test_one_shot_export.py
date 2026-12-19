@@ -294,7 +294,7 @@ class OneShotExportTests(QatenaTestCase):
         cid = self.chain_ids("Alpha")[0]
         bid = self._blade_id(cid, "first")
         sid = self.conn.execute(
-            "SELECT intention_id FROM chain_intentions WHERE name = ?", ("Sec",)
+            "SELECT intention_id FROM intentions WHERE name = ?", ("Sec",)
         ).fetchone()["intention_id"]
         with self.subTest("intention root"):
             out = os.path.join(self._tmp, "sec.json")

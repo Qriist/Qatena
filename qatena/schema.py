@@ -15,7 +15,7 @@ STATEMENTS = [
   created INTEGER NOT NULL,                        -- Unix ns
   updated INTEGER NOT NULL
 )""",
-    """CREATE TABLE IF NOT EXISTS chain_intentions (
+    """CREATE TABLE IF NOT EXISTS intentions (
   intention_id TEXT(36) NOT NULL PRIMARY KEY,      -- UUIDv7
   name        TEXT    NOT NULL UNIQUE COLLATE NOCASE,
   no_autolink INTEGER NOT NULL DEFAULT 0,          -- 1 = excluded from the alias registry
@@ -24,7 +24,7 @@ STATEMENTS = [
 )""",
     """CREATE TABLE IF NOT EXISTS chain_intention_map (
   chain_id   TEXT(36) NOT NULL REFERENCES chains(chain_id)  ON DELETE CASCADE,
-  intention_id TEXT(36) NOT NULL REFERENCES chain_intentions(intention_id) ON DELETE CASCADE,
+  intention_id TEXT(36) NOT NULL REFERENCES intentions(intention_id) ON DELETE CASCADE,
   PRIMARY KEY (chain_id, intention_id)
 )""",
     "CREATE INDEX IF NOT EXISTS idx_csm_intention ON chain_intention_map (intention_id)",
@@ -180,10 +180,10 @@ def _migrate_chain_intentions_autolink(conn):
     """Idempotent migration for vambraces bootstrapped before no_autolink
     existed: the table above was created without the column, so add it.
     SQLite allows ADD COLUMN with NOT NULL when the default is a constant."""
-    cols = {r["name"] for r in conn.execute("PRAGMA table_info(chain_intentions)")}
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(intentions)")}
     if "no_autolink" not in cols:
         conn.execute(
-            "ALTER TABLE chain_intentions "
+            "ALTER TABLE intentions "
             "ADD COLUMN no_autolink INTEGER NOT NULL DEFAULT 0"
         )
 
@@ -212,9 +212,9 @@ def _migrate_chain_intentions_orientation(conn):
     reference-system import with no live consumer — the autoexport register
     + reblades supersede it. DROP COLUMN in place; nothing else in the schema
     or the code touches the column, so no value travel is needed."""
-    cols = {r["name"] for r in conn.execute("PRAGMA table_info(chain_intentions)")}
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(intentions)")}
     if "orientation" in cols:
-        conn.execute("ALTER TABLE chain_intentions DROP COLUMN orientation")
+        conn.execute("ALTER TABLE intentions DROP COLUMN orientation")
 
 
 def _migrate_terminology(conn):
@@ -231,7 +231,7 @@ def _migrate_terminology(conn):
     tables = {r["name"] for r in conn.execute(
         "SELECT name FROM sqlite_master WHERE type = 'table'")}
     for old, new in (
-        ("chain_sections", "chain_intentions"),
+        ("chain_sections", "intentions"),
         ("chain_section_map", "chain_intention_map"),
         ("pointers", "reblades"),
         ("pointer_kinds", "reblade_kinds"),
@@ -267,7 +267,7 @@ def bootstrap(conn):
     migrated in place (terminology rename first, then autoexport_registers
     gains reblade_fidelity if it predates that column too, then open_items
     gains the seven freeform tracking columns if it predates any of them,
-    then chain_intentions gains no_autolink if it predates the flag, then
+    then intentions gains no_autolink if it predates the flag, then
     loses the excised orientation column if it predates the 2026-12-05
     excision).
     """
@@ -408,7 +408,7 @@ SIDECAR_STATEMENTS = [
 )""",
     # the intention-entity family table (Phase 2 visit 3, ruled
     # 2026-12-06; put + delete first): the COMPLETE POST-PUT image of
-    # the chain_intentions row an `intention / put` claims -- the wide
+    # the intentions row an `intention / put` claims -- the wide
     # SNAPSHOT shape (visit 2's precedent): name + no_autolink are the
     # row's ENTIRE content surface (id/created/updated excluded -- the
     # anchor row carries the uuid; the subject is "derived on the JOIN
@@ -425,7 +425,7 @@ SIDECAR_STATEMENTS = [
     # (user discretion 2026-12-06). Rows mint NO history rows and NO
     # history_refs mirror (the anchor is a pointer, not a claim); the
     # table sits outside the full-bijection subject set.
-    """CREATE TABLE IF NOT EXISTS historical_chain_intentions (
+    """CREATE TABLE IF NOT EXISTS historical_intentions (
     history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
     write_id   TEXT(36) NOT NULL,
     name       TEXT NOT NULL,
@@ -464,13 +464,13 @@ SIDECAR_STATEMENTS = [
 )""",
     # the chain-header family table (Phase 2 chain-family visit, ruled
     # 2026-12-06): the post-put name image -- the WIDE SNAPSHOT shape
-    # (the historical_open_items / historical_chain_intentions species:
+    # (the historical_open_items / historical_intentions species:
     # the recorded datum is the state AFTER the verb, not the delta).
     # Covers ALL THREE `chain / put` row sites -- the fresh birth, the
     # rename's post-image (the old name stays derivable: walk the prior
     # snapshots -- the visit-1 new-value-only ruling). (The orphan-rescue
     # pen birth moved OUT of this table -- user ruling 2026-12-18: the
-    # pen is an intention now, riding historical_chain_intentions.)
+    # pen is an intention now, riding historical_intentions.)
     # `chain / delete` mints ZERO family rows
     # (the visit-2 precedent #5: the forensic row carries the stamp --
     # op + uuid only; the name no longer rides the row; replay re-fires
@@ -552,7 +552,7 @@ SIDECAR_STATEMENTS = [
     # (the visit-2 precedent #5 -- replay re-fires the delete by uuid
     # off the anchor; the forensic name no longer rides the row). The
     # pen birth rides the intention family (op `intention / put`,
-    # historical_chain_intentions -- the carrier migration 2026-12-18).
+    # historical_intentions -- the carrier migration 2026-12-18).
     # id / created / updated excluded (the anchor row carries the uuid
     # + created; updated is the machine-timestamp sidekick, never an
     # independent claim). REFERENCES per the ruling-#5 anchor mechanic.

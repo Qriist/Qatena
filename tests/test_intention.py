@@ -18,7 +18,7 @@ precedent) and is gated while member chains OR ruling parents exist
 member-chains check runs first). The visit-3 spin-out (put + rename + detach + attach + move
 + delete, ruled 2026-12-06): all of those rows carry the stamp in their
 value slots -- the put/rename payloads live in
-historical_chain_intentions (the wide snapshot: name + no_autolink),
+historical_intentions (the wide snapshot: name + no_autolink),
 the detach/attach chain endpoint rides historical_chain_intention_map
 (chain_id), the move's two non-subject endpoints (the mover + the
 destination) ride historical_intention_moves; delete mints NO family row
@@ -34,7 +34,7 @@ from helpers import QatenaTestCase, ISO_RE
 
 def sid_of(case, name):
     return case.conn.execute(
-        "SELECT intention_id FROM chain_intentions WHERE name = ?", (name,)).fetchone()["intention_id"]
+        "SELECT intention_id FROM intentions WHERE name = ?", (name,)).fetchone()["intention_id"]
 
 
 class Put(QatenaTestCase):
@@ -51,7 +51,7 @@ class Put(QatenaTestCase):
         # a fresh mint mints the name row (a first appearance is a
         # change); the visit-3 spin-out STAMPS the value slots -- the
         # payload (name + no_autolink: the row's entire content
-        # surface) lives in historical_chain_intentions
+        # surface) lives in historical_intentions
         self.assertEqual(
             self.sidecar_rev_rows(res["id"]),
             [("intention / put", res["id"], "[PHASE 2][COMPLETE]",
@@ -132,7 +132,7 @@ class Put(QatenaTestCase):
         self.expect_error("not_found", "intention",
                           action="put", id=new_uuid7())
         self.assertEqual(self.conn.execute(
-            "SELECT COUNT(*) c FROM chain_intentions").fetchone()["c"], 0)
+            "SELECT COUNT(*) c FROM intentions").fetchone()["c"], 0)
 
     def test_no_id_no_name_validation_failed(self):
         self.expect_error("validation_failed", "intention", action="put")
@@ -466,7 +466,7 @@ class Move(QatenaTestCase):
         self.assertEqual([r[2] for r in
                           self.history_ref_rows(res["write_id"])], [1, 2])
         # the family split: the put's payload rides
-        # historical_chain_intentions (the wide snapshot), the move's
+        # historical_intentions (the wide snapshot), the move's
         # endpoints ride historical_intention_moves
         self.assertEqual(self.intention_family_rows(put_hid),
                          [(put_hid, "Fresh", 0)])
@@ -534,7 +534,7 @@ class Move(QatenaTestCase):
         self.assertEqual(self.max_history_id(), pre)
         self.assertEqual(self.section_names(cid), ["Vault"])
         self.assertEqual(self.conn.execute(
-            "SELECT COUNT(*) FROM chain_intentions "
+            "SELECT COUNT(*) FROM intentions "
             "WHERE name = 'Mint'").fetchone()[0], 0)
 
     def test_already_under_destination_dedupe(self):
@@ -773,7 +773,7 @@ class EntityRows(QatenaTestCase):
     row (the J6 precedent). The visit-3 spin-out (put + rename +
     detach + attach + delete, ruled 2026-12-06): those rows carry the
     stamp -- the put/rename payloads live in
-    historical_chain_intentions, the detach/attach chain endpoint rides
+    historical_intentions, the detach/attach chain endpoint rides
     historical_chain_intention_map; delete mints NO family row."""
 
     def setUp(self):
@@ -782,13 +782,13 @@ class EntityRows(QatenaTestCase):
 
     def _sid(self, name):
         return self.conn.execute(
-            "SELECT intention_id FROM chain_intentions WHERE name = ?",
+            "SELECT intention_id FROM intentions WHERE name = ?",
             (name,)).fetchone()["intention_id"]
 
     def test_fresh_mint_mints_only_the_name(self):
         # a default creation mints the single name row; the visit-3
         # spin-out stamps its value slots (the payload -- name +
-        # no_autolink -- lives in historical_chain_intentions)
+        # no_autolink -- lives in historical_intentions)
         self.verb("intention", action="put", name="Vault")
         sid = self._sid("Vault")
         self.assertEqual(self.sidecar_rev_rows(sid),

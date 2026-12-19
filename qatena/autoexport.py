@@ -47,7 +47,7 @@ def _chain_stack(conn, chain_id):
         r["name"]
         for r in conn.execute(
             "SELECT s.name FROM chain_intention_map m "
-            "JOIN chain_intentions s ON s.intention_id = m.intention_id "
+            "JOIN intentions s ON s.intention_id = m.intention_id "
             "WHERE m.chain_id = ? ORDER BY s.name COLLATE NOCASE",
             (chain_id,),
         )
@@ -144,7 +144,7 @@ def compute_stack(conn, root_uuid, fidelity="out"):
 def _compute_stack_base(conn, root_uuid):
     """The stack payload without the reblade layer (see compute_stack)."""
     row = conn.execute(
-        "SELECT intention_id AS id, name FROM chain_intentions WHERE intention_id = ?", (root_uuid,)
+        "SELECT intention_id AS id, name FROM intentions WHERE intention_id = ?", (root_uuid,)
     ).fetchone()
     if row is not None:
         chain_ids = [

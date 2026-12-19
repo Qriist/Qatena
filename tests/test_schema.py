@@ -18,7 +18,7 @@ class Bootstrap(QatenaTestCase):
         tables = {r["name"] for r in self.conn.execute(
             "SELECT name FROM sqlite_master WHERE type='table'")}
         expected = {
-            "chains", "chain_intentions", "chain_intention_map", "blades",
+            "chains", "intentions", "chain_intention_map", "blades",
             "blade_order", "ruling_order", "reblades", "reblade_kinds",
             "history_refs",
             "open_item_states", "open_items", "ruling_states", "rulings",
@@ -217,11 +217,14 @@ class OpenItemsFreeform(QatenaTestCase):
 
 
 class ChainIntentionsNoAutolink(QatenaTestCase):
-    """chain_intentions.no_autolink (SPEC 5 item 2): the fresh DDL carries
+    """intentions.no_autolink (SPEC 5 item 2): the fresh DDL carries
     the column, and bootstrap migrates pre-flag vambraces in place."""
 
-    # Pre-flag chain_intentions DDL, verbatim from git show 945299d:qatena/schema.py
-    LEGACY_CHAIN_INTENTIONS = """CREATE TABLE chain_intentions (
+    # Pre-flag DDL from git show 945299d:qatena/schema.py, table name
+    # re-pointed to `intentions` (the 2026-12-18 rename); the rest verbatim
+    # (the PK `id` stays -- the migration touches columns only, and the
+    # entity-PK rename deliberately has no migration machinery)
+    LEGACY_CHAIN_INTENTIONS = """CREATE TABLE intentions (
   id          TEXT(36) NOT NULL PRIMARY KEY,
   name        TEXT    NOT NULL UNIQUE COLLATE NOCASE,
   orientation TEXT    NOT NULL CHECK (orientation IN ('W', 'B')),
@@ -231,7 +234,7 @@ class ChainIntentionsNoAutolink(QatenaTestCase):
 
     def _columns(self, conn):
         return {r["name"]: r["type"] for r in conn.execute(
-            "PRAGMA table_info(chain_intentions)")}
+            "PRAGMA table_info(intentions)")}
 
     def test_fresh_vambrace_has_column_default_zero(self):
         cols = self._columns(self.conn)
@@ -241,7 +244,7 @@ class ChainIntentionsNoAutolink(QatenaTestCase):
         self.assertEqual(self.section_no_autolink("X"), 0)
 
     def test_legacy_db_migrates_in_place(self):
-        # A db whose chain_intentions predates the flag: bootstrap adds the
+        # A db whose intentions predates the flag: bootstrap adds the
         # column in place, existing rows default to 0, and a second run no-ops.
         # The legacy table also carries the excised orientation column
         # (pre-2026-12-05 shape): bootstrap drops it in place too.
@@ -249,7 +252,7 @@ class ChainIntentionsNoAutolink(QatenaTestCase):
         con.execute(self.LEGACY_CHAIN_INTENTIONS)
         now = time.time_ns()
         con.execute(
-            "INSERT INTO chain_intentions "
+            "INSERT INTO intentions "
             "(id, name, orientation, created, updated) "
             "VALUES ('00000000-0000-7000-8000-000000000001', 'Old', 'B', ?, ?)",
             (now, now))
@@ -260,7 +263,7 @@ class ChainIntentionsNoAutolink(QatenaTestCase):
         self.assertEqual(cols.get("no_autolink"), "INTEGER")
         self.assertNotIn("orientation", cols)
         self.assertEqual(con.execute(
-            "SELECT no_autolink FROM chain_intentions").fetchone()[0], 0)
+            "SELECT no_autolink FROM intentions").fetchone()[0], 0)
         schema.bootstrap(con)  # second run: idempotent, no error
         self.assertEqual(self._columns(con), cols)
         con.close()
@@ -499,11 +502,11 @@ class SidecarDdl(unittest.TestCase):
         # row's ENTIRE content surface; the subject uuid rides the
         # anchor row ("derived on the JOIN walk"), so no intention_id
         cols = {r["name"]: r["type"] for r in self.conn.execute(
-            "PRAGMA table_info(historical_chain_intentions)")}
+            "PRAGMA table_info(historical_intentions)")}
         self.assertEqual(
             list(cols), ["history_ordinal", "write_id", "name", "no_autolink"])
         notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
-            "PRAGMA table_info(historical_chain_intentions)")}
+            "PRAGMA table_info(historical_intentions)")}
         self.assertEqual(notnull["write_id"], 1)
         self.assertEqual(notnull["name"], 1)
         self.assertEqual(notnull["no_autolink"], 1)
@@ -512,11 +515,11 @@ class SidecarDdl(unittest.TestCase):
         # history_ordinal is the PK (1:1 with the claiming history row) and
         # the DDL carries the FK onto the sidecar's history
         pk = [r["name"] for r in self.conn.execute(
-            "PRAGMA table_info(historical_chain_intentions)") if r["pk"]]
+            "PRAGMA table_info(historical_intentions)") if r["pk"]]
         self.assertEqual(pk, ["history_ordinal"])
         sql = self.conn.execute(
             "SELECT sql FROM sqlite_master WHERE type = 'table' "
-            "AND name = 'historical_chain_intentions'").fetchone()["sql"]
+            "AND name = 'historical_intentions'").fetchone()["sql"]
         self.assertIn("REFERENCES history(history_ordinal)", sql)
 
     def test_historical_chain_intention_map_columns(self):

@@ -810,7 +810,7 @@ class ChainMinting(Base):
         conn = db.connect(self.live_path(key))
         try:
             sid = conn.execute(
-                "SELECT intention_id FROM chain_intentions WHERE name = 'alpha'"
+                "SELECT intention_id FROM intentions WHERE name = 'alpha'"
             ).fetchone()["intention_id"]
         finally:
             conn.close()
@@ -831,14 +831,14 @@ class ChainMinting(Base):
         # modified entity row (refining-variable-only) claims exactly
         # ONE event, O1 shape (identity field, old == new) with the
         # family op `intention / put` -- all three rows under sid carry
-        # the visit-3 stamp (the payloads ride historical_chain_intentions)
+        # the visit-3 stamp (the payloads ride historical_intentions)
         key = self.make()
         cid = self.w(key, "chain_put", name="A",
                      intentions=[{"name": "alpha"}])["id"]
         conn = db.connect(self.live_path(key))
         try:
             sid = conn.execute(
-                "SELECT intention_id FROM chain_intentions WHERE name = 'alpha'"
+                "SELECT intention_id FROM intentions WHERE name = 'alpha'"
             ).fetchone()["intention_id"]
         finally:
             conn.close()
@@ -854,7 +854,7 @@ class ChainMinting(Base):
         conn = db.connect(self.live_path(key))
         try:
             self.assertEqual(conn.execute(
-                "SELECT no_autolink FROM chain_intentions WHERE intention_id = ?",
+                "SELECT no_autolink FROM intentions WHERE intention_id = ?",
                 (sid,)).fetchone()["no_autolink"], 1)
         finally:
             conn.close()
@@ -870,7 +870,7 @@ class ChainMinting(Base):
         conn = db.connect(self.live_path(key))
         try:
             sid = conn.execute(
-                "SELECT intention_id FROM chain_intentions WHERE name = 'alpha'"
+                "SELECT intention_id FROM intentions WHERE name = 'alpha'"
             ).fetchone()["intention_id"]
         finally:
             conn.close()
@@ -975,7 +975,7 @@ class ChainMinting(Base):
         conn = db.connect(self.live_path(key))
         try:
             sid = conn.execute(
-                "SELECT intention_id FROM chain_intentions WHERE name = 'One'"
+                "SELECT intention_id FROM intentions WHERE name = 'One'"
             ).fetchone()["intention_id"]
         finally:
             conn.close()
@@ -1099,7 +1099,7 @@ class IntentionMoveMinting(Base):
     row's subject mirror is the 1:1 invariant). A fresh to_intention
     NAME mints as an `intention / put` ride-along emitted BEFORE the
     move rows (a reference is never emitted before its referent), its
-    family payload riding historical_chain_intentions. A true no-op
+    family payload riding historical_intentions. A true no-op
     (to == from) mints nothing."""
 
     def moves(self, key):
@@ -1121,7 +1121,7 @@ class IntentionMoveMinting(Base):
         conn = db.connect(self.live_path(key))
         try:
             sid = conn.execute(
-                "SELECT intention_id FROM chain_intentions WHERE name = 'alpha'"
+                "SELECT intention_id FROM intentions WHERE name = 'alpha'"
             ).fetchone()["intention_id"]
         finally:
             conn.close()
@@ -1152,7 +1152,7 @@ class IntentionMoveMinting(Base):
         conn = db.connect(self.live_path(key))
         try:
             ids = dict(conn.execute(
-                "SELECT name, intention_id FROM chain_intentions").fetchall())
+                "SELECT name, intention_id FROM intentions").fetchall())
         finally:
             conn.close()
         sid, fid = ids["alpha"], ids["fresh"]
@@ -1169,13 +1169,13 @@ class IntentionMoveMinting(Base):
         refs = [r for r in rows if r[5] == res["write_id"]]
         self.assertEqual([r[6] for r in refs], [1, 2])
         # the family split: the put's payload rides
-        # historical_chain_intentions, the move's endpoints ride
+        # historical_intentions, the move's endpoints ride
         # historical_intention_moves
         conn = db.connect(self.sidecar_path(key))
         try:
             fam = [tuple(r) for r in conn.execute(
                 "SELECT history_ordinal, name, no_autolink FROM "
-                "historical_chain_intentions WHERE history_ordinal = ?",
+                "historical_intentions WHERE history_ordinal = ?",
                 (put[0][4],))]
         finally:
             conn.close()
@@ -1197,7 +1197,7 @@ class IntentionMoveMinting(Base):
         conn = db.connect(self.live_path(key))
         try:
             sid = conn.execute(
-                "SELECT intention_id FROM chain_intentions WHERE name = 'alpha'"
+                "SELECT intention_id FROM intentions WHERE name = 'alpha'"
             ).fetchone()["intention_id"]
         finally:
             conn.close()
