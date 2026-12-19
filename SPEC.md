@@ -262,6 +262,21 @@ CREATE TABLE uuids (
   uuid         TEXT NOT NULL UNIQUE
 );
 
+-- The live PASSTHROUGH placeholder views (user ruling 2026-12-19:
+-- "create placeholder views on the live tables as you go ... mainly so I
+-- can observe what's getting (ostensibly) touched in the live tables" +
+-- "structural tables, too"). Plain SELECT * mirrors -- no denormalization
+-- yet; walk 2 (the uuid leg) upgrades the entity views (and the structural
+-- ones whose uuid columns ordinalize) into the denormalizing surface. The
+-- families that already carry denormalized views (vReblades / vOpen_items
+-- / vRulings -- the state/kind legs) are NOT re-created here.
+CREATE VIEW vChains AS SELECT * FROM chains;
+CREATE VIEW vBlades AS SELECT * FROM blades;
+CREATE VIEW vIntentions AS SELECT * FROM intentions;
+CREATE VIEW vBlade_order AS SELECT * FROM blade_order;
+CREATE VIEW vRuling_order AS SELECT * FROM ruling_order;
+CREATE VIEW vChain_intention_map AS SELECT * FROM chain_intention_map;
+
 -- The view convention (user ruling 2026-12-19): `v<Table>` -- the v prefix
 -- disambiguates views from tables in the db viewer. A view denormalizes an
 -- ordinal reference back to its register's TEXT value: the CHECK/REVIEW
