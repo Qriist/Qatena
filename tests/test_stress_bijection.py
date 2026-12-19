@@ -273,7 +273,7 @@ class StressBijection(unittest.TestCase):
             oid = new_uuid7()
             name = f"Task {WORDS[o % 40]} {o:02d}"
             conn.execute(
-                "INSERT INTO open_items (open_item_id, open_item_name, state, text, created, updated, "
+                "INSERT INTO open_items (open_item_id, open_item_name, state, open_item_body, created, updated, "
                 "freeform_current, freeform_pending, freeform_total, "
                 "freeform_next, freeform_last, freeform_due, freeform_priority) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",

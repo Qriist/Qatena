@@ -436,7 +436,7 @@ def _mint_events(conn, write_id, tx):
             elif op == _op_token("open_item", "put"):
                 conn.execute(
                     "INSERT INTO hist.historical_open_items "
-                    "(history_ordinal, write_id, open_item_name, state, text, "
+                    "(history_ordinal, write_id, open_item_name, state, open_item_body, "
                     "freeform_current, freeform_pending, freeform_total, "
                     "freeform_next, freeform_last, freeform_due, "
                     "freeform_priority) "
@@ -1978,13 +1978,14 @@ _OI_STR_FIELDS = ("next", "last", "due", "priority")  # freeform_<f> TEXT
 
 
 def _oi_column(field):
-    return field if field == "text" else f"freeform_{field}"
+    return "open_item_body" if field == "text" else f"freeform_{field}"
 
 
 def _oi_family_row(row):
     """The historical_open_items payload for a put that claims this
     item's row (ruled 2026-12-05, wide snapshot): the COMPLETE POST-PUT
-    image of the row's ten content columns (open_item_name / state / text /
+    image of the row's ten content columns (open_item_name / state /
+    open_item_body /
     freeform_*) as they stand AFTER the put, whether or not this put
     touched them -- the recorded datum is the state after the verb, not
     the delta (the historical_blade_order species). A clear records
@@ -1994,7 +1995,7 @@ def _oi_family_row(row):
     all ten columns supplied (NULL where the snapshot is NULL); the
     live verb's presence-masked diffing absorbs the unchanged columns
     and reproduces exactly the changed ones, clears included."""
-    return (row["open_item_name"], row["state"], row["text"],
+    return (row["open_item_name"], row["state"], row["open_item_body"],
             row["freeform_current"], row["freeform_pending"],
             row["freeform_total"], row["freeform_next"], row["freeform_last"],
             row["freeform_due"], row["freeform_priority"])
@@ -2047,7 +2048,8 @@ def _oi_render(row):
         v = row[k]
         if v is None:
             continue
-        out[{"open_item_id": "id", "open_item_name": "name"}.get(k, k)] = (
+        out[{"open_item_id": "id", "open_item_name": "name",
+          "open_item_body": "text"}.get(k, k)] = (
             ns_to_iso(v) if k in ("created", "updated") else v)
     return out
 
@@ -2109,7 +2111,7 @@ def _h_open_item_put(conn, args, tx):
         oid = new_uuid7()
         final_state = state if state is not None else "open"
         conn.execute(
-            "INSERT INTO open_items (open_item_id, open_item_name, state, text, created, updated, "
+            "INSERT INTO open_items (open_item_id, open_item_name, state, open_item_body, created, updated, "
             "freeform_current, freeform_pending, freeform_total, "
             "freeform_next, freeform_last, freeform_due, freeform_priority) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -2373,7 +2375,7 @@ _INTENTION_GET_SELECT = (
     "FROM intentions")
 _OPEN_ITEM_GET_SELECT = (
     "SELECT open_item_id AS open_item_id, open_item_name AS name, "
-    "state AS state, text AS text, created AS created, updated AS updated, "
+    "state AS state, open_item_body AS text, created AS created, updated AS updated, "
     "freeform_current AS freeform_current, freeform_pending AS freeform_pending, "
     "freeform_total AS freeform_total, freeform_next AS freeform_next, "
     "freeform_last AS freeform_last, freeform_due AS freeform_due, "
@@ -2435,7 +2437,7 @@ _SEARCH_SOURCES = {
     "chain": [("chains", "chain_name", "chain_name")],
     "blade": [("blades", "blade_body", "chain_name")],
     "intention": [("intentions", "intention_name", "intention_name")],
-    "open_item": [("open_items", "open_item_name", "open_item_name"), ("open_items", "text", "open_item_name")],
+    "open_item": [("open_items", "open_item_name", "open_item_name"), ("open_items", "open_item_body", "open_item_name")],
     "ruling": [("rulings", "ruling_name", "ruling_name"), ("rulings", "body", "ruling_name")],
 }
 # the timeline probe (SPEC 3.17): the sidecar's event rows -- the
@@ -2631,7 +2633,8 @@ def _h_list(conn, args):
         # (deferred-API), so those selects alias them back (ruling joined the
         # 2026-12-18 pass)
         namecol = {"open_item": "open_item_name", "ruling": "ruling_name"}[space]
-        select = (f"SELECT open_item_id, open_item_name AS name, state, text, "
+        select = (f"SELECT open_item_id, open_item_name AS name, state, "
+                  "open_item_body AS text, "
                   "created, updated, freeform_current, freeform_pending, "
                   "freeform_total, freeform_next, freeform_last, freeform_due, "
                   "freeform_priority FROM open_items WHERE "

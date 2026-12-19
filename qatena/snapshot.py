@@ -125,7 +125,7 @@ def compute_mythos(conn, key):
         {"id" if k == "open_item_id" else k: v for k, v in _rec(r).items()}
         for r in conn.execute(
             "SELECT open_item_id AS open_item_id, open_item_name AS name, "
-            "state, text, created, updated, freeform_current, freeform_pending, "
+            "state, open_item_body AS text, created, updated, freeform_current, freeform_pending, "
             "freeform_total, freeform_next, freeform_last, freeform_due, "
             "freeform_priority FROM open_items ORDER BY created, open_item_id")
     ]
@@ -690,7 +690,7 @@ def import_mythos(vambrace_path, key, payload, source_path, saga=None):
                 _need(rec, "open_items", "id", "name", "state", "created",
                       "updated")
                 conn.execute(
-                    "INSERT INTO open_items (open_item_id, open_item_name, state, text, created, "
+                    "INSERT INTO open_items (open_item_id, open_item_name, state, open_item_body, created, "
                     "updated, freeform_current, freeform_pending, "
                     "freeform_total, freeform_next, freeform_last, "
                     "freeform_due, freeform_priority) "

@@ -109,7 +109,7 @@ class Base(unittest.TestCase):
             "created) VALUES (?,?,?,?,?)",
             (f["blade2"], f["chain"], "source", "outer", now))
         conn.execute(
-            "INSERT INTO open_items (open_item_id, open_item_name, state, text, created, "
+            "INSERT INTO open_items (open_item_id, open_item_name, state, open_item_body, created, "
             "updated, freeform_current, freeform_due) "
             "VALUES (?,?,?,?,?,?,?,?)",
             (f["open_item"], "A Task", "open", "task body", now, now,

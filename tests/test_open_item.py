@@ -164,9 +164,9 @@ class PutClearing(QatenaTestCase):
         self.assertNotIn("freeform_current", res)
         self.assertNotIn("freeform_due", res)
         row = self.conn.execute(
-            "SELECT text, freeform_current, freeform_due FROM open_items WHERE open_item_id=?",
+            "SELECT open_item_body, freeform_current, freeform_due FROM open_items WHERE open_item_id=?",
             (oid,)).fetchone()
-        self.assertEqual((row["text"], row["freeform_current"], row["freeform_due"]),
+        self.assertEqual((row["open_item_body"], row["freeform_current"], row["freeform_due"]),
                          (None, None, None))
 
     def test_absent_fields_left_unchanged(self):
@@ -410,8 +410,8 @@ class Timeline(QatenaTestCase):
               None, None, None, None)])
         self.assertIsNone(
             self.conn.execute(
-                "SELECT text FROM open_items WHERE open_item_id=?", (oid,),
-            ).fetchone()["text"])
+                "SELECT open_item_body FROM open_items WHERE open_item_id=?", (oid,),
+            ).fetchone()["open_item_body"])
 
     def test_delete_mints_one_stamped_event(self):
         oid = self.verb("open_item", action="put", name="Alpha",
@@ -447,7 +447,7 @@ class RowGrainPermutation(QatenaTestCase):
     FIELDS = ("name", "state", "text", "current", "pending", "total",
               "next", "last", "due", "priority")
 
-    FAMILY_COLS = ("open_item_name", "state", "text", "freeform_current",
+    FAMILY_COLS = ("open_item_name", "state", "open_item_body", "freeform_current",
                    "freeform_pending", "freeform_total", "freeform_next",
                    "freeform_last", "freeform_due", "freeform_priority")
 

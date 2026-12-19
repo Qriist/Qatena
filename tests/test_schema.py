@@ -142,7 +142,8 @@ class OpenItemsFreeform(QatenaTestCase):
     # Pre-change open_items DDL, verbatim from git show HEAD:qatena/schema.py
     # (HEAD 7227558, before the freeform columns landed); the name column
     # re-points to `open_item_name` and the register FK to
-    # `open_item_state` (the 2026-12-18 name-family rename) so the
+    # `open_item_state` (the 2026-12-18 name-family rename) and the body column
+# to `open_item_body` (the 2026-12-18 body-family rename) so the
     # post-migration table matches the live shape the migrations target
     # (the entity-PK `id` stays -- that rename deliberately has no
     # migration machinery)
@@ -150,7 +151,7 @@ class OpenItemsFreeform(QatenaTestCase):
   id      TEXT(36) NOT NULL PRIMARY KEY,
   open_item_name    TEXT    NOT NULL UNIQUE COLLATE NOCASE,
   state   TEXT    NOT NULL REFERENCES open_item_states(open_item_state),
-  text    TEXT,
+  open_item_body TEXT,
   created INTEGER NOT NULL,
   updated INTEGER NOT NULL
 )"""
@@ -185,7 +186,7 @@ class OpenItemsFreeform(QatenaTestCase):
         con.execute(self.LEGACY_OPEN_ITEMS)
         self.assertEqual(
             [c for c in self._columns(con)],
-            ["id", "open_item_name", "state", "text", "created", "updated"])
+            ["id", "open_item_name", "state", "open_item_body", "created", "updated"])
         schema.bootstrap(con)
         cols = self._columns(con)
         for name, decl in self.FREEFORM:
@@ -285,7 +286,7 @@ class OpenItemBodyOptional(QatenaTestCase):
     def test_text_column_is_nullable(self):
         cols = {r["name"]: r["notnull"] for r in self.conn.execute(
             "PRAGMA table_info(open_items)")}
-        self.assertEqual(cols["text"], 0)
+        self.assertEqual(cols["open_item_body"], 0)
 
     def test_bodyless_item_round_trips(self):
         oid = self.insert_open_item("Counter", text=None)
