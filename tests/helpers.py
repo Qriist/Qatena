@@ -266,7 +266,7 @@ class QatenaTestCase(unittest.TestCase):
         # read through vHistorical_intentions (the `v<Table>` view
         # convention, user ruling 2026-12-19; the blade-pass precedent):
         # the sidecar view denormalizes the name ordinal back to the
-        # freeform register's TEXT value. Views carry no rowid; the
+        # freeform register's value (freeform_value). Views carry no rowid; the
         # family PK is a rowid alias, so ordering by history_ordinal
         # reproduces insertion order.
         sql = ("SELECT history_ordinal, intention_name, no_autolink "
@@ -388,7 +388,7 @@ class QatenaTestCase(unittest.TestCase):
         # read through vHistorical_chains (the `v<Table>` view
         # convention, user ruling 2026-12-19; the intention-pass
         # precedent): the sidecar view denormalizes the name ordinal
-        # back to the freeform register's TEXT value. Views carry no
+        # back to the freeform register's value (freeform_value). Views carry no
         # rowid; the family PK is a rowid alias, so ordering by
         # history_ordinal reproduces insertion order.
         sql = ("SELECT history_ordinal, chain_name "
@@ -431,7 +431,7 @@ class QatenaTestCase(unittest.TestCase):
         # read through vHistorical_blades (the `v<Table>` view
         # convention, user ruling 2026-12-19; the reblade-pass
         # precedent): the sidecar view denormalizes the body ordinal
-        # back to the freeform register's TEXT value. Views carry no
+        # back to the freeform register's value (freeform_value). Views carry no
         # rowid; the family PK is a rowid alias, so ordering by
         # history_ordinal reproduces insertion order.
         sql = ("SELECT history_ordinal, chain_id, blade_id, blade_body, "

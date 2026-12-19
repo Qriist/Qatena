@@ -723,18 +723,22 @@ class SidecarDdl(unittest.TestCase):
 
     def test_historical_freeform_columns(self):
         # the freeform register (content normalization walk 1, pass 1,
-        # ruled 2026-12-19): ONE raw register for everything the user
+        # ruled 2026-12-19; STRICT+ANY re-pointed the same day,
+        # user-ratified): ONE raw register for everything the user
         # passes; born empty (no seeds); deliberate FK-less shape
-        # (the history-car rule)
+        # (the history-car rule). The value column is ANY (no
+        # affinity -- values store AS-IS with their SQLite storage
+        # class; NULL prohibited by NOT NULL) on a STRICT table, with
+        # storage-class-sensitive uniqueness via the expression index.
         cols = {r["name"]: r["type"] for r in self.conn.execute(
             "PRAGMA table_info(historical_freeform)")}
         self.assertEqual(list(cols),
-                         ["freeform_ordinal", "freeform_text"])
+                         ["freeform_ordinal", "freeform_value"])
         self.assertEqual(cols["freeform_ordinal"], "INTEGER")
-        self.assertEqual(cols["freeform_text"], "TEXT")
+        self.assertEqual(cols["freeform_value"], "ANY")
         notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
             "PRAGMA table_info(historical_freeform)")}
-        self.assertEqual(notnull["freeform_text"], 1)
+        self.assertEqual(notnull["freeform_value"], 1)
         pk = [r["name"] for r in self.conn.execute(
             "PRAGMA table_info(historical_freeform)") if r["pk"]]
         self.assertEqual(pk, ["freeform_ordinal"])
@@ -742,10 +746,52 @@ class SidecarDdl(unittest.TestCase):
             "SELECT sql FROM sqlite_master WHERE type = 'table' "
             "AND name = 'historical_freeform'").fetchone()["sql"]
         self.assertNotIn("REFERENCES", sql)
+        # STRICT table (user-ratified 2026-12-19): the DDL carries the
+        # STRICT suffix -- values of a foreign storage class in the ANY
+        # column are rejected, not coerced
+        self.assertIn("STRICT", sql)
+        # the storage-class-sensitive uniqueness index exists
+        idx = self.conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'index' "
+            "AND name = 'ux_historical_freeform_value'").fetchone()
+        self.assertIsNotNone(idx)
+        self.assertIn("typeof(freeform_value)", idx["sql"])
         # born empty -- no seeds
         n = self.conn.execute(
             "SELECT COUNT(*) FROM historical_freeform").fetchone()[0]
         self.assertEqual(n, 0)
+
+    def test_historical_freeform_strict_any_behavior(self):
+        # the STRICT+ANY register's behavior (user-ratified 2026-12-19):
+        # values store AS-IS (no affinity coercion); uniqueness is
+        # STORAGE-CLASS-SENSITIVE -- INTEGER 5 / REAL 5.0 / TEXT '5' are
+        # DISTINCT registrations; within a class, normal equality
+        # (re-registration of the same class+value is a no-op via the
+        # resolver's INSERT OR IGNORE shape)
+        ins = ("INSERT OR IGNORE INTO historical_freeform "
+               "(freeform_value) VALUES (?)")
+        self.conn.execute(ins, (5,))       # INTEGER
+        self.conn.execute(ins, (5.0,))     # REAL -- distinct
+        self.conn.execute(ins, ("5",))     # TEXT -- distinct
+        self.conn.execute(ins, (5,))       # duplicate class+value -- no-op
+        self.conn.execute(ins, ("5",))     # duplicate -- no-op
+        got = [(r["freeform_ordinal"], r["freeform_value"])
+               for r in self.conn.execute(
+                   "SELECT freeform_ordinal, freeform_value "
+                   "FROM historical_freeform ORDER BY freeform_ordinal")]
+        self.assertEqual(len(got), 3)
+        # the stored classes survive AS-IS (ANY = no affinity)
+        classes = [r["t"] for r in self.conn.execute(
+            "SELECT typeof(freeform_value) AS t FROM historical_freeform "
+            "ORDER BY freeform_ordinal")]
+        self.assertEqual(classes, ["integer", "real", "text"])
+        # the registration lookup the resolver mirrors: typeof()-gated
+        hit = self.conn.execute(
+            "SELECT freeform_ordinal FROM historical_freeform "
+            "WHERE typeof(freeform_value) = 'text' "
+            "AND freeform_value = '5'").fetchone()
+        self.assertIsNotNone(hit)
+        self.assertEqual(hit["freeform_ordinal"], got[2][0])
 
     def test_historical_uuids_columns(self):
         # the uuid registry (content normalization walk 1, pass 1;
@@ -895,3 +941,61 @@ class SidecarDdl(unittest.TestCase):
             "SELECT sql FROM sqlite_master WHERE type = 'table' "
             "AND name = 'historical_chain_merges'").fetchone()["sql"]
         self.assertIn("REFERENCES history(history_ordinal)", sql)
+
+    def test_historical_open_items_columns(self):
+        # the open_item family table (Phase 2 visit 2, ruled 2026-12-05;
+        # content normalization walk 1 pass 5, ruled 2026-12-19): the
+        # WIDE SNAPSHOT with the NINE content columns EXCEPT state
+        # ordinalized -- every content value rides historical_freeform
+        # as a verb-aware ordinal (NO FKs, the history-car rule); state
+        # keeps its seeded-register ordinal (pass 1). history_ordinal is
+        # the PK (1:1 with the claiming put row); the DDL carries the FK
+        # onto the states register; the PK carries NO FK onto history
+        # (the user-ruled asymmetry, 2026-12-18 -- correspondence by
+        # value, "yeah that's fine").
+        cols = {r["name"]: r["type"] for r in self.conn.execute(
+            "PRAGMA table_info(historical_open_items)")}
+        self.assertEqual(
+            list(cols),
+            ["history_ordinal", "write_id",
+             "open_item_name_ordinal", "open_item_state_ordinal",
+             "open_item_body_ordinal",
+             "freeform_current_ordinal", "freeform_pending_ordinal",
+             "freeform_total_ordinal", "freeform_next_ordinal",
+             "freeform_last_ordinal", "freeform_due_ordinal",
+             "freeform_priority_ordinal"])
+        for name in cols:
+            if name != "write_id":
+                self.assertEqual(cols[name], "INTEGER", name)
+        self.assertEqual(cols["write_id"], "TEXT(36)")
+        pk = [r["name"] for r in self.conn.execute(
+            "PRAGMA table_info(historical_open_items)") if r["pk"]]
+        self.assertEqual(pk, ["history_ordinal"])
+        sql = self.conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' "
+            "AND name = 'historical_open_items'").fetchone()["sql"]
+        self.assertNotIn("REFERENCES history(", sql)
+        self.assertIn(
+            "REFERENCES historical_open_item_states(open_item_state_ordinal)",
+            sql)
+        # NO FKs on the nine freeform ordinals (the history-car rule)
+        self.assertNotIn("REFERENCES historical_freeform", sql)
+
+    def test_historical_open_items_view_denormalizes(self):
+        # vHistorical_open_items (the `v<Table>` view convention): nine
+        # LEFT JOINs to historical_freeform render each ordinal column
+        # back under its PRE-normalization name + the state register
+        # JOIN; the freeform ordinals are FK-less verb-aware references,
+        # NULL stays NULL (cleared columns render NULL through the
+        # LEFT JOINs)
+        row = self.conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'view' "
+            "AND name = 'vHistorical_open_items'").fetchone()
+        self.assertIsNotNone(row)
+        sql = row["sql"]
+        self.assertIn("LEFT JOIN historical_freeform", sql)
+        self.assertIn("AS open_item_name", sql)
+        self.assertIn("AS open_item_body", sql)
+        self.assertIn("AS freeform_current", sql)
+        self.assertIn("AS freeform_priority", sql)
+        self.assertIn("historical_open_item_states", sql)

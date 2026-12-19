@@ -129,7 +129,7 @@ pass 2, user rulings 2026-12-19): the snapshot's state slot carries
 </details>
 
 <details>
-<summary><strong>open_item</strong> — rows 23–28 · reviewed live on `review-openitem` 2026-11-30 (5 OK, 1 NULL ISSUE) + visit-2 spin-out built 2026-12-05 · normalization pass 1 (user rulings 2026-12-19): the family snapshot's state slot is now `open_item_state_ordinal` (FK onto the sidecar's seeded register `historical_open_item_states`) — a new storage layer on the CONFIRMED family; row states stay (the confirmation governs; the normalization is not a re-review)</summary>
+<summary><strong>open_item</strong> — rows 23–28 · reviewed live on `review-openitem` 2026-11-30 (5 OK, 1 NULL ISSUE) + visit-2 spin-out built 2026-12-05 · normalization pass 1 (user rulings 2026-12-19): the family snapshot's state slot is now `open_item_state_ordinal` (FK onto the sidecar's seeded register `historical_open_item_states`) — a new storage layer on the CONFIRMED family · content normalization walk 1, pass 5 (user rulings 2026-12-19): the family snapshot's nine content columns (EXCEPT state) are now `*_ordinal` riding `historical_freeform` as verb-aware ordinals (the STRICT+ANY register; NULL stays NULL, NO clear-tracking) — the complete-snapshot substance stands, only its storage changed; the view `vHistorical_open_items` denormalizes back; row states stay (the confirmation governs; the normalization is not a re-review)</summary>
 
 | # | Review State | Verb/Action | history_ordinal Mint Event |
 |---|--------------|-------------|-----------------------|

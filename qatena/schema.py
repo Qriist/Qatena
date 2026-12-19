@@ -482,30 +482,57 @@ SIDECAR_STATEMENTS = [
 )""",
     """INSERT OR IGNORE INTO historical_open_item_states (open_item_state_ordinal, open_item_state) VALUES
   (1, 'open'), (2, 'shelved'), (3, 'resolved')""",
+    # The nine content columns EXCEPT state ordinalized (content-
+    # normalization walk 1, pass 5, ruled 2026-12-19): every row is the
+    # COMPLETE POST-PUT SNAPSHOT of the live row, now normalized -- each
+    # content value rides historical_freeform as a verb-aware ordinal
+    # (NULL stays NULL -- the snapshot mirrors the live row; no
+    # clear-tracking: the user's framing, "Every historical_open_item
+    # row is a complete snapshot of the live row, just now normalized").
+    # The open_item columns are NOT type-bound (user ruling: "We don't
+    # enforce it and SQLite doesn't either") -- under the STRICT+ANY
+    # register a quantity like current=5 rides as an INTEGER and "soon"
+    # as text, each preserving its storage class. STATE stays
+    # on its seeded register (historical_open_item_states -- pass 1, a
+    # register value, not freeform). NO FKs on the freeform ordinals
+    # (the history-car rule). The view (vHistorical_open_items)
+    # denormalizes all nine back to text.
     """CREATE TABLE IF NOT EXISTS historical_open_items (
     history_ordinal INTEGER PRIMARY KEY,
     write_id          TEXT(36),
-    open_item_name      TEXT,
+    open_item_name_ordinal      INTEGER,
     open_item_state_ordinal INTEGER REFERENCES historical_open_item_states(open_item_state_ordinal),
-    open_item_body    TEXT,
-    freeform_current  INTEGER   DEFAULT NULL,
-    freeform_pending  INTEGER   DEFAULT NULL,
-    freeform_total    INTEGER   DEFAULT NULL,
-    freeform_next     TEXT      DEFAULT NULL,
-    freeform_last     TEXT      DEFAULT NULL,
-    freeform_due      TEXT      DEFAULT NULL,
-    freeform_priority TEXT      DEFAULT NULL
+    open_item_body_ordinal      INTEGER,
+    freeform_current_ordinal    INTEGER,
+    freeform_pending_ordinal    INTEGER,
+    freeform_total_ordinal      INTEGER,
+    freeform_next_ordinal       INTEGER,
+    freeform_last_ordinal       INTEGER,
+    freeform_due_ordinal        INTEGER,
+    freeform_priority_ordinal   INTEGER
 )""",
     # The view convention (user rulings 2026-12-19): `v<Table>` -- the
     # denormalized CHECK/REVIEW surface for the sidecar family table;
     # NO stripping aliases (the register's disambiguated column name
     # is exposed as-is).
     """CREATE VIEW IF NOT EXISTS vHistorical_open_items AS
-SELECT f.history_ordinal, f.write_id, f.open_item_name, k.open_item_state,
-       f.open_item_body, f.freeform_current, f.freeform_pending, f.freeform_total,
-       f.freeform_next, f.freeform_last, f.freeform_due, f.freeform_priority
-FROM historical_open_items f JOIN historical_open_item_states k
-  ON k.open_item_state_ordinal = f.open_item_state_ordinal""",
+SELECT f.history_ordinal, f.write_id, f_n.freeform_value AS open_item_name,
+       k.open_item_state, f_b.freeform_value AS open_item_body,
+       f_cu.freeform_value AS freeform_current, f_pe.freeform_value AS freeform_pending,
+       f_to.freeform_value AS freeform_total, f_nx.freeform_value AS freeform_next,
+       f_la.freeform_value AS freeform_last, f_du.freeform_value AS freeform_due,
+       f_pr.freeform_value AS freeform_priority
+FROM historical_open_items f
+JOIN historical_open_item_states k ON k.open_item_state_ordinal = f.open_item_state_ordinal
+LEFT JOIN historical_freeform f_n ON f_n.freeform_ordinal = f.open_item_name_ordinal
+LEFT JOIN historical_freeform f_b ON f_b.freeform_ordinal = f.open_item_body_ordinal
+LEFT JOIN historical_freeform f_cu ON f_cu.freeform_ordinal = f.freeform_current_ordinal
+LEFT JOIN historical_freeform f_pe ON f_pe.freeform_ordinal = f.freeform_pending_ordinal
+LEFT JOIN historical_freeform f_to ON f_to.freeform_ordinal = f.freeform_total_ordinal
+LEFT JOIN historical_freeform f_nx ON f_nx.freeform_ordinal = f.freeform_next_ordinal
+LEFT JOIN historical_freeform f_la ON f_la.freeform_ordinal = f.freeform_last_ordinal
+LEFT JOIN historical_freeform f_du ON f_du.freeform_ordinal = f.freeform_due_ordinal
+LEFT JOIN historical_freeform f_pr ON f_pr.freeform_ordinal = f.freeform_priority_ordinal""",
     # the intention-entity family table (Phase 2 visit 3, ruled
     # 2026-12-06; put + delete first): the COMPLETE POST-PUT image of
     # the intentions row an `intention / put` claims -- the wide
@@ -547,7 +574,7 @@ FROM historical_open_items f JOIN historical_open_item_states k
     # precedent; no_autolink renders as-is.
     """CREATE VIEW IF NOT EXISTS vHistorical_intentions AS
 SELECT f.history_ordinal, f.write_id,
-  fr.freeform_text AS intention_name, f.no_autolink
+  fr.freeform_value AS intention_name, f.no_autolink
 FROM historical_intentions f
 LEFT JOIN historical_freeform fr ON fr.freeform_ordinal = f.intention_name_ordinal""",
     # the membership-event family table (Phase 2 visit 3, ruled
@@ -618,7 +645,7 @@ LEFT JOIN historical_freeform fr ON fr.freeform_ordinal = f.intention_name_ordin
     # precedent; no stripping aliases.
     """CREATE VIEW IF NOT EXISTS vHistorical_chains AS
 SELECT f.history_ordinal, f.write_id,
-  fr.freeform_text AS chain_name
+  fr.freeform_value AS chain_name
 FROM historical_chains f
 LEFT JOIN historical_freeform fr ON fr.freeform_ordinal = f.chain_name_ordinal""",
     # the blade value-address family table (Phase 2 blade-family visit,
@@ -668,7 +695,7 @@ LEFT JOIN historical_freeform fr ON fr.freeform_ordinal = f.chain_name_ordinal""
     # -- the vHistorical_reblades precedent.
     """CREATE VIEW IF NOT EXISTS vHistorical_blades AS
 SELECT f.history_ordinal, f.write_id, f.chain_id, f.blade_id,
-  fr.freeform_text AS blade_body, f.reordered
+  fr.freeform_value AS blade_body, f.reordered
 FROM historical_blades f
 LEFT JOIN historical_freeform fr ON fr.freeform_ordinal = f.blade_body_ordinal""",
     # Phase 2 visit 6 (the reblade family, ruled 2026-12-09): the FLOOR
@@ -711,20 +738,38 @@ LEFT JOIN historical_freeform fr ON fr.freeform_ordinal = f.blade_body_ordinal""
   (6, 'conflict'), (7, 'depends-on'), (8, 'ruled-at')""",
     # The freeform register (content-normalization walk 1, pass 1, ruled
     # 2026-12-19): ONE register for everything the user passes (names +
-    # bodies + notes + saga) -- the history db is append-only and lax on
-    # constraints, so a single register suffices ("it's a raw table" --
-    # no seeding, no standalone pass; born with the first family that
-    # needs it). PK0 semantics (the visit-2 record): a CLEARED value
-    # carries ordinal 0 (absent from the register -- the register holds
-    # only real values >= 1); an ABSENT value is NULL. NO FKs: the
-    # history car uses none ("zero reason to use FKs in the history car
-    # so zero reason to constraint a verb-aware ordinal") -- the
-    # ordinal is assigned VERB-AWARE at write time (the resolver
-    # registers on demand, INSERT OR IGNORE + lookup).
+    # bodies + notes + quantities) -- the history db is append-only and
+    # lax on constraints, so a single register suffices ("it's a raw
+    # table" -- no seeding, no standalone pass; born with the first
+    # family that needs it). PK0 semantics (the visit-2 record): a
+    # CLEARED value carries ordinal 0 (absent from the register -- the
+    # register holds only real values >= 1); an ABSENT value is NULL.
+    # NO FKs: the history car uses none ("zero reason to use FKs in the
+    # history car so zero reason to constraint a verb-aware ordinal") --
+    # the ordinal is assigned VERB-AWARE at write time (the resolver
+    # registers on demand + looks up).
+    # STRICT + ANY (the approved solution report, user-ratified
+    # 2026-12-19; supersedes the original TEXT declaration -- an agent
+    # choice made before the type question existed): the column carries
+    # NO affinity, so every incoming value stores AS-IS with its SQLite
+    # storage class intact (integer / real / text / blob; NULL remains
+    # prohibited by NOT NULL). The open_item tracking fields are NOT
+    # type-bound ("we don't enforce it and SQLite doesn't either"), so a
+    # quantity like 5 must survive as an integer through the denormalizing
+    # views -- no CAST / GLOB reconstruction downstream. Uniqueness is
+    # STORAGE-CLASS-SENSITIVE via the expression index: INTEGER 5, REAL
+    # 5.0, and TEXT '5' are DISTINCT registrations (deliberate -- they
+    # are different values the user passed); within a class, SQLite's
+    # normal equality applies. The column is named freeform_VALUE (the
+    # rename rides the change: freeform_value was never an accurate
+    # description). Requires SQLite >= 3.37.0 (STRICT tables; this
+    # machine: 3.45.3).
     """CREATE TABLE IF NOT EXISTS historical_freeform (
     freeform_ordinal INTEGER PRIMARY KEY,
-    freeform_text    TEXT NOT NULL UNIQUE
-)""",
+    freeform_value   ANY NOT NULL
+) STRICT""",
+    """CREATE UNIQUE INDEX IF NOT EXISTS ux_historical_freeform_value
+ON historical_freeform (typeof(freeform_value), freeform_value)""",
     # The uuid registry (content-normalization walk 1, pass 1; the
     # uuid LEG of walk 2 builds on it). Born NOW for the move-note
     # datum (the moved ruled-at reblade rows carry the OLD parent's
@@ -767,7 +812,7 @@ LEFT JOIN historical_freeform fr ON fr.freeform_ordinal = f.blade_body_ordinal""
     """CREATE VIEW IF NOT EXISTS vHistorical_reblades AS
 SELECT f.history_ordinal, f.write_id, k.reblade_kind, f.dst_uuid,
   CASE WHEN k.reblade_kind = 'ruled-at' AND f.note_ordinal IS NOT NULL
-       THEN u.uuid ELSE fr.freeform_text END AS note
+       THEN u.uuid ELSE fr.freeform_value END AS note
 FROM historical_reblades f
 JOIN historical_reblade_kinds k ON k.reblade_kind_ordinal = f.reblade_kind_ordinal
 LEFT JOIN historical_freeform fr ON fr.freeform_ordinal = f.note_ordinal

@@ -440,10 +440,10 @@ def _mint_events(conn, write_id, tx):
             elif op == _op_token("open_item", "put"):
                 conn.execute(
                     "INSERT INTO hist.historical_open_items "
-                    "(history_ordinal, write_id, open_item_name, open_item_state_ordinal, open_item_body, "
-                    "freeform_current, freeform_pending, freeform_total, "
-                    "freeform_next, freeform_last, freeform_due, "
-                    "freeform_priority) "
+                    "(history_ordinal, write_id, open_item_name_ordinal, open_item_state_ordinal, open_item_body_ordinal, "
+                    "freeform_current_ordinal, freeform_pending_ordinal, freeform_total_ordinal, "
+                    "freeform_next_ordinal, freeform_last_ordinal, freeform_due_ordinal, "
+                    "freeform_priority_ordinal) "
                     "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (hid, write_id, *family))
             elif op in (_op_token("chain_put"), _op_token("chain_split")):
@@ -1944,29 +1944,42 @@ def _ruling_state_ordinal(conn, value):
 # The freeform resolver (content-normalization walk 1, pass 1, ruled
 # 2026-12-19): VERB-AWARE registration -- unlike the static lookups
 # above, this register carries NO seeds; the verb REGISTERS the value
-# on demand (INSERT OR IGNORE + lookup) inside the spanning tx, and the
-# per-vambrace cache makes repeat registrations free within the process.
-# Register-specific (the resolver discipline: no generic funnel).
-# Targets the SIDECAR (hist.*). PK0 lives at the call sites (a CLEARED
-# value mints ordinal 0 directly; an ABSENT one is NULL -- neither
-# touches the register).
+# on demand inside the spanning tx, and the per-vambrace cache makes
+# repeat registrations free within the process. Register-specific (the
+# resolver discipline: no generic funnel). Targets the SIDECAR (hist.*).
+# PK0 lives at the call sites (a CLEARED value mints ordinal 0 directly;
+# an ABSENT one is NULL -- neither touches the register).
+#
+# STORAGE-CLASS PRESERVATION (the approved solution report,
+# user-ratified 2026-12-19): the register is a STRICT table with an ANY
+# column -- values store AS-IS (no affinity conversion), and the
+# registration/lookup pair is typeof()-gated so INTEGER 5, REAL 5.0 and
+# TEXT '5' resolve as DISTINCT rows. The value is bound in its ORIGINAL
+# Python type (converting to str before binding would defeat the design).
+# The cache key is TYPE-AWARE: a plain {value: ordinal} dict collides 5
+# with 5.0 (5 == 5.0, equal hashes), so the key is (typeof-class, value).
 _FREEFORM_CACHE = {}
 
+_TYPEOF_NAMES = {int: "integer", float: "real", str: "text", bytes: "blob"}
 
-def _freeform_ordinal(conn, text):
+
+def _freeform_ordinal(conn, value):
     if not _hist_attached(conn):
         return None  # bare unit-level conn: no family row mints anyway
     path = conn.execute("PRAGMA database_list").fetchone()[2]
     cache = _FREEFORM_CACHE.setdefault(path, {})
-    ordinal = cache.get(text)
+    key = (_TYPEOF_NAMES[type(value)], value)
+    ordinal = cache.get(key)
     if ordinal is None:
         conn.execute(
-            "INSERT OR IGNORE INTO hist.historical_freeform (freeform_text) "
-            "VALUES (?)", (text,))
+            "INSERT INTO hist.historical_freeform (freeform_value) VALUES (?1) "
+            "ON CONFLICT(typeof(freeform_value), freeform_value) DO NOTHING",
+            (value,))
         ordinal = conn.execute(
             "SELECT freeform_ordinal FROM hist.historical_freeform "
-            "WHERE freeform_text = ?", (text,)).fetchone()["freeform_ordinal"]
-        cache[text] = ordinal
+            "WHERE typeof(freeform_value) = typeof(?1) AND freeform_value = ?1",
+            (value,)).fetchone()["freeform_ordinal"]
+        cache[key] = ordinal
     return ordinal
 
 
@@ -2182,7 +2195,7 @@ def _oi_column(field):
     return "open_item_body" if field == "text" else f"freeform_{field}"
 
 
-def _oi_family_row(row):
+def _oi_family_row(conn, row):
     """The historical_open_items payload for a put that claims this
     item's row (ruled 2026-12-05, wide snapshot): the COMPLETE POST-PUT
     image of the row's ten content columns (open_item_name /
@@ -2196,11 +2209,22 @@ def _oi_family_row(row):
     sidekick, never an independent claim). Replay re-fires the put with
     all ten columns supplied (NULL where the snapshot is NULL); the
     live verb's presence-masked diffing absorbs the unchanged columns
-    and reproduces exactly the changed ones, clears included."""
-    return (row["open_item_name"], row["open_item_state_ordinal"], row["open_item_body"],
-            row["freeform_current"], row["freeform_pending"],
-            row["freeform_total"], row["freeform_next"], row["freeform_last"],
-            row["freeform_due"], row["freeform_priority"])
+    and reproduces exactly the changed ones, clears included.
+
+    Walk 1 pass 5 (ruled 2026-12-19): the snapshot is NORMALIZED -- the
+    nine content columns EXCEPT state ride historical_freeform as
+    verb-aware ordinals (NULL stays NULL: every row is a complete
+    snapshot of the live row, just now normalized -- no clear-tracking;
+    the open_item columns are not type-bound, so a quantity registers
+    as text like any value). State stays on its seeded register."""
+    def _ord(v):
+        return _freeform_ordinal(conn, v) if v is not None else None
+    return (_ord(row["open_item_name"]), row["open_item_state_ordinal"],
+            _ord(row["open_item_body"]),
+            _ord(row["freeform_current"]), _ord(row["freeform_pending"]),
+            _ord(row["freeform_total"]), _ord(row["freeform_next"]),
+            _ord(row["freeform_last"]),
+            _ord(row["freeform_due"]), _ord(row["freeform_priority"]))
 
 
 def _oi_check_state(conn, state):
@@ -2341,7 +2365,7 @@ def _h_open_item_put(conn, args, tx):
         _rev(tx, oid, "name", None, name)
         fresh = conn.execute(
             "SELECT * FROM open_items WHERE open_item_id = ?", (oid,)).fetchone()
-        tx.families[idx] = _oi_family_row(fresh)
+        tx.families[idx] = _oi_family_row(conn, fresh)
         final_name, created = name, True
     else:
         oid = row["open_item_id"]
@@ -2383,7 +2407,7 @@ def _h_open_item_put(conn, args, tx):
                  name if renamed else row["open_item_name"]))
             fresh = conn.execute(
                 "SELECT * FROM open_items WHERE open_item_id = ?", (oid,)).fetchone()
-            tx.families[idx] = _oi_family_row(fresh)
+            tx.families[idx] = _oi_family_row(conn, fresh)
         # A no-op put changes nothing: no row event, updated untouched.
         final_name = name if renamed else row["open_item_name"]
 
