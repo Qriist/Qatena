@@ -501,6 +501,8 @@ Convention home: §3.17 "Response keys vs storage columns."
 
 **WALK 1 PASS 3 (the intention pass) BUILT** (§3.17 DDLs): the intention family's freeform content surface is EXACTLY ONE thing — the name (`intention_id` is an entity reference — walk 2's uuid leg; `no_autolink` is a 0/1 flag, not freeform; live content stays raw — walk 1 is sidecar-only; NO new registers — the name rides the EXISTING `historical_freeform`). (1) `historical_intentions.intention_name TEXT NOT NULL` -> `intention_name_ordinal INTEGER NOT NULL` — NO FK (the history-car rule), the verb-aware ordinal via `_freeform_ordinal` (the blade pass's `blade_body_ordinal` precedent). Seven capture sites: the verb's fresh + O1 rows, the chain_put / chain_split ride-along fresh + O1, the rename post-image, the move fresh-destination ride-along, and the pen birth (the constant ORPHAN_PEN registers like any other value). (2) NEW view `vHistorical_intentions` (sidecar) denormalizes the ordinal -> `fr.freeform_text AS intention_name` — the rendering column keeps the pre-normalization name (the `vHistorical_blades` precedent; NO stripping aliases); `no_autolink` renders as-is. (3) The family-dispatch INSERT column list re-pointed `intention_name` -> `intention_name_ordinal`. The API boundary is UNCHANGED — the intention verb's `name` param stays a string VALUE. Gate protocol: the full suite + stress seeds 999 / 862065475 + battery 88/88 + ref suite 81 (in flight at this entry's write time).
 
+**WALK 1 PASS 4 (the chain pass) BUILT** (§3.17 DDLs): the chain family's freeform content surface is EXACTLY ONE thing — the chain name (`chain_id` is an entity reference — walk 2's uuid leg; live content stays raw — walk 1 is sidecar-only; NO new registers — the name rides the EXISTING `historical_freeform`). (1) `historical_chains.chain_name TEXT NOT NULL` → `chain_name_ordinal INTEGER NOT NULL` — NO FK (the history-car rule), the verb-aware ordinal via `_freeform_ordinal` (the intention pass's `intention_name_ordinal` precedent). THREE capture sites: the chain_put fresh birth, the chain_put rename post-image, the chain_split driver (the new chain's name — the visit-4 family-carrier ruling); `chain / delete` mints ZERO family rows (the visit-2 precedent), and the pen is not here (migrated to the intention family by the carrier work). (2) NEW view `vHistorical_chains` (sidecar) denormalizes the ordinal → `fr.freeform_text AS chain_name` — the rendering column keeps the pre-normalization name (the `vHistorical_intentions` precedent; NO stripping aliases). (3) The family-dispatch INSERT column list re-pointed `chain_name` → `chain_name_ordinal`. `historical_chain_merges.into_uuid` stays TEXT (a uuid reference — walk 2's leg, not freeform). The API boundary is UNCHANGED — the chain verb's `name` param stays a string VALUE. Gate protocol: the full suite + stress seeds 999 / 862065475 + battery 88/88 + ref suite 81 (in flight at this entry's write time).
+
 *The `terms` space is dropped (5 item 4, RESOLVED): entryless chains + stratum intentions replace it — see §5 item 4.*
 
 **Freeform tracking.** `open_items` carries seven NULL-defaulted
@@ -1316,8 +1318,9 @@ CREATE TABLE IF NOT EXISTS historical_intention_moves (
 -- its value slot) and ALSO carries that name here, anchored on the
 -- driver's history_ordinal (user ruling 2026-12-07 -- a standard header, no
 -- specialized table).
--- `chain_name` is NOT NULL -- a chain always has a name (birth requires it,
--- rename always sets it, no clear path); id / created / updated excluded
+-- `chain_name_ordinal` is NOT NULL -- a chain always has a name (birth
+-- requires it, rename always sets it, no clear path); id / created /
+-- updated excluded
 -- (the anchor row carries the uuid and created). `chain / delete` mints
 -- ZERO rows here (the visit-2 precedent #5: the forensic row carries the
 -- stamp -- op + uuid only; the name no longer rides the row; replay
@@ -1326,11 +1329,34 @@ CREATE TABLE IF NOT EXISTS historical_intention_moves (
 -- request's UUIDv7 as a regular column (the double anchor). No history
 -- rows and no history_refs mirror -- the anchor is a pointer, not a
 -- claim; the table sits outside the full-bijection subject set.
+-- Content normalization (walk 1, pass 4; user rulings 2026-12-19):
+-- the name rides historical_freeform as a VERB-AWARE ordinal --
+-- `chain_name_ordinal INTEGER NOT NULL`, NO FK (the history-car
+-- rule; the intention pass's `intention_name_ordinal` precedent).
+-- The chain family's freeform content surface is EXACTLY the name:
+-- chain_id is an entity reference (walk 2's uuid leg). Captures: the
+-- chain_put fresh birth, the chain_put rename post-image, and the
+-- chain_split driver (the new chain's name -- the visit-4
+-- family-carrier ruling); chain / delete mints ZERO family rows
+-- (the visit-2 precedent). The pen is not here (migrated to the
+-- intention family by the carrier work).
 CREATE TABLE IF NOT EXISTS historical_chains (
   history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
   write_id   TEXT(36) NOT NULL,
-  chain_name TEXT NOT NULL
+  chain_name_ordinal INTEGER NOT NULL
 );
+
+-- The view convention (user ruling 2026-12-19) extends to the chain
+-- family (walk 1, pass 4): vHistorical_chains denormalizes the name
+-- ordinal back to its register TEXT -- the rendering column keeps the
+-- pre-normalization name `chain_name` (the vHistorical_intentions
+-- precedent; NO stripping aliases). The CHECK/REVIEW surfaces read
+-- the view; production rendering keeps the register JOIN shape.
+CREATE VIEW IF NOT EXISTS vHistorical_chains AS
+SELECT f.history_ordinal, f.write_id,
+  fr.freeform_text AS chain_name
+FROM historical_chains f
+LEFT JOIN historical_freeform fr ON fr.freeform_ordinal = f.chain_name_ordinal;
 -- the blade value-address family table (Phase 2 blade-family visit, ruled
 -- 2026-12-07): mirrors the live `blades` row -- a VALUE ADDRESS
 -- table "just like in the live db" (membership and the text value are
@@ -1623,7 +1649,7 @@ the pen is an intention now, riding `historical_intentions` under op
 `intention / put`, seeded no_autolink=1);
 `chain / delete` mints NO family row (the visit-2 precedent) and its
 row carries the stamp — op + uuid only, the forensic name no longer
-riding the row (the name derivable from the last snapshot)). Visit 5
+riding the row (the name derivable from the last snapshot)). The name slot is `chain_name_ordinal` since content normalization walk 1, pass 4 (user rulings 2026-12-19 -- the name rides `historical_freeform`, NO FK; the view `vHistorical_chains` denormalizes back to `chain_name`). Visit 5
 (ruled 2026-12-07; BUILT 2026-12-07): `blade / insert`, `blade / edit`,
 `blade / move`, `blade / delete` → `historical_blades` (the live
 blades value-address mirror + the `reordered` flag; EVERY claiming
@@ -1717,7 +1743,9 @@ modifies no in-scope row mints nothing — a true no-op is not an event.
   increment): the header row is SPUN OUT — the value slots carry the
   spin-out stamp (`[PHASE 2][COMPLETE]` — CONFIRMED by the user
   2026-12-06) and the
-  complete POST-PUT name rides 1:1 in `historical_chains` (the
+  complete POST-PUT name rides 1:1 in `historical_chains` as its
+  `chain_name_ordinal` since walk 1 pass 4, user rulings 2026-12-19
+  (the
   wide SNAPSHOT: the `chain / put` sites — the fresh birth, the
   rename's post-image (the old name stays derivable — walk the prior
   snapshots, the visit-1 new-value-only ruling) (the orphan-rescue pen
@@ -1734,7 +1762,9 @@ modifies no in-scope row mints nothing — a true no-op is not an event.
   below); the driver row IS the new chain's BIRTH (the new uuid rides its
   value slot) and carries the new chain's NAME as its family payload — it
   rides `historical_chains` anchored on the driver's history_ordinal (user
-  ruling 2026-12-07 — a standard header, no specialized table) — plus the
+  ruling 2026-12-07 — a standard header, no specialized table; the name
+  rides as `chain_name_ordinal` since walk 1 pass 4, user rulings
+  2026-12-19) — plus the
   RIDE-ALONG mints for the fresh SUPPLIED intentions only
   (inherited strata already exist from write time) and the ruling disposition rows:
   the CLONED rulings (default; one `ruling / put` row each, deterministic order) and
@@ -2053,7 +2083,7 @@ funnel); the views `vRulings` / `vHistorical_rulings` expose `ruling_state` AS-I
 NO-stripping rule travels); the API boundary is UNCHANGED (the response key `state`,
 the tool param `state=` on values, the mint default `active`, the plain-value/
 no-state-machine guards — value-level). THE NORMALIZATION SEQUENCE IS COMPLETE
-(all three legs: reblades pass 0, open_item pass 1, ruling pass 2). See §2. CONTENT NORMALIZATION walk 1, pass 1 (user rulings 2026-12-19): `historical_reblades.note` -> `note_ordinal` (polymorphic -- `historical_freeform` for reblade rows, `historical_uuids` for moved ruled-at rows; NO FK -- the history-car rule); the API boundary is UNCHANGED -- `reblade_put`'s `note` param stays a string VALUE and the `note` rendering is unaffected (the CHECK surface `vHistorical_reblades` resolves op-aware). CONTENT NORMALIZATION walk 1, pass 2 (user rulings 2026-12-19): `historical_blades.blade_body` -> `blade_body_ordinal` (the body rides `historical_freeform` -- NO FK -- the history-car rule); the API boundary is UNCHANGED -- `blade_insert` / `blade_edit`'s `text` param stays a string VALUE, and the rendering column keeps the name `blade_body` via the `vHistorical_blades` view's alias. CONTENT NORMALIZATION walk 1, pass 3 (user rulings 2026-12-19): `historical_intentions.intention_name` -> `intention_name_ordinal` (the name rides `historical_freeform` -- NO FK -- the history-car rule); the API boundary is UNCHANGED -- the intention verb's `name` param / response key stays a string VALUE, and the rendering column keeps the name `intention_name` via the `vHistorical_intentions` view's alias.
+(all three legs: reblades pass 0, open_item pass 1, ruling pass 2). See §2. CONTENT NORMALIZATION walk 1, pass 1 (user rulings 2026-12-19): `historical_reblades.note` -> `note_ordinal` (polymorphic -- `historical_freeform` for reblade rows, `historical_uuids` for moved ruled-at rows; NO FK -- the history-car rule); the API boundary is UNCHANGED -- `reblade_put`'s `note` param stays a string VALUE and the `note` rendering is unaffected (the CHECK surface `vHistorical_reblades` resolves op-aware). CONTENT NORMALIZATION walk 1, pass 2 (user rulings 2026-12-19): `historical_blades.blade_body` -> `blade_body_ordinal` (the body rides `historical_freeform` -- NO FK -- the history-car rule); the API boundary is UNCHANGED -- `blade_insert` / `blade_edit`'s `text` param stays a string VALUE, and the rendering column keeps the name `blade_body` via the `vHistorical_blades` view's alias. CONTENT NORMALIZATION walk 1, pass 3 (user rulings 2026-12-19): `historical_intentions.intention_name` -> `intention_name_ordinal` (the name rides `historical_freeform` -- NO FK -- the history-car rule); the API boundary is UNCHANGED -- the intention verb's `name` param / response key stays a string VALUE, and the rendering column keeps the name `intention_name` via the `vHistorical_intentions` view's alias. CONTENT NORMALIZATION walk 1, pass 4 (user rulings 2026-12-19): `historical_chains.chain_name` -> `chain_name_ordinal` (the name rides `historical_freeform` -- NO FK -- the history-car rule); the API boundary is UNCHANGED -- the chain verb's `name` param / response key stays a string VALUE, and the rendering column keeps the name `chain_name` via the `vHistorical_chains` view's alias.
 
 No live state in the response: current state is `get`'s single plane, and this
 shape carries no `include_live`.

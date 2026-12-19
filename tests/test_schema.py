@@ -606,14 +606,27 @@ class SidecarDdl(unittest.TestCase):
         # the chain-header family table (Phase 2 visit 4, ruled
         # 2026-12-06): the WIDE SNAPSHOT -- the post-put name is the
         # row's ENTIRE content surface; the subject uuid rides the
-        # anchor row ("derived on the JOIN walk"), so no chain_id
+        # anchor row ("derived on the JOIN walk"), so no chain_id.
+        # The name moved to an ordinal (content normalization walk 1,
+        # pass 4, ruled 2026-12-19): chain_name ->
+        # chain_name_ordinal riding the existing historical_freeform
+        # register; NO FK -- the history-car rule
         cols = {r["name"]: r["type"] for r in self.conn.execute(
             "PRAGMA table_info(historical_chains)")}
-        self.assertEqual(list(cols), ["history_ordinal", "write_id", "chain_name"])
+        self.assertEqual(list(cols),
+                         ["history_ordinal", "write_id",
+                          "chain_name_ordinal"])
+        self.assertEqual(cols["chain_name_ordinal"], "INTEGER")
         notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
             "PRAGMA table_info(historical_chains)")}
         self.assertEqual(notnull["write_id"], 1)
-        self.assertEqual(notnull["chain_name"], 1)
+        self.assertEqual(notnull["chain_name_ordinal"], 1)
+        # chain_name_ordinal carries NO FK (verb-aware -- the
+        # history-car rule)
+        sql = self.conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' "
+            "AND name = 'historical_chains'").fetchone()["sql"]
+        self.assertNotIn("REFERENCES historical_freeform", sql)
 
     def test_historical_chains_pk_and_fk(self):
         # history_ordinal is the PK (1:1 with the claiming history row) and

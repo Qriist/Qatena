@@ -385,13 +385,19 @@ class QatenaTestCase(unittest.TestCase):
         called."""
         if getattr(self, "_sidecar", None) is None:
             return []
+        # read through vHistorical_chains (the `v<Table>` view
+        # convention, user ruling 2026-12-19; the intention-pass
+        # precedent): the sidecar view denormalizes the name ordinal
+        # back to the freeform register's TEXT value. Views carry no
+        # rowid; the family PK is a rowid alias, so ordering by
+        # history_ordinal reproduces insertion order.
         sql = ("SELECT history_ordinal, chain_name "
-               "FROM hist.historical_chains WHERE 1=1")
+               "FROM hist.vHistorical_chains WHERE 1=1")
         args = []
         if history_id is not None:
             sql += " AND history_ordinal=?"
             args.append(history_id)
-        sql += " ORDER BY rowid"
+        sql += " ORDER BY history_ordinal"
         return [tuple(r) for r in
                 self.conn.execute(sql, args).fetchall()]
 

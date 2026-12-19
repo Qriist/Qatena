@@ -449,7 +449,7 @@ def _mint_events(conn, write_id, tx):
             elif op in (_op_token("chain_put"), _op_token("chain_split")):
                 conn.execute(
                     "INSERT INTO hist.historical_chains "
-                    "(history_ordinal, write_id, chain_name) VALUES (?, ?, ?)",
+                    "(history_ordinal, write_id, chain_name_ordinal) VALUES (?, ?, ?)",
                     (hid, write_id, *family))
             elif op == _op_token("chain_merge"):
                 # the field sweep's gap-fix (2026-12-18): the driver's
@@ -1103,7 +1103,8 @@ def _h_chain_put(conn, args, tx):
         )
         idx = len(tx.revisions)
         _rev(tx, cid, "name", None, name)  # the primary: a first appearance is a change
-        tx.families[idx] = (name,)  # the chain-header family (visit 4): the post-put name
+        # walk 1 pass 4: the name rides historical_freeform
+        tx.families[idx] = (_freeform_ordinal(conn, name),)  # the chain-header family (visit 4): the post-put name
         final_name = name
     else:
         cid = row["chain_id"]
@@ -1120,7 +1121,8 @@ def _h_chain_put(conn, args, tx):
             )
             idx = len(tx.revisions)
             _rev(tx, cid, "name", row["chain_name"], name)  # the primary (the rename)
-            tx.families[idx] = (name,)  # the rename's post-image (the old name stays derivable)
+            # walk 1 pass 4: the rename's post-image name rides historical_freeform
+            tx.families[idx] = (_freeform_ordinal(conn, name),)  # (the old name stays derivable)
         final_name = name if renamed else row["chain_name"]
     if members is not None:
         # the map phase: each NEWLY inserted membership mints an
@@ -1307,7 +1309,8 @@ def _h_chain_split(conn, args, tx):
     tx.set_anchor()
     idx = len(tx.revisions)
     _rev(tx, sid, "chain_split", None, nid, op=_op_token("chain_split"))
-    tx.families[idx] = (name,)
+    # walk 1 pass 4: the new chain's name rides historical_freeform
+    tx.families[idx] = (_freeform_ordinal(conn, name),)
     # 3a2: the ruling disposition rows -- the clone rows (deterministic
     # order: the source's slot list) then the move rows (param order);
     # stay rulings mint nothing. The edges + slots are disk work; the

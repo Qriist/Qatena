@@ -578,16 +578,34 @@ LEFT JOIN historical_freeform fr ON fr.freeform_ordinal = f.intention_name_ordin
     # `chain / delete` mints ZERO family rows
     # (the visit-2 precedent #5: the forensic row carries the stamp --
     # op + uuid only; the name no longer rides the row; replay re-fires
-    # the delete by uuid). `chain_name` is NOT NULL -- a chain
-    # always has a name (birth requires it, rename always sets it,
-    # no clear path).
+    # the delete by uuid).
     # No history_refs mirror (the order-twin + visit-1/2/3 precedent);
     # the table sits outside the full-bijection subject set.
+    # chain_name_ordinal (content-normalization walk 1, pass 4, ruled
+    # 2026-12-19): the name rides historical_freeform as a VERB-AWARE
+    # ordinal (the intention pass's intention_name_ordinal precedent).
+    # NOT NULL -- a chain always has a name (birth requires it, rename
+    # always sets it, no clear path). THREE capture sites: the chain_put
+    # fresh birth, the chain_put rename post-image, and the chain_split
+    # driver (the new chain's name -- the visit-4 family-carrier
+    # ruling). The pen is no longer here (migrated to the intention
+    # family by the carrier work); chain / delete mints ZERO family
+    # rows (the visit-2 precedent). NO FK (the history-car rule). The
+    # view (vHistorical_chains) denormalizes the ordinal back to text.
     """CREATE TABLE IF NOT EXISTS historical_chains (
     history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
     write_id   TEXT(36) NOT NULL,
-    chain_name TEXT NOT NULL
+    chain_name_ordinal INTEGER NOT NULL
 )""",
+    # The view convention (user ruling 2026-12-19): `v<Table>` -- the
+    # denormalized CHECK/REVIEW surface; the rendering column keeps the
+    # pre-normalization name (chain_name) -- the vHistorical_intentions
+    # precedent; no stripping aliases.
+    """CREATE VIEW IF NOT EXISTS vHistorical_chains AS
+SELECT f.history_ordinal, f.write_id,
+  fr.freeform_text AS chain_name
+FROM historical_chains f
+LEFT JOIN historical_freeform fr ON fr.freeform_ordinal = f.chain_name_ordinal""",
     # the blade value-address family table (Phase 2 blade-family visit,
     # ruled 2026-12-07): mirrors the live `blades` row -- a VALUE
     # ADDRESS table "just like in the live db" (membership and the text
