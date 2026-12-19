@@ -37,6 +37,7 @@ import sqlite3
 from . import autoexport, db, schema, uuid7
 from .verbs import (_OP_TOKENS, _bare, _intention_names, _kind_ordinal,
                     _open_item_state_ordinal, _op_token, _phase2_stamp,
+                    _register_write_id,
                     _ruling_state_ordinal, _vambrace_op_row, next_history_id)
 
 ALLOWED_FORMATS = autoexport.ALLOWED_FORMATS
@@ -749,6 +750,9 @@ def import_mythos(vambrace_path, key, payload, source_path, saga=None):
             # together, so the two files never fall out of sync. No raw
             # body exists anywhere -- the write IS the why.
             write_id = uuid7.new_uuid7()
+            # walk 2 op 2: lockstep birth registration (both registries;
+            # the acquire birth rides the import's one spanning tx)
+            _register_write_id(conn, write_id)
             hid = next_history_id(conn)
             op = _OP_TOKENS["acquire"]
             # Phase 2 visit 1: the slot set is spun out to

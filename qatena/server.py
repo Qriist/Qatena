@@ -21,6 +21,7 @@ from .verbs import (
     _hist_attached,
     _op_token,
     _phase2_stamp,
+    _register_write_id,
     _resolve_endpoint,
     _vambrace_op_row,
     canon_args,
@@ -1704,6 +1705,8 @@ def _call_equip(armory_dir, arguments):
         write_id = uuid7.new_uuid7()
         conn.execute("BEGIN IMMEDIATE")
         try:
+            # walk 2 op 2: lockstep birth registration (both registries)
+            _register_write_id(conn, write_id)
             first = next_history_id(conn)
             events = [(_op_token("equip"), key, "birth", None, None)]
             if saga:
@@ -1901,6 +1904,8 @@ def _saga_tx(conn, key, saga):
     write_id = uuid7.new_uuid7()
     conn.execute("BEGIN IMMEDIATE")
     try:
+        # walk 2 op 2: lockstep birth registration (both registries)
+        _register_write_id(conn, write_id)
         row = conn.execute(
             "SELECT v FROM meta WHERE k = ?", (armory.SAGA_KEY,)).fetchone()
         current = row["v"] if row is not None else None

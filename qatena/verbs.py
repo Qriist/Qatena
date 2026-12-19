@@ -843,6 +843,9 @@ def _run_write(handler, conn, args, name):
     write_id = new_uuid7()
     _begin(conn)
     try:
+        # walk 2 op 2: lockstep birth registration -- the request's uuid
+        # into BOTH registries (same spanning tx)
+        _register_write_id(conn, write_id)
         tx.start_block()  # the top-level write is one verb instance
         result = handler(conn, args, tx)
         # events (SPEC 3.17, three-id model): the handler collected the
@@ -1336,7 +1339,7 @@ def _h_chain_split(conn, args, tx):
         # exceptions (Phase 3 normalizes note into the same lookup pool).
         # Walk 1 pass 1: the old parent rides historical_uuids as a
         # verb-aware ordinal (the move-note datum; user ruling 2026-12-18).
-        tx.families[idx] = (ruled_ord, nid, _uuid_ordinal(conn, sid))
+        tx.families[idx] = (ruled_ord, nid, _history_uuid_ordinal(conn, sid))
         conn.execute(
             "DELETE FROM reblades WHERE src_uuid = ? AND dst_uuid = ? "
             "AND reblade_kind_ordinal = ?",
@@ -1983,20 +1986,21 @@ def _freeform_ordinal(conn, value):
     return ordinal
 
 
-# The uuid resolver (content-normalization walk 1, pass 1; the uuid leg
-# of walk 2 builds on it): same verb-aware shape as _freeform_ordinal --
-# on-demand registration (INSERT OR IGNORE + lookup; the lookup finds
-# existing registrations, so assignments stay consistent until walk 2's
-# lockstep birth registration lands). Register-specific; targets the
-# SIDECAR (hist.*).
-_UUID_CACHE = {}
+# The HISTORY-db uuid resolver (content-normalization walk 1, pass 1;
+# the uuid leg of walk 2 builds on it): same verb-aware shape as
+# _freeform_ordinal -- on-demand registration (INSERT OR IGNORE +
+# lookup; the lookup finds existing registrations, so assignments stay
+# consistent). Renamed _uuid_ordinal -> _history_uuid_ordinal (user
+# ruling 2026-12-19, walk 2 op 2: the pair mirrors the db aliases --
+# main / hist). Register-specific; targets the SIDECAR (hist.*).
+_HISTORY_UUID_CACHE = {}
 
 
-def _uuid_ordinal(conn, value):
+def _history_uuid_ordinal(conn, value):
     if not _hist_attached(conn):
         return None  # bare unit-level conn: no family row mints anyway
     path = conn.execute("PRAGMA database_list").fetchone()[2]
-    cache = _UUID_CACHE.setdefault(path, {})
+    cache = _HISTORY_UUID_CACHE.setdefault(path, {})
     ordinal = cache.get(value)
     if ordinal is None:
         conn.execute(
@@ -2007,6 +2011,42 @@ def _uuid_ordinal(conn, value):
             "WHERE uuid = ?", (value,)).fetchone()["uuid_ordinal"]
         cache[value] = ordinal
     return ordinal
+
+
+# The MAIN-db uuid resolver (walk 2 op 2): the pair with
+# _history_uuid_ordinal mirrors the db aliases (main / hist -- user
+# ruling 2026-12-19). Same verb-aware shape: on-demand registration
+# (INSERT OR IGNORE + lookup), per-vambrace cache, targeting the main
+# db's `uuids` registry.
+_MAIN_UUID_CACHE = {}
+
+
+def _main_uuid_ordinal(conn, value):
+    path = conn.execute("PRAGMA database_list").fetchone()[2]
+    cache = _MAIN_UUID_CACHE.setdefault(path, {})
+    ordinal = cache.get(value)
+    if ordinal is None:
+        conn.execute("INSERT OR IGNORE INTO uuids (uuid) VALUES (?)", (value,))
+        ordinal = conn.execute(
+            "SELECT uuid_ordinal FROM uuids WHERE uuid = ?",
+            (value,)).fetchone()["uuid_ordinal"]
+        cache[value] = ordinal
+    return ordinal
+
+
+def _register_write_id(conn, write_id):
+    """Lockstep birth registration (walk 2 op 2): the request's uuid
+    into BOTH registries (main always; sidecar when attached -- the
+    bare-conn guard lives in _history_uuid_ordinal), same spanning tx.
+    Op 2 seats the registry: every write_id exists there before any row
+    references it (columns still store the TEXT uuid until op 3).
+    Returns (main_ordinal, history_ordinal) for the callers that need
+    them (op 3+)."""
+    main_ord = _main_uuid_ordinal(conn, write_id)
+    hist_ord = None
+    if _hist_attached(conn):
+        hist_ord = _history_uuid_ordinal(conn, write_id)
+    return main_ord, hist_ord
 
 
 def _h_reblade_put(conn, args, tx):
@@ -4360,7 +4400,7 @@ def _h_ruling_move(conn, args, tx):
     # live table after the fact). Walk 1 pass 1: the old parent rides
     # historical_uuids as a verb-aware ordinal (user ruling 2026-12-18).
     tx.families[idx] = (_kind_ordinal(conn, RULED_AT), to_parent,
-                        _uuid_ordinal(conn, old_parent))
+                        _history_uuid_ordinal(conn, old_parent))
     # both parents (the emptied one contributes nothing), anchored by
     # the move row
     tx.snapshot_ruling_order(conn, [old_parent, to_parent])
