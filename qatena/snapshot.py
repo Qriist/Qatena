@@ -101,13 +101,14 @@ def compute_mythos(conn, key):
     ]
     blades = []
     for r in conn.execute(
-        "SELECT b.blade_id AS id, w.uuid AS chain_id, b.blade_body AS text, "
+        "SELECT g.uuid AS id, w.uuid AS chain_id, b.blade_body AS text, "
         "b.created AS created, b.updated AS updated, o.blade_pos AS pos, "
         "h.chain_name AS chain_name "
         "FROM blades b "
-        "JOIN blade_order o ON o.chain_uuid_ordinal = b.chain_uuid_ordinal AND o.blade_id = b.blade_id "
+        "JOIN blade_order o ON o.chain_uuid_ordinal = b.chain_uuid_ordinal AND o.blade_uuid_ordinal = b.blade_uuid_ordinal "
         "JOIN chains h ON h.chain_uuid_ordinal = b.chain_uuid_ordinal "
         "JOIN uuids w ON w.uuid_ordinal = b.chain_uuid_ordinal "
+        "JOIN uuids g ON g.uuid_ordinal = b.blade_uuid_ordinal "
         "ORDER BY h.created, h.chain_uuid_ordinal, o.blade_pos"
     ):
         rec = _rec(r)
@@ -676,21 +677,24 @@ def import_mythos(vambrace_path, key, payload, source_path, saga=None):
                         (_main_uuid_ordinal(conn, ch["id"]), row["intention_uuid_ordinal"]))
             # e. blades + order (the display name rides the record, the
             # chain reference is truth and is what lands -- walk 2 pass C:
-            # as a chain_uuid_ordinal)
+            # as a chain_uuid_ordinal; walk 2 pass D: the blade's own id
+            # registers + lands as a blade_uuid_ordinal)
             for rec in spaces["blades"]:
                 _need(rec, "blades", "id", "chain_id", "text", "pos",
                       "created", "updated")
                 conn.execute(
                     "INSERT INTO blades "
-                    "(blade_id, chain_uuid_ordinal, blade_body, created, updated) "
+                    "(blade_uuid_ordinal, chain_uuid_ordinal, blade_body, created, updated) "
                     "VALUES (?, ?, ?, ?, ?)",
-                    (rec["id"], _main_uuid_ordinal(conn, rec["chain_id"]), rec["text"],
+                    (_main_uuid_ordinal(conn, rec["id"]),
+                     _main_uuid_ordinal(conn, rec["chain_id"]), rec["text"],
                      db.iso_to_ns(rec["created"]),
                      db.iso_to_ns(rec["updated"])))
                 conn.execute(
-                    "INSERT INTO blade_order (chain_uuid_ordinal, blade_id, blade_pos) "
+                    "INSERT INTO blade_order (chain_uuid_ordinal, blade_uuid_ordinal, blade_pos) "
                     "VALUES (?, ?, ?)",
-                    (_main_uuid_ordinal(conn, rec["chain_id"]), rec["id"], int(rec["pos"])))
+                    (_main_uuid_ordinal(conn, rec["chain_id"]),
+                     _main_uuid_ordinal(conn, rec["id"]), int(rec["pos"])))
             # f. reblades (endpoints are NOT resolved: polymorphic by design)
             for rec in spaces["reblades"]:
                 _need(rec, "reblades", "src_uuid", "dst_uuid", "kind",

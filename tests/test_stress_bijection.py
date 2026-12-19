@@ -279,13 +279,22 @@ class StressBijection(unittest.TestCase):
         for c, n in enumerate(lengths):
             for pos in range(n):
                 bid = new_uuid7()
+                # walk 2 pass D (2026-12-19): blades PK ordinalized --
+                # register the uuid into `uuids` first (lockstep, the
+                # pass-A/B/C precedent; same inline pattern as the
+                # open_item fixture below) and INSERT the ordinal;
+                # blade_order's blade side rides with it.
+                conn.execute("INSERT OR IGNORE INTO uuids (uuid) VALUES (?)", (bid,))
+                bord = conn.execute(
+                    "SELECT uuid_ordinal FROM uuids WHERE uuid = ?",
+                    (bid,)).fetchone()["uuid_ordinal"]
                 conn.execute(
                     "INSERT INTO blades "
-                    "(blade_id, chain_uuid_ordinal, blade_body, created, updated) VALUES (?, ?, ?, ?, ?)",
-                    (bid, self.chain_ords[c], self._text(rng, pools), now, now))
+                    "(blade_uuid_ordinal, chain_uuid_ordinal, blade_body, created, updated) VALUES (?, ?, ?, ?, ?)",
+                    (bord, self.chain_ords[c], self._text(rng, pools), now, now))
                 conn.execute(
-                    "INSERT INTO blade_order (chain_uuid_ordinal, blade_id, blade_pos) "
-                    "VALUES (?, ?, ?)", (self.chain_ords[c], bid, pos))
+                    "INSERT INTO blade_order (chain_uuid_ordinal, blade_uuid_ordinal, blade_pos) "
+                    "VALUES (?, ?, ?)", (self.chain_ords[c], bord, pos))
                 self.blade_ids.append(bid)
         self.oi_ids, self.oi_names = [], []
         for o in range(N_OI):
@@ -534,13 +543,17 @@ class StressBijection(unittest.TestCase):
         # _hist_rows precedent); the selected slots stay write_id-free
         # walk 2 pass C: the twin's chain side ordinalized -- the
         # chain endpoint JOIN-RENDERs via the SIDECAR registry.
+        # walk 2 pass D: the twin's blade side ordinalized -- same.
         return [dict(r) for r in self.hist.execute(
-            "SELECT t.history_ordinal, c.uuid AS chain_id, t.blade_id, t.blade_pos "
+            "SELECT t.history_ordinal, c.uuid AS chain_id, "
+            "b.uuid AS blade_id, t.blade_pos "
             "FROM historical_blade_order t "
             "JOIN historical_uuids u "
             "ON u.uuid_ordinal = t.write_uuid_ordinal "
             "JOIN historical_uuids c "
             "ON c.uuid_ordinal = t.chain_uuid_ordinal "
+            "JOIN historical_uuids b "
+            "ON b.uuid_ordinal = t.blade_uuid_ordinal "
             "WHERE u.uuid = ? ORDER BY t.rowid",
             (wid,))]
 
@@ -1143,7 +1156,8 @@ class StressBijection(unittest.TestCase):
         idcol = {"chains": "chain_id",
                   "rulings": "ruling_id",
                   "blades": "blade_id"}.get(table, "id")
-        tbl = "vChains" if table == "chains" else table
+        # walk 2 pass D: blades' PK ordinalized -- vBlades likewise.
+        tbl = {"chains": "vChains", "blades": "vBlades"}.get(table, table)
         return self.main.execute(
             f"SELECT 1 FROM {tbl} WHERE {idcol} = ?", (eid,)).fetchone() is not None
 
@@ -1216,11 +1230,11 @@ class StressBijection(unittest.TestCase):
         r = self._q(
             "SELECT r.src_uuid, r.dst_uuid, r.reblade_kind FROM vReblades r "
             "WHERE (EXISTS (SELECT 1 FROM vChains h WHERE h.chain_id = r.dst_uuid) "
-            "   OR EXISTS (SELECT 1 FROM blades b WHERE b.blade_id = r.dst_uuid) "
+            "   OR EXISTS (SELECT 1 FROM vBlades b WHERE b.blade_id = r.dst_uuid) "
             "   OR EXISTS (SELECT 1 FROM vIntentions i WHERE i.intention_id = r.dst_uuid) "
             "   OR EXISTS (SELECT 1 FROM vOpen_items o WHERE o.open_item_id = r.dst_uuid)) "
             "  AND (EXISTS (SELECT 1 FROM vChains h2 WHERE h2.chain_id = r.src_uuid) "
-            "   OR EXISTS (SELECT 1 FROM blades b2 WHERE b2.blade_id = r.src_uuid) "
+            "   OR EXISTS (SELECT 1 FROM vBlades b2 WHERE b2.blade_id = r.src_uuid) "
             "   OR EXISTS (SELECT 1 FROM vIntentions i2 WHERE i2.intention_id = r.src_uuid) "
             "   OR EXISTS (SELECT 1 FROM vOpen_items o2 WHERE o2.open_item_id = r.src_uuid)) "
             "ORDER BY r.src_uuid, r.reblade_kind, r.dst_uuid LIMIT 1")
@@ -1229,13 +1243,13 @@ class StressBijection(unittest.TestCase):
             dst_live = self._qa(
                 "SELECT COUNT(*) c FROM reblades r WHERE "
                 "(EXISTS (SELECT 1 FROM vChains h WHERE h.chain_id = r.dst_uuid) "
-                " OR EXISTS (SELECT 1 FROM blades b WHERE b.blade_id = r.dst_uuid) "
+                " OR EXISTS (SELECT 1 FROM vBlades b WHERE b.blade_id = r.dst_uuid) "
                 " OR EXISTS (SELECT 1 FROM vIntentions i WHERE i.intention_id = r.dst_uuid) "
                 " OR EXISTS (SELECT 1 FROM vOpen_items o WHERE o.open_item_id = r.dst_uuid))")[0]["c"]
             src_live = self._qa(
                 "SELECT COUNT(*) c FROM reblades r WHERE "
                 "(EXISTS (SELECT 1 FROM vChains h WHERE h.chain_id = r.src_uuid) "
-                " OR EXISTS (SELECT 1 FROM blades b WHERE b.blade_id = r.src_uuid) "
+                " OR EXISTS (SELECT 1 FROM vBlades b WHERE b.blade_id = r.src_uuid) "
                 " OR EXISTS (SELECT 1 FROM vIntentions i WHERE i.intention_id = r.src_uuid) "
                 " OR EXISTS (SELECT 1 FROM vOpen_items o WHERE o.open_item_id = r.src_uuid))")[0]["c"]
             first = self._qa(
@@ -1365,7 +1379,7 @@ class StressBijection(unittest.TestCase):
                     {"id": b14,
                      "text": f"the {target} again {self._next_nonce()}"},
                     {})
-        b15 = self._q("SELECT blade_id, blade_body FROM blades WHERE blade_id = ?",
+        b15 = self._q("SELECT blade_id, blade_body FROM vBlades WHERE blade_id = ?",
                       (self._first_blade(),))
         self._write("S15 blade_edit identical text (zero-event)",
                     "blade_edit", {"id": b15["blade_id"], "text": b15["blade_body"]}, {})

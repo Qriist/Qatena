@@ -137,13 +137,17 @@ class Base(unittest.TestCase):
             # the write_id slot (the consumers pin the responses'
             # write_id strings -- value-shaped pins hold; the op 3
             # precedent); the write_id filter accepts a uuid string.
+            # walk 2 pass D: the twin's blade_id ordinalized --
+            # JOIN-RENDER via the sidecar registry (a third JOIN).
             sql = ("SELECT t.history_ordinal, u.uuid, c.uuid AS chain_id, "
-                   "t.blade_id, t.blade_pos "
+                   "b.uuid AS blade_id, t.blade_pos "
                    "FROM historical_blade_order t "
                    "JOIN historical_uuids u "
                    "ON u.uuid_ordinal = t.write_uuid_ordinal "
                    "JOIN historical_uuids c "
-                   "ON c.uuid_ordinal = t.chain_uuid_ordinal WHERE 1=1")
+                   "ON c.uuid_ordinal = t.chain_uuid_ordinal "
+                   "JOIN historical_uuids b "
+                   "ON b.uuid_ordinal = t.blade_uuid_ordinal WHERE 1=1")
             args = []
             if history_id is not None:
                 sql += " AND t.history_ordinal=?"
@@ -689,7 +693,7 @@ class BladeMinting(Base):
         conn = db.connect(self.live_path(key))
         try:
             self.assertIsNone(conn.execute(
-                "SELECT 1 FROM blades WHERE blade_id = ?", (bid,)).fetchone())
+                "SELECT 1 FROM vBlades WHERE blade_id = ?", (bid,)).fetchone())
         finally:
             conn.close()
         # both rows stamped (visit 5): the forensic text no longer
@@ -770,7 +774,7 @@ class BladeMinting(Base):
         conn = db.connect(self.live_path(key))
         try:
             blade_updated = conn.execute(
-                "SELECT updated FROM blades WHERE blade_id = ?",
+                "SELECT updated FROM vBlades WHERE blade_id = ?",
                 (c,)).fetchone()[0]
             header_updated = conn.execute(
                 "SELECT updated FROM vChains WHERE chain_id = ?",
@@ -805,7 +809,7 @@ class BladeMinting(Base):
             self.assertEqual(conn.execute(
                 "SELECT COUNT(*) FROM history_refs").fetchone()[0], refs)
             self.assertEqual(conn.execute(
-                "SELECT updated FROM blades WHERE blade_id = ?",
+                "SELECT updated FROM vBlades WHERE blade_id = ?",
                 (c,)).fetchone()[0], blade_updated)
             self.assertEqual(conn.execute(
                 "SELECT updated FROM vChains WHERE chain_id = ?",
@@ -1158,7 +1162,7 @@ class ChainMinting(Base):
             self.assertIsNone(conn.execute(
                 "SELECT 1 FROM vChains WHERE chain_id = ?", (cid,)).fetchone())
             self.assertIsNone(conn.execute(
-                "SELECT 1 FROM blades WHERE blade_id = ?", (b1,)).fetchone())
+                "SELECT 1 FROM vBlades WHERE blade_id = ?", (b1,)).fetchone())
         finally:
             conn.close()
 

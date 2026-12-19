@@ -95,20 +95,26 @@ class Base(unittest.TestCase):
         conn.execute(
             "INSERT INTO chain_intention_map (chain_uuid_ordinal, intention_uuid_ordinal) "
             "VALUES (?,?)", (cord, iord))
+        # walk 2 pass D (2026-12-19): blades PK ordinalized -- the
+        # fixture registers each blade uuid into `uuids` first (lockstep,
+        # the pass-A/B/C precedent) and INSERTs the ordinal; blade_order's
+        # blade side rides with it.
+        b1ord = register_uuid(conn, f["blade1"])
+        b2ord = register_uuid(conn, f["blade2"])
         conn.execute(
-            "INSERT INTO blades (blade_id, chain_uuid_ordinal, blade_body, created, "
-            "updated) VALUES (?,?,?,?,?)", (f["blade1"], cord,
+            "INSERT INTO blades (blade_uuid_ordinal, chain_uuid_ordinal, blade_body, created, "
+            "updated) VALUES (?,?,?,?,?)", (b1ord, cord,
             "first blade", now, now))
         conn.execute(
-            "INSERT INTO blades (blade_id, chain_uuid_ordinal, blade_body, created, "
-            "updated) VALUES (?,?,?,?,?)", (f["blade2"], cord,
+            "INSERT INTO blades (blade_uuid_ordinal, chain_uuid_ordinal, blade_body, created, "
+            "updated) VALUES (?,?,?,?,?)", (b2ord, cord,
             "second blade", now, now))
         conn.execute(
-            "INSERT INTO blade_order (chain_uuid_ordinal, blade_id, blade_pos) "
-            "VALUES (?,?,?)", (cord, f["blade1"], 0))
+            "INSERT INTO blade_order (chain_uuid_ordinal, blade_uuid_ordinal, blade_pos) "
+            "VALUES (?,?,?)", (cord, b1ord, 0))
         conn.execute(
-            "INSERT INTO blade_order (chain_uuid_ordinal, blade_id, blade_pos) "
-            "VALUES (?,?,?)", (cord, f["blade2"], 1))
+            "INSERT INTO blade_order (chain_uuid_ordinal, blade_uuid_ordinal, blade_pos) "
+            "VALUES (?,?,?)", (cord, b2ord, 1))
         # normalization step 2: the live row carries the register's
         # ORDINAL -- resolve the seeded value's ordinal here.
         kinds = {r["reblade_kind"]: r["reblade_kind_ordinal"]

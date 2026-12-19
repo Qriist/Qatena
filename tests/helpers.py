@@ -178,21 +178,20 @@ class QatenaTestCase(unittest.TestCase):
         # slot (consumers pin the responses' write_id strings; the
         # value-shaped pins stay untouched -- the op 3 precedent); the
         # write_id filter accepts a uuid string.
-        # walk-2 op 4: the twin stores write_uuid_ordinal -- JOIN-RENDER
-        # the uuid string via the sidecar registry under the write_id
-        # slot (consumers pin the responses' write_id strings; the
-        # value-shaped pins stay untouched -- the op 3 precedent); the
-        # write_id filter accepts a uuid string.
         # walk 2 pass C: the twin's chain_id ordinalized -- the chain
         # endpoint resolves through the SIDECAR registry (a second
         # historical_uuids JOIN), rendered under the existing key.
+        # walk 2 pass D: the twin's blade_id ordinalized -- same
+        # treatment (a third historical_uuids JOIN).
         sql = ("SELECT t.history_ordinal, u.uuid, c.uuid AS chain_id, "
-               "t.blade_id, t.blade_pos "
+               "b.uuid AS blade_id, t.blade_pos "
                "FROM hist.historical_blade_order t "
                "JOIN hist.historical_uuids u "
                "ON u.uuid_ordinal = t.write_uuid_ordinal "
                "JOIN hist.historical_uuids c "
-               "ON c.uuid_ordinal = t.chain_uuid_ordinal WHERE 1=1")
+               "ON c.uuid_ordinal = t.chain_uuid_ordinal "
+               "JOIN hist.historical_uuids b "
+               "ON b.uuid_ordinal = t.blade_uuid_ordinal WHERE 1=1")
         args = []
         if history_id is not None:
             sql += " AND t.history_ordinal=?"

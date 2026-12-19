@@ -58,9 +58,10 @@ def _chain_stack(conn, chain_id):
     blades = [
         {"id": b["id"], "pos": b["pos"], "text": b["text"]}
         for b in conn.execute(
-            "SELECT b.blade_id AS id, b.blade_body AS text, o.blade_pos AS pos "
+            "SELECT g.uuid AS id, b.blade_body AS text, o.blade_pos AS pos "
             "FROM blades b "
-            "JOIN blade_order o ON o.chain_uuid_ordinal = b.chain_uuid_ordinal AND o.blade_id = b.blade_id "
+            "JOIN blade_order o ON o.chain_uuid_ordinal = b.chain_uuid_ordinal AND o.blade_uuid_ordinal = b.blade_uuid_ordinal "
+            "JOIN uuids g ON g.uuid_ordinal = b.blade_uuid_ordinal "
             "WHERE b.chain_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) ORDER BY o.blade_pos",
             (chain_id,),
         )
@@ -197,13 +198,14 @@ def _compute_stack_base(conn, root_uuid):
         }
 
     row = conn.execute(
-        "SELECT b.blade_id AS id, b.blade_body AS text, w.uuid AS chain_id, "
+        "SELECT g.uuid AS id, b.blade_body AS text, w.uuid AS chain_id, "
         "o.blade_pos AS pos, h.chain_name AS chain_name "
         "FROM blades b "
-        "JOIN blade_order o ON o.chain_uuid_ordinal = b.chain_uuid_ordinal AND o.blade_id = b.blade_id "
+        "JOIN blade_order o ON o.chain_uuid_ordinal = b.chain_uuid_ordinal AND o.blade_uuid_ordinal = b.blade_uuid_ordinal "
         "JOIN chains h ON h.chain_uuid_ordinal = b.chain_uuid_ordinal "
         "JOIN uuids w ON w.uuid_ordinal = b.chain_uuid_ordinal "
-        "WHERE b.blade_id = ?",
+        "JOIN uuids g ON g.uuid_ordinal = b.blade_uuid_ordinal "
+        "WHERE b.blade_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)",
         (root_uuid,),
     ).fetchone()
     if row is not None:

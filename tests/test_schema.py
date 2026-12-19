@@ -471,21 +471,24 @@ class SidecarDdl(unittest.TestCase):
         # walk-2 op 4: the write anchor is write_uuid_ordinal (INTEGER,
         # NO FK -- the history-car rule; the anchor equality is value
         # equality against history.write_uuid_ordinal)
+        # walk 2 pass D (2026-12-19): the blade side ordinalized --
+        # blade_uuid_ordinal, NO FK (the history-car rule + the
+        # sidecar-registry resolution at the flush-dispatch boundary)
         self.assertEqual(
             list(cols), ["history_ordinal", "write_uuid_ordinal",
                          "chain_uuid_ordinal",
-                         "blade_id", "blade_pos"])
+                         "blade_uuid_ordinal", "blade_pos"])
         self.assertEqual(cols["history_ordinal"], "INTEGER")
         self.assertEqual(cols["write_uuid_ordinal"], "INTEGER")
         self.assertEqual(cols["chain_uuid_ordinal"], "INTEGER")
-        self.assertEqual(cols["blade_id"], "TEXT (36)")
+        self.assertEqual(cols["blade_uuid_ordinal"], "INTEGER")
         self.assertEqual(cols["blade_pos"], "INTEGER")
         notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
             "PRAGMA table_info(historical_blade_order)")}
         self.assertEqual(notnull["history_ordinal"], 1)
         self.assertEqual(notnull["write_uuid_ordinal"], 0)
         self.assertEqual(notnull["chain_uuid_ordinal"], 0)
-        self.assertEqual(notnull["blade_id"], 0)
+        self.assertEqual(notnull["blade_uuid_ordinal"], 0)
         self.assertEqual(notnull["blade_pos"], 1)
 
     def test_historical_blade_order_no_pk_no_index(self):
@@ -681,20 +684,22 @@ class SidecarDdl(unittest.TestCase):
             "PRAGMA table_info(historical_blades)")}
         # walk-2 op 4: the write anchor is write_uuid_ordinal (INTEGER,
         # NO FK -- the history-car rule)
+        # walk 2 pass D (2026-12-19): the blade side ordinalized --
+        # blade_uuid_ordinal, NO FK (the history-car rule)
         self.assertEqual(
             list(cols),
             ["history_ordinal", "write_uuid_ordinal", "chain_uuid_ordinal",
-             "blade_id",
+             "blade_uuid_ordinal",
              "blade_body_ordinal", "reordered"])
         self.assertEqual(cols["write_uuid_ordinal"], "INTEGER")
         self.assertEqual(cols["chain_uuid_ordinal"], "INTEGER")
-        self.assertEqual(cols["blade_id"], "TEXT(36)")
+        self.assertEqual(cols["blade_uuid_ordinal"], "INTEGER")
         self.assertEqual(cols["blade_body_ordinal"], "INTEGER")
         notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
             "PRAGMA table_info(historical_blades)")}
         self.assertEqual(notnull["write_uuid_ordinal"], 1)
         self.assertEqual(notnull["chain_uuid_ordinal"], 1)
-        self.assertEqual(notnull["blade_id"], 1)
+        self.assertEqual(notnull["blade_uuid_ordinal"], 1)
         self.assertEqual(notnull["blade_body_ordinal"], 1)
         self.assertEqual(notnull["reordered"], 1)
         # blade_body_ordinal carries NO FK (verb-aware -- the
