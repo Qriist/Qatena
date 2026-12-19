@@ -79,7 +79,8 @@ class Equip(VambraceTestCase):
                 "SELECT name FROM sqlite_master WHERE type='table'")}
             self.assertTrue(VAMBRACE_TABLES.issubset(tables),
                             "missing vambrace tables: %s" % (VAMBRACE_TABLES - tables))
-            kinds = {r["kind"] for r in conn.execute("SELECT kind FROM reblade_kinds")}
+            kinds = {r["reblade_kind"] for r in conn.execute(
+                "SELECT reblade_kind FROM reblade_kinds")}
             self.assertEqual(kinds, REBLADE_KINDS)
         finally:
             conn.close()

@@ -1590,7 +1590,7 @@ class Acquire(Base):
                 return conn.execute(
                     f"SELECT COUNT(*) c FROM {table} WHERE {col} = ?",
                     (val,)).fetchone()["c"] == 1
-            self.assertTrue(one("reblade_kinds", "kind", "wibble"))
+            self.assertTrue(one("reblade_kinds", "reblade_kind", "wibble"))
             self.assertTrue(one("open_item_states", "open_item_state", "stuck"))
             self.assertTrue(one("ruling_states", "ruling_state", "stale"))
             # the rows landed (the FKs resolved against the upserted rows)

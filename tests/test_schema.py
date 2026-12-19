@@ -93,7 +93,8 @@ class Bootstrap(QatenaTestCase):
 
 class SeededRegisters(QatenaTestCase):
     def test_reblade_kinds_exact(self):
-        got = {r["kind"] for r in self.conn.execute("SELECT kind FROM reblade_kinds")}
+        got = {r["reblade_kind"] for r in self.conn.execute(
+            "SELECT reblade_kind FROM reblade_kinds")}
         self.assertEqual(
             got, {"name-ref", "supersedes", "part-of", "source", "see",
                   "conflict", "depends-on", "ruled-at"})
@@ -624,23 +625,55 @@ class SidecarDdl(unittest.TestCase):
 
     def test_historical_reblades_columns(self):
         # the reblade family table (Phase 2 visit 6, ruled 2026-12-09):
-        # the FLOOR shape for all reblades -- the kind (the field, moved
-        # off the row) + the non-subject endpoint (the subject = src
-        # rides the anchor) + the reclaimed note; every claiming
-        # reblade history row gets exactly one family row
+        # the FLOOR shape for all reblades -- the kind ordinal (the field,
+        # moved off the row; normalization step 2, ruled 2026-12-18:
+        # the row carries reblade_kind_ordinal, FK onto the sidecar's
+        # self-contained register) + the non-subject endpoint (the
+        # subject = src rides the anchor) + the reclaimed note; every
+        # claiming reblade history row gets exactly one family row
         cols = {r["name"]: r["type"] for r in self.conn.execute(
             "PRAGMA table_info(historical_reblades)")}
         self.assertEqual(
             list(cols),
-            ["history_ordinal", "write_id", "kind", "dst_uuid", "note"])
+            ["history_ordinal", "write_id", "reblade_kind_ordinal",
+             "dst_uuid", "note"])
         self.assertEqual(cols["write_id"], "TEXT(36)")
+        self.assertEqual(cols["reblade_kind_ordinal"], "INTEGER")
         self.assertEqual(cols["dst_uuid"], "TEXT(36)")
         notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
             "PRAGMA table_info(historical_reblades)")}
         self.assertEqual(notnull["write_id"], 1)
-        self.assertEqual(notnull["kind"], 1)
+        self.assertEqual(notnull["reblade_kind_ordinal"], 1)
         self.assertEqual(notnull["dst_uuid"], 1)
         self.assertEqual(notnull["note"], 0)
+        # the FK onto the sidecar's OWN kinds register (the
+        # self-contained-lookup pattern)
+        sql = self.conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' "
+            "AND name = 'historical_reblades'").fetchone()["sql"]
+        self.assertIn(
+            "REFERENCES historical_reblade_kinds(reblade_kind_ordinal)", sql)
+
+    def test_historical_reblade_kinds_columns_and_seed(self):
+        # the sidecar's self-contained kinds register (normalization
+        # step 2, ruled 2026-12-18): same 8 seeds / ordinals as the
+        # live register, seeded directly at bootstrap
+        cols = {r["name"]: r["type"] for r in self.conn.execute(
+            "PRAGMA table_info(historical_reblade_kinds)")}
+        self.assertEqual(list(cols),
+                         ["reblade_kind_ordinal", "reblade_kind"])
+        notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
+            "PRAGMA table_info(historical_reblade_kinds)")}
+        self.assertEqual(notnull["reblade_kind"], 1)
+        got = [(r["reblade_kind_ordinal"], r["reblade_kind"])
+               for r in self.conn.execute(
+                   "SELECT reblade_kind_ordinal, reblade_kind "
+                   "FROM historical_reblade_kinds "
+                   "ORDER BY reblade_kind_ordinal")]
+        self.assertEqual(got, [
+            (1, "name-ref"), (2, "supersedes"), (3, "part-of"),
+            (4, "source"), (5, "see"), (6, "conflict"), (7, "depends-on"),
+            (8, "ruled-at")])
 
     def test_historical_reblades_pk_and_fk(self):
         # history_ordinal is the PK (1:1 with the claiming history row) and

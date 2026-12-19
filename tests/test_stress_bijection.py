@@ -348,11 +348,22 @@ class StressBijection(unittest.TestCase):
         for r in res.get("rulings") or ():
             self._reg_add(self.ruling_reg, r["id"])
 
+    # normalization step 2: reblades carries reblade_kind_ordinal on the
+    # row -- the snapshot JOINs the register so the key set stays at the
+    # VALUE level (k[2] = the kind string everywhere the logic reads it)
+    SNAP_SQL = {
+        "reblades": ("SELECT r.src_uuid, r.dst_uuid, "
+                     "k.reblade_kind AS kind, r.note, r.created "
+                     "FROM reblades r JOIN reblade_kinds k "
+                     "ON k.reblade_kind_ordinal = r.reblade_kind_ordinal"),
+    }
+
     def _snapshot(self):
         tables = {}
         for table, pks in IN_SCOPE.items():
+            base = self.SNAP_SQL.get(table, f"SELECT * FROM {table}")
             rows = self.main.execute(
-                f"SELECT * FROM {table} ORDER BY {', '.join(pks)}").fetchall()
+                f"{base} ORDER BY {', '.join(pks)}").fetchall()
             tables[table] = {
                 tuple(r[c] for c in pks):
                 tuple(r[c] for c in r.keys() if c not in EXCLUDE)
@@ -1120,7 +1131,9 @@ class StressBijection(unittest.TestCase):
         incoming reblades -- the dangling ones are legal rows, just not
         valid reblade_put targets)."""
         r = self._q(
-            "SELECT r.src_uuid, r.dst_uuid, r.kind FROM reblades r "
+            "SELECT r.src_uuid, r.dst_uuid, k.reblade_kind FROM reblades r "
+            "JOIN reblade_kinds k "
+            "ON k.reblade_kind_ordinal = r.reblade_kind_ordinal "
             "WHERE (EXISTS (SELECT 1 FROM chains h WHERE h.chain_id = r.dst_uuid) "
             "   OR EXISTS (SELECT 1 FROM blades b WHERE b.blade_id = r.dst_uuid) "
             "   OR EXISTS (SELECT 1 FROM intentions i WHERE i.intention_id = r.dst_uuid) "
@@ -1129,7 +1142,7 @@ class StressBijection(unittest.TestCase):
             "   OR EXISTS (SELECT 1 FROM blades b2 WHERE b2.blade_id = r.src_uuid) "
             "   OR EXISTS (SELECT 1 FROM intentions i2 WHERE i2.intention_id = r.src_uuid) "
             "   OR EXISTS (SELECT 1 FROM open_items o2 WHERE o2.open_item_id = r.src_uuid)) "
-            "ORDER BY r.src_uuid, r.kind, r.dst_uuid LIMIT 1")
+            "ORDER BY r.src_uuid, k.reblade_kind, r.dst_uuid LIMIT 1")
         if r is None:
             all_rb = self._qa("SELECT COUNT(*) c FROM reblades")[0]["c"]
             dst_live = self._qa(
@@ -1145,8 +1158,10 @@ class StressBijection(unittest.TestCase):
                 " OR EXISTS (SELECT 1 FROM intentions i WHERE i.intention_id = r.src_uuid) "
                 " OR EXISTS (SELECT 1 FROM open_items o WHERE o.open_item_id = r.src_uuid))")[0]["c"]
             first = self._qa(
-                "SELECT src_uuid, dst_uuid, kind FROM reblades "
-                "ORDER BY src_uuid, kind, dst_uuid LIMIT 5")
+                "SELECT r.src_uuid, r.dst_uuid, k.reblade_kind "
+                "FROM reblades r JOIN reblade_kinds k "
+                "ON k.reblade_kind_ordinal = r.reblade_kind_ordinal "
+                "ORDER BY r.src_uuid, k.reblade_kind, r.dst_uuid LIMIT 5")
             self.fail(f"no live reblade left: total={all_rb} dst_live={dst_live} "
                       f"src_live={src_live} first={first}")
         return r

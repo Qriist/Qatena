@@ -252,14 +252,19 @@ class Base(unittest.TestCase):
         on the anchor history_ordinal."""
         conn = db.connect(self.sidecar_path(key))
         try:
-            sql = ("SELECT history_ordinal, kind, dst_uuid, note FROM "
-                   "historical_reblades WHERE 1=1")
+            # normalization step 2: the row carries the ordinal; the
+            # sidecar's self-contained register JOINs the VALUE back.
+            sql = ("SELECT f.history_ordinal, k.reblade_kind, f.dst_uuid, "
+                   "f.note FROM historical_reblades f "
+                   "JOIN historical_reblade_kinds k "
+                   "ON k.reblade_kind_ordinal = f.reblade_kind_ordinal "
+                   "WHERE 1=1")
             args = []
             if history_id is not None:
-                sql += " AND history_ordinal=?"
+                sql += " AND f.history_ordinal=?"
                 args.append(history_id)
             return [tuple(r) for r in conn.execute(
-                sql + " ORDER BY rowid", args).fetchall()]
+                sql + " ORDER BY f.rowid", args).fetchall()]
         finally:
             conn.close()
 
@@ -996,7 +1001,10 @@ class ChainMinting(Base):
         try:
             self.assertEqual(
                 [(r["src_uuid"], r["dst_uuid"]) for r in conn.execute(
-                    "SELECT * FROM reblades WHERE kind = 'name-ref'")],
+                    "SELECT r.src_uuid, r.dst_uuid FROM reblades r "
+                    "JOIN reblade_kinds k "
+                    "ON k.reblade_kind_ordinal = r.reblade_kind_ordinal "
+                    "WHERE k.reblade_kind = 'name-ref'")],
                 [(b1, sid)])
         finally:
             conn.close()

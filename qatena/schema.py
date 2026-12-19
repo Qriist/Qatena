@@ -61,18 +61,27 @@ STATEMENTS = [
   reblade_kind_ordinal INTEGER PRIMARY KEY,  -- dense value ordinal (Phase 3 normalization,
                                              -- user ruling 2026-12-18: "like history" --
                                              -- the rowid alias; new values auto-assign max+1)
-  kind TEXT NOT NULL UNIQUE
+  reblade_kind  TEXT    NOT NULL UNIQUE     -- the value (renamed from `kind`,
+                                             -- user ruling 2026-12-18: the
+                                             -- indexed-value normalization --
+                                             -- reblades now references the
+                                             -- ORDINAL, not the value)
 )""",
-    """INSERT OR IGNORE INTO reblade_kinds (reblade_kind_ordinal, kind) VALUES
+    """INSERT OR IGNORE INTO reblade_kinds (reblade_kind_ordinal, reblade_kind) VALUES
   (1, 'name-ref'), (2, 'supersedes'), (3, 'part-of'), (4, 'source'), (5, 'see'),
   (6, 'conflict'), (7, 'depends-on'), (8, 'ruled-at')""",
     """CREATE TABLE IF NOT EXISTS reblades (
   src_uuid TEXT(36) NOT NULL,   -- endpoint, validated server-side (polymorphic)
   dst_uuid TEXT(36) NOT NULL,
-  kind     TEXT    NOT NULL REFERENCES reblade_kinds(kind),
+  reblade_kind_ordinal INTEGER NOT NULL REFERENCES reblade_kinds(reblade_kind_ordinal),
+                                             -- the indexed-value reference (user ruling
+                                             -- 2026-12-18: normalization step 2 -- the
+                                             -- edge carries the register's ORDINAL, not
+                                             -- the value string; the API boundary keeps
+                                             -- the value vocabulary)
   note     TEXT,
   created  INTEGER NOT NULL,
-  PRIMARY KEY (src_uuid, dst_uuid, kind)
+  PRIMARY KEY (src_uuid, dst_uuid, reblade_kind_ordinal)
 )""",
     "CREATE INDEX IF NOT EXISTS idx_reblades_dst ON reblades (dst_uuid)",
     # No `logs` table: the timeline lives in the sidecar <key>.history.db
@@ -545,10 +554,26 @@ SIDECAR_STATEMENTS = [
     # care; caching the live note onto an otherwise straightforward
     # delete would make it care). No history_refs mirror (the
     # family-table precedent); idempotent duplicate add claims nothing.
+    # Normalization step 2 (user ruling 2026-12-18): the kind column
+    # becomes the indexed-value reference (reblade_kind_ordinal), and
+    # the sidecar carries its OWN kinds register -- historical_reblades
+    # references it, self-contained within the db (the user's rule:
+    # "We want lookup tables to be self-contained within each db per
+    # whatever is actually getting looked up"; the pattern extrapolates
+    # to any future lookup table: a live register + a seeded
+    # historical twin, seeded directly at equip/bootstrap alongside its
+    # live counterpart -- same seeds, same ordinals).
+    """CREATE TABLE IF NOT EXISTS historical_reblade_kinds (
+    reblade_kind_ordinal INTEGER PRIMARY KEY,
+    reblade_kind  TEXT NOT NULL UNIQUE
+)""",
+    """INSERT OR IGNORE INTO historical_reblade_kinds (reblade_kind_ordinal, reblade_kind) VALUES
+  (1, 'name-ref'), (2, 'supersedes'), (3, 'part-of'), (4, 'source'), (5, 'see'),
+  (6, 'conflict'), (7, 'depends-on'), (8, 'ruled-at')""",
     """CREATE TABLE IF NOT EXISTS historical_reblades (
     history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
     write_id   TEXT(36) NOT NULL,
-    kind       TEXT NOT NULL,
+    reblade_kind_ordinal INTEGER NOT NULL REFERENCES historical_reblade_kinds(reblade_kind_ordinal),
     dst_uuid   TEXT(36) NOT NULL,
     note       TEXT
 )""",

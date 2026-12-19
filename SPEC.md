@@ -49,7 +49,7 @@ the autoexport child process' single small per-export transaction (§3.18).
 
 The timeline is system-minted and lives in TWO files of the vambrace: the sidecar
 `<key>.history.db` (the `history` event rows + the `genesis` birth frames + the
-`historical_blade_order` / `historical_ruling_order` snapshot logs + the Phase 2 family tables (`historical_vambrace_ops` — visit 1; `historical_open_items` — visit 2; `historical_intentions` / `historical_chain_intention_map` / `historical_intention_moves` — visit 3 + its extension; `historical_chains` — visit 4; `historical_blades` — visit 5; `historical_reblades` — visit 6; `historical_rulings` — visit 7; `historical_chain_merges` — field-sweep gap-fix, 2026-12-18), §3.17) and the main db's `history_refs` —
+`historical_blade_order` / `historical_ruling_order` snapshot logs + the Phase 2 family tables (`historical_vambrace_ops` — visit 1; `historical_open_items` — visit 2; `historical_intentions` / `historical_chain_intention_map` / `historical_intention_moves` — visit 3 + its extension; `historical_chains` — visit 4; `historical_blades` — visit 5; `historical_reblades` — visit 6; `historical_rulings` — visit 7; `historical_chain_merges` — field-sweep gap-fix, 2026-12-18; `historical_reblade_kinds` — Phase 3 normalization step 2, 2026-12-18: the sidecar's OWN seeded kinds register — the self-contained-lookup pattern), §3.17) and the main db's `history_refs` —
 a 1:1 mirror of the sidecar's event keys, landed in the SAME spanning transaction.
 
 **Three ids.**
@@ -114,6 +114,9 @@ to drive the timeline at all — the system's own footprint.
 - Reblades carry **no UUID of their own**; identity is `(src_uuid, dst_uuid, kind)` — the edge is a
   relationship between UUIDs, and the triple fully determines it: a self-UUID would carry no
   identifying content of its own, an indirection onto the very triple that finds it.
+  Storage-wise (Phase 3 normalization step 2, user ruling 2026-12-18) the kind leg is the
+  `reblade_kinds` register's ORDINAL — the PK is `(src_uuid, dst_uuid, reblade_kind_ordinal)`;
+  the value vocabulary `(src, dst, kind)` is unchanged at the API / prose level.
 - Deleting a chain or blade cascade-deletes its **outgoing** reblades and **reports** incoming
   ones in the response (they may still be meaningful; retarget or remove explicitly).
 - `chain_merge` retargets reblades aimed at the dissolved header onto the survivor; the
@@ -220,22 +223,30 @@ CREATE TABLE ruling_order (
 
 CREATE TABLE reblade_kinds (                        -- seeded register, extensible
   reblade_kind_ordinal INTEGER PRIMARY KEY,  -- dense value ordinal (Phase 3
-                                             -- normalization, "like history" --
-                                             -- the rowid alias; new values
-                                             -- auto-assign max+1)
-  kind TEXT NOT NULL UNIQUE
+                                             -- normalization step 1, "like
+                                             -- history" -- the rowid alias;
+                                             -- new values auto-assign max+1)
+  reblade_kind TEXT NOT NULL UNIQUE  -- the value (renamed from `kind`, Phase 3
+                                     -- normalization step 2, user ruling
+                                     -- 2026-12-18: reblades references the
+                                     -- ORDINAL, not the value)
 );
-INSERT INTO reblade_kinds (reblade_kind_ordinal, kind) VALUES
+INSERT INTO reblade_kinds (reblade_kind_ordinal, reblade_kind) VALUES
   (1, 'name-ref'), (2, 'supersedes'), (3, 'part-of'), (4, 'source'), (5, 'see'),
   (6, 'conflict'), (7, 'depends-on'), (8, 'ruled-at');
 
 CREATE TABLE reblades (
   src_uuid TEXT(36) NOT NULL,   -- endpoint, validated server-side (polymorphic)
   dst_uuid TEXT(36) NOT NULL,
-  kind     TEXT    NOT NULL REFERENCES reblade_kinds(kind),
+  reblade_kind_ordinal INTEGER NOT NULL REFERENCES reblade_kinds(reblade_kind_ordinal),
+                                 -- the indexed-value reference (Phase 3
+                                 -- normalization step 2, user ruling
+                                 -- 2026-12-18: the edge carries the register's
+                                 -- ORDINAL, not the value string; the API
+                                 -- boundary keeps the value vocabulary)
   note     TEXT,
   created  INTEGER NOT NULL,
-  PRIMARY KEY (src_uuid, dst_uuid, kind)
+  PRIMARY KEY (src_uuid, dst_uuid, reblade_kind_ordinal)
 );
 CREATE INDEX idx_reblades_dst ON reblades (dst_uuid);
 ```
@@ -322,11 +333,36 @@ into the normalizing portion").** All three value registers — `reblade_kinds` 
 `open_item_states` / `ruling_states` (here) — gain a dense value-ordinal
 `<thing>_ordinal INTEGER PRIMARY KEY`, "like `history`" (the rowid alias; new values
 auto-assign max+1 — the acquire upsert path is unchanged); the seeds carry EXPLICIT dense
-ordinals in seed order. The entity state/kind columns still FK by VALUE
-(`reblades.kind` / `open_items.state` / `rulings.state`); the future indexed-value step
-(values → small ints — the PK0 method recorded in the Phase 2 visit-2 record) would point
-them at the ordinals. No migration machinery for the ordinal add — re-emit policy (no
-installed base). Convention home: §3.17 "Response keys vs storage columns."
+ordinals in seed order. **Step 2 (same day, user rulings 2026-12-18 — the indexed-value
+reference, the reblade family first):** "change: reblades.kind = reblade_kind_ordinal /
+reblade_kinds.kind = reblade_kinds.reblade_kind / Then, go through everywhere relevant to
+update the SQL statements to reflect normalized references." The KIND leg is now
+indexed: `reblades.reblade_kind_ordinal` FKs `reblade_kinds(reblade_kind_ordinal)`
+(the register's value column renamed `kind` → `reblade_kind`; the PK is
+`(src_uuid, dst_uuid, reblade_kind_ordinal)`), and the SIDECAR carries its OWN kinds
+register — `historical_reblade_kinds` (ordinal PK + value, seeded at equip/bootstrap with
+the same 8 seeds / ordinals; §3.17) — `historical_reblades.reblade_kind_ordinal`
+references it. The governing principle (user, verbatim): "We want lookup tables to be
+self-contained within each db per whatever is actually getting looked up" — the pattern
+extrapolates to any future lookup table (a live register + a seeded historical twin,
+seeded directly alongside its live counterpart; same seeds, same ordinals). **The write
+direction** resolves value → ordinal through a per-VAMBRACE-cached helper
+(`_kind_ordinal(conn, value)` in verbs.py; the cache is `{main-db path: {value: ordinal}}`
+— the register grows only at acquire, frozen per vambrace thereafter, so a lazily-built
+entry is valid for the process lifetime; a future register-write path MUST invalidate it;
+a miss raises fail-closed). `mint_name_refs` (autolink) gained the `kind_ordinal`
+parameter — callers pass the resolved ordinal (autolink cannot import verbs' helper,
+circular). **The read direction** needs no cache: render sites (get / list / search /
+reblades_of / follow / the mythos codec / the autoexport reblade layer) JOIN the register
+and alias the value back — the API / response vocabulary stays `kind` on values.
+The protected-kind guard stays VALUE-level: the `ruled-at` refusal is 2 Python checks at
+the public reblade handlers (caller-boundary enforcement — SQLite has no caller
+identity); the ruling machinery's own edge ops are trusted by construction.
+`RULED_AT` (the value constant) stays as vocabulary. The entity STATE columns
+(`open_items.state` / `rulings.state`) still FK by VALUE — the indexed-value step for
+them (the PK0 method recorded in the Phase 2 visit-2 record) is a future step.
+No migration machinery for the step-2 change — re-emit policy (no installed base).
+Convention home: §3.17 "Response keys vs storage columns."
 
 *The `terms` space is dropped (5 item 4, RESOLVED): entryless chains + stratum intentions replace it — see §5 item 4.*
 
@@ -1155,16 +1191,35 @@ CREATE TABLE IF NOT EXISTS historical_blades (
 -- -- so for ruled-at rows dst_uuid holds the edge's src-side endpoint;
 -- the column reads as "the endpoint that is not the HID subject"
 -- (deliberate, not an inversion). One row per
--- claiming history row (PK 1:1): the kind (the field, moved off the row)
--- + the non-subject endpoint (the subject = src rides the anchor;
--- dst_uuid serves BOTH verbs -- born / dead endpoint, replay re-fires by
--- the (src, dst, kind) triple) + the reclaimed note (the remove row's
+-- claiming history row (PK 1:1): the kind (the field, moved off the row;
+-- since Phase 3 normalization step 2 the payload IS the ordinal --
+-- `reblade_kind_ordinal`, the capture feeds what it wrote live) + the
+-- non-subject endpoint (the subject = src rides the anchor; dst_uuid
+-- serves BOTH verbs -- born / dead endpoint, replay re-fires by the
+-- (src, dst, kind) triple -- the VALUE triple, the kind leg resolved
+-- through the register) + the reclaimed note (the remove row's
 -- note is NULL, ruled 2026-12-09 -- replay doesn't care). No
 -- history_refs mirror; outside the full-bijection subject set.
+-- Normalization step 2 (user ruling 2026-12-18): the kind column becomes
+-- the indexed-value reference, and the sidecar carries its OWN kinds
+-- register -- historical_reblades references it, self-contained within
+-- the db (the user's rule: "We want lookup tables to be self-contained
+-- within each db per whatever is actually getting looked up"; the
+-- pattern extrapolates to any future lookup table: a live register + a
+-- seeded historical twin, seeded directly at equip/bootstrap alongside
+-- its live counterpart -- same seeds, same ordinals).
+CREATE TABLE IF NOT EXISTS historical_reblade_kinds (
+  reblade_kind_ordinal INTEGER PRIMARY KEY,
+  reblade_kind  TEXT NOT NULL UNIQUE
+);
+INSERT OR IGNORE INTO historical_reblade_kinds (reblade_kind_ordinal, reblade_kind) VALUES
+  (1, 'name-ref'), (2, 'supersedes'), (3, 'part-of'), (4, 'source'), (5, 'see'),
+  (6, 'conflict'), (7, 'depends-on'), (8, 'ruled-at');
+
 CREATE TABLE IF NOT EXISTS historical_reblades (
   history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
   write_id   TEXT(36) NOT NULL,
-  kind       TEXT NOT NULL,
+  reblade_kind_ordinal INTEGER NOT NULL REFERENCES historical_reblade_kinds(reblade_kind_ordinal),
   dst_uuid   TEXT(36) NOT NULL,
   note       TEXT
 );
@@ -1463,7 +1518,8 @@ modifies no in-scope row mints nothing — a true no-op is not an event.
 - **`reblade_put` / `reblade_delete`** — first-class rows, stamped (visit 6,
   ruled + built 2026-12-09): the row carries op + uuid (the src) only; the
   family row in `historical_reblades` carries the payload -- the kind (the
-  field, moved off the row), dst_uuid (the non-subject endpoint: add = the
+  field, moved off the row; since Phase 3 normalization step 2 the payload IS
+  `reblade_kind_ordinal` -- the capture feeds the ordinal it wrote live) , dst_uuid (the non-subject endpoint: add = the
   born endpoint, remove = the dead endpoint -- replay re-fires by the
   (src, dst, kind) triple; the edge has no single-uuid identity, so the
   family row is load-bearing), and the reclaimed note (add carries the note
@@ -1474,7 +1530,7 @@ modifies no in-scope row mints nothing — a true no-op is not an event.
   itself changed: CREATE-OR-UPDATE (ruled 2026-12-09), a re-add with a
   DIFFERENT note updates the live row (the note is presence-masked --
   omit = unchanged, explicit null clears) -> ONE O1-style claim
-  (field=kind, old==new) + the family row's POST-IMAGE (kind, dst, the
+  (field=kind, old==new) + the family row's POST-IMAGE (the kind ordinal, dst, the
   new note); an identical re-add is a true no-op (ZERO rows). The
   cascades (delete/dissolve outgoing sweeps, merge retarget pairs) ride
   the verb.
@@ -1574,7 +1630,9 @@ modifies no in-scope row mints nothing — a true no-op is not an event.
   row carries uuid + timestamp); the ruled-at EDGE payloads (`ruling / put`
   edge rows — the split clones + the rescue parent-gains — plus `ruling / move`
   + `ruling / detach`) ride in `historical_reblades` (F5 UNIFIED:
-  kind='ruled-at', dst_uuid = the parent endpoint — "the endpoint that is not
+  kind='ruled-at' — since Phase 3 normalization step 2 the kind payload IS
+  `reblade_kind_ordinal` (seed ordinal 8; the capture feeds the ordinal it
+  wrote live) — dst_uuid = the parent endpoint — "the endpoint that is not
   the HID subject"; note NULL, except a `ruling / move` row's note = the OLD
   parent's uuid — the transfer's only unrecoverable datum, the old edge's death
   being verb-inherent / unclaimed / re-derived on re-fire); `ruling / delete`
@@ -1679,7 +1737,7 @@ digit-based will be `<thing>_ordinal`.") renamed the ONE remaining digit-based
 ID column: `deflected_writes.id` → `deflected_write_ordinal` (AUTOINCREMENT kept,
 column stays first). The deflected-row renderer maps the column BACK to the `id`
 response key (the bare records under `list` space `deflected_write` and the clear
-response), and the `deflected_write` tool's `id` parameter is unchanged — the API pass is deferred (user ruling 2026-12-18). Entity-PK stage (same day, user rulings 2026-12-18, under the same governing convention + the incremental directive -- one rename per checkpointed commit, each gated by the full suite + stress seeds): the five entity tables' UUIDv7 PK columns were renamed to their `<thing>_id` monikers -- `open_items.open_item_id`, `rulings.ruling_id`, `chain_intentions.intention_id`, `chain_blades.blade_id`, `chain_headers.chain_id`. The API surface is UNCHANGED: the render boundaries keep the `id` response key (the `_oi_render` / `_ruling_response` / `_intention_rec` / snapshot remaps, the autolink-registry + autoexport-stack `AS id` aliases, the get/list/search idcol maps), the tool parameters stay `id`, the error text stays. The FK/slot columns that already carried the names (`chain_blades.chain_id`, `chain_intention_map.intention_id`, `blade_order.blade_id`, `ruling_order.ruling_id`) kept theirs; after the hub rename `chain_headers.chain_id` (PK) shares its name with those FK/slot columns -- the joining SQL is alias-qualified. The API pass (response keys -> the actual types, `chain_id` instead of `id`) remains deferred to its own pass (user ruling 2026-12-18). POS family (same day, user ruling 2026-12-18 -- "change blade_order.pos to blade_order.blade_pos / change rulings.pos to rulings.ruling_pos / apply to both dbs" -- partially revising the companion ruling "pos can stay as-is" for the COLUMN NAMES): the two ordering tables' duplicate `pos` columns were disambiguated per table -- `blade_order.pos` -> `blade_pos`, `ruling_order.pos` -> `ruling_pos`, in BOTH dbs (main + the sidecar twins `historical_blade_order` / `historical_ruling_order`). The response keys stay `pos`: the blade-side render boundaries alias `blade_pos AS pos` (the chain composite, the autoexport stack signature, the mythos codec); the ruling side renders no pos at all (`ruling_order` is absent from mythos + autoexport). The API pass (response keys -> the actual types) remains deferred to its own pass. Table renames (same day, user ruling 2026-12-18 -- "Let's adjust the table names. 1) chain_blades = blades 2) chain_headers = chains 3) chain_intentions = intentions / apply to both dbs"): the three entity tables were renamed to their space/stack vocabulary -- `chain_headers` -> `chains`, `chain_blades` -> `blades`, `chain_intentions` -> `intentions` -- with the sidecar twins: `historical_chain_headers` -> `historical_chains`, `historical_chain_blades` -> `historical_blades`, `historical_chain_intentions` -> `historical_intentions`. The mythos SPACES already carried these names -- the rename aligns the TABLES with the existing space/stack vocabulary; no file-format or space-key change. The FK clauses retargeted (blades.chain_id / chain_intention_map.chain_id / blade_order.chain_id -> REFERENCES chains(chain_id); chain_intention_map.intention_id -> REFERENCES intentions(intention_id)); `chain_intention_map` / `historical_chain_intention_map` / `historical_chain_merges` keep their names (not on the ruling's list). Checkpoints `9f0a48b` / `66b6aa6` / `61c3fad`; the API surface is UNCHANGED (the response keys / params stay; the API pass remains deferred). NAME FAMILY (same day, user rulings 2026-12-18 -- "chains.name = chain_name / intentions.name = intention_name / open_item_states.name = open_item_state / open_items.name = open_item_name / ruling_states.name = ruling_state / rulings.name = ruling_name"): the six generic `name` columns were disambiguated per table -- the four entity tables' name columns to their `<thing>_name` monikers and the two state registers' PK columns to `open_item_state` / `ruling_state`, the FK clauses retargeted (`open_items.state REFERENCES open_item_states(open_item_state)`, `rulings.state REFERENCES ruling_states(ruling_state)`). STANDING RULE (user ruling 2026-12-18, verbatim): "unless explicitly mentioned for whatever reason, the column renames apply to their live AND historical tables." -- the four twins (`historical_chains` / `historical_intentions` / `historical_open_items` / `historical_rulings`) renamed with their live tables; this generalizes the Stage 1b surface-first rule for all future renames. Checkpoints `e1eada9` / `6fcdac4` / `74e7a36` / `674b73c`. The API surface is UNCHANGED: response keys stay `name` / `state` -- the render-boundary remaps (`_oi_render` / `_ruling_response` / `_intention_rec` / the snapshot remaps) and the select / registry / autoexport `AS` aliases carry them; `deflected_writes` is OFF-LIMITS until its own pass (user ruling 2026-12-18). The API pass (response keys -> the actual types) remains deferred to its own pass. BODY FAMILY (same day, user rulings 2026-12-18 -- "blades.text = blade_body / open_items.text = open_item_body / rulings.body = ruling_body"): the three generic content columns were disambiguated per table -- `blades.text` -> `blade_body`, `open_items.text` -> `open_item_body`, `rulings.body` -> `ruling_body` -- in BOTH dbs under the STANDING RULE. The `historical_blades` twin's column was `blade_text`, an exact-NAME mismatch that surfaced the surface-first question; the user verified and ruled: "I believe blade_text was an early disambiguation that we're resolving now. Double check that it does in fact mirror the current blades.text field. If so, then blade_body would be the appropriate rename." -- VERIFIED: the three family captures (`_h_blade_insert` / `_h_blade_edit` / `_h_blade_delete`) feed the twin the blade's text value; the twin renamed `blade_body`. Checkpoints `3d5cab1` / `51de42c` / `6e21b22`, each gated by the full suite + stress seeds 999 / 862065475. The API surface is UNCHANGED: response keys stay `text` / `body` -- the render-boundary remaps (`_oi_render` / `_ruling_response` / the snapshot remaps) and the select `AS` aliases carry them; the tool parameters stay `text=` / `body=`; the `_rev` field token `text` (history vocabulary) stays. `created` / `updated` are ruled OUT of the naming pass (row-local timestamps); `reblade_kinds.kind` + `reblades.kind` stay NOT on the list; `deflected_writes` remains OFF-LIMITS until its own pass. The API pass (response keys -> the actual types) remains deferred to its own pass.
+response), and the `deflected_write` tool's `id` parameter is unchanged — the API pass is deferred (user ruling 2026-12-18). Entity-PK stage (same day, user rulings 2026-12-18, under the same governing convention + the incremental directive -- one rename per checkpointed commit, each gated by the full suite + stress seeds): the five entity tables' UUIDv7 PK columns were renamed to their `<thing>_id` monikers -- `open_items.open_item_id`, `rulings.ruling_id`, `chain_intentions.intention_id`, `chain_blades.blade_id`, `chain_headers.chain_id`. The API surface is UNCHANGED: the render boundaries keep the `id` response key (the `_oi_render` / `_ruling_response` / `_intention_rec` / snapshot remaps, the autolink-registry + autoexport-stack `AS id` aliases, the get/list/search idcol maps), the tool parameters stay `id`, the error text stays. The FK/slot columns that already carried the names (`chain_blades.chain_id`, `chain_intention_map.intention_id`, `blade_order.blade_id`, `ruling_order.ruling_id`) kept theirs; after the hub rename `chain_headers.chain_id` (PK) shares its name with those FK/slot columns -- the joining SQL is alias-qualified. The API pass (response keys -> the actual types, `chain_id` instead of `id`) remains deferred to its own pass (user ruling 2026-12-18). POS family (same day, user ruling 2026-12-18 -- "change blade_order.pos to blade_order.blade_pos / change rulings.pos to rulings.ruling_pos / apply to both dbs" -- partially revising the companion ruling "pos can stay as-is" for the COLUMN NAMES): the two ordering tables' duplicate `pos` columns were disambiguated per table -- `blade_order.pos` -> `blade_pos`, `ruling_order.pos` -> `ruling_pos`, in BOTH dbs (main + the sidecar twins `historical_blade_order` / `historical_ruling_order`). The response keys stay `pos`: the blade-side render boundaries alias `blade_pos AS pos` (the chain composite, the autoexport stack signature, the mythos codec); the ruling side renders no pos at all (`ruling_order` is absent from mythos + autoexport). The API pass (response keys -> the actual types) remains deferred to its own pass. Table renames (same day, user ruling 2026-12-18 -- "Let's adjust the table names. 1) chain_blades = blades 2) chain_headers = chains 3) chain_intentions = intentions / apply to both dbs"): the three entity tables were renamed to their space/stack vocabulary -- `chain_headers` -> `chains`, `chain_blades` -> `blades`, `chain_intentions` -> `intentions` -- with the sidecar twins: `historical_chain_headers` -> `historical_chains`, `historical_chain_blades` -> `historical_blades`, `historical_chain_intentions` -> `historical_intentions`. The mythos SPACES already carried these names -- the rename aligns the TABLES with the existing space/stack vocabulary; no file-format or space-key change. The FK clauses retargeted (blades.chain_id / chain_intention_map.chain_id / blade_order.chain_id -> REFERENCES chains(chain_id); chain_intention_map.intention_id -> REFERENCES intentions(intention_id)); `chain_intention_map` / `historical_chain_intention_map` / `historical_chain_merges` keep their names (not on the ruling's list). Checkpoints `9f0a48b` / `66b6aa6` / `61c3fad`; the API surface is UNCHANGED (the response keys / params stay; the API pass remains deferred). NAME FAMILY (same day, user rulings 2026-12-18 -- "chains.name = chain_name / intentions.name = intention_name / open_item_states.name = open_item_state / open_items.name = open_item_name / ruling_states.name = ruling_state / rulings.name = ruling_name"): the six generic `name` columns were disambiguated per table -- the four entity tables' name columns to their `<thing>_name` monikers and the two state registers' PK columns to `open_item_state` / `ruling_state`, the FK clauses retargeted (`open_items.state REFERENCES open_item_states(open_item_state)`, `rulings.state REFERENCES ruling_states(ruling_state)`). STANDING RULE (user ruling 2026-12-18, verbatim): "unless explicitly mentioned for whatever reason, the column renames apply to their live AND historical tables." -- the four twins (`historical_chains` / `historical_intentions` / `historical_open_items` / `historical_rulings`) renamed with their live tables; this generalizes the Stage 1b surface-first rule for all future renames. Checkpoints `e1eada9` / `6fcdac4` / `74e7a36` / `674b73c`. The API surface is UNCHANGED: response keys stay `name` / `state` -- the render-boundary remaps (`_oi_render` / `_ruling_response` / `_intention_rec` / the snapshot remaps) and the select / registry / autoexport `AS` aliases carry them; `deflected_writes` is OFF-LIMITS until its own pass (user ruling 2026-12-18). The API pass (response keys -> the actual types) remains deferred to its own pass. BODY FAMILY (same day, user rulings 2026-12-18 -- "blades.text = blade_body / open_items.text = open_item_body / rulings.body = ruling_body"): the three generic content columns were disambiguated per table -- `blades.text` -> `blade_body`, `open_items.text` -> `open_item_body`, `rulings.body` -> `ruling_body` -- in BOTH dbs under the STANDING RULE. The `historical_blades` twin's column was `blade_text`, an exact-NAME mismatch that surfaced the surface-first question; the user verified and ruled: "I believe blade_text was an early disambiguation that we're resolving now. Double check that it does in fact mirror the current blades.text field. If so, then blade_body would be the appropriate rename." -- VERIFIED: the three family captures (`_h_blade_insert` / `_h_blade_edit` / `_h_blade_delete`) feed the twin the blade's text value; the twin renamed `blade_body`. Checkpoints `3d5cab1` / `51de42c` / `6e21b22`, each gated by the full suite + stress seeds 999 / 862065475. The API surface is UNCHANGED: response keys stay `text` / `body` -- the render-boundary remaps (`_oi_render` / `_ruling_response` / the snapshot remaps) and the select `AS` aliases carry them; the tool parameters stay `text=` / `body=`; the `_rev` field token `text` (history vocabulary) stays. `created` / `updated` are ruled OUT of the naming pass (row-local timestamps); `reblade_kinds.kind` + `reblades.kind` stay NOT on the list [ANNOTATED: superseded as of Phase 3 NORMALIZATION step 2 (same day, user rulings 2026-12-18) -- the kind x2 renames landed as the normalization's indexed-value reference, not a naming-pass rename: `reblade_kinds.kind` -> `reblade_kind`, `reblades.kind` -> `reblade_kind_ordinal` (FK to the register's ordinal), + the self-contained sidecar register `historical_reblade_kinds` -- see the §2 normalization note; the API / response vocabulary stays `kind` on values]; `deflected_writes` remains OFF-LIMITS until its own pass. The API pass (response keys -> the actual types) remains deferred to its own pass.
 
 No live state in the response: current state is `get`'s single plane, and this
 shape carries no `include_live`.
@@ -1827,7 +1885,8 @@ move changes no reblade row).
 carries, against the stack's **endpoint set** `E` = the root UUID + every chain UUID + every
 blade UUID in the stack (all live reblade endpoints; intentions count). Rows are carried as
 **dead identifiers** — `{src, dst, kind}` + `note` when present — fetched in one query over
-`reblades`; endpoints are never resolved or traversed, so no mode can pull referenced content
+`reblades` (the kind VALUE rendered via the `reblade_kinds` register JOIN — normalization
+step 2; the stored column is the ordinal, the sig + payload stay on values); endpoints are never resolved or traversed, so no mode can pull referenced content
 into the export: every export is bounded and non-recursive by construction.
 
 - `none` — no reblade rows (the pre-fidelity reblade-excluded behavior)

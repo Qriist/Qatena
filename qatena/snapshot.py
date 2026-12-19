@@ -35,7 +35,7 @@ import secrets
 import sqlite3
 
 from . import autoexport, db, schema, uuid7
-from .verbs import (_OP_TOKENS, _bare, _intention_names,
+from .verbs import (_OP_TOKENS, _bare, _intention_names, _kind_ordinal,
                     _op_token, _phase2_stamp, _vambrace_op_row,
                     next_history_id)
 
@@ -112,7 +112,10 @@ def compute_mythos(conn, key):
     spaces["blades"] = blades
     spaces["reblades"] = [
         _rec(r) for r in conn.execute(
-            "SELECT * FROM reblades ORDER BY src_uuid, dst_uuid, kind")
+            "SELECT r.src_uuid, r.dst_uuid, k.reblade_kind AS kind, r.note, r.created "
+            "FROM reblades r JOIN reblade_kinds k "
+            "ON k.reblade_kind_ordinal = r.reblade_kind_ordinal "
+            "ORDER BY r.src_uuid, r.dst_uuid, k.reblade_kind")
     ]
     spaces["intentions"] = [
         {"id" if k == "intention_id" else k: v for k, v in _rec(r).items()}
@@ -606,7 +609,7 @@ def import_mythos(vambrace_path, key, payload, source_path, saga=None):
             for rec in spaces["reblades"]:
                 _need(rec, "reblades", "kind")
                 conn.execute(
-                    "INSERT OR IGNORE INTO reblade_kinds (kind) VALUES (?)",
+                    "INSERT OR IGNORE INTO reblade_kinds (reblade_kind) VALUES (?)",
                     (rec["kind"],))
             for rec in spaces["open_items"]:
                 _need(rec, "open_items", "state")
@@ -681,9 +684,11 @@ def import_mythos(vambrace_path, key, payload, source_path, saga=None):
                 _need(rec, "reblades", "src_uuid", "dst_uuid", "kind",
                       "created")
                 conn.execute(
-                    "INSERT INTO reblades (src_uuid, dst_uuid, kind, note, "
-                    "created) VALUES (?, ?, ?, ?, ?)",
-                    (rec["src_uuid"], rec["dst_uuid"], rec["kind"],
+                    "INSERT INTO reblades (src_uuid, dst_uuid, "
+                    "reblade_kind_ordinal, note, created) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    (rec["src_uuid"], rec["dst_uuid"],
+                     _kind_ordinal(conn, rec["kind"]),
                      rec.get("note"), db.iso_to_ns(rec["created"])))
             # g. open items: all 13 columns, the optional ones NULL
             for rec in spaces["open_items"]:

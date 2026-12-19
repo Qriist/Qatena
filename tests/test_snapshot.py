@@ -100,14 +100,20 @@ class Base(unittest.TestCase):
         conn.execute(
             "INSERT INTO blade_order (chain_id, blade_id, blade_pos) "
             "VALUES (?,?,?)", (f["chain"], f["blade2"], 1))
+        # normalization step 2: the live row carries the register's
+        # ORDINAL -- resolve the seeded value's ordinal here.
+        kinds = {r["reblade_kind"]: r["reblade_kind_ordinal"]
+                 for r in conn.execute(
+                     "SELECT reblade_kind_ordinal, reblade_kind "
+                     "FROM reblade_kinds")}
         conn.execute(
-            "INSERT INTO reblades (src_uuid, dst_uuid, kind, note, "
-            "created) VALUES (?,?,?,?,?)",
-            (f["chain"], f["blade1"], "part-of", "inner", now))
+            "INSERT INTO reblades (src_uuid, dst_uuid, reblade_kind_ordinal, "
+            "note, created) VALUES (?,?,?,?,?)",
+            (f["chain"], f["blade1"], kinds["part-of"], "inner", now))
         conn.execute(
-            "INSERT INTO reblades (src_uuid, dst_uuid, kind, note, "
-            "created) VALUES (?,?,?,?,?)",
-            (f["blade2"], f["chain"], "source", "outer", now))
+            "INSERT INTO reblades (src_uuid, dst_uuid, reblade_kind_ordinal, "
+            "note, created) VALUES (?,?,?,?,?)",
+            (f["blade2"], f["chain"], kinds["source"], "outer", now))
         conn.execute(
             "INSERT INTO open_items (open_item_id, open_item_name, state, open_item_body, created, "
             "updated, freeform_current, freeform_due) "

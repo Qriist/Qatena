@@ -111,11 +111,17 @@ def analyze(text: str, aliases: list):
     return exact, candidates
 
 
-def mint_name_refs(conn, src_uuid, exact_hits, now) -> list:
+def mint_name_refs(conn, src_uuid, exact_hits, now, kind_ordinal) -> list:
     """Insert name-ref reblades from src to every exact-matched entity.
 
     INSERT OR IGNORE makes this idempotent on (src, dst, kind). Returns only
     the reblades actually created now, as {"src", "dst", "kind"} dicts.
+
+    The caller passes the resolved kind ordinal (normalization step 2,
+    user ruling 2026-12-18: reblades carries the register's ORDINAL; the
+    caller resolves it through the per-vambrace cache -- autolink cannot
+    import verbs' helper (circular)). The returned dicts keep the VALUE
+    ("name-ref") -- the response vocabulary is unchanged.
     """
     minted = []
     seen = set()
@@ -124,9 +130,9 @@ def mint_name_refs(conn, src_uuid, exact_hits, now) -> list:
             continue
         seen.add(hit["id"])
         cur = conn.execute(
-            "INSERT OR IGNORE INTO reblades (src_uuid, dst_uuid, kind, created) "
-            "VALUES (?, ?, 'name-ref', ?)",
-            (src_uuid, hit["id"], now),
+            "INSERT OR IGNORE INTO reblades (src_uuid, dst_uuid, "
+            "reblade_kind_ordinal, created) VALUES (?, ?, ?, ?)",
+            (src_uuid, hit["id"], kind_ordinal, now),
         )
         if cur.rowcount:
             minted.append({"src": src_uuid, "dst": hit["id"], "kind": "name-ref"})

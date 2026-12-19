@@ -94,15 +94,22 @@ def _reblade_layer(conn, payload, fidelity):
         return []
     e = _endpoint_set(payload)
     ph = ",".join("?" * len(e))
+    # normalization step 2 (user ruling 2026-12-18): the layer renders
+    # the kind VALUE via the register JOIN (the sig + payload stay on
+    # values; the stored column is the ordinal)
+    _join = ("FROM reblades r JOIN reblade_kinds k "
+             "ON k.reblade_kind_ordinal = r.reblade_kind_ordinal ")
     if fidelity == "out":
-        sql = f"SELECT src_uuid, dst_uuid, kind, note FROM reblades WHERE src_uuid IN ({ph})"
+        sql = (f"SELECT r.src_uuid, r.dst_uuid, k.reblade_kind AS kind, r.note "
+               f"{_join}WHERE r.src_uuid IN ({ph})")
         args = list(e)
     elif fidelity == "in":
-        sql = f"SELECT src_uuid, dst_uuid, kind, note FROM reblades WHERE dst_uuid IN ({ph})"
+        sql = (f"SELECT r.src_uuid, r.dst_uuid, k.reblade_kind AS kind, r.note "
+               f"{_join}WHERE r.dst_uuid IN ({ph})")
         args = list(e)
     else:  # both
-        sql = (f"SELECT src_uuid, dst_uuid, kind, note FROM reblades "
-               f"WHERE src_uuid IN ({ph}) OR dst_uuid IN ({ph})")
+        sql = (f"SELECT r.src_uuid, r.dst_uuid, k.reblade_kind AS kind, r.note "
+               f"{_join}WHERE r.src_uuid IN ({ph}) OR r.dst_uuid IN ({ph})")
         args = list(e) * 2
     rows = conn.execute(sql, args).fetchall()
     layer = []
