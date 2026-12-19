@@ -110,11 +110,18 @@ class Base(unittest.TestCase):
         stage-1 column rename."""
         conn = db.connect(path)
         try:
+            # walk-2 op 3: history stores write_uuid_ordinal (INTEGER);
+            # JOIN-RENDER the uuid string under the write_id position --
+            # consumers pin it against the responses' write_id strings
+            # (value-shaped pins hold).
             return [tuple(r) for r in conn.execute(
-                "SELECT subject_uuid, field, old_val, new_val, "
-                "history_ordinal, "
-                "write_id, write_rank_ordinal, op, timestamp "
-                "FROM history ORDER BY history_ordinal")]
+                "SELECT h.subject_uuid, h.field, h.old_val, h.new_val, "
+                "h.history_ordinal, "
+                "u.uuid, h.write_rank_ordinal, h.op, h.timestamp "
+                "FROM history h "
+                "JOIN historical_uuids u "
+                "ON u.uuid_ordinal = h.write_uuid_ordinal "
+                "ORDER BY h.history_ordinal")]
         finally:
             conn.close()
 
@@ -305,11 +312,13 @@ class Base(unittest.TestCase):
 
     def log_rows(self, key):
         """The main db's stored-write count (read-only assertions):
-        DISTINCT write_id over history_refs (the 1:1 event mirror)."""
+        DISTINCT write over history_refs (the 1:1 event mirror).
+        Walk-2 op 3: counts write_uuid_ordinal directly -- pure count,
+        ordinal-agnostic."""
         conn = db.connect(self.live_path(key))
         try:
             return conn.execute(
-                "SELECT COUNT(DISTINCT write_id) c FROM history_refs"
+                "SELECT COUNT(DISTINCT write_uuid_ordinal) c FROM history_refs"
             ).fetchone()["c"]
         finally:
             conn.close()
@@ -337,9 +346,13 @@ class Birth(Base):
         # historical_vambrace_ops)
         conn = db.connect(self.live_path(key))
         try:
+            # walk-2 op 3: JOIN-RENDER the uuid string under write_id
+            # (compared against the sidecar's rendered write_id below)
             ref = conn.execute(
-                "SELECT write_id, subject_uuid FROM history_refs "
-                "WHERE history_ordinal = 1").fetchone()
+                "SELECT u.uuid AS write_id, r.subject_uuid "
+                "FROM history_refs r "
+                "JOIN uuids u ON u.uuid_ordinal = r.write_uuid_ordinal "
+                "WHERE r.history_ordinal = 1").fetchone()
             self.assertEqual(ref["subject_uuid"], key)
         finally:
             conn.close()
@@ -370,7 +383,7 @@ class Birth(Base):
             self.assertIn("genesis", names)
             self.assertIn("history", names)
             self.assertIn("idx_history_subject_uuid", names)
-            self.assertIn("idx_history_write", names)
+            self.assertIn("idx_history_write_uuid_ordinal", names)
             self.assertNotIn("revisions", names)
         finally:
             conn.close()
@@ -423,16 +436,29 @@ class Span(Base):
         conn = self._attached(key)
         conn.execute("BEGIN IMMEDIATE")
         wid, uuid = new_uuid7(), new_uuid7()
+        # walk-2 op 3: both timeline files store write_uuid_ordinal
+        # (FK-enforced onto the per-db registries) -- register the
+        # write uuid into BOTH registries first (lockstep, as the
+        # server does), then insert the assigned ordinals.
+        conn.execute("INSERT INTO uuids (uuid) VALUES (?)", (wid,))
+        woid_main = conn.execute(
+            "SELECT uuid_ordinal FROM uuids WHERE uuid = ?", (wid,)
+        ).fetchone()[0]
         conn.execute(
-            "INSERT INTO history_refs (history_ordinal, write_id, "
+            "INSERT INTO hist.historical_uuids (uuid) VALUES (?)", (wid,))
+        woid_hist = conn.execute(
+            "SELECT uuid_ordinal FROM hist.historical_uuids WHERE uuid = ?",
+            (wid,)).fetchone()[0]
+        conn.execute(
+            "INSERT INTO history_refs (history_ordinal, write_uuid_ordinal, "
             "write_rank_ordinal, "
-            "subject_uuid) VALUES (2, ?, 1, ?)", (wid, uuid))
+            "subject_uuid) VALUES (2, ?, 1, ?)", (woid_main, uuid))
         conn.execute(
-            "INSERT INTO hist.history (history_ordinal, write_id, "
+            "INSERT INTO hist.history (history_ordinal, write_uuid_ordinal, "
             "write_rank_ordinal, "
             "op, subject_uuid, field, old_val, new_val, timestamp) "
             "VALUES (2, ?, 1, ?, ?, 'text', NULL, 'x', ?)",
-            (wid, "span_test", uuid, db.now_ns()))
+            (woid_hist, "span_test", uuid, db.now_ns()))
         return conn
 
     def test_rollback_covers_both_files(self):
@@ -1607,10 +1633,19 @@ class HistoryResponse(Base):
         ghost = new_uuid7()
         conn = db.connect(self.live_path(key))
         try:
+            # walk-2 op 3: history_refs stores write_uuid_ordinal (FK
+            # onto uuids) -- register the ghost in the MAIN registry only
+            # (the gap is the missing SIDECAR rows; the reader renders
+            # the uuid string back from the main registry).
+            conn.execute("INSERT INTO uuids (uuid) VALUES (?)", (ghost,))
+            woid = conn.execute(
+                "SELECT uuid_ordinal FROM uuids WHERE uuid = ?",
+                (ghost,)).fetchone()[0]
             conn.execute("INSERT INTO history_refs "
-                         "(history_ordinal, write_id, write_rank_ordinal, "
+                         "(history_ordinal, write_uuid_ordinal, "
+                         "write_rank_ordinal, "
                          "subject_uuid) "
-                         "VALUES (9999, ?, 1, ?)", (ghost, ghost))
+                         "VALUES (9999, ?, 1, ?)", (woid, ghost))
         finally:
             conn.close()
         payload, is_error = self.r(key, "history", id=ghost)
@@ -1700,13 +1735,24 @@ class HistoryResponse(Base):
         self.w(key, "chain_put", id=cid, name="B")
         conn = db.connect(self.sidecar_path(key))
         try:
+            # walk-2 op 3: sidecar history stores write_uuid_ordinal
+            # (FK onto historical_uuids) -- register the row's write uuid
+            # in the sidecar registry. The orphan property is unchanged:
+            # the write has NO main refs mirror, and the page shows the
+            # row regardless (the exclusion join died with logs).
+            owid = new_uuid7()
             conn.execute(
-                "INSERT INTO history (history_ordinal, write_id, "
+                "INSERT INTO historical_uuids (uuid) VALUES (?)", (owid,))
+            woid = conn.execute(
+                "SELECT uuid_ordinal FROM historical_uuids WHERE uuid = ?",
+                (owid,)).fetchone()[0]
+            conn.execute(
+                "INSERT INTO history (history_ordinal, write_uuid_ordinal, "
                 "write_rank_ordinal, "
                 "op, subject_uuid, field, old_val, new_val, timestamp) "
                 "VALUES (999999, ?, 1, 'chain / put', ?, 'name', 'B', "
                 "'ORPHAN', ?)",
-                (new_uuid7(), cid, db.now_ns()))
+                (woid, cid, db.now_ns()))
         finally:
             conn.close()
         payload, is_error = self.r(key, "history", id=cid)

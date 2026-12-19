@@ -47,7 +47,7 @@ class Base(unittest.TestCase):
         c = self.conn
         return (
             c.execute(
-                "SELECT COUNT(DISTINCT write_id) c FROM history_refs"
+                "SELECT COUNT(DISTINCT write_uuid_ordinal) c FROM history_refs"
             ).fetchone()["c"],
             c.execute(
                 "SELECT COUNT(*) c FROM history_refs").fetchone()["c"],
@@ -175,16 +175,23 @@ class ImportBirth(Base):
                 [(1, 1, new_key)])
             self.assertEqual(
                 [r["write_id"] for r in conn.execute(
-                    "SELECT write_id FROM history_refs")],
+                    "SELECT u.uuid AS write_id FROM history_refs r "
+                    "JOIN uuids u ON u.uuid_ordinal = r.write_uuid_ordinal")],
                 [result["write_id"]])
         finally:
             conn.close()
         sconn = db.connect(db.sidecar_path(dst))
         try:
+            # walk-2 op 3: JOIN-RENDER the write uuid via the sidecar
+            # registry
             rev = sconn.execute(
-                "SELECT history_ordinal, write_id, write_rank_ordinal, op, "
-                "subject_uuid, field, "
-                "old_val, new_val FROM history ORDER BY history_ordinal"
+                "SELECT h.history_ordinal, u.uuid AS write_id, "
+                "h.write_rank_ordinal, h.op, "
+                "h.subject_uuid, h.field, "
+                "h.old_val, h.new_val FROM history h "
+                "JOIN historical_uuids u "
+                "ON u.uuid_ordinal = h.write_uuid_ordinal "
+                "ORDER BY h.history_ordinal"
             ).fetchall()
             self.assertEqual(
                 [(r["history_ordinal"], r["write_rank_ordinal"], r["op"],
@@ -204,8 +211,12 @@ class ImportBirth(Base):
         # its write id never lands in the imported db
         src_sconn = db.connect(db.sidecar_path(self.db_path))
         try:
+            # walk-2 op 3: the source's write axis is write_uuid_ordinal
+            # -- JOIN-RENDER as strings in the source's own registry
             src_wids = [r["write_id"] for r in src_sconn.execute(
-                "SELECT write_id FROM history").fetchall()]
+                "SELECT u.uuid AS write_id FROM history h "
+                "JOIN historical_uuids u "
+                "ON u.uuid_ordinal = h.write_uuid_ordinal").fetchall()]
         finally:
             src_sconn.close()
         self.assertTrue(src_wids)
@@ -213,7 +224,10 @@ class ImportBirth(Base):
         try:
             for wid in src_wids:
                 self.assertEqual(imp.execute(
-                    "SELECT COUNT(*) c FROM history WHERE write_id = ?",
+                    "SELECT COUNT(*) c FROM history h "
+                    "JOIN historical_uuids u "
+                    "ON u.uuid_ordinal = h.write_uuid_ordinal "
+                    "WHERE u.uuid = ?",
                     (wid,)).fetchone()["c"], 0)
         finally:
             imp.close()

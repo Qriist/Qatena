@@ -476,10 +476,16 @@ class StressBijection(unittest.TestCase):
         return out, r_out
 
     def _hist_rows(self, wid):
+        # walk-2 op 3: history stores write_uuid_ordinal -- JOIN-RENDER
+        # via the sidecar registry; wid stays the response's uuid string
         return [dict(r) for r in self.hist.execute(
-            "SELECT history_ordinal, write_rank_ordinal, op, subject_uuid, "
-            "field, old_val, new_val "
-            "FROM history WHERE write_id = ? ORDER BY history_ordinal", (wid,))]
+            "SELECT h.history_ordinal, h.write_rank_ordinal, h.op, "
+            "h.subject_uuid, "
+            "h.field, h.old_val, h.new_val "
+            "FROM history h "
+            "JOIN historical_uuids u "
+            "ON u.uuid_ordinal = h.write_uuid_ordinal "
+            "WHERE u.uuid = ? ORDER BY h.history_ordinal", (wid,))]
 
     def _hbo_rows(self, wid):
         return [dict(r) for r in self.hist.execute(
@@ -811,9 +817,10 @@ class StressBijection(unittest.TestCase):
                     list(range(first, first + len(rows))),
                     f"{label}: history_ordinal must be a dense run")
             mirror = self.main.execute(
-                "SELECT history_ordinal, subject_uuid FROM history_refs "
-                "WHERE write_id = ? "
-                "ORDER BY history_ordinal", (wid,)).fetchall()
+                "SELECT r.history_ordinal, r.subject_uuid FROM history_refs r "
+                "JOIN uuids u ON u.uuid_ordinal = r.write_uuid_ordinal "
+                "WHERE u.uuid = ? "
+                "ORDER BY r.history_ordinal", (wid,)).fetchall()
             self.assertEqual(
                 [(r["history_ordinal"], r["subject_uuid"]) for r in mirror],
                 [(r["history_ordinal"], r["subject_uuid"]) for r in rows],

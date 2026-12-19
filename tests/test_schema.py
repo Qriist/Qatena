@@ -31,12 +31,13 @@ class Bootstrap(QatenaTestCase):
             "PRAGMA table_info(history_refs)")}
         self.assertEqual(
             list(cols),
-            ["history_ordinal", "write_id", "write_rank_ordinal", "subject_uuid"])
-        self.assertEqual(cols["write_id"], "TEXT(36)")
+            ["history_ordinal", "write_uuid_ordinal", "write_rank_ordinal",
+             "subject_uuid"])
+        self.assertEqual(cols["write_uuid_ordinal"], "INTEGER")
         self.assertEqual(cols["write_rank_ordinal"], "INTEGER")
         notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
             "PRAGMA table_info(history_refs)")}
-        self.assertEqual(notnull["write_id"], 1)
+        self.assertEqual(notnull["write_uuid_ordinal"], 1)
         self.assertEqual(notnull["write_rank_ordinal"], 1)
         self.assertEqual(notnull["subject_uuid"], 1)
         self.assertEqual(
@@ -359,17 +360,17 @@ class SidecarDdl(unittest.TestCase):
             "PRAGMA table_info(history)")}
         self.assertEqual(
             list(cols),
-            ["history_ordinal", "write_id", "write_rank_ordinal", "op",
+            ["history_ordinal", "write_uuid_ordinal", "write_rank_ordinal", "op",
              "subject_uuid",
              "field", "old_val", "new_val", "timestamp"])
-        self.assertEqual(cols["write_id"], "TEXT(36)")
+        self.assertEqual(cols["write_uuid_ordinal"], "INTEGER")
         self.assertEqual(cols["write_rank_ordinal"], "INTEGER")
         self.assertEqual(cols["op"], "TEXT")
         self.assertNotIn("id", cols)
         self.assertNotIn("log_id", cols)
         notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
             "PRAGMA table_info(history)")}
-        self.assertEqual(notnull["write_id"], 1)
+        self.assertEqual(notnull["write_uuid_ordinal"], 1)
         self.assertEqual(notnull["write_rank_ordinal"], 1)
         self.assertEqual(notnull["op"], 1)
         self.assertEqual(notnull["subject_uuid"], 1)
@@ -380,7 +381,7 @@ class SidecarDdl(unittest.TestCase):
         names = {r["name"] for r in self.conn.execute(
             "SELECT name FROM sqlite_master WHERE type = 'index'")}
         self.assertIn("idx_history_subject_uuid", names)
-        self.assertIn("idx_history_write", names)
+        self.assertIn("idx_history_write_uuid_ordinal", names)
         # the event table is the ONLY revision-shaped table: the retired
         # names are gone from the sidecar too
         self.assertNotIn("revisions", {r["name"] for r in self.conn.execute(

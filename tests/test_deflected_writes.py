@@ -50,9 +50,10 @@ class DeflectedTestCase(QatenaTestCase):
     def stored_writes(self):
         # deflection mints no timeline row and occupies no write id
         # (SPEC 3.17 "Nothing mints"): the stored-write count over the
-        # main history_refs mirror is the only timeline surface here
+        # main history_refs mirror is the only timeline surface here.
+        # Walk-2 op 3: counts write_uuid_ordinal directly (pure count)
         return self.conn.execute(
-            "SELECT COUNT(DISTINCT write_id) c FROM history_refs").fetchone()["c"]
+            "SELECT COUNT(DISTINCT write_uuid_ordinal) c FROM history_refs").fetchone()["c"]
 
     def _mk_chain(self, name):
         payload, is_err = self.route("chain_put", name=name)

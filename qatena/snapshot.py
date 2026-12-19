@@ -752,7 +752,7 @@ def import_mythos(vambrace_path, key, payload, source_path, saga=None):
             write_id = uuid7.new_uuid7()
             # walk 2 op 2: lockstep birth registration (both registries;
             # the acquire birth rides the import's one spanning tx)
-            _register_write_id(conn, write_id)
+            main_ord, hist_ord = _register_write_id(conn, write_id)
             hid = next_history_id(conn)
             op = _OP_TOKENS["acquire"]
             # Phase 2 visit 1: the slot set is spun out to
@@ -761,15 +761,15 @@ def import_mythos(vambrace_path, key, payload, source_path, saga=None):
             # exported key) -- stamped.
             stamp = _phase2_stamp(op)
             conn.execute(
-                "INSERT INTO hist.history (history_ordinal, write_id, "
+                "INSERT INTO hist.history (history_ordinal, write_uuid_ordinal, "
                 "write_rank_ordinal, op, subject_uuid, field, old_val, new_val, timestamp) "
                 "VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?)",
-                (hid, write_id, op, key, stamp, stamp, stamp,
+                (hid, hist_ord, op, key, stamp, stamp, stamp,
                  db.now_ns()))
             conn.execute(
-                "INSERT INTO history_refs (history_ordinal, write_id, "
+                "INSERT INTO history_refs (history_ordinal, write_uuid_ordinal, "
                 "write_rank_ordinal, subject_uuid) VALUES (?, ?, 1, ?)",
-                (hid, write_id, key))
+                (hid, main_ord, key))
             conn.execute(
                 "INSERT INTO hist.genesis (kind, detail, history_ordinal, created) "
                 "VALUES ('acquire', ?, ?, ?)",

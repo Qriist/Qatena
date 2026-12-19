@@ -105,10 +105,14 @@ class Equip(VambraceTestCase):
             # no raw body anywhere: the birth write is the self-keyed
             # history_refs row + the birth event row + the genesis row
             # (SPEC 3.17, three-id model)
+            # walk-2 op 3: JOIN-RENDER the write uuid (the timeline
+            # stores write_uuid_ordinal onto the main registry)
             row = conn.execute(
-                "SELECT history_ordinal, write_id, write_rank_ordinal, "
-                "subject_uuid "
-                "FROM history_refs WHERE history_ordinal = 1").fetchone()
+                "SELECT r.history_ordinal, u.uuid AS write_id, "
+                "r.write_rank_ordinal, r.subject_uuid "
+                "FROM history_refs r "
+                "JOIN uuids u ON u.uuid_ordinal = r.write_uuid_ordinal "
+                "WHERE r.history_ordinal = 1").fetchone()
             self.assertIsNotNone(row)
             self.assertEqual((row["history_ordinal"], row["write_rank_ordinal"],
                               row["subject_uuid"]), (1, 1, key))
@@ -121,10 +125,15 @@ class Equip(VambraceTestCase):
             conn.close()
         sconn = db.connect(os.path.join(self.armory, key + ".history.db"))
         try:
+            # walk-2 op 3: JOIN-RENDER via the sidecar registry
             rev = sconn.execute(
-                "SELECT history_ordinal, write_id, write_rank_ordinal, op, "
-                "subject_uuid, field, "
-                "old_val, new_val FROM history ORDER BY history_ordinal"
+                "SELECT h.history_ordinal, u.uuid AS write_id, "
+                "h.write_rank_ordinal, h.op, "
+                "h.subject_uuid, h.field, "
+                "h.old_val, h.new_val FROM history h "
+                "JOIN historical_uuids u "
+                "ON u.uuid_ordinal = h.write_uuid_ordinal "
+                "ORDER BY h.history_ordinal"
             ).fetchall()
             self.assertEqual(len(rev), 1)
             self.assertEqual(rev[0]["history_ordinal"], 1)

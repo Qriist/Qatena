@@ -102,9 +102,10 @@ class AutoexportTests(QatenaTestCase):
         # deregister mint NO timeline event (ruled 2026-12-04: out of
         # history tracking; the autoexport_registers row is the record);
         # a same-path replace, a sig-gated re-export, and furnish
-        # likewise mint nothing (SPEC 3.17 "Nothing mints")
+        # likewise mint nothing (SPEC 3.17 "Nothing mints"). Walk-2 op 3:
+        # counts write_uuid_ordinal directly -- pure count, ordinal-agnostic
         return self.conn.execute(
-            "SELECT COUNT(DISTINCT write_id) c FROM history_refs").fetchone()["c"]
+            "SELECT COUNT(DISTINCT write_uuid_ordinal) c FROM history_refs").fetchone()["c"]
 
     def _root_writes(self, root):
         # event rows minted on this subject uuid (content writes only --

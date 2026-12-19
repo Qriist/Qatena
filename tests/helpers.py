@@ -15,6 +15,11 @@ write_rank_ordinal is the event's 1-based ordinal within the request;
 history_ordinal is the dense per-event PK shared 1:1 by both files.
 (Tool RESPONSE keys keep the pre-rename names -- write_index /
 history_id / uuid -- via SQL aliases; only the column names changed.)
+Walk-2 op 3: the write axis is now write_uuid_ordinal (INTEGER, FK onto
+the per-db uuid registries -- `uuids` main / `historical_uuids`
+sidecar); the timeline helpers here JOIN-RENDER the uuid string so the
+pins stay value-shaped. The family / twin tables' write_id columns stay
+TEXT until op 4.
 """
 import os
 import re
@@ -98,16 +103,24 @@ class QatenaTestCase(unittest.TestCase):
         (history_ordinal, write_id, write_rank_ordinal, op, subject_uuid,
         field, old_val, new_val, timestamp) in history_ordinal
         (emission) order -- empty when attach_sidecar was never called.
-        Tuple POSITIONS are stable across the stage-1 column rename."""
+        Tuple POSITIONS are stable across the stage-1 column rename.
+        Walk-2 op 3: history stores write_uuid_ordinal (INTEGER, FK onto
+        historical_uuids); this helper JOIN-RENDERS the uuid string under
+        the write_id position -- the pins stay VALUE-shaped (consumers
+        compare against the responses' write_id strings), and the uuid
+        filter accepts a uuid string."""
         if getattr(self, "_sidecar", None) is None:
             return []
-        sql = ("SELECT history_ordinal, write_id, write_rank_ordinal, op, "
-               "subject_uuid, field, "
-               "old_val, new_val, timestamp FROM hist.history")
+        sql = ("SELECT h.history_ordinal, u.uuid, h.write_rank_ordinal, h.op, "
+               "h.subject_uuid, h.field, "
+               "h.old_val, h.new_val, h.timestamp "
+               "FROM hist.history h "
+               "JOIN hist.historical_uuids u "
+               "ON u.uuid_ordinal = h.write_uuid_ordinal")
         if uuid is not None:
-            sql += " WHERE subject_uuid = ?"
+            sql += " WHERE h.subject_uuid = ?"
         rows = self.conn.execute(
-            sql + " ORDER BY history_ordinal",
+            sql + " ORDER BY h.history_ordinal",
             (uuid,) if uuid is not None else ()).fetchall()
         return [tuple(r) for r in rows]
 
@@ -116,14 +129,21 @@ class QatenaTestCase(unittest.TestCase):
         write_rank_ordinal, subject_uuid) in history_ordinal order. The mirror
         carries the subject uuid only (no op, no created) -- the event
         detail lives in the sidecar's history. write_id is the request's
-        UUIDv7; a zero-event request mints but records no row."""
+        UUIDv7; a zero-event request mints but records no row.
+        Walk-2 op 3: history_refs stores write_uuid_ordinal (INTEGER, FK
+        onto uuids); this helper JOIN-RENDERS the uuid string under the
+        write_id position -- the pins stay VALUE-shaped (consumers filter
+        with the responses' write_id strings)."""
         sql, args = (
-            "SELECT history_ordinal, write_id, write_rank_ordinal, subject_uuid "
-            "FROM history_refs", ())
+            "SELECT r.history_ordinal, u.uuid, r.write_rank_ordinal, "
+            "r.subject_uuid "
+            "FROM history_refs r "
+            "JOIN uuids u ON u.uuid_ordinal = r.write_uuid_ordinal", ())
         if write_id is not None:
-            sql, args = sql + " WHERE write_id=?", (write_id,)
+            sql, args = sql + " WHERE u.uuid=?", (write_id,)
         return [tuple(r) for r in
-                self.conn.execute(sql + " ORDER BY history_ordinal", args)]
+                self.conn.execute(
+                    sql + " ORDER BY r.history_ordinal", args)]
 
     def order_snapshot_rows(self, history_id=None, write_id=None, chain_id=None):
         """The sidecar's historical_blade_order rows as
@@ -179,9 +199,12 @@ class QatenaTestCase(unittest.TestCase):
         history_refs (the mirror is 1:1, so the sidecar agrees). A
         zero-event write (no-op) occupies no stored id, so it leaves the
         count flat. On a bare conn (no attach_sidecar) the mirror is
-        empty, so the count is always 0."""
+        empty, so the count is always 0.
+        Walk-2 op 3: counts the write_uuid_ordinal column directly --
+        a pure row-count consumer, ordinal-agnostic (no registry render
+        needed; DISTINCT over the ordinal is the same partition)."""
         return self.conn.execute(
-            "SELECT COUNT(DISTINCT write_id) c FROM history_refs"
+            "SELECT COUNT(DISTINCT write_uuid_ordinal) c FROM history_refs"
         ).fetchone()["c"]
 
     def max_history_id(self):

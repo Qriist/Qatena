@@ -90,12 +90,14 @@ class Base(unittest.TestCase):
         return row["v"] if row is not None else None
 
     def db_log_count(self, key):
-        # stored writes: DISTINCT write_id over the main history_refs
-        # mirror (a zero-event write mints its id but records no row)
+        # stored writes: DISTINCT write over the main history_refs
+        # mirror (a zero-event write mints its id but records no row).
+        # Walk-2 op 3: counts write_uuid_ordinal directly -- pure count,
+        # ordinal-agnostic.
         conn = db.connect(self._dbpath(key))
         try:
             return conn.execute(
-                "SELECT COUNT(DISTINCT write_id) c FROM history_refs"
+                "SELECT COUNT(DISTINCT write_uuid_ordinal) c FROM history_refs"
             ).fetchone()["c"]
         finally:
             conn.close()
@@ -112,23 +114,33 @@ class Base(unittest.TestCase):
 
     def rev_rows(self, key):
         """All sidecar event rows (subject_uuid, field, old, new,
-        write_id, op) in history_ordinal (emission) order."""
+        write_id, op) in history_ordinal (emission) order. Walk-2 op 3:
+        the write axis is write_uuid_ordinal -- JOIN-RENDERED as the
+        uuid string (the pins stay value-shaped)."""
         sconn = db.connect(self.sidecar_path(key))
         try:
             return [tuple(r) for r in sconn.execute(
-                "SELECT subject_uuid, field, old_val, new_val, write_id, op "
-                "FROM history ORDER BY history_ordinal")]
+                "SELECT h.subject_uuid, h.field, h.old_val, h.new_val, "
+                "u.uuid, h.op "
+                "FROM history h "
+                "JOIN historical_uuids u "
+                "ON u.uuid_ordinal = h.write_uuid_ordinal "
+                "ORDER BY h.history_ordinal")]
         finally:
             sconn.close()
 
     def db_refs(self, key, write_id):
         """The main mirror's subject uuids for one request (the 1:1
         mirror carries the subject uuid only -- no op, no created; a
-        zero-event request records none)."""
+        zero-event request records none). Walk-2 op 3: the mirror
+        stores write_uuid_ordinal -- the filter resolves through the
+        main registry (the write_id parameter stays a uuid string)."""
         conn = db.connect(self._dbpath(key))
         try:
             return [r["subject_uuid"] for r in conn.execute(
-                "SELECT subject_uuid FROM history_refs WHERE write_id = ?",
+                "SELECT r.subject_uuid FROM history_refs r "
+                "JOIN uuids u ON u.uuid_ordinal = r.write_uuid_ordinal "
+                "WHERE u.uuid = ?",
                 (write_id,))]
         finally:
             conn.close()
@@ -1626,7 +1638,8 @@ class Acquire(Base):
                 [(1, 1, key2)])
             self.assertEqual(
                 [r["write_id"] for r in conn.execute(
-                    "SELECT write_id FROM history_refs")],
+                    "SELECT u.uuid AS write_id FROM history_refs r "
+                    "JOIN uuids u ON u.uuid_ordinal = r.write_uuid_ordinal")],
                 [p["write_id"]])
         finally:
             conn.close()
@@ -1637,10 +1650,16 @@ class Acquire(Base):
         # birth event
         sconn = db.connect(os.path.join(self.armory, key2 + ".history.db"))
         try:
+            # walk-2 op 3: JOIN-RENDER the write uuid via the sidecar
+            # registry
             rev = sconn.execute(
-                "SELECT history_ordinal, write_id, write_rank_ordinal, op, "
-                "subject_uuid, "
-                "field, old_val, new_val FROM history ORDER BY history_ordinal"
+                "SELECT h.history_ordinal, u.uuid AS write_id, "
+                "h.write_rank_ordinal, h.op, "
+                "h.subject_uuid, "
+                "h.field, h.old_val, h.new_val FROM history h "
+                "JOIN historical_uuids u "
+                "ON u.uuid_ordinal = h.write_uuid_ordinal "
+                "ORDER BY h.history_ordinal"
             ).fetchall()
             self.assertEqual(
                 [(r["history_ordinal"], r["write_rank_ordinal"], r["op"],

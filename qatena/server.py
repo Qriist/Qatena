@@ -1706,7 +1706,7 @@ def _call_equip(armory_dir, arguments):
         conn.execute("BEGIN IMMEDIATE")
         try:
             # walk 2 op 2: lockstep birth registration (both registries)
-            _register_write_id(conn, write_id)
+            main_ord, hist_ord = _register_write_id(conn, write_id)
             first = next_history_id(conn)
             events = [(_op_token("equip"), key, "birth", None, None)]
             if saga:
@@ -1720,14 +1720,14 @@ def _call_equip(armory_dir, arguments):
                 if stamp is not None:
                     field, old, new = stamp, stamp, stamp
                 conn.execute(
-                    "INSERT INTO hist.history (history_ordinal, write_id, "
+                    "INSERT INTO hist.history (history_ordinal, write_uuid_ordinal, "
                     "write_rank_ordinal, op, subject_uuid, field, old_val, new_val, "
                     "timestamp) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (hid, write_id, i, op, uuid, field, old, new, now))
+                    (hid, hist_ord, i, op, uuid, field, old, new, now))
                 conn.execute(
-                    "INSERT INTO history_refs (history_ordinal, write_id, "
+                    "INSERT INTO history_refs (history_ordinal, write_uuid_ordinal, "
                     "write_rank_ordinal, subject_uuid) VALUES (?, ?, ?, ?)",
-                    (hid, write_id, i, uuid))
+                    (hid, main_ord, i, uuid))
                 # the family row (1:1 with the claiming history row):
                 # the equip birth is self-identifying (source_uuid =
                 # self); the saga ride-along carries the value only.
@@ -1905,7 +1905,7 @@ def _saga_tx(conn, key, saga):
     conn.execute("BEGIN IMMEDIATE")
     try:
         # walk 2 op 2: lockstep birth registration (both registries)
-        _register_write_id(conn, write_id)
+        main_ord, hist_ord = _register_write_id(conn, write_id)
         row = conn.execute(
             "SELECT v FROM meta WHERE k = ?", (armory.SAGA_KEY,)).fetchone()
         current = row["v"] if row is not None else None
@@ -1920,15 +1920,15 @@ def _saga_tx(conn, key, saga):
             # historical_vambrace_ops (the saga column) -- stamped.
             stamp = _phase2_stamp(op)
             conn.execute(
-                "INSERT INTO hist.history (history_ordinal, write_id, "
+                "INSERT INTO hist.history (history_ordinal, write_uuid_ordinal, "
                 "write_rank_ordinal, op, subject_uuid, field, old_val, new_val, timestamp) "
                 "VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?)",
-                (hid, write_id, op, key, stamp, stamp, stamp,
+                (hid, hist_ord, op, key, stamp, stamp, stamp,
                  db.now_ns()))
             conn.execute(
-                "INSERT INTO history_refs (history_ordinal, write_id, "
+                "INSERT INTO history_refs (history_ordinal, write_uuid_ordinal, "
                 "write_rank_ordinal, subject_uuid) VALUES (?, ?, 1, ?)",
-                (hid, write_id, key))
+                (hid, main_ord, key))
             _vambrace_op_row(conn, hid, op, saga=saga)
         conn.execute("COMMIT")
     except BaseException:

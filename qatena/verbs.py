@@ -349,6 +349,12 @@ def _mint_events(conn, write_id, tx):
     must stay 1:1)."""
     if not tx.revisions or not _hist_attached(conn):
         return
+    # walk 2 op 3: the request's uuid resolves to its registry ordinals
+    # (the lockstep registration at mint time already seated them -- the
+    # resolver calls are cached lookups); the rows store the ordinals,
+    # the uuid string lives in the registries.
+    main_ord = _main_uuid_ordinal(conn, write_id)
+    hist_ord = _history_uuid_ordinal(conn, write_id)
     first = next_history_id(conn)
     for i, (op, uuid, field, old, new) in enumerate(tx.revisions, 1):
         hid = first + i - 1
@@ -364,14 +370,14 @@ def _mint_events(conn, write_id, tx):
         if stamp is not None:
             field, old, new = stamp, stamp, stamp
         conn.execute(
-            "INSERT INTO hist.history (history_ordinal, write_id, write_rank_ordinal, "
+            "INSERT INTO hist.history (history_ordinal, write_uuid_ordinal, write_rank_ordinal, "
             "op, subject_uuid, field, old_val, new_val, timestamp) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (hid, write_id, i, op, uuid, field, old, new, tx.now))
+            (hid, hist_ord, i, op, uuid, field, old, new, tx.now))
         conn.execute(
-            "INSERT INTO history_refs (history_ordinal, write_id, write_rank_ordinal, "
+            "INSERT INTO history_refs (history_ordinal, write_uuid_ordinal, write_rank_ordinal, "
             "subject_uuid) VALUES (?, ?, ?, ?)",
-            (hid, write_id, i, uuid))
+            (hid, main_ord, i, uuid))
         # family row (the spun-out op's wide snapshot), anchored on this
         # revision's minted history_ordinal + the request's write_id (the
         # double anchor), landed in the same spanning tx. 1:1 with the
@@ -2741,9 +2747,10 @@ def _search_rows(conn, space, probes):
         for vcol in _LOG_PROBE_COLUMNS:
             for probe in probes:
                 for r in conn.execute(
-                    "SELECT write_id AS id, " + vcol + " AS v, op AS n "
-                    "FROM hist.history "
-                    "WHERE lower(" + vcol + ") LIKE lower('%' || ? || '%') ESCAPE '\\'",
+                    "SELECT u.uuid AS id, r." + vcol + " AS v, r.op AS n "
+                    "FROM hist.history r "
+                    "JOIN hist.historical_uuids u ON u.uuid_ordinal = r.write_uuid_ordinal "
+                    "WHERE lower(r." + vcol + ") LIKE lower('%' || ? || '%') ESCAPE '\\'",
                     (_like_escaped(probe),),
                 ):
                     v = r["v"]
@@ -2983,16 +2990,25 @@ def _h_list(conn, args):
         if attached:
             # the mirror is 1:1, so the sidecar alone is total; first =
             # the request's first history_ordinal, its emission coordinate
+            # walk 2 op 3: the timeline stores the request's uuid as a
+            # registry ordinal; the entry renders the uuid string back
+            # (the API key stays write_id) and deepens on the ordinal.
             cands = (
-                "SELECT r.write_id AS write_id, MAX(r.timestamp) AS created, "
+                "SELECT u.uuid AS write_id, r.write_uuid_ordinal AS write_ord, "
+                "MAX(r.timestamp) AS created, "
                 "MIN(r.history_ordinal) AS first "
-                "FROM hist.history r GROUP BY r.write_id"
+                "FROM hist.history r "
+                "JOIN hist.historical_uuids u ON u.uuid_ordinal = r.write_uuid_ordinal "
+                "GROUP BY r.write_uuid_ordinal"
             )
         else:
             cands = (
-                "SELECT r.write_id AS write_id, NULL AS created, "
+                "SELECT u.uuid AS write_id, r.write_uuid_ordinal AS write_ord, "
+                "NULL AS created, "
                 "MIN(r.history_ordinal) AS first "
-                "FROM history_refs r GROUP BY r.write_id"
+                "FROM history_refs r "
+                "JOIN uuids u ON u.uuid_ordinal = r.write_uuid_ordinal "
+                "GROUP BY r.write_uuid_ordinal"
             )
         select = "SELECT * FROM (" + cands + ") l WHERE "
         from_where = "FROM (" + cands + ") l WHERE "
@@ -3000,7 +3016,7 @@ def _h_list(conn, args):
         if "uuid" in filt:
             where_parts.append(
                 "EXISTS (SELECT 1 FROM history_refs hr "
-                "WHERE hr.write_id = l.write_id AND hr.subject_uuid = ?)")
+                "WHERE hr.write_uuid_ordinal = l.write_ord AND hr.subject_uuid = ?)")
             params.append(filt["uuid"])
         if "since" in filt:
             where_parts.append("l.created >= ?")
@@ -3010,7 +3026,10 @@ def _h_list(conn, args):
             params.append(_iso_ns(filt["until"], "until"))
 
         def render(r):
-            wid = r["write_id"]
+            # walk 2 op 3: the deepening runs on the registry ordinal
+            # (write_ord); the response's write_id key renders the uuid
+            # string from the JOIN.
+            wid = r["write_ord"]
             created = r["created"]
             if attached:
                 events = [
@@ -3025,14 +3044,15 @@ def _h_list(conn, args):
                     for e in conn.execute(
                         "SELECT subject_uuid AS uuid, field, op, old_val, new_val, "
                         "timestamp AS created "
-                        "FROM hist.history WHERE write_id = ? "
+                        "FROM hist.history WHERE write_uuid_ordinal = ? "
                         "ORDER BY history_ordinal", (wid,))
                 ]
             else:
                 events = [
                     {"uuid": x["uuid"]}
                     for x in conn.execute(
-                        "SELECT subject_uuid AS uuid FROM history_refs WHERE write_id = ? "
+                        "SELECT subject_uuid AS uuid FROM history_refs "
+                        "WHERE write_uuid_ordinal = ? "
                         "ORDER BY history_ordinal", (wid,))
                 ]
             ops = []
@@ -3042,7 +3062,7 @@ def _h_list(conn, args):
                     ops.append(op)
             # ops/created stay present as null: the shape is self-describing
             return {
-                "write_id": wid,
+                "write_id": r["write_id"],  # the uuid STRING (registry JOIN)
                 "ops": ops,
                 "created": ns_to_iso(created) if created is not None else None,
                 "events": events,
@@ -3259,9 +3279,10 @@ def _h_history(conn, args):
             return []
         sql = (
             "SELECT r.field AS field, r.old_val AS old, r.new_val AS new, "
-            "r.op AS op, r.write_id AS write_id, r.write_rank_ordinal AS write_index, "
+            "r.op AS op, u.uuid AS write_id, r.write_rank_ordinal AS write_index, "
             "r.history_ordinal AS history_id, r.timestamp AS created "
             "FROM hist.history r "
+            "JOIN hist.historical_uuids u ON u.uuid_ordinal = r.write_uuid_ordinal "
             "WHERE r.subject_uuid = ? ORDER BY r.timestamp DESC, r.history_ordinal DESC")
         ps = [uid]
         if limit is not None:
@@ -3269,23 +3290,25 @@ def _h_history(conn, args):
             ps.append(limit)
         return conn.execute(sql, ps).fetchall()
 
-    def _write_meta(write_id):
+    def _write_meta(write_ord):
         """(ops, created) of one request's event rows; a request with no
-        sidecar rows (the bare conn stores nothing) carries ([], None)."""
+        sidecar rows (the bare conn stores nothing) carries ([], None).
+        Walk 2 op 3: keyed by the registry ORDINAL (the timeline stores
+        the ordinal; the uuid string renders at the response boundary)."""
         row = conn.execute(
             "SELECT MAX(timestamp) AS created FROM hist.history "
-            "WHERE write_id = ?", (write_id,)).fetchone()
+            "WHERE write_uuid_ordinal = ?", (write_ord,)).fetchone()
         if row is None:
             return [], None
         ops = []
         for r in conn.execute(
-                "SELECT op FROM hist.history WHERE write_id = ? "
-                "ORDER BY history_ordinal", (write_id,)):
+                "SELECT op FROM hist.history WHERE write_uuid_ordinal = ? "
+                "ORDER BY history_ordinal", (write_ord,)):
             if r["op"] not in ops:
                 ops.append(r["op"])
         return ops, row["created"]
 
-    def _write_rows(write_id):
+    def _write_rows(write_ord):
         """ALL of one request's event rows, across every uuid it touched."""
         return [
             {
@@ -3299,8 +3322,8 @@ def _h_history(conn, args):
             for r in conn.execute(
                 "SELECT subject_uuid AS uuid, field, op, old_val, new_val, "
                 "timestamp AS created "
-                "FROM hist.history WHERE write_id = ? ORDER BY history_ordinal",
-                (write_id,))
+                "FROM hist.history WHERE write_uuid_ordinal = ? ORDER BY history_ordinal",
+                (write_ord,))
         ]
 
     def _trace(rows):
@@ -3309,14 +3332,19 @@ def _h_history(conn, args):
         # each request carries its emission coordinate (first history_ordinal):
         # write_id value-order is random within a millisecond, so ties on
         # created break by history_ordinal order, never by the UUID itself
+        # walk 2 op 3: the emission coordinate groups by the registry
+        # ORDINAL; the uuid string rides the JOIN for the response key.
         cand = [
-            (r["write_id"], r["first"])
+            (r["write_ord"], r["uuid"], r["first"])
             for r in conn.execute(
-                "SELECT write_id, MIN(history_ordinal) AS first "
-                "FROM history_refs WHERE subject_uuid = ? GROUP BY write_id",
+                "SELECT r.write_uuid_ordinal AS write_ord, u.uuid AS uuid, "
+                "MIN(r.history_ordinal) AS first "
+                "FROM history_refs r "
+                "JOIN uuids u ON u.uuid_ordinal = r.write_uuid_ordinal "
+                "WHERE r.subject_uuid = ? GROUP BY r.write_uuid_ordinal",
                 (uid,))
         ]
-        metas = {wid: _write_meta(wid) for wid, _ in cand}
+        metas = {wid: _write_meta(wid) for wid, _uuid, _ in cand}
         if rows:
             # the same time window as the history page: a range over
             # the request's created; a NULL created is excluded from a
@@ -3328,19 +3356,19 @@ def _h_history(conn, args):
                 if metas[e[0]][1] is not None and lo <= metas[e[0]][1] <= hi
             ]
             # created DESC, ties by emission (first history_ordinal) DESC
-            entries.sort(key=lambda e: (-metas[e[0]][1], -e[1]))
+            entries.sort(key=lambda e: (-metas[e[0]][1], -e[2]))
         else:
             # default 20 entries, (created DESC NULLS LAST, emission DESC)
             entries = sorted(
                 cand,
                 key=lambda e: (metas[e[0]][1] is None,
-                               -(metas[e[0]][1] or 0), -e[1]))
+                               -(metas[e[0]][1] or 0), -e[2]))
             entries = entries[:20]
         out = []
-        for wid, _first in entries:
+        for wid, uuid, _first in entries:
             ops, created = metas[wid]
             out.append({
-                "write_id": wid,
+                "write_id": uuid,  # the uuid STRING (registry JOIN)
                 "ops": ops,
                 "created": ns_to_iso(created) if created is not None else None,
                 "rows": _write_rows(wid),
