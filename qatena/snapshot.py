@@ -116,7 +116,8 @@ def compute_mythos(conn, key):
             "SELECT * FROM chain_intentions ORDER BY created, id")
     ]
     spaces["open_items"] = [
-        _rec(r) for r in conn.execute("SELECT * FROM open_items ORDER BY created, id")
+        {"id" if k == "open_item_id" else k: v for k, v in _rec(r).items()}
+        for r in conn.execute("SELECT * FROM open_items ORDER BY created, open_item_id")
     ]
     spaces["rulings"] = [
         _rec(r) for r in conn.execute("SELECT * FROM rulings ORDER BY created, id")
@@ -676,7 +677,7 @@ def import_mythos(vambrace_path, key, payload, source_path, saga=None):
                 _need(rec, "open_items", "id", "name", "state", "created",
                       "updated")
                 conn.execute(
-                    "INSERT INTO open_items (id, name, state, text, created, "
+                    "INSERT INTO open_items (open_item_id, name, state, text, created, "
                     "updated, freeform_current, freeform_pending, "
                     "freeform_total, freeform_next, freeform_last, "
                     "freeform_due, freeform_priority) "

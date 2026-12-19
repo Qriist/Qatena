@@ -557,7 +557,7 @@ class QatenaTestCase(unittest.TestCase):
     def insert_open_item(self, name, state="open", text=None):
         oid, now = new_uuid7(), self._now()
         self.conn.execute(
-            "INSERT INTO open_items (id,name,state,text,created,updated) VALUES (?,?,?,?,?,?)",
+            "INSERT INTO open_items (open_item_id,name,state,text,created,updated) VALUES (?,?,?,?,?,?)",
             (oid, name, state, text, now, now))
         return oid
 

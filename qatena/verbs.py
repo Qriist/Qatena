@@ -70,8 +70,9 @@ def _resolve_endpoint(conn, uuid):
                 (uuid,),
             ).fetchone()
         else:
+            idcol = "open_item_id" if table == "open_items" else "id"
             row = conn.execute(
-                f"SELECT {name_col} AS name FROM {table} WHERE id = ?", (uuid,)
+                f"SELECT {name_col} AS name FROM {table} WHERE {idcol} = ?", (uuid,)
             ).fetchone()
         if row is not None:
             return {"space": space, "name": row["name"]}
@@ -2043,7 +2044,8 @@ def _oi_render(row):
         v = row[k]
         if v is None:
             continue
-        out[k] = ns_to_iso(v) if k in ("created", "updated") else v
+        out["id" if k == "open_item_id" else k] = (
+            ns_to_iso(v) if k in ("created", "updated") else v)
     return out
 
 
@@ -2087,7 +2089,7 @@ def _h_open_item_put(conn, args, tx):
 
     row = None
     if i is not None:
-        row = conn.execute("SELECT * FROM open_items WHERE id = ?", (i,)).fetchone()
+        row = conn.execute("SELECT * FROM open_items WHERE open_item_id = ?", (i,)).fetchone()
         if row is None:
             # hard guard: an id that does not resolve to an open item is
             # rejected, with or without a name (creation needs a non-empty
@@ -2104,7 +2106,7 @@ def _h_open_item_put(conn, args, tx):
         oid = new_uuid7()
         final_state = state if state is not None else "open"
         conn.execute(
-            "INSERT INTO open_items (id, name, state, text, created, updated, "
+            "INSERT INTO open_items (open_item_id, name, state, text, created, updated, "
             "freeform_current, freeform_pending, freeform_total, "
             "freeform_next, freeform_last, freeform_due, freeform_priority) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -2123,21 +2125,21 @@ def _h_open_item_put(conn, args, tx):
         idx = len(tx.revisions)
         _rev(tx, oid, "name", None, name)
         fresh = conn.execute(
-            "SELECT * FROM open_items WHERE id = ?", (oid,)).fetchone()
+            "SELECT * FROM open_items WHERE open_item_id = ?", (oid,)).fetchone()
         tx.families[idx] = _oi_family_row(fresh)
         final_name, created = name, True
     else:
-        oid = row["id"]
+        oid = row["open_item_id"]
         created = False
         changed = []
         renamed = name is not None and row["name"].casefold() != name.casefold()
         if renamed:
             # id-addressed put with a differing name = rename (as chain_put).
             dup = conn.execute(
-                "SELECT id FROM open_items WHERE name = ? AND id <> ?", (name, oid)
+                "SELECT open_item_id FROM open_items WHERE name = ? AND open_item_id <> ?", (name, oid)
             ).fetchone()
             if dup is not None:
-                raise VerbError("duplicate_name", f"open item name {name!r} is taken (id {dup['id']})")
+                raise VerbError("duplicate_name", f"open item name {name!r} is taken (id {dup['open_item_id']})")
             changed.append(("name", name))
         if state is not None and row["state"] != state:
             changed.append(("state", state))
@@ -2147,7 +2149,7 @@ def _h_open_item_put(conn, args, tx):
         if changed:
             cols = ", ".join(c + " = ?" for c, _ in changed)
             conn.execute(
-                f"UPDATE open_items SET {cols}, updated = ? WHERE id = ?",
+                f"UPDATE open_items SET {cols}, updated = ? WHERE open_item_id = ?",
                 [v for _, v in changed] + [tx.now, oid],
             )
             # Row-grain event: the modified row mints exactly ONE
@@ -2163,7 +2165,7 @@ def _h_open_item_put(conn, args, tx):
                 (tx.op, oid, "name", row["name"],
                  name if renamed else row["name"]))
             fresh = conn.execute(
-                "SELECT * FROM open_items WHERE id = ?", (oid,)).fetchone()
+                "SELECT * FROM open_items WHERE open_item_id = ?", (oid,)).fetchone()
             tx.families[idx] = _oi_family_row(fresh)
         # A no-op put changes nothing: no row event, updated untouched.
         final_name = name if renamed else row["name"]
@@ -2178,7 +2180,7 @@ def _h_open_item_put(conn, args, tx):
         # A no-op put mints no row event and no family row, but its
         # response still renders the live row.
         fresh = conn.execute(
-            "SELECT * FROM open_items WHERE id = ?", (oid,)).fetchone()
+            "SELECT * FROM open_items WHERE open_item_id = ?", (oid,)).fetchone()
     out = _oi_render(fresh)
     if i is None:
         # Name-addressed call (the mint path: fresh mint or found-existing):
@@ -2198,7 +2200,7 @@ def _find_open_item(conn, args):
     if i is not None:
         if not isinstance(i, str) or not _UUID_RE.match(i):
             raise VerbError("validation_failed", "id must be a uuid string")
-        row = conn.execute("SELECT * FROM open_items WHERE id = ?", (i,)).fetchone()
+        row = conn.execute("SELECT * FROM open_items WHERE open_item_id = ?", (i,)).fetchone()
         if row is None:
             raise VerbError("not_found", f"open item {i} not found")
         if n is not None:
@@ -2220,7 +2222,7 @@ def _find_open_item(conn, args):
 
 def _h_open_item_delete(conn, args, tx):
     row = _find_open_item(conn, args)
-    oid, oname = row["id"], row["name"]
+    oid, oname = row["open_item_id"], row["name"]
     incoming = conn.execute("SELECT * FROM reblades WHERE dst_uuid = ?", (oid,)).fetchall()
     # The ruling cascade (one of the EXACTLY three delete-verb triggers,
     # ruled 2026-12-03): the item dies as a parent; child rulings left
@@ -2228,7 +2230,7 @@ def _h_open_item_delete(conn, args, tx):
     # BEFORE the outgoing reblades (the ruled-at edges) are gone.
     killed_rulings = _ruling_cascade(conn, [oid])
     conn.execute("DELETE FROM reblades WHERE src_uuid = ?", (oid,))  # outgoing
-    conn.execute("DELETE FROM open_items WHERE id = ?", (oid,))
+    conn.execute("DELETE FROM open_items WHERE open_item_id = ?", (oid,))
     tx.deleted.add(oid)
     # SUBJECT ROW ONLY (ruling 2026-12-01 18:11, "cascades ride on the
     # verb"): the deleted row mints exactly ONE history_id -- the family
@@ -2376,10 +2378,15 @@ def _h_get(conn, args):
             rec, size = _bare(row), 1
         else:
             rec, size = None, 0
-            for table in ("chain_intentions", "open_items", "rulings"):
-                row = conn.execute(f"SELECT * FROM {table} WHERE id = ?", (uid,)).fetchone()
+            for table, idcol in (("chain_intentions", "id"),
+                                ("open_items", "open_item_id"), ("rulings", "id")):
+                row = conn.execute(f"SELECT * FROM {table} WHERE {idcol} = ?", (uid,)).fetchone()
                 if row is not None:
-                    rec, size = _bare(row), 1
+                    rec = _bare(row)
+                    if table == "open_items":
+                        rec = {"id" if k == "open_item_id" else k: v
+                               for k, v in rec.items()}
+                    rec, size = rec, 1
                     break
 
     def fetch(window):
@@ -2432,6 +2439,7 @@ def _search_rows(conn, space, probes):
         return out
     out = {}
     for table, vcol, ncol in _SEARCH_SOURCES[space]:
+        idcol = "open_item_id" if table == "open_items" else "id"
         if space == "blade":
             base = (
                 f"SELECT b.id AS id, b.{vcol} AS v, h.name AS n "
@@ -2439,10 +2447,10 @@ def _search_rows(conn, space, probes):
             )
             where = f"lower(b.{vcol}) LIKE lower('%' || ? || '%') ESCAPE '\\'"
         elif ncol == vcol:
-            base = f"SELECT id, {vcol} AS v, {vcol} AS n FROM {table}"
+            base = f"SELECT {idcol} AS id, {vcol} AS v, {vcol} AS n FROM {table}"
             where = f"lower({vcol}) LIKE lower('%' || ? || '%') ESCAPE '\\'"
         else:
-            base = f"SELECT id, {vcol} AS v, {ncol} AS n FROM {table}"
+            base = f"SELECT {idcol} AS id, {vcol} AS v, {ncol} AS n FROM {table}"
             where = f"lower({vcol}) LIKE lower('%' || ? || '%') ESCAPE '\\'"
         for probe in probes:
             for r in conn.execute(base + " WHERE " + where, (_like_escaped(probe),)):
@@ -2575,14 +2583,20 @@ def _h_list(conn, args):
         table = {"intention": "chain_intentions", "open_item": "open_items", "ruling": "rulings"}[space]
         select = f"SELECT * FROM {table} WHERE "
         from_where = f"FROM {table} WHERE "
-        order = "ORDER BY created, id"
+        order = ("ORDER BY created, open_item_id"
+                 if space == "open_item" else "ORDER BY created, id")
         if "state" in filt and space != "intention":
             where_parts.append("state = ?")
             params.append(filt["state"])
         if "name_prefix" in filt:
             where_parts.append("lower(name) LIKE lower(?) ESCAPE '\\'")
             params.append(_like_escaped(str(filt["name_prefix"])) + "%")
-        render = _bare
+        if space == "open_item":
+            def render(r):
+                return {"id" if k == "open_item_id" else k: v
+                        for k, v in _bare(r).items()}
+        else:
+            render = _bare
     elif space == "deflected_write":
         select = "SELECT * FROM deflected_writes WHERE "
         from_where = "FROM deflected_writes WHERE "
@@ -3529,8 +3543,9 @@ def _resolve_parent(conn, uuid):
     """A ruling-parent uuid -> its parent space, or None (unresolvable, or
     a ruling / other entity -- rulings are not valid parents)."""
     for space, table in _PARENT_SPACES:
+        idcol = "open_item_id" if table == "open_items" else "id"
         if conn.execute(
-            f"SELECT 1 FROM {table} WHERE id = ?", (uuid,)
+            f"SELECT 1 FROM {table} WHERE {idcol} = ?", (uuid,)
         ).fetchone() is not None:
             return space
     return None

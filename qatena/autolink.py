@@ -32,7 +32,7 @@ def load_aliases(conn) -> list:
         SELECT name AS alias, id, 'chain'     AS space FROM chain_headers
         UNION ALL SELECT name,   id, 'intention'   FROM chain_intentions
         WHERE no_autolink = 0
-        UNION ALL SELECT name,   id, 'open_item' FROM open_items
+        UNION ALL SELECT name,   open_item_id AS id, 'open_item' FROM open_items
         """
     ).fetchall()
     return [{"alias": r["alias"], "id": r["id"], "space": r["space"]} for r in rows]

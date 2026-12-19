@@ -246,7 +246,7 @@ class AutoClear(DeflectedTestCase):
         self.assertEqual(len(self.rows(state="pending")), 1)
         now = db.now_ns()
         self.conn.execute(
-            "INSERT INTO open_items (id, name, state, text, created, updated) "
+            "INSERT INTO open_items (open_item_id, name, state, text, created, updated) "
             "VALUES (?, ?, ?, ?, ?, ?)",
             (tid, "An item", "open", None, now, now))
         self.conn.commit()
@@ -322,7 +322,7 @@ class AutoClear(DeflectedTestCase):
         # make the endpoint resolve (direct SQL, like the open_item/ruling fixtures)
         now = db.now_ns()
         self.conn.execute(
-            "INSERT INTO open_items (id, name, state, text, created, updated) "
+            "INSERT INTO open_items (open_item_id, name, state, text, created, updated) "
             "VALUES (?, ?, ?, ?, ?, ?)",
             (tid, "An item", "open", None, now, now))
         self.conn.commit()

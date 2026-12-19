@@ -90,7 +90,7 @@ STATEMENTS = [
 )""",
     "INSERT OR IGNORE INTO open_item_states (name) VALUES ('open'), ('shelved'), ('resolved')",
     """CREATE TABLE IF NOT EXISTS open_items (
-  id      TEXT(36) NOT NULL PRIMARY KEY,
+  open_item_id TEXT(36) NOT NULL PRIMARY KEY,
   name    TEXT    NOT NULL UNIQUE COLLATE NOCASE,
   state   TEXT    NOT NULL REFERENCES open_item_states(name),
   text    TEXT,

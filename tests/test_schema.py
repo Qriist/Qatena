@@ -280,7 +280,7 @@ class OpenItemBodyOptional(QatenaTestCase):
     def test_bodyless_item_round_trips(self):
         oid = self.insert_open_item("Counter", text=None)
         # The use case: one incremental freeform update, no body involved.
-        self.conn.execute("UPDATE open_items SET freeform_current=? WHERE id=?", (7, oid))
+        self.conn.execute("UPDATE open_items SET freeform_current=? WHERE open_item_id=?", (7, oid))
         self.conn.commit()
         got = self.verb("get", id=oid)
         self.assertEqual(got["name"], "Counter")
