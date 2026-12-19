@@ -891,9 +891,9 @@ class IntentionParent(QatenaTestCase):
         res = self.verb("ruling", action="put", name="R2", parents=[i1])
         r2 = res["id"]
         self.assertEqual(self.ruling_slots(i1), [r1, r2])
-        pos = [r["pos"] for r in self.conn.execute(
-            "SELECT pos FROM ruling_order WHERE parent_id = ? "
-            "ORDER BY pos", (i1,))]
+        pos = [r["ruling_pos"] for r in self.conn.execute(
+            "SELECT ruling_pos FROM ruling_order WHERE parent_id = ? "
+            "ORDER BY ruling_pos", (i1,))]
         self.assertEqual(pos, [0, 1])
         anchor = _anchor(self, pre, r2, RULING_STAMP, "ruling / put")
         self.assertEqual(
@@ -1071,9 +1071,9 @@ class RulingOrder(QatenaTestCase):
             [(anchor, res["write_id"], c1, r1, 0),
              (anchor, res["write_id"], c1, r2, 1)])
         # gapless main-db slots
-        pos = [r["pos"] for r in self.conn.execute(
-            "SELECT pos FROM ruling_order WHERE parent_id = ? "
-            "ORDER BY pos", (c1,))]
+        pos = [r["ruling_pos"] for r in self.conn.execute(
+            "SELECT ruling_pos FROM ruling_order WHERE parent_id = ? "
+            "ORDER BY ruling_pos", (c1,))]
         self.assertEqual(pos, [0, 1])
 
     def test_move_both_parents_anchored_by_move_row(self):

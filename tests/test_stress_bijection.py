@@ -365,7 +365,7 @@ class StressBijection(unittest.TestCase):
         rorders = {}
         for r in self.main.execute(
                 "SELECT parent_id, ruling_id FROM ruling_order "
-                "ORDER BY parent_id, pos"):
+                "ORDER BY parent_id, ruling_pos"):
             rorders.setdefault(r["parent_id"], []).append(r["ruling_id"])
         return tables, orders, rorders
 
@@ -461,7 +461,7 @@ class StressBijection(unittest.TestCase):
 
     def _hro_rows(self, wid):
         return [dict(r) for r in self.hist.execute(
-            "SELECT history_ordinal, parent_id, ruling_id, pos "
+            "SELECT history_ordinal, parent_id, ruling_id, ruling_pos "
             "FROM historical_ruling_order WHERE write_id = ? ORDER BY rowid",
             (wid,))]
 
@@ -958,7 +958,7 @@ class StressBijection(unittest.TestCase):
                 for hid, parents in r_groups.items():
                     for pid, g in parents.items():
                         self.assertEqual(
-                            [r["pos"] for r in g], list(range(len(g))),
+                            [r["ruling_pos"] for r in g], list(range(len(g))),
                             f"{label}: gapless pos for parent {pid}")
                 # the consumer-side lookup: the state of parent X at write
                 # W is the max-history_ordinal set for X within W
@@ -1089,7 +1089,7 @@ class StressBijection(unittest.TestCase):
             if want(counts.get(rid, 0)):
                 parents = [r["parent_id"] for r in self.main.execute(
                     "SELECT parent_id FROM ruling_order "
-                    "WHERE ruling_id = ? ORDER BY pos", (rid,))]
+                    "WHERE ruling_id = ? ORDER BY ruling_pos", (rid,))]
                 cand = {"ruling_id": rid, "parent_id": parents[0],
                         "count": len(parents), "parents": parents}
                 if skip is not None and skip(cand):
@@ -1537,7 +1537,7 @@ class StressBijection(unittest.TestCase):
             self.assertEqual(
                 [r["parent_id"] for r in self._qa(
                     "SELECT parent_id FROM ruling_order "
-                    "WHERE ruling_id = ? ORDER BY pos", (r4,))],
+                    "WHERE ruling_id = ? ORDER BY ruling_pos", (r4,))],
                 [pen])
         self._write("R9 ruling delete force1 (the sole death gate; the "
                     "pen ends empty: zero snapshot rows)", "ruling",
@@ -1661,7 +1661,7 @@ class StressBijection(unittest.TestCase):
         # list is the snapshot's touched parent
         ssrc3_rulings = [r["ruling_id"] for r in self._qa(
             "SELECT ruling_id FROM ruling_order WHERE parent_id = ? "
-            "ORDER BY pos", (ssrc3,))]
+            "ORDER BY ruling_pos", (ssrc3,))]
         self._write("S31 batch (chain_split op: the driver anchors its own "
                     "snapshot set)", "batch",
                     {"ops": [
@@ -1880,7 +1880,7 @@ class StressBijection(unittest.TestCase):
                                    for r in self.main.execute(
                                        "SELECT parent_id FROM "
                                        "ruling_order "
-                                       "WHERE ruling_id = ? ORDER BY pos",
+                                       "WHERE ruling_id = ? ORDER BY ruling_pos",
                                        (rr["ruling_id"],))]
                         res, is_err = server._call_routed(
                             self._tmp, "ruling", {
@@ -1896,7 +1896,7 @@ class StressBijection(unittest.TestCase):
                         self.assertEqual(
                             [r["parent_id"] for r in self.main.execute(
                                 "SELECT parent_id FROM ruling_order "
-                                "WHERE ruling_id = ? ORDER BY pos",
+                                "WHERE ruling_id = ? ORDER BY ruling_pos",
                                 (rr["ruling_id"],))],
                             parents)
                     # else: inert -- no live ruling to refuse against
@@ -1908,7 +1908,7 @@ class StressBijection(unittest.TestCase):
                 # survivor -- its ruling list is the touched parent
                 fold_rulings = [r["ruling_id"] for r in self._qa(
                     "SELECT ruling_id FROM ruling_order "
-                    "WHERE parent_id = ? ORDER BY pos", (f,))]
+                    "WHERE parent_id = ? ORDER BY ruling_pos", (f,))]
                 self._write(f"T{i:02d} random chain_merge", "chain_merge",
                             {"into": v, "fold": f},
                             {"into_id": v, "fold_id": f,

@@ -152,13 +152,13 @@ class QatenaTestCase(unittest.TestCase):
     def ruling_order_snapshot_rows(self, history_id=None, write_id=None,
                                    parent_id=None):
         """The sidecar's historical_ruling_order rows as
-        (history_ordinal, write_id, parent_id, ruling_id, pos) in rowid
+        (history_ordinal, write_id, parent_id, ruling_id, ruling_pos) in rowid
         (insertion) order -- the fourth ordering axis (ruled 2026-12-03),
         the ruling twin of order_snapshot_rows. Empty when attach_sidecar
         was never called."""
         if getattr(self, "_sidecar", None) is None:
             return []
-        sql = ("SELECT history_ordinal, write_id, parent_id, ruling_id, pos "
+        sql = ("SELECT history_ordinal, write_id, parent_id, ruling_id, ruling_pos "
                "FROM hist.historical_ruling_order WHERE 1=1")
         args = []
         if history_id is not None:
@@ -574,13 +574,13 @@ class QatenaTestCase(unittest.TestCase):
         _parent_list twin for tests)."""
         return [r["parent_id"] for r in self.conn.execute(
             "SELECT parent_id FROM ruling_order WHERE ruling_id = ? "
-            "ORDER BY pos, parent_id", (rid,))]
+            "ORDER BY ruling_pos, parent_id", (rid,))]
 
     def ruling_slots(self, parent_id):
-        """A parent's live rulings in slot order (ruling_order pos)."""
+        """A parent's live rulings in slot order (ruling_order ruling_pos)."""
         return [r["ruling_id"] for r in self.conn.execute(
             "SELECT ruling_id FROM ruling_order WHERE parent_id = ? "
-            "ORDER BY pos", (parent_id,))]
+            "ORDER BY ruling_pos", (parent_id,))]
 
     def insert_section(self, name, no_autolink=0):
         sid, now = new_uuid7(), self._now()

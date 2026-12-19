@@ -60,20 +60,20 @@ class Bootstrap(QatenaTestCase):
         # polymorphic (chain / blade / open_item), so no FK
         cols = {r["name"]: r["type"] for r in self.conn.execute(
             "PRAGMA table_info(ruling_order)")}
-        self.assertEqual(list(cols), ["parent_id", "ruling_id", "pos"])
+        self.assertEqual(list(cols), ["parent_id", "ruling_id", "ruling_pos"])
         self.assertEqual(cols["parent_id"], "TEXT(36)")
         self.assertEqual(cols["ruling_id"], "TEXT(36)")
-        self.assertEqual(cols["pos"], "INTEGER")
+        self.assertEqual(cols["ruling_pos"], "INTEGER")
         notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
             "PRAGMA table_info(ruling_order)")}
         self.assertEqual(notnull["parent_id"], 1)
         self.assertEqual(notnull["ruling_id"], 1)
-        self.assertEqual(notnull["pos"], 1)
-        # the PK is (parent_id, pos); the (parent_id, ruling_id) pair is
+        self.assertEqual(notnull["ruling_pos"], 1)
+        # the PK is (parent_id, ruling_pos); the (parent_id, ruling_id) pair is
         # unique; NO foreign keys (polymorphic parent)
         pk = [(r["name"], r["pk"]) for r in self.conn.execute(
             "PRAGMA table_info(ruling_order)") if r["pk"]]
-        self.assertEqual(pk, [("parent_id", 1), ("pos", 2)])
+        self.assertEqual(pk, [("parent_id", 1), ("ruling_pos", 2)])
         self.assertEqual(
             [r["table"] for r in self.conn.execute(
                 "PRAGMA foreign_key_list(ruling_order)")], [])
@@ -83,7 +83,7 @@ class Bootstrap(QatenaTestCase):
         got = {tuple(r["name"] for r in self.conn.execute(
                      f"PRAGMA index_info({i['name']})"))
                for i in self.conn.execute("PRAGMA index_list(ruling_order)")}
-        self.assertEqual(got, {("parent_id", "pos"),
+        self.assertEqual(got, {("parent_id", "ruling_pos"),
                                ("parent_id", "ruling_id")})
         user_idx = [r["name"] for r in self.conn.execute(
             "SELECT name FROM sqlite_master WHERE type = 'index' "
@@ -446,19 +446,19 @@ class SidecarDdl(unittest.TestCase):
         cols = {r["name"]: r["type"] for r in self.conn.execute(
             "PRAGMA table_info(historical_ruling_order)")}
         self.assertEqual(
-            list(cols), ["history_ordinal", "write_id", "parent_id", "ruling_id", "pos"])
+            list(cols), ["history_ordinal", "write_id", "parent_id", "ruling_id", "ruling_pos"])
         self.assertEqual(cols["history_ordinal"], "INTEGER")
         self.assertEqual(cols["write_id"], "TEXT (36)")
         self.assertEqual(cols["parent_id"], "TEXT (36)")
         self.assertEqual(cols["ruling_id"], "TEXT (36)")
-        self.assertEqual(cols["pos"], "INTEGER")
+        self.assertEqual(cols["ruling_pos"], "INTEGER")
         notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
             "PRAGMA table_info(historical_ruling_order)")}
         self.assertEqual(notnull["history_ordinal"], 1)
         self.assertEqual(notnull["write_id"], 0)
         self.assertEqual(notnull["parent_id"], 0)
         self.assertEqual(notnull["ruling_id"], 0)
-        self.assertEqual(notnull["pos"], 1)
+        self.assertEqual(notnull["ruling_pos"], 1)
 
     def test_historical_ruling_order_no_pk_no_index(self):
         pk = [r["name"] for r in self.conn.execute(

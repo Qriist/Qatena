@@ -315,7 +315,7 @@ class _Tx:
         for pid in dict.fromkeys(parent_ids):
             ids = [r["ruling_id"] for r in conn.execute(
                 "SELECT ruling_id FROM ruling_order "
-                "WHERE parent_id = ? ORDER BY pos", (pid,))]
+                "WHERE parent_id = ? ORDER BY ruling_pos", (pid,))]
             self._current["ruling_snapshots"].append((pid, ids))
 
 
@@ -548,7 +548,7 @@ def _mint_events(conn, write_id, tx):
             for pos, rid in enumerate(ids):
                 conn.execute(
                     "INSERT INTO hist.historical_ruling_order "
-                    "(history_ordinal, write_id, parent_id, ruling_id, pos) "
+                    "(history_ordinal, write_id, parent_id, ruling_id, ruling_pos) "
                     "VALUES (?, ?, ?, ?, ?)",
                     (anchor, write_id, pid, rid, pos))
 
@@ -3616,9 +3616,9 @@ def _ruling_check_state(conn, state):
 
 
 def _parent_list(conn, parent_id):
-    """A parent's live rulings in slot order (ruling_order pos)."""
+    """A parent's live rulings in slot order (ruling_order ruling_pos)."""
     return [r["ruling_id"] for r in conn.execute(
-        "SELECT ruling_id FROM ruling_order WHERE parent_id = ? ORDER BY pos",
+        "SELECT ruling_id FROM ruling_order WHERE parent_id = ? ORDER BY ruling_pos",
         (parent_id,))]
 
 
@@ -3627,7 +3627,7 @@ def _ruling_parents(conn, rid):
     slot order)."""
     return [r["parent_id"] for r in conn.execute(
         "SELECT parent_id FROM ruling_order WHERE ruling_id = ? "
-        "ORDER BY pos, parent_id", (rid,))]
+        "ORDER BY ruling_pos, parent_id", (rid,))]
 
 
 def _rebuild_ruling_order(conn, parent_id, ruling_ids):
@@ -3636,7 +3636,7 @@ def _rebuild_ruling_order(conn, parent_id, ruling_ids):
     conn.execute("DELETE FROM ruling_order WHERE parent_id = ?", (parent_id,))
     for pos, rid in enumerate(ruling_ids):
         conn.execute(
-            "INSERT INTO ruling_order (parent_id, ruling_id, pos) VALUES (?, ?, ?)",
+            "INSERT INTO ruling_order (parent_id, ruling_id, ruling_pos) VALUES (?, ?, ?)",
             (parent_id, rid, pos))
 
 

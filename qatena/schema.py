@@ -53,8 +53,8 @@ STATEMENTS = [
     """CREATE TABLE IF NOT EXISTS ruling_order (
   parent_id TEXT(36) NOT NULL,     -- the ruling's parent entity (polymorphic)
   ruling_id TEXT(36) NOT NULL,
-  pos       INTEGER NOT NULL,
-  PRIMARY KEY (parent_id, pos),
+  ruling_pos INTEGER NOT NULL,
+  PRIMARY KEY (parent_id, ruling_pos),
   UNIQUE (parent_id, ruling_id)
 )""",
     """CREATE TABLE IF NOT EXISTS reblade_kinds (                        -- seeded register, extensible
@@ -357,7 +357,7 @@ SIDECAR_STATEMENTS = [
     write_id TEXT (36),
     parent_id TEXT (36),
     ruling_id TEXT (36),
-    pos      INTEGER NOT NULL
+    ruling_pos INTEGER NOT NULL
 )""",
     # the vambrace-ops family table (Phase 2 visit 1, ruled 2026-12-05):
     # one row per claiming history row of the vambrace ops (equip /
