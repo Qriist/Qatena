@@ -1148,7 +1148,7 @@ CREATE TABLE IF NOT EXISTS historical_reblades (
 
 -- Phase 2 visit 7 (the ruling family, ruled 2026-12-18): the WIDE
 -- SNAPSHOT (the open_item precedent) of a ruling's content surface --
--- name / state / body, the COMPLETE POST-PUT image as it stands AFTER
+-- ruling_name / state / body, the COMPLETE POST-PUT image as it stands AFTER
 -- the put. Fed by `ruling / put` CONTENT rows ONLY (field 'name' -- the
 -- fresh mint + the O1 row-changing update + the host-side
 -- (chain_put / blade_insert / open_item put) ride-along fresh/O1 rows);
@@ -1228,7 +1228,7 @@ their own shape-establishing visit). Visit 3 (ruled 2026-12-06; BUILT
 visit-3 extension; CONFIRMED by the user 2026-12-06 — the stamp flip
 landed in the confirmation pass): `intention / put` AND
 `intention / rename` → `historical_intentions` (the wide SNAPSHOT
-of the entity's ENTIRE content surface - name + no_autolink; the
+of the entity's ENTIRE content surface - intention_name + no_autolink; the
 subject uuid is derived from the anchor -- "derived on the JOIN walk"
 -- so the table carries no intention_id; the chain_put / chain_split
 ride-along mints land there too, the family op; the rename's
@@ -1293,7 +1293,7 @@ the two reblade tokens (`reblade / put`, `reblade / delete`) carry
 landed in the confirmation pass, one event per family). Visit 7
 (ruled 2026-12-18; BUILT 2026-12-18, the ruling family — the LAST):
 `ruling / put` CONTENT rows → `historical_rulings` (the wide SNAPSHOT:
-name / state / body — the open_item precedent); the ruled-at EDGE
+ruling_name / state / body — the open_item precedent); the ruled-at EDGE
 payloads (`ruling / put` edge rows — the split clones + the rescue
 parent-gains — plus `ruling / move` + `ruling / detach`) →
 `historical_reblades` (F5 UNIFIED, the visit's open question 9
@@ -1545,7 +1545,7 @@ modifies no in-scope row mints nothing — a true no-op is not an event.
   PARENT (src; direction parent→ruling). Phase 2 visit 7 (ruled + BUILT
   2026-12-18): all four tokens' rows carry the `[PHASE 2][COMPLETE]` stamp
   (CONFIRMED by the user 2026-12-18); the `ruling / put` CONTENT rows' payload
-  rides 1:1 in `historical_rulings` (the WIDE SNAPSHOT: name / state / body —
+  rides 1:1 in `historical_rulings` (the WIDE SNAPSHOT: ruling_name / state / body —
   the complete post-put image, fed by the fresh mint + the O1 update + the
   host-side ride-along fresh/O1 rows; id/created/updated excluded — the anchor
   row carries uuid + timestamp); the ruled-at EDGE payloads (`ruling / put`
@@ -2185,7 +2185,7 @@ put/rename/detach/attach/move/delete rows carry the stamp in their value slots
 (now `[PHASE 2][COMPLETE]` — the family CONFIRMED by the user
 2026-12-06) — the
 put's AND the rename's payload ride 1:1 in `historical_intentions`
-(the wide snapshot: name + no_autolink -- the entity's entire content
+(the wide snapshot: intention_name + no_autolink -- the entity's entire content
 surface; the subject is derived from the anchor, so the table carries no
 intention_id; the chain_put / chain_split ride-along mints land there
 too; the rename's post-image -- the new name + the traveling flag --

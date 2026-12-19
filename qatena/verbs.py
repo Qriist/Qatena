@@ -273,7 +273,7 @@ class _Tx:
         # open_item / put -> historical_open_items, the wide snapshot:
         # the complete post-put image of the row's ten content columns;
         # visit 3: intention / put -> historical_intentions, the
-        # wide snapshot of name + no_autolink), landed by _mint_events
+        # wide snapshot of intention_name + no_autolink), landed by _mint_events
         # in the same spanning tx, anchored on the revision's minted
         # history_ordinal (+ the request's write_id, the double anchor). A
         # revision with no payload mints no family row.
@@ -629,7 +629,7 @@ _PHASE2_STAMPS = {
     # flip the intention family to COMPLETE"; the stamp flip landed
     # the same day): the put's AND the rename's
     # payload live in historical_intentions (the wide snapshot:
-    # name + no_autolink -- the row's entire content surface; ride-along
+    # intention_name + no_autolink -- the row's entire content surface; ride-along
     # mints land there too, the family op; the rename's post-image -- the
     # new name + the traveling flag -- rides the SAME table); the
     # detach's AND the attach's chain endpoints ride
@@ -727,7 +727,7 @@ _PHASE2_STAMPS = {
     _OP_TOKENS["reblade_delete"]: PHASE2_STAMP_COMPLETE,
     # the ruling family (visit 7, ruled 2026-12-18): the LAST family.
     # put's content payload rides historical_rulings (the WIDE
-    # SNAPSHOT: name / state / body -- the open_item precedent); the
+    # SNAPSHOT: ruling_name / state / body -- the open_item precedent); the
     # ruled-at EDGE payloads ride historical_reblades (F5 UNIFIED:
     # kind='ruled-at', dst_uuid = the PARENT endpoint -- the subject
     # principle holds, the anchor uuid = the ruling; direction from
@@ -958,7 +958,7 @@ def _intention_entries(conn, tx, intentions):
             )
             # The name always mints (a first appearance is a change),
             # family op `intention / put`; the visit-3 spin-out records
-            # the POST-MINT snapshot (name + no_autolink) in
+            # the POST-MINT snapshot (intention_name + no_autolink) in
             # historical_intentions, anchored at flush.
             idx = len(tx.revisions)
             _rev(tx, sid, "name", None, name, op=_op_token("intention", "put"))
@@ -3262,7 +3262,7 @@ def _h_intention_put(conn, args, tx):
         )
         # The name always mints on a fresh mint (a first appearance is a
         # change); the visit-3 spin-out records the POST-MINT snapshot
-        # (name + no_autolink -- the row's entire content surface) in
+        # (intention_name + no_autolink -- the row's entire content surface) in
         # historical_intentions, anchored on this revision's
         # minted history_ordinal at flush.
         idx = len(tx.revisions)
@@ -3854,7 +3854,7 @@ def _ruling_family_row(row):
     """The historical_rulings payload for a put that claims this
     ruling's row (ruled 2026-12-18, wide snapshot -- the open_item
     precedent): the COMPLETE POST-PUT image of the row's content
-    columns (name / state / body) as they stand AFTER the put, whether
+    columns (ruling_name / state / body) as they stand AFTER the put, whether
     or not this put touched them -- the recorded datum is the state
     after the verb, not the delta. A clear records NULL. id / created
     / updated are not recorded (the anchor row carries the uuid +

@@ -545,7 +545,7 @@ SIDECAR_STATEMENTS = [
 )""",
     # Phase 2 visit 7 (the ruling family, ruled 2026-12-18): the WIDE
     # SNAPSHOT (the open_item precedent) of a ruling's content surface
-    # -- name / state / body, the COMPLETE POST-PUT image as it stands
+    # -- ruling_name / state / body, the COMPLETE POST-PUT image as it stands
     # AFTER the put. Fed by `ruling / put` ONLY (the content rows --
     # the fresh mint + the O1 refining row); move / detach change no
     # content column (their payloads ride historical_reblades as
