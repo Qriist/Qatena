@@ -1331,12 +1331,18 @@ class Acquire(Base):
             now = db.now_ns()
             conn.execute("BEGIN IMMEDIATE")
             # ruling_state_ordinal (normalization pass 2, 2026-12-19):
-            # the state VALUE resolves to its register ordinal inline
+            # the state VALUE resolves to its register ordinal inline;
+            # walk 2 pass E: the uuid registers into `uuids` first
+            # (lockstep) and the row INSERTs the ordinal
+            rid = new_uuid7()
+            conn.execute("INSERT OR IGNORE INTO uuids (uuid) VALUES (?)", (rid,))
+            rord = conn.execute(
+                "SELECT uuid_ordinal FROM uuids WHERE uuid = ?", (rid,)).fetchone()["uuid_ordinal"]
             conn.execute(
-                "INSERT INTO rulings (ruling_id, ruling_name, ruling_state_ordinal, ruling_body, "
+                "INSERT INTO rulings (ruling_uuid_ordinal, ruling_name, ruling_state_ordinal, ruling_body, "
                 "created, updated) VALUES (?, ?, (SELECT ruling_state_ordinal FROM ruling_states "
                 "WHERE ruling_state=?), ?, ?, ?)",
-                (new_uuid7(), "First Ruling", "active",
+                (rord, "First Ruling", "active",
                  "ruling body", now, now))
             conn.execute("COMMIT")
         finally:

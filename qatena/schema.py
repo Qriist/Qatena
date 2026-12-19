@@ -70,16 +70,21 @@ STATEMENTS = [
     # The fourth ordering axis (ruled 2026-12-03, the ruling build): the
     # per-parent slot list of a ruling's live ruled-at parents --
     # essentially identical to blade_order (0-based gapless per parent).
-    # The parent is polymorphic (chain / blade / open_item / intention),
-    # so no FK: the three delete verbs sweep the slots of a dying parent
-    # explicitly (intention delete GATES on ruling parents -- user ruling
-    # 2026-12-18 -- so it never sweeps).
+    # walk 2 pass E: BOTH sides ordinalize -- the ruling side carries the
+    # rulings PK's FK (the blade_order blade-side precedent; a BARE
+    # REFERENCES -- NO ACTION, immediate under foreign_keys=ON -- so the
+    # verbs sweep the slots BEFORE a ruling row dies). The parent side is
+    # POLYMORPHIC (chain / blade / open_item / intention -- all
+    # ordinalized by passes A-D), so NO FK: the uuids registry is the
+    # shared namespace. The three delete verbs still sweep the slots of a
+    # dying parent explicitly (intention delete GATES on ruling parents --
+    # user ruling 2026-12-18 -- so it never sweeps).
     """CREATE TABLE IF NOT EXISTS ruling_order (
-  parent_id TEXT(36) NOT NULL,     -- the ruling's parent entity (polymorphic)
-  ruling_id TEXT(36) NOT NULL,
+  parent_uuid_ordinal INTEGER NOT NULL,  -- the ruling's parent entity (polymorphic)
+  ruling_uuid_ordinal INTEGER NOT NULL REFERENCES rulings(ruling_uuid_ordinal),
   ruling_pos INTEGER NOT NULL,
-  PRIMARY KEY (parent_id, ruling_pos),
-  UNIQUE (parent_id, ruling_id)
+  PRIMARY KEY (parent_uuid_ordinal, ruling_pos),
+  UNIQUE (parent_uuid_ordinal, ruling_uuid_ordinal)
 )""",
     """CREATE TABLE IF NOT EXISTS reblade_kinds (                        -- seeded register, extensible
   reblade_kind_ordinal INTEGER PRIMARY KEY,  -- dense value ordinal (Phase 3 normalization,
@@ -145,7 +150,14 @@ SELECT u.uuid AS chain_id, g.uuid AS blade_id, o.blade_pos
 FROM blade_order o
 JOIN uuids u ON u.uuid_ordinal = o.chain_uuid_ordinal
 JOIN uuids g ON g.uuid_ordinal = o.blade_uuid_ordinal""",
-    """CREATE VIEW IF NOT EXISTS vRuling_order AS SELECT * FROM ruling_order""",
+    # walk 2 pass E: ruling_order's uuid columns ordinalize, so this
+    # placeholder view joins into the denormalizing surface (the
+    # vBlade_order precedent).
+    """CREATE VIEW IF NOT EXISTS vRuling_order AS
+SELECT p.uuid AS parent_id, g.uuid AS ruling_id, o.ruling_pos
+FROM ruling_order o
+JOIN uuids p ON p.uuid_ordinal = o.parent_uuid_ordinal
+JOIN uuids g ON g.uuid_ordinal = o.ruling_uuid_ordinal""",
     """CREATE VIEW IF NOT EXISTS vChain_intention_map AS
 SELECT w.uuid AS chain_id, u.uuid AS intention_id
 FROM chain_intention_map m
@@ -231,8 +243,14 @@ JOIN uuids u ON u.uuid_ordinal = o.open_item_uuid_ordinal""",
   ruling_state TEXT NOT NULL UNIQUE
 )""",
     "INSERT OR IGNORE INTO ruling_states (ruling_state_ordinal, ruling_state) VALUES (1, 'active'), (2, 'retracted'), (3, 'corrected'), (4, 'final')",
+    # ruling_uuid_ordinal (walk 2 pass E, user rulings 2026-12-19):
+    # the entity PK is the uuid registry's ORDINAL (FK onto `uuids`;
+    # lockstep registration at mint). The ruling_order references
+    # ordinalize with it (this pass). Views + render boundaries
+    # keep the external key `ruling_id` (the uuid string -- the x_id
+    # ruling).
     """CREATE TABLE IF NOT EXISTS rulings (
-  ruling_id TEXT(36) NOT NULL PRIMARY KEY,
+  ruling_uuid_ordinal INTEGER PRIMARY KEY REFERENCES uuids(uuid_ordinal),
   ruling_name    TEXT    NOT NULL UNIQUE COLLATE NOCASE,
   ruling_state_ordinal INTEGER NOT NULL REFERENCES ruling_states(ruling_state_ordinal),
                                              -- the indexed-value reference (normalization
@@ -247,10 +265,11 @@ JOIN uuids u ON u.uuid_ordinal = o.open_item_uuid_ordinal""",
     # denormalized CHECK/REVIEW surface; NO stripping aliases (the view
     # exposes the register's disambiguated column name as-is).
     """CREATE VIEW IF NOT EXISTS vRulings AS
-SELECT r.ruling_id, r.ruling_name, k.ruling_state, r.ruling_body,
+SELECT g.uuid AS ruling_id, r.ruling_name, k.ruling_state, r.ruling_body,
        r.created, r.updated
 FROM rulings r JOIN ruling_states k
-  ON k.ruling_state_ordinal = r.ruling_state_ordinal""",
+  ON k.ruling_state_ordinal = r.ruling_state_ordinal
+JOIN uuids g ON g.uuid_ordinal = r.ruling_uuid_ordinal""",
 
     """CREATE TABLE IF NOT EXISTS autoexport_registers (
   root_uuid        TEXT(36) NOT NULL,
@@ -490,12 +509,14 @@ SIDECAR_STATEMENTS = [
     # + the request's write_id. No PK / index / constraint ceremony; the
     # rows mint NO history rows and NO history_refs mirror (the anchor is
     # a pointer, not a claim); the table sits outside the full-bijection
-    # subject set.
+    # subject set. walk 2 pass E: both endpoint columns are sidecar-space
+    # ordinals (parent_uuid_ordinal / ruling_uuid_ordinal; no FKs -- the
+    # history-car rule).
     """CREATE TABLE IF NOT EXISTS historical_ruling_order (
     history_ordinal INTEGER NOT NULL,
     write_uuid_ordinal INTEGER,
-    parent_id TEXT (36),
-    ruling_id TEXT (36),
+    parent_uuid_ordinal INTEGER,
+    ruling_uuid_ordinal INTEGER,
     ruling_pos INTEGER NOT NULL
 )""",
     # the vambrace-ops family table (Phase 2 visit 1, ruled 2026-12-05):

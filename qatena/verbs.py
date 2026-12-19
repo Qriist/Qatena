@@ -97,6 +97,13 @@ def _resolve_endpoint(conn, uuid):
                     "WHERE c.chain_uuid_ordinal = "
                     "(SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (uuid,)
                 ).fetchone()
+            elif table == "rulings":
+                # walk 2 pass E: the same shape
+                row = conn.execute(
+                    f"SELECT r.{name_col} AS name FROM rulings r "
+                    "WHERE r.ruling_uuid_ordinal = "
+                    "(SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (uuid,)
+                ).fetchone()
             else:
                 row = conn.execute(
                     f"SELECT {name_col} AS name FROM {table} WHERE {idcol} = ?", (uuid,)
@@ -348,9 +355,13 @@ class _Tx:
         block's ANCHOR). A parent that ends a verb empty contributes
         nothing; the parity invariants are verbatim."""
         for pid in dict.fromkeys(parent_ids):
+            # walk 2 pass E: the ruling side renders as the uuid string
+            # (the twin landing resolves it back to a sidecar ordinal)
             ids = [r["ruling_id"] for r in conn.execute(
-                "SELECT ruling_id FROM ruling_order "
-                "WHERE parent_id = ? ORDER BY ruling_pos", (pid,))]
+                "SELECT g.uuid AS ruling_id FROM ruling_order o "
+                "JOIN uuids g ON g.uuid_ordinal = o.ruling_uuid_ordinal "
+                "WHERE o.parent_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) "
+                "ORDER BY o.ruling_pos", (pid,))]
             self._current["ruling_snapshots"].append((pid, ids))
 
 
@@ -609,9 +620,12 @@ def _mint_events(conn, write_id, tx):
             for pos, rid in enumerate(ids):
                 conn.execute(
                     "INSERT INTO hist.historical_ruling_order "
-                    "(history_ordinal, write_uuid_ordinal, parent_id, ruling_id, ruling_pos) "
+                    "(history_ordinal, write_uuid_ordinal, parent_uuid_ordinal, ruling_uuid_ordinal, ruling_pos) "
                     "VALUES (?, ?, ?, ?, ?)",
-                    (anchor, hist_ord, pid, rid, pos))
+                    # walk 2 pass C/D/E: BOTH endpoints are sidecar-space
+                    # ordinals (the historical_uuids registry)
+                    (anchor, hist_ord, _history_uuid_ordinal(conn, pid),
+                     _history_uuid_ordinal(conn, rid), pos))
 
 
 def _begin(conn):
@@ -1324,7 +1338,8 @@ def _h_chain_split(conn, args, tx):
             + ", ".join(sorted(set(move_rulings) & set(stay_rulings))))
     clone_set = _parent_list(conn, sid)  # the live S -> R edges, slot order
     for r in move_rulings + stay_rulings:
-        if conn.execute("SELECT 1 FROM rulings WHERE ruling_id = ?", (r,)).fetchone() is None:
+        if conn.execute("SELECT 1 FROM rulings WHERE ruling_uuid_ordinal = "
+                        "(SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (r,)).fetchone() is None:
             raise VerbError("not_found", f"ruling {r} not found")
         if r not in clone_set:
             raise VerbError(
@@ -1628,7 +1643,8 @@ def _h_chain_merge(conn, args, tx):
     conn.execute("DELETE FROM chains WHERE chain_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (did,))   # stops resolving
     # the fold's ruling slots die with the header (the relinked rulings'
     # slots now live under the survivor; the deduped ones' drop)
-    conn.execute("DELETE FROM ruling_order WHERE parent_id = ?", (did,))
+    conn.execute("DELETE FROM ruling_order WHERE parent_uuid_ordinal = "
+                 "(SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (did,))
     tx.deleted.add(did)
     # MERGE TWIN EXEMPT (user ruling 2026-12-07): merge writes NO
     # historical_blade_order rows -- the append is intrinsic behavior and
@@ -2759,11 +2775,12 @@ _OPEN_ITEM_GET_SELECT = (
     "ON k.open_item_state_ordinal = o.open_item_state_ordinal "
     "JOIN uuids u ON u.uuid_ordinal = o.open_item_uuid_ordinal")
 _RULING_GET_SELECT = (
-    "SELECT r.ruling_id AS ruling_id, r.ruling_name AS name, "
+    "SELECT g.uuid AS ruling_id, r.ruling_name AS name, "
     "k.ruling_state AS state, r.ruling_body AS body, "
     "r.created AS created, r.updated AS updated "
     "FROM rulings r JOIN ruling_states k "
-    "ON k.ruling_state_ordinal = r.ruling_state_ordinal")
+    "ON k.ruling_state_ordinal = r.ruling_state_ordinal "
+    "JOIN uuids g ON g.uuid_ordinal = r.ruling_uuid_ordinal")
 
 
 def _h_get(conn, args):
@@ -2793,7 +2810,8 @@ def _h_get(conn, args):
                        "rulings": _RULING_GET_SELECT}.get(
                     table, f"SELECT * FROM {table}")
                 where = {"open_items": "o.open_item_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)",
-                    "intentions": "i.intention_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)"
+                    "intentions": "i.intention_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)",
+                    "rulings": "r.ruling_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)"
                     }.get(table, f"{idcol} = ?")
                 row = conn.execute(f"{sel} WHERE {where}", (uid,)).fetchone()
                 if row is not None:
@@ -2871,6 +2889,12 @@ def _search_rows(conn, space, probes):
                     "FROM open_items o JOIN uuids u "
                     "ON u.uuid_ordinal = o.open_item_uuid_ordinal")
             where = f"lower({vcol}) LIKE lower('%' || ? || '%') ESCAPE '\\'"
+        elif space == "ruling":
+            # walk 2 pass E: the id renders as the uuid string
+            base = (f"SELECT g.uuid AS id, r.{vcol} AS v, r.{ncol} AS n "
+                    "FROM rulings r JOIN uuids g "
+                    "ON g.uuid_ordinal = r.ruling_uuid_ordinal")
+            where = f"lower(r.{vcol}) LIKE lower('%' || ? || '%') ESCAPE '\\'"
         elif space == "blade":
             # walk 2 pass D: the id renders as the uuid string
             base = (
@@ -3053,10 +3077,11 @@ def _h_list(conn, args):
                   "ON k.open_item_state_ordinal = o.open_item_state_ordinal "
                   "JOIN uuids u ON u.uuid_ordinal = o.open_item_uuid_ordinal WHERE "
                   if space == "open_item" else (
-                  "SELECT r.ruling_id, r.ruling_name AS name, k.ruling_state AS state, "
+                  "SELECT g.uuid AS ruling_id, r.ruling_name AS name, k.ruling_state AS state, "
                   "r.ruling_body AS body, r.created, r.updated "
                   "FROM rulings r JOIN ruling_states k "
-                  "ON k.ruling_state_ordinal = r.ruling_state_ordinal WHERE "))
+                  "ON k.ruling_state_ordinal = r.ruling_state_ordinal "
+                  "JOIN uuids g ON g.uuid_ordinal = r.ruling_uuid_ordinal WHERE "))
         from_where = (f"FROM open_items o JOIN open_item_states k "
                       f"ON k.open_item_state_ordinal = o.open_item_state_ordinal WHERE "
                       if space == "open_item" else
@@ -4044,7 +4069,8 @@ def _h_intention_delete(conn, args, tx):
     ruling_parents = [
         r["ruling_name"] for r in conn.execute(
             "SELECT ru.ruling_name FROM reblades rb "
-            "JOIN rulings ru ON ru.ruling_id = rb.dst_uuid "
+            "JOIN rulings ru ON ru.ruling_uuid_ordinal = "
+            "(SELECT uuid_ordinal FROM uuids WHERE uuid = rb.dst_uuid) "
             "WHERE rb.src_uuid = ? AND rb.reblade_kind_ordinal = ? "
             "ORDER BY ru.ruling_name COLLATE NOCASE",
             (sid, _kind_ordinal(conn, RULED_AT)))
@@ -4170,27 +4196,39 @@ def _ruling_check_state(conn, state):
 
 def _parent_list(conn, parent_id):
     """A parent's live rulings in slot order (ruling_order ruling_pos)."""
+    # walk 2 pass E: the ruling side renders as uuid strings; the parent
+    # is uuid-gated (pass C's shape)
     return [r["ruling_id"] for r in conn.execute(
-        "SELECT ruling_id FROM ruling_order WHERE parent_id = ? ORDER BY ruling_pos",
+        "SELECT g.uuid AS ruling_id FROM ruling_order o "
+        "JOIN uuids g ON g.uuid_ordinal = o.ruling_uuid_ordinal "
+        "WHERE o.parent_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) "
+        "ORDER BY o.ruling_pos",
         (parent_id,))]
 
 
 def _ruling_parents(conn, rid):
     """A ruling's live parents (its slots across parents, deterministic
     slot order)."""
+    # walk 2 pass E: the parent side renders as uuid strings via the
+    # uuids registry (the shared polymorphic namespace)
     return [r["parent_id"] for r in conn.execute(
-        "SELECT parent_id FROM ruling_order WHERE ruling_id = ? "
-        "ORDER BY ruling_pos, parent_id", (rid,))]
+        "SELECT p.uuid AS parent_id FROM ruling_order o "
+        "JOIN uuids p ON p.uuid_ordinal = o.parent_uuid_ordinal "
+        "WHERE o.ruling_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) "
+        "ORDER BY o.ruling_pos, p.uuid", (rid,))]
 
 
 def _rebuild_ruling_order(conn, parent_id, ruling_ids):
     """Re-establish gapless 0..n-1 order for a parent (the ruling-order
     twin of _rebuild_order)."""
-    conn.execute("DELETE FROM ruling_order WHERE parent_id = ?", (parent_id,))
+    # walk 2 pass E: BOTH sides are ordinals (lockstep-cached; the
+    # _rebuild_order precedent)
+    pord = _main_uuid_ordinal(conn, parent_id)
+    conn.execute("DELETE FROM ruling_order WHERE parent_uuid_ordinal = ?", (pord,))
     for pos, rid in enumerate(ruling_ids):
         conn.execute(
-            "INSERT INTO ruling_order (parent_id, ruling_id, ruling_pos) VALUES (?, ?, ?)",
-            (parent_id, rid, pos))
+            "INSERT INTO ruling_order (parent_uuid_ordinal, ruling_uuid_ordinal, ruling_pos) VALUES (?, ?, ?)",
+            (pord, _main_uuid_ordinal(conn, rid), pos))
 
 
 def _ruled_at_edge(conn, parent_id, rid, now):
@@ -4217,6 +4255,8 @@ def _ruling_response(conn, row, parents, orphaned=None):
         v = row[k]
         if v is None:
             continue
+        if k == "ruling_uuid_ordinal":
+            continue  # the storage ordinal never leaks (walk 2 pass E)
         if k == "ruling_state_ordinal":
             out["state"] = conn.execute(
                 "SELECT ruling_state FROM ruling_states "
@@ -4244,12 +4284,15 @@ def _ruling_cascade(conn, dying_parents):
     if not dying_parents:
         return []
     for p in dying_parents:
-        conn.execute("DELETE FROM ruling_order WHERE parent_id = ?", (p,))
+        # walk 2 pass E: uuid-gated ordinal address
+        conn.execute("DELETE FROM ruling_order WHERE parent_uuid_ordinal = "
+                     "(SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (p,))
     killed = []
     seen = set()
     for r in conn.execute(
-            "SELECT DISTINCT r.ruling_id, r.ruling_name FROM rulings r "
-            "JOIN reblades rb ON rb.dst_uuid = r.ruling_id "
+            "SELECT DISTINCT g.uuid AS ruling_id, r.ruling_name FROM rulings r "
+            "JOIN uuids g ON g.uuid_ordinal = r.ruling_uuid_ordinal "
+            "JOIN reblades rb ON rb.dst_uuid = g.uuid "
             "AND rb.reblade_kind_ordinal = ? "
             "WHERE rb.src_uuid IN ("
             + ",".join("?" * len(dying_parents)) + ")",
@@ -4258,11 +4301,18 @@ def _ruling_cascade(conn, dying_parents):
             continue
         seen.add(r["ruling_id"])
         rest = conn.execute(
-            "SELECT COUNT(*) c FROM ruling_order WHERE ruling_id = ?",
+            "SELECT COUNT(*) c FROM ruling_order WHERE ruling_uuid_ordinal = "
+            "(SELECT uuid_ordinal FROM uuids WHERE uuid = ?)",
             (r["ruling_id"],)).fetchone()["c"]
         if rest == 0:  # every live parent died: the ruling dies with them
+            # the reblades stay TEXT until pass F (the endpoints are NOT
+            # resolved); the rulings DELETE is uuid-gated -- the slots are
+            # already swept above (the sweep-first discipline the bare FK
+            # requires)
             conn.execute("DELETE FROM reblades WHERE src_uuid = ?", (r["ruling_id"],))
-            conn.execute("DELETE FROM rulings WHERE ruling_id = ?", (r["ruling_id"],))
+            conn.execute("DELETE FROM rulings WHERE ruling_uuid_ordinal = "
+                         "(SELECT uuid_ordinal FROM uuids WHERE uuid = ?)",
+                         (r["ruling_id"],))
             killed.append({"id": r["ruling_id"], "name": r["ruling_name"]})
     return killed
 
@@ -4294,19 +4344,25 @@ def _host_rulings(conn, tx, host_id, entries):
         if body is not None and not isinstance(body, str):
             raise VerbError("validation_failed", "body must be a string")
         row = conn.execute(
-            "SELECT * FROM rulings WHERE ruling_name = ?", (name,)).fetchone()
+            "SELECT r.*, g.uuid AS ruling_id FROM rulings r "
+            "JOIN uuids g ON g.uuid_ordinal = r.ruling_uuid_ordinal "
+            "WHERE r.ruling_name = ?", (name,)).fetchone()
         if row is None:
             rid = new_uuid7()
+            # walk 2 pass E: lockstep registration -- the new ruling's uuid
+            # seats in the registry before the row references it
+            rid_ord = _main_uuid_ordinal(conn, rid)
             conn.execute(
-                "INSERT INTO rulings (ruling_id, ruling_name, ruling_state_ordinal, ruling_body, created, updated) "
+                "INSERT INTO rulings (ruling_uuid_ordinal, ruling_name, ruling_state_ordinal, ruling_body, created, updated) "
                 "VALUES (?, ?, ?, ?, ?, ?)",
-                (rid, name, _ruling_state_ordinal(conn, state or "active"),
+                (rid_ord, name, _ruling_state_ordinal(conn, state or "active"),
                  body, tx.now, tx.now))
             # the ride-along: a first appearance is a change (array order)
             idx = len(tx.revisions)
             _rev(tx, rid, "name", None, name, op=_op_token("ruling", "put"))
             tx.families[idx] = _ruling_family_row(conn, conn.execute(
-                "SELECT * FROM rulings WHERE ruling_id = ?", (rid,)).fetchone())
+                "SELECT * FROM rulings WHERE ruling_uuid_ordinal = ?",
+                (rid_ord,)).fetchone())
             final_name = name
         else:
             rid, final_name = row["ruling_id"], row["ruling_name"]
@@ -4320,7 +4376,8 @@ def _host_rulings(conn, tx, host_id, entries):
             if changed:
                 cols = ", ".join(c + " = ?" for c, _ in changed)
                 conn.execute(
-                    f"UPDATE rulings SET {cols}, updated = ? WHERE ruling_id = ?",
+                    f"UPDATE rulings SET {cols}, updated = ? "
+                    "WHERE ruling_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)",
                     [v for _, v in changed] + [tx.now, rid])
                 # the modified row claims its ONE O1 row (the identity
                 # field, old == new -- the refining values mint no rows)
@@ -4329,7 +4386,9 @@ def _host_rulings(conn, tx, host_id, entries):
                     (_op_token("ruling", "put"), rid, "name",
                      row["ruling_name"], row["ruling_name"]))
                 tx.families[idx] = _ruling_family_row(conn, conn.execute(
-                    "SELECT * FROM rulings WHERE ruling_id = ?", (rid,)).fetchone())
+                    "SELECT * FROM rulings WHERE ruling_uuid_ordinal = "
+                    "(SELECT uuid_ordinal FROM uuids WHERE uuid = ?)",
+                    (rid,)).fetchone())
         # the host edge + slot: disk-only; a FRESH edge touches the host
         if _ruled_at_edge(conn, host_id, rid, tx.now):
             _rebuild_ruling_order(
@@ -4350,7 +4409,11 @@ def _find_ruling(conn, args):
     if i is not None:
         if not isinstance(i, str) or not _UUID_RE.match(i):
             raise VerbError("validation_failed", "id must be a uuid string")
-        row = conn.execute("SELECT * FROM rulings WHERE ruling_id = ?", (i,)).fetchone()
+        row = conn.execute(
+            "SELECT r.*, g.uuid AS ruling_id FROM rulings r "
+            "JOIN uuids g ON g.uuid_ordinal = r.ruling_uuid_ordinal "
+            "WHERE r.ruling_uuid_ordinal = "
+            "(SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (i,)).fetchone()
         if row is None:
             raise VerbError("not_found", f"ruling {i} not found")
         if n is not None:
@@ -4363,7 +4426,10 @@ def _find_ruling(conn, args):
         return row
     if n is not None:
         _need_str(n, "name")
-        row = conn.execute("SELECT * FROM rulings WHERE ruling_name = ?", (n,)).fetchone()
+        row = conn.execute(
+            "SELECT r.*, g.uuid AS ruling_id FROM rulings r "
+            "JOIN uuids g ON g.uuid_ordinal = r.ruling_uuid_ordinal "
+            "WHERE r.ruling_name = ?", (n,)).fetchone()
         if row is None:
             raise VerbError("not_found", f"ruling {n!r} not found")
         return row
@@ -4448,7 +4514,10 @@ def _h_ruling_put(conn, args, tx):
     row = None
     if i is not None:
         row = conn.execute(
-            "SELECT * FROM rulings WHERE ruling_id = ?", (i,)).fetchone()
+            "SELECT r.*, g.uuid AS ruling_id FROM rulings r "
+            "JOIN uuids g ON g.uuid_ordinal = r.ruling_uuid_ordinal "
+            "WHERE r.ruling_uuid_ordinal = "
+            "(SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (i,)).fetchone()
         if row is None:
             raise VerbError("not_found", f"id {i} does not resolve to a ruling")
         if name is not None and row["ruling_name"].casefold() != name.casefold():
@@ -4458,7 +4527,9 @@ def _h_ruling_put(conn, args, tx):
                 f"ruling id {i} is named {row['ruling_name']!r}, not {name!r}")
     elif name is not None:
         row = conn.execute(
-            "SELECT * FROM rulings WHERE ruling_name = ?", (name,)).fetchone()
+            "SELECT r.*, g.uuid AS ruling_id FROM rulings r "
+            "JOIN uuids g ON g.uuid_ordinal = r.ruling_uuid_ordinal "
+            "WHERE r.ruling_name = ?", (name,)).fetchone()
 
     # `parents` (ruled 2026-12-04): REQUIRED on a fresh mint (a
     # free-floating ruling cannot exist); OPTIONAL on an update -- a
@@ -4474,10 +4545,13 @@ def _h_ruling_put(conn, args, tx):
         # first appearance is a change.
         rid = new_uuid7()
         final_state = state if state is not None else "active"
+        # walk 2 pass E: lockstep registration -- the new ruling's uuid
+        # seats in the registry before the row references it
+        rid_ord = _main_uuid_ordinal(conn, rid)
         conn.execute(
-            "INSERT INTO rulings (ruling_id, ruling_name, ruling_state_ordinal, ruling_body, created, updated) "
+            "INSERT INTO rulings (ruling_uuid_ordinal, ruling_name, ruling_state_ordinal, ruling_body, created, updated) "
             "VALUES (?, ?, ?, ?, ?, ?)",
-            (rid, name, _ruling_state_ordinal(conn, final_state), body, tx.now, tx.now))
+            (rid_ord, name, _ruling_state_ordinal(conn, final_state), body, tx.now, tx.now))
         fresh_idx = len(tx.revisions)
         _rev(tx, rid, "name", None, name)
         created, row_changed = True, False
@@ -4494,7 +4568,8 @@ def _h_ruling_put(conn, args, tx):
         if changed:
             cols = ", ".join(c + " = ?" for c, _ in changed)
             conn.execute(
-                f"UPDATE rulings SET {cols}, updated = ? WHERE ruling_id = ?",
+                f"UPDATE rulings SET {cols}, updated = ? "
+                "WHERE ruling_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)",
                 [v for _, v in changed] + [tx.now, rid])
         row_changed = bool(changed)
 
@@ -4518,7 +4593,10 @@ def _h_ruling_put(conn, args, tx):
         tx.snapshot_ruling_order(conn, fresh_parents)
 
     fresh = conn.execute(
-        "SELECT * FROM rulings WHERE ruling_id = ?", (rid,)).fetchone()
+        "SELECT r.*, g.uuid AS ruling_id FROM rulings r "
+        "JOIN uuids g ON g.uuid_ordinal = r.ruling_uuid_ordinal "
+        "WHERE r.ruling_uuid_ordinal = "
+        "(SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (rid,)).fetchone()
     # visit 7: the content row's family payload -- the complete
     # post-put image (wide snapshot), on the fresh row or the O1
     if created:
@@ -4527,6 +4605,8 @@ def _h_ruling_put(conn, args, tx):
         tx.families[o1_idx] = _ruling_family_row(conn, fresh)
     out = {}
     for k, v in _bare(fresh).items():
+        if k == "ruling_uuid_ordinal":
+            continue  # the storage ordinal never leaks (walk 2 pass E)
         if k == "ruling_state_ordinal":
             out["state"] = conn.execute(
                 "SELECT ruling_state FROM ruling_states "
@@ -4748,17 +4828,24 @@ def _h_ruling_delete(conn, args, tx):
         "AND reblade_kind_ordinal = ?",
         (sole, rid, _kind_ordinal(conn, RULED_AT)))
     conn.execute("DELETE FROM reblades WHERE src_uuid = ?", (rid,))
-    conn.execute("DELETE FROM rulings WHERE ruling_id = ?", (rid,))
+    # the sole parent's slot drops FIRST: the ruling-side FK is a bare
+    # REFERENCES (NO ACTION, immediate under foreign_keys=ON), so the
+    # ruling row cannot die while a slot still points at it (walk 2
+    # pass E; the sweep-first discipline the cascade already kept).
+    _rebuild_ruling_order(
+        conn, sole, [x for x in _parent_list(conn, sole) if x != rid])
+    conn.execute("DELETE FROM rulings WHERE ruling_uuid_ordinal = "
+                 "(SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (rid,))
     tx.deleted.add(rid)
     # visit 7: ZERO family rows (the visit-2 precedent #5) -- the
     # stamped forensic row carries op + uuid only; replay re-fires the
     # delete by uuid off the anchor.
     _rev(tx, rid, "name", rname, None)
-    _rebuild_ruling_order(
-        conn, sole, [x for x in _parent_list(conn, sole) if x != rid])
     tx.snapshot_ruling_order(conn, [sole])
     out = {}
     for k, v in _bare(row).items():
+        if k == "ruling_uuid_ordinal":
+            continue  # the storage ordinal never leaks (walk 2 pass E)
         if k == "ruling_state_ordinal":
             out["state"] = conn.execute(
                 "SELECT ruling_state FROM ruling_states "

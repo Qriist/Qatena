@@ -336,7 +336,8 @@ class RulingMove(QatenaTestCase):
         rid = self.verb("ruling", action="put", name="Rule",
                         parents=[c1])["id"]
         pre_updated = self.conn.execute(
-            "SELECT updated FROM rulings WHERE ruling_id = ?", (rid,)).fetchone()["updated"]
+            "SELECT updated FROM rulings WHERE ruling_uuid_ordinal = "
+            "(SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (rid,)).fetchone()["updated"]
         before = self.log_count()
         pre = self.max_history_id()
         res = self.verb("ruling", action="move", id=rid, to_parent=c2)
@@ -364,7 +365,8 @@ class RulingMove(QatenaTestCase):
             [(anchor, wid, c2, rid, 0)])
         # the rulings row is UNMODIFIED (parentage is not content)
         post_updated = self.conn.execute(
-            "SELECT updated FROM rulings WHERE ruling_id = ?", (rid,)).fetchone()["updated"]
+            "SELECT updated FROM rulings WHERE ruling_uuid_ordinal = "
+            "(SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (rid,)).fetchone()["updated"]
         self.assertEqual(pre_updated, post_updated)
 
     def test_move_by_name(self):
@@ -676,7 +678,8 @@ class RulingDelete(QatenaTestCase):
         self.assertEqual(res["incoming"], [kept])
         # the ruling row + the sole edge are gone
         self.assertIsNone(self.conn.execute(
-            "SELECT 1 FROM rulings WHERE ruling_id = ?", (rid,)).fetchone())
+            "SELECT 1 FROM rulings WHERE ruling_uuid_ordinal = "
+            "(SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (rid,)).fetchone())
         self.assertEqual(
             self.reblades(src_uuid=c1, dst_uuid=rid, kind="ruled-at"), [])
         self.assertEqual(self.reblades(src_uuid=rid, kind="source"), [])
@@ -892,7 +895,8 @@ class IntentionParent(QatenaTestCase):
         r2 = res["id"]
         self.assertEqual(self.ruling_slots(i1), [r1, r2])
         pos = [r["ruling_pos"] for r in self.conn.execute(
-            "SELECT ruling_pos FROM ruling_order WHERE parent_id = ? "
+            "SELECT ruling_pos FROM ruling_order WHERE parent_uuid_ordinal = "
+            "(SELECT uuid_ordinal FROM uuids WHERE uuid = ?) "
             "ORDER BY ruling_pos", (i1,))]
         self.assertEqual(pos, [0, 1])
         anchor = _anchor(self, pre, r2, RULING_STAMP, "ruling / put")
@@ -1072,7 +1076,8 @@ class RulingOrder(QatenaTestCase):
              (anchor, res["write_id"], c1, r2, 1)])
         # gapless main-db slots
         pos = [r["ruling_pos"] for r in self.conn.execute(
-            "SELECT ruling_pos FROM ruling_order WHERE parent_id = ? "
+            "SELECT ruling_pos FROM ruling_order WHERE parent_uuid_ordinal = "
+            "(SELECT uuid_ordinal FROM uuids WHERE uuid = ?) "
             "ORDER BY ruling_pos", (c1,))]
         self.assertEqual(pos, [0, 1])
 
@@ -1130,7 +1135,8 @@ class CascadeKilled(QatenaTestCase):
         self.assertEqual(res["killed_rulings"],
                          [{"id": rid, "name": "Doomed Rule"}])
         self.assertIsNone(self.conn.execute(
-            "SELECT 1 FROM rulings WHERE ruling_id = ?", (rid,)).fetchone())
+            "SELECT 1 FROM rulings WHERE ruling_uuid_ordinal = "
+            "(SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (rid,)).fetchone())
         self.assertEqual(self.reblades(src_uuid=rid), [])  # outgoing gone
         self.assertEqual(
             len(self.reblades(dst_uuid=rid, kind="conflict")), 1)  # preserved
@@ -1153,7 +1159,8 @@ class CascadeKilled(QatenaTestCase):
         self.assertEqual(res["killed_rulings"],
                          [{"id": rid, "name": "Blade Ruling"}])
         self.assertIsNone(self.conn.execute(
-            "SELECT 1 FROM rulings WHERE ruling_id = ?", (rid,)).fetchone())
+            "SELECT 1 FROM rulings WHERE ruling_uuid_ordinal = "
+            "(SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (rid,)).fetchone())
 
     def test_open_item_delete_kills_ruling(self):
         o1 = self.insert_open_item("Doomed Task")

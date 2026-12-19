@@ -58,34 +58,46 @@ class Bootstrap(QatenaTestCase):
     def test_ruling_order_columns(self):
         # the fourth ordering axis (ruled 2026-12-03): the main-db slot
         # table, essentially identical to blade_order -- the parent is
-        # polymorphic (chain / blade / open_item), so no FK
+        # polymorphic (chain / blade / open_item / intention), so NO FK
+        # on the parent side (the uuids registry is the shared
+        # namespace)
+        # walk 2 pass E (2026-12-19): BOTH sides ordinalize -- the
+        # ruling side carries the rulings PK's FK (bare REFERENCES,
+        # NO ACTION -- the verbs sweep the slots before a ruling row
+        # dies); the parent side stays FK-less (polymorphic)
         cols = {r["name"]: r["type"] for r in self.conn.execute(
             "PRAGMA table_info(ruling_order)")}
-        self.assertEqual(list(cols), ["parent_id", "ruling_id", "ruling_pos"])
-        self.assertEqual(cols["parent_id"], "TEXT(36)")
-        self.assertEqual(cols["ruling_id"], "TEXT(36)")
+        self.assertEqual(list(cols), ["parent_uuid_ordinal",
+                                      "ruling_uuid_ordinal", "ruling_pos"])
+        self.assertEqual(cols["parent_uuid_ordinal"], "INTEGER")
+        self.assertEqual(cols["ruling_uuid_ordinal"], "INTEGER")
         self.assertEqual(cols["ruling_pos"], "INTEGER")
         notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
             "PRAGMA table_info(ruling_order)")}
-        self.assertEqual(notnull["parent_id"], 1)
-        self.assertEqual(notnull["ruling_id"], 1)
+        self.assertEqual(notnull["parent_uuid_ordinal"], 1)
+        self.assertEqual(notnull["ruling_uuid_ordinal"], 1)
         self.assertEqual(notnull["ruling_pos"], 1)
-        # the PK is (parent_id, ruling_pos); the (parent_id, ruling_id) pair is
-        # unique; NO foreign keys (polymorphic parent)
+        # the PK is (parent_uuid_ordinal, ruling_pos); the
+        # (parent_uuid_ordinal, ruling_uuid_ordinal) pair is unique; the
+        # ONLY FK is the ruling side's onto rulings (NO ACTION)
         pk = [(r["name"], r["pk"]) for r in self.conn.execute(
             "PRAGMA table_info(ruling_order)") if r["pk"]]
-        self.assertEqual(pk, [("parent_id", 1), ("ruling_pos", 2)])
-        self.assertEqual(
-            [r["table"] for r in self.conn.execute(
-                "PRAGMA foreign_key_list(ruling_order)")], [])
+        self.assertEqual(pk, [("parent_uuid_ordinal", 1), ("ruling_pos", 2)])
+        fks = [tuple(r[k] for k in ("table", "from", "to", "on_delete",
+                                    "on_update"))
+               for r in self.conn.execute(
+                   "PRAGMA foreign_key_list(ruling_order)")]
+        self.assertEqual(fks, [("rulings", "ruling_uuid_ordinal",
+                                "ruling_uuid_ordinal", "NO ACTION",
+                                "NO ACTION")])
         # the PK and the UNIQUE constraint materialize as the two
         # auto-indexes; no user-defined indexes (PRAGMA takes no bound
         # parameters: the name is from this connection's own index_list)
         got = {tuple(r["name"] for r in self.conn.execute(
                      f"PRAGMA index_info({i['name']})"))
                for i in self.conn.execute("PRAGMA index_list(ruling_order)")}
-        self.assertEqual(got, {("parent_id", "ruling_pos"),
-                               ("parent_id", "ruling_id")})
+        self.assertEqual(got, {("parent_uuid_ordinal", "ruling_pos"),
+                               ("parent_uuid_ordinal", "ruling_uuid_ordinal")})
         user_idx = [r["name"] for r in self.conn.execute(
             "SELECT name FROM sqlite_master WHERE type = 'index' "
             "AND tbl_name = 'ruling_order' AND name NOT LIKE 'sqlite_%'")]
@@ -510,20 +522,25 @@ class SidecarDdl(unittest.TestCase):
             "PRAGMA table_info(historical_ruling_order)")}
         # walk-2 op 4: the write anchor is write_uuid_ordinal (INTEGER,
         # NO FK -- the history-car rule; the blade-twin precedent)
+        # walk 2 pass E (2026-12-19): BOTH endpoint columns
+        # ordinalized -- parent_uuid_ordinal / ruling_uuid_ordinal, NO
+        # FKs (the history-car rule + the sidecar-registry resolution
+        # at the flush-dispatch boundary; the pass-D twin precedent)
         self.assertEqual(
-            list(cols), ["history_ordinal", "write_uuid_ordinal", "parent_id",
-                         "ruling_id", "ruling_pos"])
+            list(cols), ["history_ordinal", "write_uuid_ordinal",
+                         "parent_uuid_ordinal", "ruling_uuid_ordinal",
+                         "ruling_pos"])
         self.assertEqual(cols["history_ordinal"], "INTEGER")
         self.assertEqual(cols["write_uuid_ordinal"], "INTEGER")
-        self.assertEqual(cols["parent_id"], "TEXT (36)")
-        self.assertEqual(cols["ruling_id"], "TEXT (36)")
+        self.assertEqual(cols["parent_uuid_ordinal"], "INTEGER")
+        self.assertEqual(cols["ruling_uuid_ordinal"], "INTEGER")
         self.assertEqual(cols["ruling_pos"], "INTEGER")
         notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
             "PRAGMA table_info(historical_ruling_order)")}
         self.assertEqual(notnull["history_ordinal"], 1)
         self.assertEqual(notnull["write_uuid_ordinal"], 0)
-        self.assertEqual(notnull["parent_id"], 0)
-        self.assertEqual(notnull["ruling_id"], 0)
+        self.assertEqual(notnull["parent_uuid_ordinal"], 0)
+        self.assertEqual(notnull["ruling_uuid_ordinal"], 0)
         self.assertEqual(notnull["ruling_pos"], 1)
 
     def test_historical_ruling_order_no_pk_no_index(self):

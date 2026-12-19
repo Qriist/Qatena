@@ -691,7 +691,8 @@ class Delete(QatenaTestCase):
         # nothing was deleted: the intention AND the ruling survive
         self.assertEqual(self.section_no_autolink("Vault"), 0)
         self.assertIsNotNone(self.conn.execute(
-            "SELECT 1 FROM rulings WHERE ruling_id = ?", (rid,)).fetchone())
+            "SELECT 1 FROM rulings WHERE ruling_uuid_ordinal = "
+            "(SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (rid,)).fetchone())
 
     def test_ruling_parent_message_lists_few_and_more(self):
         sid = self.insert_section("Vault")

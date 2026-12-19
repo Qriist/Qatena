@@ -141,12 +141,14 @@ class Base(unittest.TestCase):
             (register_uuid(conn, f["open_item"]), "A Task", "open", "task body", now, now,
              1, "2026-12-01"))
         # ruling_state_ordinal (normalization pass 2): the state VALUE
-        # resolves to its register ordinal inline
+        # resolves to its register ordinal inline; walk 2 pass E: the
+        # uuid registers into `uuids` first (lockstep) and the row
+        # INSERTs the ordinal
         conn.execute(
-            "INSERT INTO rulings (ruling_id, ruling_name, ruling_state_ordinal, ruling_body, created, "
+            "INSERT INTO rulings (ruling_uuid_ordinal, ruling_name, ruling_state_ordinal, ruling_body, created, "
             "updated) VALUES (?,?, (SELECT ruling_state_ordinal FROM ruling_states "
             "WHERE ruling_state=?), ?,?,?)",
-            (f["ruling"], "A Ruling", "active", "ruling body",
+            (register_uuid(conn, f["ruling"]), "A Ruling", "active", "ruling body",
              now, now))
         # the source's timeline is just the equip birth write: hand-
         # planted data mints no timeline rows (direct SQL), and the

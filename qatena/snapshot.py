@@ -144,11 +144,12 @@ def compute_mythos(conn, key):
     ]
     spaces["rulings"] = [
         {"id" if k == "ruling_id" else k: v for k, v in _rec(r).items()}
-        for r in conn.execute("SELECT r.ruling_id AS ruling_id, r.ruling_name AS name, "
+        for r in conn.execute("SELECT g.uuid AS ruling_id, r.ruling_name AS name, "
                       "k.ruling_state AS state, r.ruling_body AS body, "
                       "r.created, r.updated FROM rulings r JOIN ruling_states k "
                       "ON k.ruling_state_ordinal = r.ruling_state_ordinal "
-                      "ORDER BY r.created, r.ruling_id")
+                      "JOIN uuids g ON g.uuid_ordinal = r.ruling_uuid_ordinal "
+                      "ORDER BY r.created, ruling_id")
     ]
 
     payload["spaces"] = spaces
@@ -727,14 +728,15 @@ def import_mythos(vambrace_path, key, payload, source_path, saga=None):
                      rec.get("freeform_last"),
                      rec.get("freeform_due"),
                      rec.get("freeform_priority")))
-            # h. rulings (body optional)
+            # h. rulings (body optional; walk 2 pass E: the ruling's own
+            # id registers + lands as a ruling_uuid_ordinal)
             for rec in spaces["rulings"]:
                 _need(rec, "rulings", "id", "name", "state",
                       "created", "updated")
                 conn.execute(
-                    "INSERT INTO rulings (ruling_id, ruling_name, ruling_state_ordinal, ruling_body, "
+                    "INSERT INTO rulings (ruling_uuid_ordinal, ruling_name, ruling_state_ordinal, ruling_body, "
                     "created, updated) VALUES (?, ?, ?, ?, ?, ?)",
-                    (rec["id"], rec["name"],
+                    (_main_uuid_ordinal(conn, rec["id"]), rec["name"],
                      _ruling_state_ordinal(conn, rec["state"]),
                      rec.get("body"), db.iso_to_ns(rec["created"]),
                      db.iso_to_ns(rec["updated"])))

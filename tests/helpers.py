@@ -218,10 +218,20 @@ class QatenaTestCase(unittest.TestCase):
         # walk-2 op 4: ordinal storage + registry JOIN-RENDER of the uuid
         # string under the write_id slot (the blade-twin precedent);
         # the write_id filter accepts a uuid string.
-        sql = ("SELECT t.history_ordinal, u.uuid, t.parent_id, t.ruling_id, t.ruling_pos "
+        # walk 2 pass E: BOTH endpoint columns are sidecar-space
+        # ordinals -- JOIN-RENDER parent_id / ruling_id back to uuid
+        # strings (a second + third historical_uuids JOIN, the
+        # order_snapshot_rows precedent); the parent_id filter accepts
+        # a uuid string.
+        sql = ("SELECT t.history_ordinal, u.uuid, p.uuid AS parent_id, "
+               "g.uuid AS ruling_id, t.ruling_pos "
                "FROM hist.historical_ruling_order t "
                "JOIN hist.historical_uuids u "
-               "ON u.uuid_ordinal = t.write_uuid_ordinal WHERE 1=1")
+               "ON u.uuid_ordinal = t.write_uuid_ordinal "
+               "JOIN hist.historical_uuids p "
+               "ON p.uuid_ordinal = t.parent_uuid_ordinal "
+               "JOIN hist.historical_uuids g "
+               "ON g.uuid_ordinal = t.ruling_uuid_ordinal WHERE 1=1")
         args = []
         if history_id is not None:
             sql += " AND t.history_ordinal=?"
@@ -230,7 +240,7 @@ class QatenaTestCase(unittest.TestCase):
             sql += " AND u.uuid=?"
             args.append(write_id)
         if parent_id is not None:
-            sql += " AND t.parent_id=?"
+            sql += " AND p.uuid=?"
             args.append(parent_id)
         sql += " ORDER BY t.rowid"
         return [tuple(r) for r in
@@ -741,26 +751,43 @@ class QatenaTestCase(unittest.TestCase):
         # register ordinal inline (the seed ordinals are deterministic;
         # the subselect keeps the call site value-shaped -- the
         # open_item precedent).
+        # walk 2 pass E (2026-12-19): ruling_id ordinalizes -- the
+        # direct-SQL fixture registers the uuid into the `uuids`
+        # registry first (lockstep, mirroring the mint path) and
+        # INSERTs the ordinal; the helper still RETURNS the uuid string
+        # (call sites stay value-shaped).
         rid, now = new_uuid7(), self._now()
         self.conn.execute(
-            "INSERT INTO rulings (ruling_id,ruling_name,ruling_state_ordinal,ruling_body,created,updated) "
+            "INSERT INTO rulings (ruling_uuid_ordinal,ruling_name,ruling_state_ordinal,ruling_body,created,updated) "
             "VALUES (?,?, (SELECT ruling_state_ordinal FROM ruling_states "
             "WHERE ruling_state=?), ?,?,?)",
-            (rid, name, state, body, now, now))
+            (register_uuid(self.conn, rid), name, state, body, now, now))
         return rid
 
     def ruling_parents(self, rid):
         """A ruling's live parents (ruling_order slot order, the
         _parent_list twin for tests)."""
+        # walk 2 pass E: both sides ordinalize -- the parent renders as
+        # the uuid string via the uuids registry; the ruling side is
+        # uuid-gated (the _ruling_parents pattern).
         return [r["parent_id"] for r in self.conn.execute(
-            "SELECT parent_id FROM ruling_order WHERE ruling_id = ? "
-            "ORDER BY ruling_pos, parent_id", (rid,))]
+            "SELECT p.uuid AS parent_id FROM ruling_order o "
+            "JOIN uuids p ON p.uuid_ordinal = o.parent_uuid_ordinal "
+            "WHERE o.ruling_uuid_ordinal = "
+            "(SELECT uuid_ordinal FROM uuids WHERE uuid = ?) "
+            "ORDER BY o.ruling_pos, p.uuid", (rid,))]
 
     def ruling_slots(self, parent_id):
         """A parent's live rulings in slot order (ruling_order ruling_pos)."""
+        # walk 2 pass E: the ruling side renders as uuid strings via the
+        # uuids registry; the parent is uuid-gated (the _parent_list
+        # pattern).
         return [r["ruling_id"] for r in self.conn.execute(
-            "SELECT ruling_id FROM ruling_order WHERE parent_id = ? "
-            "ORDER BY ruling_pos", (parent_id,))]
+            "SELECT g.uuid AS ruling_id FROM ruling_order o "
+            "JOIN uuids g ON g.uuid_ordinal = o.ruling_uuid_ordinal "
+            "WHERE o.parent_uuid_ordinal = "
+            "(SELECT uuid_ordinal FROM uuids WHERE uuid = ?) "
+            "ORDER BY o.ruling_pos", (parent_id,))]
 
     def insert_section(self, name, no_autolink=0):
         # walk 2 pass B (2026-12-19): intention_id ordinalizes -- the
