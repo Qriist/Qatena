@@ -204,6 +204,14 @@ JOIN uuids d ON d.uuid_ordinal = r.dst_uuid_ordinal""",
                                              -- (walk 2 pass G); the uuid string lives
                                              -- in the `uuids` registry
 )""",
+    # vHistory_refs -- the main mirror's denormalized CHECK/REVIEW surface
+    # (view convention): write_id + subject_uuid render as uuid strings.
+    """CREATE VIEW IF NOT EXISTS vHistory_refs AS
+SELECT r.history_ordinal, w.uuid AS write_id, r.write_rank_ordinal,
+       s.uuid AS subject_uuid
+FROM history_refs r
+JOIN uuids w ON w.uuid_ordinal = r.write_uuid_ordinal
+JOIN uuids s ON s.uuid_ordinal = r.subject_uuid_ordinal""",
     "CREATE INDEX IF NOT EXISTS idx_history_refs_write_uuid_ordinal ON history_refs (write_uuid_ordinal)",
     "CREATE INDEX IF NOT EXISTS idx_history_refs_subject_uuid ON history_refs (subject_uuid_ordinal, write_uuid_ordinal)",
     """CREATE TABLE IF NOT EXISTS open_item_states (
@@ -569,6 +577,16 @@ JOIN historical_uuids s ON s.uuid_ordinal = h.subject_uuid_ordinal""",
     blade_uuid_ordinal INTEGER,
     blade_pos INTEGER NOT NULL
 )""",
+    # the denormalized CHECK/REVIEW surface (view convention): the
+    # registry references render as uuid strings under the EXISTING
+    # external keys (the x_id ruling).
+"""CREATE VIEW IF NOT EXISTS vHistorical_blade_order AS
+SELECT f.history_ordinal, w.uuid AS write_id, c.uuid AS chain_id,
+       b.uuid AS blade_id, f.blade_pos
+FROM historical_blade_order f
+JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal
+JOIN historical_uuids c ON c.uuid_ordinal = f.chain_uuid_ordinal
+JOIN historical_uuids b ON b.uuid_ordinal = f.blade_uuid_ordinal""",
     # The ruling-order twin of the blade-order log (the fourth ordering
     # axis, ruled 2026-12-03): the same parity invariants verbatim --
     # strictly append-only, the complete post-verb slot list of every
@@ -587,6 +605,16 @@ JOIN historical_uuids s ON s.uuid_ordinal = h.subject_uuid_ordinal""",
     ruling_uuid_ordinal INTEGER,
     ruling_pos INTEGER NOT NULL
 )""",
+    # the denormalized CHECK/REVIEW surface (view convention): the
+    # registry references render as uuid strings under the EXISTING
+    # external keys (the x_id ruling).
+"""CREATE VIEW IF NOT EXISTS vHistorical_ruling_order AS
+SELECT f.history_ordinal, w.uuid AS write_id, p.uuid AS parent_id,
+       r.uuid AS ruling_id, f.ruling_pos
+FROM historical_ruling_order f
+JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal
+JOIN historical_uuids p ON p.uuid_ordinal = f.parent_uuid_ordinal
+JOIN historical_uuids r ON r.uuid_ordinal = f.ruling_uuid_ordinal""",
     # the vambrace-ops family table (Phase 2 visit 1, ruled 2026-12-05):
     # one row per claiming history row of the vambrace ops (equip /
     # acquire / the saga rows; regenesis when the deferred rewind
@@ -739,6 +767,14 @@ JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal""",
     write_uuid_ordinal INTEGER NOT NULL,
     chain_uuid_ordinal INTEGER NOT NULL
 )""",
+    # the denormalized CHECK/REVIEW surface (view convention): the
+    # registry references render as uuid strings under the EXISTING
+    # external keys (the x_id ruling).
+"""CREATE VIEW IF NOT EXISTS vHistorical_chain_intention_map AS
+SELECT f.history_ordinal, w.uuid AS write_id, c.uuid AS chain_id
+FROM historical_chain_intention_map f
+JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal
+JOIN historical_uuids c ON c.uuid_ordinal = f.chain_uuid_ordinal""",
     # the intention-move family table (Phase 2 visit-3 extension, ruled
     # 2026-12-06): the two NON-SUBJECT endpoints of every `intention /
     # move` history row -- the subject is the SOURCE intention (the
@@ -754,6 +790,16 @@ JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal""",
     chain_uuid_ordinal        INTEGER NOT NULL,
     to_intention_uuid_ordinal INTEGER NOT NULL
 )""",
+    # the denormalized CHECK/REVIEW surface (view convention): the
+    # registry references render as uuid strings under the EXISTING
+    # external keys (the x_id ruling).
+"""CREATE VIEW IF NOT EXISTS vHistorical_intention_moves AS
+SELECT f.history_ordinal, w.uuid AS write_id, c.uuid AS chain_id,
+       t.uuid AS to_intention_id
+FROM historical_intention_moves f
+JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal
+JOIN historical_uuids c ON c.uuid_ordinal = f.chain_uuid_ordinal
+JOIN historical_uuids t ON t.uuid_ordinal = f.to_intention_uuid_ordinal""",
     # the chain-header family table (Phase 2 chain-family visit, ruled
     # 2026-12-06): the post-put name image -- the WIDE SNAPSHOT shape
     # (the historical_open_items / historical_intentions species:
@@ -1048,6 +1094,14 @@ JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal""",
     write_uuid_ordinal INTEGER NOT NULL,
     into_uuid_ordinal INTEGER NOT NULL
 )""",
+    # the denormalized CHECK/REVIEW surface (view convention): the
+    # registry references render as uuid strings under the EXISTING
+    # external keys (the x_id ruling).
+"""CREATE VIEW IF NOT EXISTS vHistorical_chain_merges AS
+SELECT f.history_ordinal, w.uuid AS write_id, i.uuid AS into_uuid
+FROM historical_chain_merges f
+JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal
+JOIN historical_uuids i ON i.uuid_ordinal = f.into_uuid_ordinal""",
 ]
 
 
