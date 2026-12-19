@@ -178,11 +178,18 @@ class OpenItemsFreeform(QatenaTestCase):
         # A db whose open_items predates the freeform columns: bootstrap
         # must add all seven in place, and a second run must no-op.
         con = db.connect(os.path.join(self._tmp, "legacy.db"))
+        # the register is created in the LIVE shape (ordinal PK, the
+        # 2026-12-18 normalization) -- bootstrap's seed INSERT targets
+        # the ordinal column; the old name-PK register shape predates
+        # the normalization and carries no migration machinery (no
+        # installed base -- re-emit policy)
         con.execute(
-            "CREATE TABLE open_item_states (open_item_state TEXT NOT NULL PRIMARY KEY)")
+            "CREATE TABLE open_item_states ("
+            "open_item_state_ordinal INTEGER PRIMARY KEY, "
+            "open_item_state TEXT NOT NULL UNIQUE)")
         con.execute(
-            "INSERT INTO open_item_states (open_item_state) "
-            "VALUES ('open'), ('shelved'), ('resolved')")
+            "INSERT INTO open_item_states (open_item_state_ordinal, open_item_state) "
+            "VALUES (1, 'open'), (2, 'shelved'), (3, 'resolved')")
         con.execute(self.LEGACY_OPEN_ITEMS)
         self.assertEqual(
             [c for c in self._columns(con)],
@@ -200,11 +207,15 @@ class OpenItemsFreeform(QatenaTestCase):
         # freeform columns but not due/priority; bootstrap must add the
         # two in place, and a second run must no-op.
         con = db.connect(os.path.join(self._tmp, "post_five.db"))
+        # the register in the LIVE shape (ordinal PK) -- see the
+        # sibling test's comment
         con.execute(
-            "CREATE TABLE open_item_states (open_item_state TEXT NOT NULL PRIMARY KEY)")
+            "CREATE TABLE open_item_states ("
+            "open_item_state_ordinal INTEGER PRIMARY KEY, "
+            "open_item_state TEXT NOT NULL UNIQUE)")
         con.execute(
-            "INSERT INTO open_item_states (open_item_state) "
-            "VALUES ('open'), ('shelved'), ('resolved')")
+            "INSERT INTO open_item_states (open_item_state_ordinal, open_item_state) "
+            "VALUES (1, 'open'), (2, 'shelved'), (3, 'resolved')")
         con.execute(self.LEGACY_OPEN_ITEMS)
         for name, decl in self.FREEFORM[:5]:
             con.execute(

@@ -58,11 +58,14 @@ STATEMENTS = [
   UNIQUE (parent_id, ruling_id)
 )""",
     """CREATE TABLE IF NOT EXISTS reblade_kinds (                        -- seeded register, extensible
-  kind TEXT NOT NULL PRIMARY KEY
+  reblade_kind_ordinal INTEGER PRIMARY KEY,  -- dense value ordinal (Phase 3 normalization,
+                                             -- user ruling 2026-12-18: "like history" --
+                                             -- the rowid alias; new values auto-assign max+1)
+  kind TEXT NOT NULL UNIQUE
 )""",
-    """INSERT OR IGNORE INTO reblade_kinds (kind) VALUES
-  ('name-ref'), ('supersedes'), ('part-of'), ('source'), ('see'),
-  ('conflict'), ('depends-on'), ('ruled-at')""",
+    """INSERT OR IGNORE INTO reblade_kinds (reblade_kind_ordinal, kind) VALUES
+  (1, 'name-ref'), (2, 'supersedes'), (3, 'part-of'), (4, 'source'), (5, 'see'),
+  (6, 'conflict'), (7, 'depends-on'), (8, 'ruled-at')""",
     """CREATE TABLE IF NOT EXISTS reblades (
   src_uuid TEXT(36) NOT NULL,   -- endpoint, validated server-side (polymorphic)
   dst_uuid TEXT(36) NOT NULL,
@@ -86,9 +89,12 @@ STATEMENTS = [
     "CREATE INDEX IF NOT EXISTS idx_history_refs_write ON history_refs (write_id)",
     "CREATE INDEX IF NOT EXISTS idx_history_refs_subject_uuid ON history_refs (subject_uuid, write_id)",
     """CREATE TABLE IF NOT EXISTS open_item_states (
-  open_item_state TEXT NOT NULL PRIMARY KEY
+  open_item_state_ordinal INTEGER PRIMARY KEY,  -- dense value ordinal (Phase 3
+                                             -- normalization, "like history"; the
+                                             -- rowid alias -- new values auto-assign max+1)
+  open_item_state TEXT NOT NULL UNIQUE
 )""",
-    "INSERT OR IGNORE INTO open_item_states (open_item_state) VALUES ('open'), ('shelved'), ('resolved')",
+    "INSERT OR IGNORE INTO open_item_states (open_item_state_ordinal, open_item_state) VALUES (1, 'open'), (2, 'shelved'), (3, 'resolved')",
     """CREATE TABLE IF NOT EXISTS open_items (
   open_item_id TEXT(36) NOT NULL PRIMARY KEY,
   open_item_name    TEXT    NOT NULL UNIQUE COLLATE NOCASE,
@@ -105,9 +111,12 @@ STATEMENTS = [
   freeform_priority TEXT    DEFAULT NULL
 )""",
     """CREATE TABLE IF NOT EXISTS ruling_states (
-  ruling_state TEXT NOT NULL PRIMARY KEY
+  ruling_state_ordinal INTEGER PRIMARY KEY,  -- dense value ordinal (Phase 3
+                                             -- normalization, "like history"; the
+                                             -- rowid alias -- new values auto-assign max+1)
+  ruling_state TEXT NOT NULL UNIQUE
 )""",
-    "INSERT OR IGNORE INTO ruling_states (ruling_state) VALUES ('active'), ('retracted'), ('corrected'), ('final')",
+    "INSERT OR IGNORE INTO ruling_states (ruling_state_ordinal, ruling_state) VALUES (1, 'active'), (2, 'retracted'), (3, 'corrected'), (4, 'final')",
     """CREATE TABLE IF NOT EXISTS rulings (
   ruling_id TEXT(36) NOT NULL PRIMARY KEY,
   ruling_name    TEXT    NOT NULL UNIQUE COLLATE NOCASE,
