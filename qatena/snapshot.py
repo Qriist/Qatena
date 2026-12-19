@@ -37,7 +37,7 @@ import sqlite3
 from . import autoexport, db, schema, uuid7
 from .verbs import (_OP_TOKENS, _bare, _intention_names, _kind_ordinal,
                     _open_item_state_ordinal, _op_token, _phase2_stamp,
-                    _vambrace_op_row, next_history_id)
+                    _ruling_state_ordinal, _vambrace_op_row, next_history_id)
 
 ALLOWED_FORMATS = autoexport.ALLOWED_FORMATS
 
@@ -137,9 +137,11 @@ def compute_mythos(conn, key):
     ]
     spaces["rulings"] = [
         {"id" if k == "ruling_id" else k: v for k, v in _rec(r).items()}
-        for r in conn.execute("SELECT ruling_id AS ruling_id, ruling_name AS name, "
-                      "state, ruling_body AS body, created, updated FROM rulings "
-                      "ORDER BY created, ruling_id")
+        for r in conn.execute("SELECT r.ruling_id AS ruling_id, r.ruling_name AS name, "
+                      "k.ruling_state AS state, r.ruling_body AS body, "
+                      "r.created, r.updated FROM rulings r JOIN ruling_states k "
+                      "ON k.ruling_state_ordinal = r.ruling_state_ordinal "
+                      "ORDER BY r.created, r.ruling_id")
     ]
 
     payload["spaces"] = spaces
@@ -719,9 +721,10 @@ def import_mythos(vambrace_path, key, payload, source_path, saga=None):
                 _need(rec, "rulings", "id", "name", "state",
                       "created", "updated")
                 conn.execute(
-                    "INSERT INTO rulings (ruling_id, ruling_name, state, ruling_body, "
+                    "INSERT INTO rulings (ruling_id, ruling_name, ruling_state_ordinal, ruling_body, "
                     "created, updated) VALUES (?, ?, ?, ?, ?, ?)",
-                    (rec["id"], rec["name"], rec["state"],
+                    (rec["id"], rec["name"],
+                     _ruling_state_ordinal(conn, rec["state"]),
                      rec.get("body"), db.iso_to_ns(rec["created"]),
                      db.iso_to_ns(rec["updated"])))
             # (the source's timeline/refs are NOT imported: the mythos

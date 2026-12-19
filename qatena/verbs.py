@@ -481,7 +481,7 @@ def _mint_events(conn, write_id, tx):
                 if raw_field == "name":
                     conn.execute(
                         "INSERT INTO hist.historical_rulings "
-                        "(history_ordinal, write_id, ruling_name, state, ruling_body) "
+                        "(history_ordinal, write_id, ruling_name, ruling_state_ordinal, ruling_body) "
                         "VALUES (?, ?, ?, ?, ?)",
                         (hid, write_id, *family))
                 else:
@@ -1898,6 +1898,28 @@ def _open_item_state_ordinal(conn, value):
     return ordinal
 
 
+# The ruling-state resolver (normalization pass 2, user rulings
+# 2026-12-19): same per-vambrace cache shape, bound to ITS OWN register
+# -- the resolver discipline: register-specific resolvers only, no
+# generic funnel.
+_RULING_STATE_CACHE = {}
+
+
+def _ruling_state_ordinal(conn, value):
+    path = conn.execute("PRAGMA database_list").fetchone()[2]
+    cache = _RULING_STATE_CACHE.setdefault(path, {})
+    ordinal = cache.get(value)
+    if ordinal is None:
+        row = conn.execute(
+            "SELECT ruling_state_ordinal FROM ruling_states "
+            "WHERE ruling_state = ?", (value,)).fetchone()
+        if row is None:
+            raise VerbError("validation_failed", f"unknown ruling state {value!r}")
+        ordinal = row["ruling_state_ordinal"]
+        cache[value] = ordinal
+    return ordinal
+
+
 def _h_reblade_put(conn, args, tx):
     src, dst = args.get("src"), args.get("dst")
     kind, note = args.get("kind"), args.get("note")
@@ -2494,9 +2516,11 @@ _OPEN_ITEM_GET_SELECT = (
     "FROM open_items o JOIN open_item_states k "
     "ON k.open_item_state_ordinal = o.open_item_state_ordinal")
 _RULING_GET_SELECT = (
-    "SELECT ruling_id AS ruling_id, ruling_name AS name, "
-    "state AS state, ruling_body AS body, created AS created, updated AS updated "
-    "FROM rulings")
+    "SELECT r.ruling_id AS ruling_id, r.ruling_name AS name, "
+    "k.ruling_state AS state, r.ruling_body AS body, "
+    "r.created AS created, r.updated AS updated "
+    "FROM rulings r JOIN ruling_states k "
+    "ON k.ruling_state_ordinal = r.ruling_state_ordinal")
 
 
 def _h_get(conn, args):
@@ -2756,11 +2780,15 @@ def _h_list(conn, args):
                   "o.freeform_priority FROM open_items o JOIN open_item_states k "
                   "ON k.open_item_state_ordinal = o.open_item_state_ordinal WHERE "
                   if space == "open_item" else (
-                  "SELECT ruling_id, ruling_name AS name, state, ruling_body AS body, "
-                  "created, updated FROM rulings WHERE "))
+                  "SELECT r.ruling_id, r.ruling_name AS name, k.ruling_state AS state, "
+                  "r.ruling_body AS body, r.created, r.updated "
+                  "FROM rulings r JOIN ruling_states k "
+                  "ON k.ruling_state_ordinal = r.ruling_state_ordinal WHERE "))
         from_where = (f"FROM open_items o JOIN open_item_states k "
                       f"ON k.open_item_state_ordinal = o.open_item_state_ordinal WHERE "
-                      if space == "open_item" else f"FROM {table} WHERE ")
+                      if space == "open_item" else
+                      f"FROM rulings r JOIN ruling_states k "
+                      f"ON k.ruling_state_ordinal = r.ruling_state_ordinal WHERE ")
         order = {"open_item": "ORDER BY created, open_item_id",
                  "ruling": "ORDER BY created, ruling_id"}.get(
                      space, "ORDER BY created, id")
@@ -2771,8 +2799,10 @@ def _h_list(conn, args):
                 where_parts.append("o.open_item_state_ordinal = ?")
                 params.append(_open_item_state_ordinal(conn, filt["state"]))
             else:
-                where_parts.append("state = ?")
-                params.append(filt["state"])
+                # pass 2: same qualification (ruling_state_ordinal on both
+                # tables -- the ruling's column + the register's PK)
+                where_parts.append("r.ruling_state_ordinal = ?")
+                params.append(_ruling_state_ordinal(conn, filt["state"]))
         if "name_prefix" in filt:
             where_parts.append(f"lower({namecol}) LIKE lower(?) ESCAPE '\\'")
             params.append(_like_escaped(str(filt["name_prefix"])) + "%")
@@ -3834,14 +3864,22 @@ def _ruled_at_edge(conn, parent_id, rid, now):
     return cur.rowcount
 
 
-def _ruling_response(row, parents, orphaned=None):
+def _ruling_response(conn, row, parents, orphaned=None):
     """A ruling-verb response: the record's fields (created/updated ISO)
     + the post-verb live parents; `orphaned` (detach only) names the
-    holding pen when the rescue fired."""
+    holding pen when the rescue fired. The state slot is the register's
+    ORDINAL (normalization pass 2) -- rendered under the API's "state"
+    key as its VALUE via a direct register read (the read direction
+    needs no cache; the register is tiny)."""
     out = {}
     for k in row.keys():
         v = row[k]
         if v is None:
+            continue
+        if k == "ruling_state_ordinal":
+            out["state"] = conn.execute(
+                "SELECT ruling_state FROM ruling_states "
+                "WHERE ruling_state_ordinal = ?", (v,)).fetchone()[0]
             continue
         out["id" if k == "ruling_id" else ("name" if k == "ruling_name" else ("body" if k == "ruling_body" else k))] = (
             ns_to_iso(v) if k in ("created", "updated") else v)
@@ -3919,9 +3957,10 @@ def _host_rulings(conn, tx, host_id, entries):
         if row is None:
             rid = new_uuid7()
             conn.execute(
-                "INSERT INTO rulings (ruling_id, ruling_name, state, ruling_body, created, updated) "
+                "INSERT INTO rulings (ruling_id, ruling_name, ruling_state_ordinal, ruling_body, created, updated) "
                 "VALUES (?, ?, ?, ?, ?, ?)",
-                (rid, name, state or "active", body, tx.now, tx.now))
+                (rid, name, _ruling_state_ordinal(conn, state or "active"),
+                 body, tx.now, tx.now))
             # the ride-along: a first appearance is a change (array order)
             idx = len(tx.revisions)
             _rev(tx, rid, "name", None, name, op=_op_token("ruling", "put"))
@@ -3931,8 +3970,10 @@ def _host_rulings(conn, tx, host_id, entries):
         else:
             rid, final_name = row["ruling_id"], row["ruling_name"]
             changed = []
-            if state is not None and row["state"] != state:
-                changed.append(("state", state))
+            if state is not None:
+                ru_state_ord = _ruling_state_ordinal(conn, state)
+                if row["ruling_state_ordinal"] != ru_state_ord:
+                    changed.append(("ruling_state_ordinal", ru_state_ord))
             if body is not None and row["ruling_body"] != body:
                 changed.append(("ruling_body", body))
             if changed:
@@ -3992,7 +4033,7 @@ def _ruling_family_row(row):
     """The historical_rulings payload for a put that claims this
     ruling's row (ruled 2026-12-18, wide snapshot -- the open_item
     precedent): the COMPLETE POST-PUT image of the row's content
-    columns (ruling_name / state / ruling_body) as they stand AFTER the put, whether
+    columns (ruling_name / ruling_state_ordinal / ruling_body) as they stand AFTER the put, whether
     or not this put touched them -- the recorded datum is the state
     after the verb, not the delta. A clear records NULL. id / created
     / updated are not recorded (the anchor row carries the uuid +
@@ -4000,7 +4041,7 @@ def _ruling_family_row(row):
     fires the put with the snapshot's columns supplied; the live
     verb's presence-masked diffing absorbs the unchanged columns and
     reproduces exactly the changed ones."""
-    return (row["ruling_name"], row["state"], row["ruling_body"])
+    return (row["ruling_name"], row["ruling_state_ordinal"], row["ruling_body"])
 
 
 def _h_ruling(conn, args, tx):
@@ -4086,9 +4127,9 @@ def _h_ruling_put(conn, args, tx):
         rid = new_uuid7()
         final_state = state if state is not None else "active"
         conn.execute(
-            "INSERT INTO rulings (ruling_id, ruling_name, state, ruling_body, created, updated) "
+            "INSERT INTO rulings (ruling_id, ruling_name, ruling_state_ordinal, ruling_body, created, updated) "
             "VALUES (?, ?, ?, ?, ?, ?)",
-            (rid, name, final_state, body, tx.now, tx.now))
+            (rid, name, _ruling_state_ordinal(conn, final_state), body, tx.now, tx.now))
         fresh_idx = len(tx.revisions)
         _rev(tx, rid, "name", None, name)
         created, row_changed = True, False
@@ -4096,8 +4137,10 @@ def _h_ruling_put(conn, args, tx):
         rid = row["ruling_id"]
         created = False
         changed = []
-        if state is not None and row["state"] != state:
-            changed.append(("state", state))
+        if state is not None:
+            ru_state_ord = _ruling_state_ordinal(conn, state)
+            if row["ruling_state_ordinal"] != ru_state_ord:
+                changed.append(("ruling_state_ordinal", ru_state_ord))
         if body is not None and row["ruling_body"] != body:
             changed.append(("ruling_body", body))
         if changed:
@@ -4134,8 +4177,14 @@ def _h_ruling_put(conn, args, tx):
         tx.families[fresh_idx] = _ruling_family_row(fresh)
     elif o1_idx is not None:
         tx.families[o1_idx] = _ruling_family_row(fresh)
-    out = {"id" if k == "ruling_id" else ("name" if k == "ruling_name" else ("body" if k == "ruling_body" else k)): v
-           for k, v in _bare(fresh).items()}
+    out = {}
+    for k, v in _bare(fresh).items():
+        if k == "ruling_state_ordinal":
+            out["state"] = conn.execute(
+                "SELECT ruling_state FROM ruling_states "
+                "WHERE ruling_state_ordinal = ?", (v,)).fetchone()[0]
+        else:
+            out["id" if k == "ruling_id" else ("name" if k == "ruling_name" else ("body" if k == "ruling_body" else k))] = v
     if i is None:
         out["created"] = created
     out["parents"] = _ruling_parents(conn, rid)
@@ -4172,7 +4221,7 @@ def _h_ruling_move(conn, args, tx):
     if to_parent == old_parent:
         # true no-op (2026-12-01 ruling): the disk has not changed, so
         # there is literally nothing to record.
-        return _ruling_response(row, [old_parent])
+        return _ruling_response(conn, row, [old_parent])
     conn.execute(
         "DELETE FROM reblades WHERE src_uuid = ? AND dst_uuid = ? "
         "AND reblade_kind_ordinal = ?",
@@ -4194,7 +4243,7 @@ def _h_ruling_move(conn, args, tx):
     # both parents (the emptied one contributes nothing), anchored by
     # the move row
     tx.snapshot_ruling_order(conn, [old_parent, to_parent])
-    return _ruling_response(row, [to_parent])
+    return _ruling_response(conn, row, [to_parent])
 
 
 def _h_ruling_detach(conn, args, tx):
@@ -4299,7 +4348,7 @@ def _h_ruling_detach(conn, args, tx):
         touched.append(orphaned_id)  # pen snapshot only when its list changed
     tx.snapshot_ruling_order(conn, touched)
     return _ruling_response(
-        row, post + ([orphaned_id] if rescue else []),
+        conn, row, post + ([orphaned_id] if rescue else []),
         orphaned=ORPHAN_PEN if rescue else None)
 
 
@@ -4351,8 +4400,14 @@ def _h_ruling_delete(conn, args, tx):
     _rebuild_ruling_order(
         conn, sole, [x for x in _parent_list(conn, sole) if x != rid])
     tx.snapshot_ruling_order(conn, [sole])
-    out = {"id" if k == "ruling_id" else ("name" if k == "ruling_name" else ("body" if k == "ruling_body" else k)): v
-           for k, v in _bare(row).items()}
+    out = {}
+    for k, v in _bare(row).items():
+        if k == "ruling_state_ordinal":
+            out["state"] = conn.execute(
+                "SELECT ruling_state FROM ruling_states "
+                "WHERE ruling_state_ordinal = ?", (v,)).fetchone()[0]
+        else:
+            out["id" if k == "ruling_id" else ("name" if k == "ruling_name" else ("body" if k == "ruling_body" else k))] = v
     out["incoming"] = [_reblade_dict(r) for r in incoming]
     return out
 

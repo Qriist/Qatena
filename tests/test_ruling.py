@@ -1487,9 +1487,13 @@ class HostSideRulings(QatenaTestCase):
                          [res["write_id"]])
         # the ride-along's state change is recorded on the ruling row
         # (the response entries are {id, name} only)
+        # read through vRulings (the `v<Table>` view convention, user
+        # ruling 2026-12-19; normalization pass 2): the state slot stays
+        # value-shaped (the view denormalizes the ordinal to the
+        # register's TEXT under `ruling_state`)
         self.assertEqual(self.conn.execute(
-            "SELECT state FROM rulings WHERE ruling_id = ?",
-            (b["id"],)).fetchone()["state"], "final")
+            "SELECT ruling_state FROM vRulings WHERE ruling_id = ?",
+            (b["id"],)).fetchone()["ruling_state"], "final")
         # the host's slot list + the disk-only edges
         self.assertEqual(self.ruling_slots(cid), [a["id"], b["id"]])
         self.assertEqual(
@@ -1574,8 +1578,10 @@ class HostSideRulings(QatenaTestCase):
         self.assertEqual(
             self.ruling_family_rows(ohid),
             [(ohid, "Rule A", "final", None)])
+        # vRulings read (the pass-2 view convention): value-shaped slot
         self.assertEqual(self.conn.execute(
-            "SELECT state FROM rulings WHERE ruling_id = ?", (rid,)).fetchone()["state"],
+            "SELECT ruling_state FROM vRulings WHERE ruling_id = ?",
+            (rid,)).fetchone()["ruling_state"],
             "final")
 
     def test_host_rulings_entry_validation(self):

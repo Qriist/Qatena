@@ -704,14 +704,43 @@ class SidecarDdl(unittest.TestCase):
             "PRAGMA table_info(historical_rulings)")}
         self.assertEqual(
             list(cols),
-            ["history_ordinal", "write_id", "ruling_name", "state", "ruling_body"])
+            ["history_ordinal", "write_id", "ruling_name",
+             "ruling_state_ordinal", "ruling_body"])
         self.assertEqual(cols["write_id"], "TEXT(36)")
+        self.assertEqual(cols["ruling_state_ordinal"], "INTEGER")
         notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
             "PRAGMA table_info(historical_rulings)")}
         self.assertEqual(notnull["write_id"], 1)
         self.assertEqual(notnull["ruling_name"], 1)
-        self.assertEqual(notnull["state"], 1)
+        self.assertEqual(notnull["ruling_state_ordinal"], 1)
         self.assertEqual(notnull["ruling_body"], 0)
+        # the FK onto the sidecar's OWN states register (the
+        # self-contained-lookup pattern; normalization pass 2,
+        # ruled 2026-12-19)
+        sql = self.conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' "
+            "AND name = 'historical_rulings'").fetchone()["sql"]
+        self.assertIn(
+            "REFERENCES historical_ruling_states(ruling_state_ordinal)", sql)
+
+    def test_historical_ruling_states_columns_and_seed(self):
+        # the sidecar's self-contained states register (normalization
+        # pass 2, ruled 2026-12-19): same 4 seeds / ordinals as the
+        # live register, seeded directly at bootstrap
+        cols = {r["name"]: r["type"] for r in self.conn.execute(
+            "PRAGMA table_info(historical_ruling_states)")}
+        self.assertEqual(list(cols),
+                         ["ruling_state_ordinal", "ruling_state"])
+        notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
+            "PRAGMA table_info(historical_ruling_states)")}
+        self.assertEqual(notnull["ruling_state"], 1)
+        got = [(r["ruling_state_ordinal"], r["ruling_state"])
+               for r in self.conn.execute(
+                   "SELECT ruling_state_ordinal, ruling_state "
+                   "FROM historical_ruling_states "
+                   "ORDER BY ruling_state_ordinal")]
+        self.assertEqual(got, [
+            (1, "active"), (2, "retracted"), (3, "corrected"), (4, "final")])
 
     def test_historical_rulings_pk_and_fk(self):
         # history_ordinal is the PK (1:1 with the claiming history row) and

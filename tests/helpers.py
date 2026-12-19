@@ -503,13 +503,20 @@ class QatenaTestCase(unittest.TestCase):
         attach_sidecar was never called."""
         if getattr(self, "_sidecar", None) is None:
             return []
-        sql = ("SELECT history_ordinal, ruling_name, state, ruling_body "
-               "FROM hist.historical_rulings WHERE 1=1")
+        # read through vHistorical_rulings (the `v<Table>` view
+        # convention, user ruling 2026-12-19; normalization pass 2):
+        # the sidecar view denormalizes the state ordinal back to the
+        # register's TEXT value under its DISAMBIGUATED column name
+        # `ruling_state` (the tuple's slot stays value-shaped). Views
+        # carry no rowid; ordering by history_ordinal (the family PK)
+        # reproduces insertion order -- the open_item-family precedent.
+        sql = ("SELECT history_ordinal, ruling_name, ruling_state, ruling_body "
+               "FROM hist.vHistorical_rulings WHERE 1=1")
         args = []
         if history_id is not None:
             sql += " AND history_ordinal=?"
             args.append(history_id)
-        sql += " ORDER BY rowid"
+        sql += " ORDER BY history_ordinal"
         return [tuple(r) for r in
                 self.conn.execute(sql, args).fetchall()]
 
@@ -591,10 +598,16 @@ class QatenaTestCase(unittest.TestCase):
         return oid
 
     def insert_ruling(self, name, state="active", body=None):
+        # ruling_state_ordinal (normalization pass 2, 2026-12-19):
+        # the direct-SQL fixture resolves the state VALUE to its
+        # register ordinal inline (the seed ordinals are deterministic;
+        # the subselect keeps the call site value-shaped -- the
+        # open_item precedent).
         rid, now = new_uuid7(), self._now()
         self.conn.execute(
-            "INSERT INTO rulings (ruling_id,ruling_name,state,ruling_body,created,updated) "
-            "VALUES (?,?,?,?,?,?)",
+            "INSERT INTO rulings (ruling_id,ruling_name,ruling_state_ordinal,ruling_body,created,updated) "
+            "VALUES (?,?, (SELECT ruling_state_ordinal FROM ruling_states "
+            "WHERE ruling_state=?), ?,?,?)",
             (rid, name, state, body, now, now))
         return rid
 

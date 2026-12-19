@@ -1318,9 +1318,12 @@ class Acquire(Base):
         try:
             now = db.now_ns()
             conn.execute("BEGIN IMMEDIATE")
+            # ruling_state_ordinal (normalization pass 2, 2026-12-19):
+            # the state VALUE resolves to its register ordinal inline
             conn.execute(
-                "INSERT INTO rulings (ruling_id, ruling_name, state, ruling_body, "
-                "created, updated) VALUES (?, ?, ?, ?, ?, ?)",
+                "INSERT INTO rulings (ruling_id, ruling_name, ruling_state_ordinal, ruling_body, "
+                "created, updated) VALUES (?, ?, (SELECT ruling_state_ordinal FROM ruling_states "
+                "WHERE ruling_state=?), ?, ?, ?)",
                 (new_uuid7(), "First Ruling", "active",
                  "ruling body", now, now))
             conn.execute("COMMIT")

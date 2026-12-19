@@ -157,11 +157,23 @@ FROM open_items o JOIN open_item_states k
     """CREATE TABLE IF NOT EXISTS rulings (
   ruling_id TEXT(36) NOT NULL PRIMARY KEY,
   ruling_name    TEXT    NOT NULL UNIQUE COLLATE NOCASE,
-  state   TEXT    NOT NULL REFERENCES ruling_states(ruling_state),
+  ruling_state_ordinal INTEGER NOT NULL REFERENCES ruling_states(ruling_state_ordinal),
+                                             -- the indexed-value reference (normalization
+                                             -- pass 2, user rulings 2026-12-19: the ruling
+                                             -- carries the register's ORDINAL; the API
+                                             -- boundary keeps the value vocabulary)
   ruling_body    TEXT,
   created INTEGER NOT NULL,
   updated INTEGER NOT NULL
 )""",
+    # The view convention (user rulings 2026-12-19): `v<Table>` -- the
+    # denormalized CHECK/REVIEW surface; NO stripping aliases (the view
+    # exposes the register's disambiguated column name as-is).
+    """CREATE VIEW IF NOT EXISTS vRulings AS
+SELECT r.ruling_id, r.ruling_name, k.ruling_state, r.ruling_body,
+       r.created, r.updated
+FROM rulings r JOIN ruling_states k
+  ON k.ruling_state_ordinal = r.ruling_state_ordinal""",
 
     """CREATE TABLE IF NOT EXISTS autoexport_registers (
   root_uuid        TEXT(36) NOT NULL,
@@ -647,13 +659,27 @@ FROM historical_reblades f JOIN historical_reblade_kinds k
     # independent claim). REFERENCES per the ruling-#5 anchor mechanic.
     # Rows mint NO history rows and NO history_refs mirror; the table
     # sits outside the full-bijection subject set.
+    """CREATE TABLE IF NOT EXISTS historical_ruling_states (
+    ruling_state_ordinal INTEGER PRIMARY KEY,
+    ruling_state TEXT NOT NULL UNIQUE
+)""",
+    """INSERT OR IGNORE INTO historical_ruling_states (ruling_state_ordinal, ruling_state) VALUES
+  (1, 'active'), (2, 'retracted'), (3, 'corrected'), (4, 'final')""",
     """CREATE TABLE IF NOT EXISTS historical_rulings (
     history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
     write_id   TEXT(36) NOT NULL,
     ruling_name       TEXT    NOT NULL,
-    state      TEXT    NOT NULL,
+    ruling_state_ordinal INTEGER NOT NULL REFERENCES historical_ruling_states(ruling_state_ordinal),
     ruling_body       TEXT
 )""",
+    # The view convention (user rulings 2026-12-19): `v<Table>` -- the
+    # denormalized CHECK/REVIEW surface for the sidecar family table;
+    # NO stripping aliases (the register's disambiguated column name is
+    # exposed as-is).
+    """CREATE VIEW IF NOT EXISTS vHistorical_rulings AS
+SELECT f.history_ordinal, f.write_id, f.ruling_name, k.ruling_state, f.ruling_body
+FROM historical_rulings f JOIN historical_ruling_states k
+  ON k.ruling_state_ordinal = f.ruling_state_ordinal""",
     # The field sweep (2026-12-18, scratch/HISTORY_FIELD_SWEEP.md) found
     # the ONE fourth-bucket gap: `chain_merge.into` (the survivor's
     # uuid). The driver row's value slot carried it pre-stamp (the

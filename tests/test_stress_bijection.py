@@ -368,6 +368,11 @@ class StressBijection(unittest.TestCase):
                        "freeform_pending, freeform_total, freeform_next, "
                        "freeform_last, freeform_due, freeform_priority "
                        "FROM vOpen_items"),
+        # rulings (normalization pass 2): the snapshot reads vRulings so
+        # the state slot stays at the VALUE level (the view
+        # denormalizes the register ordinal back to its TEXT)
+        "rulings": ("SELECT ruling_id, ruling_name, ruling_state, "
+                    "ruling_body, created, updated FROM vRulings"),
     }
 
     def _snapshot(self):
