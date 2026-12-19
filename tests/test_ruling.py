@@ -61,7 +61,7 @@ SPLIT_STAMP = "[PHASE 2][COMPLETE]"
 
 # the blade family's stamp (Phase 2 visit 5: the blade op rows are
 # stamped COMPLETE -- confirmed 2026-12-09; the payload -- chain_id +
-# blade_id + blade_text + reordered -- rides historical_blades)
+# blade_id + blade_body + reordered -- rides historical_blades)
 BLADE_STAMP = "[PHASE 2][COMPLETE]"
 
 # the intention family's stamp (COMPLETE -- confirmed 2026-12-06; the

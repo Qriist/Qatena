@@ -40,7 +40,7 @@ MERGE_STAMP = "[PHASE 2][COMPLETE]"  # flipped at the user confirmation
 # 2026-12-07 (the visit's intent pass settled; rows 10/11 OK)
 # Phase 2 visit 5 (the blade family): the blade_insert / edit / move /
 # delete rows carry the IN_DISCUSSION stamp in the value slots; the
-# payload (chain_id + blade_id + blade_text + reordered) rides
+# payload (chain_id + blade_id + blade_body + reordered) rides
 # historical_blades, 1:1 with the claiming row (the twin,
 # historical_blade_order, fires ONLY for genuine rebuilds -- tail
 # appends / deletes / landings write zero twin rows).
@@ -212,12 +212,12 @@ class Base(unittest.TestCase):
     def blade_family_rows(self, key, history_id=None):
         """The sidecar's historical_blades rows (the visit-5
         blade family: the live blades value-address mirror + the
-        reordered flag) as (history_ordinal, chain_id, blade_id, blade_text,
+        reordered flag) as (history_ordinal, chain_id, blade_id, blade_body,
         reordered) in rowid (insertion) order; optionally filtered on
         the anchor history_ordinal."""
         conn = db.connect(self.sidecar_path(key))
         try:
-            sql = ("SELECT history_ordinal, chain_id, blade_id, blade_text, "
+            sql = ("SELECT history_ordinal, chain_id, blade_id, blade_body, "
                    "reordered FROM historical_blades WHERE 1=1")
             args = []
             if history_id is not None:

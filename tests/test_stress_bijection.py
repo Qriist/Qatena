@@ -262,7 +262,7 @@ class StressBijection(unittest.TestCase):
                 bid = new_uuid7()
                 conn.execute(
                     "INSERT INTO blades "
-                    "(blade_id, chain_id, text, created, updated) VALUES (?, ?, ?, ?, ?)",
+                    "(blade_id, chain_id, blade_body, created, updated) VALUES (?, ?, ?, ?, ?)",
                     (bid, self.chain_ids[c], self._text(rng, pools), now, now))
                 conn.execute(
                     "INSERT INTO blade_order (chain_id, blade_id, blade_pos) "
@@ -1270,10 +1270,10 @@ class StressBijection(unittest.TestCase):
                     {"id": b14,
                      "text": f"the {target} again {self._next_nonce()}"},
                     {})
-        b15 = self._q("SELECT blade_id, text FROM blades WHERE blade_id = ?",
+        b15 = self._q("SELECT blade_id, blade_body FROM blades WHERE blade_id = ?",
                       (self._first_blade(),))
         self._write("S15 blade_edit identical text (zero-event)",
-                    "blade_edit", {"id": b15["blade_id"], "text": b15["text"]}, {})
+                    "blade_edit", {"id": b15["blade_id"], "text": b15["blade_body"]}, {})
         src = self._chain_with(2)
         dst = self._other_chain(src)
         bid16 = self._orders(src)[0]

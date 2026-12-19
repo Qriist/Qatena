@@ -5,7 +5,7 @@ from helpers import QatenaTestCase, UUID_RE
 
 # Phase 2 visit 5 (the blade family): the four blade tokens carry the
 # IN_DISCUSSION stamp in the history row's value slots; the payload
-# (chain_id + blade_id + blade_text + reordered) rides
+# (chain_id + blade_id + blade_body + reordered) rides
 # historical_blades, 1:1 with the claiming row.
 BLADE_STAMP = "[PHASE 2][COMPLETE]"
 

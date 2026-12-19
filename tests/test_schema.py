@@ -587,7 +587,7 @@ class SidecarDdl(unittest.TestCase):
         self.assertEqual(
             list(cols),
             ["history_ordinal", "write_id", "chain_id", "blade_id",
-             "blade_text", "reordered"])
+             "blade_body", "reordered"])
         self.assertEqual(cols["write_id"], "TEXT(36)")
         self.assertEqual(cols["chain_id"], "TEXT(36)")
         self.assertEqual(cols["blade_id"], "TEXT(36)")
@@ -596,7 +596,7 @@ class SidecarDdl(unittest.TestCase):
         self.assertEqual(notnull["write_id"], 1)
         self.assertEqual(notnull["chain_id"], 1)
         self.assertEqual(notnull["blade_id"], 1)
-        self.assertEqual(notnull["blade_text"], 1)
+        self.assertEqual(notnull["blade_body"], 1)
         self.assertEqual(notnull["reordered"], 1)
 
     def test_historical_blades_pk_and_fk(self):

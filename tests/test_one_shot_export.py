@@ -78,7 +78,7 @@ class OneShotExportTests(QatenaTestCase):
         sql = "SELECT blade_id FROM blades WHERE chain_id = ?"
         args = [chain_id]
         if text is not None:
-            sql += " AND text = ?"
+            sql += " AND blade_body = ?"
             args.append(text)
         return self.conn.execute(sql + " ORDER BY blade_id LIMIT 1", args).fetchone()["blade_id"]
 

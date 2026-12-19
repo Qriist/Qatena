@@ -31,7 +31,7 @@ STATEMENTS = [
     """CREATE TABLE IF NOT EXISTS blades (
   blade_id TEXT(36) NOT NULL PRIMARY KEY,          -- UUIDv7
   chain_id TEXT(36) NOT NULL REFERENCES chains(chain_id) ON DELETE CASCADE,
-  text     TEXT    NOT NULL,
+  blade_body TEXT    NOT NULL,
   created  INTEGER NOT NULL,
   updated  INTEGER NOT NULL
 )""",
@@ -511,7 +511,7 @@ SIDECAR_STATEMENTS = [
     write_id   TEXT(36) NOT NULL,
     chain_id   TEXT(36) NOT NULL,
     blade_id   TEXT(36) NOT NULL,
-    blade_text TEXT NOT NULL,
+    blade_body TEXT NOT NULL,
     reordered  INTEGER NOT NULL DEFAULT 0
 )""",
     # Phase 2 visit 6 (the reblade family, ruled 2026-12-09): the FLOOR

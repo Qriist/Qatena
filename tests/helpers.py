@@ -399,7 +399,7 @@ class QatenaTestCase(unittest.TestCase):
 
     def blade_family_rows(self, history_id=None):
         """The sidecar's historical_blades rows as
-        (history_ordinal, chain_id, blade_id, blade_text, reordered) in
+        (history_ordinal, chain_id, blade_id, blade_body, reordered) in
         rowid (insertion) order -- the Phase 2 visit 5 family rows
         (ruled 2026-12-07, the live blades value-address mirror +
         the reordered flag), 1:1 with the claiming main row via the
@@ -409,7 +409,7 @@ class QatenaTestCase(unittest.TestCase):
         (ruled 2026-12-05). Empty when attach_sidecar was never called."""
         if getattr(self, "_sidecar", None) is None:
             return []
-        sql = ("SELECT history_ordinal, chain_id, blade_id, blade_text, "
+        sql = ("SELECT history_ordinal, chain_id, blade_id, blade_body, "
                "reordered FROM hist.historical_blades WHERE 1=1")
         args = []
         if history_id is not None:

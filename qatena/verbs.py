@@ -155,7 +155,7 @@ def _reblade_dict(row):
 
 def _ordered_blades(conn, chain_id):
     return conn.execute(
-        "SELECT b.blade_id AS id, b.text AS text, o.blade_pos AS pos "
+        "SELECT b.blade_id AS id, b.blade_body AS text, o.blade_pos AS pos "
         "FROM blades b "
         "JOIN blade_order o ON o.chain_id = b.chain_id AND o.blade_id = b.blade_id "
         "WHERE b.chain_id = ? ORDER BY o.blade_pos",
@@ -398,7 +398,7 @@ def _mint_events(conn, write_id, tx):
         # the blade family (visit 5) -- `blade / insert`, `blade /
         # edit`, `blade / move`, `blade / delete` ->
         # historical_blades (the live-row mirror: chain_id +
-        # blade_id + blade_text + the reordered flag -- every claiming
+        # blade_id + blade_body + the reordered flag -- every claiming
         # row gets exactly one family row, PK 1:1); the ruling family
         # (visit 7) -- `ruling / put` CONTENT rows (field 'name') ->
         # historical_rulings (ruling_name / state / body -- the wide
@@ -464,7 +464,7 @@ def _mint_events(conn, write_id, tx):
                 conn.execute(
                     "INSERT INTO hist.historical_blades "
                     "(history_ordinal, write_id, chain_id, blade_id, "
-                    "blade_text, reordered) VALUES (?, ?, ?, ?, ?, ?)",
+                    "blade_body, reordered) VALUES (?, ?, ?, ?, ?, ?)",
                     (hid, write_id, *family))
             elif op in (_op_token("reblade_put"),
                         _op_token("reblade_delete")):
@@ -1538,7 +1538,7 @@ def _h_blade_insert(conn, args, tx):
         )
     bid = new_uuid7()
     conn.execute(
-        "INSERT INTO blades (blade_id, chain_id, text, created, updated) VALUES (?, ?, ?, ?, ?)",
+        "INSERT INTO blades (blade_id, chain_id, blade_body, created, updated) VALUES (?, ?, ?, ?, ?)",
         (bid, cid, text, tx.now, tx.now),
     )
     # Shift gate (visit 5, ruled 2026-12-07): a mid-chain insert shifts
@@ -1613,14 +1613,14 @@ def _h_blade_edit(conn, args, tx):
     # ZERO-EVENT write -- nothing updates, nothing mints (a successful
     # write modifying no in-scope row). The header `updated` sidekick
     # rides only on that actual change.
-    text_changed = row["text"] != text
+    text_changed = row["blade_body"] != text
     if text_changed or deleted:
         conn.execute(
-            "UPDATE blades SET text = ?, updated = ? WHERE blade_id = ?",
+            "UPDATE blades SET blade_body = ?, updated = ? WHERE blade_id = ?",
             (text, tx.now, bid))
         idx = len(tx.revisions)
         if text_changed:
-            _rev(tx, bid, "text", row["text"], text)   # the primary
+            _rev(tx, bid, "text", row["blade_body"], text)   # the primary
         else:
             # a state-changing edit with identical text (stale-ref
             # reconciliation only): the row was modified -> the verb still
@@ -1680,7 +1680,7 @@ def _h_blade_move(conn, args, tx):
         # no timestamp bumps. The zero-event shape of the no-op
         # chain_put / identical-text blade_edit: the write_id stays
         # minted-but-unrecorded and is returned by _run_write.
-        return {"blade": {"id": bid, "pos": index, "text": row["text"],
+        return {"blade": {"id": bid, "pos": index, "text": row["blade_body"],
                           "chain_id": dst_cid}}
     if dst_cid != src_cid:
         conn.execute(
@@ -1721,7 +1721,7 @@ def _h_blade_move(conn, args, tx):
                 (dst_cid, bid, index),
             )
         conn.execute("UPDATE chains SET updated = ? WHERE chain_id = ?", (tx.now, dst_cid))
-        tx.families[idx] = (dst_cid, bid, row["text"],
+        tx.families[idx] = (dst_cid, bid, row["blade_body"],
                             int(src_shift or dst_shift))
         if touched:
             tx.snapshot_order(conn, touched)
@@ -1736,7 +1736,7 @@ def _h_blade_move(conn, args, tx):
         # a post-J1 same-chain move ALWAYS shifts at least one existing
         # blade (index != the blade's current position) -- genuine
         # rebuild, reordered=1 (the shift gate's same-chain leg).
-        tx.families[idx] = (dst_cid, bid, row["text"], 1)
+        tx.families[idx] = (dst_cid, bid, row["blade_body"], 1)
         dst_ids = [b for b in pre_src if b != bid]
         dst_ids.insert(index, bid)
         _rebuild_order(conn, dst_cid, dst_ids)
@@ -1749,7 +1749,7 @@ def _h_blade_move(conn, args, tx):
             (dst_cid,))]
         if post != pre_dst:
             tx.snapshot_order(conn, [dst_cid])
-    return {"blade": {"id": bid, "pos": index, "text": row["text"], "chain_id": dst_cid}}
+    return {"blade": {"id": bid, "pos": index, "text": row["blade_body"], "chain_id": dst_cid}}
 
 
 def _h_blade_delete(conn, args, tx):
@@ -1785,12 +1785,12 @@ def _h_blade_delete(conn, args, tx):
     conn.execute("DELETE FROM reblades WHERE src_uuid = ?", (bid,))  # outgoing
     conn.execute("DELETE FROM blades WHERE blade_id = ?", (bid,))
     idx = len(tx.revisions)
-    _rev(tx, bid, "text", row["text"], None)
+    _rev(tx, bid, "text", row["blade_body"], None)
     # family row (visit 5, ruled 2026-12-07): delete mints its family row
     # SPECIFICALLY for the reorder flag; the text slot carries the DYING
     # text (the lossless copy stands in the blade's own insert/edit rows
     # -- a blade cannot be deleted without one).
-    tx.families[idx] = (cid, bid, row["text"], int(reordered))
+    tx.families[idx] = (cid, bid, row["blade_body"], int(reordered))
     remaining = [b["id"] for b in _ordered_blades(conn, cid)]
     if reordered:
         _rebuild_order(conn, cid, remaining)
@@ -2393,7 +2393,7 @@ def _h_get(conn, args):
         size = len(rec["blades"])
     else:
         row = conn.execute(
-            "SELECT b.blade_id AS id, b.chain_id, b.text, b.created, b.updated, h.chain_name AS chain_name "
+            "SELECT b.blade_id AS id, b.chain_id, b.blade_body AS text, b.created, b.updated, h.chain_name AS chain_name "
             "FROM blades b JOIN chains h ON h.chain_id = b.chain_id WHERE b.blade_id = ?",
             (uid,),
         ).fetchone()
@@ -2433,7 +2433,7 @@ _SEARCH_SPACES = ("chain", "blade", "intention", "open_item", "ruling", "log")
 # space -> (table, value column, name column) probes
 _SEARCH_SOURCES = {
     "chain": [("chains", "chain_name", "chain_name")],
-    "blade": [("blades", "text", "chain_name")],
+    "blade": [("blades", "blade_body", "chain_name")],
     "intention": [("intentions", "intention_name", "intention_name")],
     "open_item": [("open_items", "open_item_name", "open_item_name"), ("open_items", "text", "open_item_name")],
     "ruling": [("rulings", "ruling_name", "ruling_name"), ("rulings", "body", "ruling_name")],

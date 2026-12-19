@@ -87,11 +87,11 @@ class Base(unittest.TestCase):
             "INSERT INTO chain_intention_map (chain_id, intention_id) "
             "VALUES (?,?)", (f["chain"], f["intention"]))
         conn.execute(
-            "INSERT INTO blades (blade_id, chain_id, text, created, "
+            "INSERT INTO blades (blade_id, chain_id, blade_body, created, "
             "updated) VALUES (?,?,?,?,?)", (f["blade1"], f["chain"],
             "first blade", now, now))
         conn.execute(
-            "INSERT INTO blades (blade_id, chain_id, text, created, "
+            "INSERT INTO blades (blade_id, chain_id, blade_body, created, "
             "updated) VALUES (?,?,?,?,?)", (f["blade2"], f["chain"],
             "second blade", now, now))
         conn.execute(
