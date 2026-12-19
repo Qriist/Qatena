@@ -436,7 +436,7 @@ class QatenaTestCase(unittest.TestCase):
 
     def reblade_family_rows(self, history_id=None):
         """The sidecar's historical_reblades rows as
-        (history_ordinal, kind, dst_uuid, note) in rowid (insertion) order --
+        (history_ordinal, reblade_kind, dst_uuid, note) in rowid (insertion) order --
         the Phase 2 visit 6 family rows (ruled 2026-12-09: the FLOOR
         shape for all reblades -- the basic family first, rulings
         ignored this pass), 1:1 with the claiming main row via the
@@ -453,7 +453,7 @@ class QatenaTestCase(unittest.TestCase):
         # denormalizes the ordinal back to the register's TEXT value.
         # Views carry no rowid; the family PK is a rowid alias, so
         # ordering by history_ordinal reproduces insertion order.
-        sql = ("SELECT history_ordinal, kind, dst_uuid, "
+        sql = ("SELECT history_ordinal, reblade_kind, dst_uuid, "
                "note FROM hist.vHistorical_reblades "
                "WHERE 1=1")
         args = []
@@ -524,15 +524,17 @@ class QatenaTestCase(unittest.TestCase):
     def reblades(self, **where):
         # read through vReblades (the `v<Table>` view convention, user
         # ruling 2026-12-19): the view denormalizes the ordinal back to
-        # the register's TEXT value (the `kind` kwarg filters on the
-        # VALUE, mirroring the API's value-level vocabulary).
-        sql = ("SELECT src_uuid, dst_uuid, kind, note, "
+        # the register's TEXT value under the view's DISAMBIGUATED
+        # column name `reblade_kind` (the `kind` kwarg keeps the API's
+        # value-level vocabulary; it filters on that column).
+        sql = ("SELECT src_uuid, dst_uuid, reblade_kind, note, "
                "created FROM vReblades "
                "WHERE 1=1")
         args = []
         for col in ("src_uuid", "dst_uuid", "kind"):
             if col in where:
-                sql += " AND %s=?" % col
+                colname = "reblade_kind" if col == "kind" else col
+                sql += " AND %s=?" % colname
                 args.append(where[col])
         return [tuple(r) for r in self.conn.execute(sql + " ORDER BY 1,2,3", tuple(args))]
 

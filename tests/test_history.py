@@ -247,8 +247,8 @@ class Base(unittest.TestCase):
     def reblade_family_rows(self, key, history_id=None):
         """The sidecar's historical_reblades rows (the visit-6 reblade
         family: the FLOOR shape for all reblades -- the basic family
-        first, rulings ignored this pass) as (history_ordinal, kind,
-        dst_uuid, note) in rowid (insertion) order; optionally filtered
+        first, rulings ignored this pass) as (history_ordinal,
+        reblade_kind, dst_uuid, note) in rowid (insertion) order; optionally filtered
         on the anchor history_ordinal."""
         conn = db.connect(self.sidecar_path(key))
         try:
@@ -257,7 +257,7 @@ class Base(unittest.TestCase):
             # the ordinal back to the register's TEXT value. Views carry
             # no rowid; the family PK is a rowid alias, so ordering by
             # history_ordinal reproduces insertion order.
-            sql = ("SELECT history_ordinal, kind, dst_uuid, "
+            sql = ("SELECT history_ordinal, reblade_kind, dst_uuid, "
                    "note FROM vHistorical_reblades "
                    "WHERE 1=1")
             args = []
@@ -1003,7 +1003,7 @@ class ChainMinting(Base):
             self.assertEqual(
                 [(r["src_uuid"], r["dst_uuid"]) for r in conn.execute(
                     "SELECT src_uuid, dst_uuid FROM vReblades "
-                    "WHERE kind = 'name-ref'")],
+                    "WHERE reblade_kind = 'name-ref'")],
                 [(b1, sid)])
         finally:
             conn.close()

@@ -89,8 +89,12 @@ STATEMENTS = [
     # value: the CHECK/REVIEW surfaces read the views and expect plain
     # text ("checking against ordinals ... doesn't tell us if we're
     # storing correctly"). Production rendering keeps the JOIN shape.
+    # NO stripping aliases: the view exposes the register's
+    # DISAMBIGUATED column name as-is (user correction 2026-12-19:
+    # "don't strip away the type label in the view. That completely
+    # defeats the renames we did" -- `reblade_kind`, never `kind`).
     """CREATE VIEW IF NOT EXISTS vReblades AS
-SELECT r.src_uuid, r.dst_uuid, k.reblade_kind AS kind, r.note, r.created
+SELECT r.src_uuid, r.dst_uuid, k.reblade_kind, r.note, r.created
 FROM reblades r JOIN reblade_kinds k
   ON k.reblade_kind_ordinal = r.reblade_kind_ordinal""",
     "CREATE INDEX IF NOT EXISTS idx_reblades_dst ON reblades (dst_uuid)",
@@ -590,9 +594,11 @@ SIDECAR_STATEMENTS = [
     # The view convention (user ruling 2026-12-19): `v<Table>` -- the
     # denormalized CHECK/REVIEW surface for the sidecar family table
     # (the battery's family checks read the view; the pins stay
-    # value-shaped). Production rendering keeps the JOIN shape.
+    # value-shaped). Production rendering keeps the JOIN shape. NO
+    # stripping aliases -- the register's disambiguated column name
+    # (`reblade_kind`) is exposed as-is (the user's correction).
     """CREATE VIEW IF NOT EXISTS vHistorical_reblades AS
-SELECT f.history_ordinal, f.write_id, k.reblade_kind AS kind, f.dst_uuid, f.note
+SELECT f.history_ordinal, f.write_id, k.reblade_kind, f.dst_uuid, f.note
 FROM historical_reblades f JOIN historical_reblade_kinds k
   ON k.reblade_kind_ordinal = f.reblade_kind_ordinal""",
     # Phase 2 visit 7 (the ruling family, ruled 2026-12-18): the WIDE
