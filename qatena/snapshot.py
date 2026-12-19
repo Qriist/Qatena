@@ -123,7 +123,11 @@ def compute_mythos(conn, key):
     ]
     spaces["open_items"] = [
         {"id" if k == "open_item_id" else k: v for k, v in _rec(r).items()}
-        for r in conn.execute("SELECT * FROM open_items ORDER BY created, open_item_id")
+        for r in conn.execute(
+            "SELECT open_item_id AS open_item_id, open_item_name AS name, "
+            "state, text, created, updated, freeform_current, freeform_pending, "
+            "freeform_total, freeform_next, freeform_last, freeform_due, "
+            "freeform_priority FROM open_items ORDER BY created, open_item_id")
     ]
     spaces["rulings"] = [
         {"id" if k == "ruling_id" else k: v for k, v in _rec(r).items()}
@@ -605,7 +609,7 @@ def import_mythos(vambrace_path, key, payload, source_path, saga=None):
             for rec in spaces["open_items"]:
                 _need(rec, "open_items", "state")
                 conn.execute(
-                    "INSERT OR IGNORE INTO open_item_states (name) VALUES (?)",
+                    "INSERT OR IGNORE INTO open_item_states (open_item_state) VALUES (?)",
                     (rec["state"],))
             for rec in spaces["rulings"]:
                 _need(rec, "rulings", "state")
@@ -684,7 +688,7 @@ def import_mythos(vambrace_path, key, payload, source_path, saga=None):
                 _need(rec, "open_items", "id", "name", "state", "created",
                       "updated")
                 conn.execute(
-                    "INSERT INTO open_items (open_item_id, name, state, text, created, "
+                    "INSERT INTO open_items (open_item_id, open_item_name, state, text, created, "
                     "updated, freeform_current, freeform_pending, "
                     "freeform_total, freeform_next, freeform_last, "
                     "freeform_due, freeform_priority) "

@@ -5,7 +5,7 @@ Loaded alias registry (name column of every entity space):
   intentions.intention_name -> space "intention"  (no_autolink = 1 rows excluded
   entirely - a flagged intention silences BOTH the exact-mint and the
   candidate suggestion, not merely minting)
-  open_items.name     -> space "open_item"
+  open_items.open_item_name -> space "open_item"
 
 Rulings are NOT autolink targets (ruled 2026-12-03): ruling parentage is the
 explicit `ruled-at` edge family (the ruling verb), never word-boundary
@@ -32,7 +32,7 @@ def load_aliases(conn) -> list:
         SELECT chain_name AS alias, chain_id AS id, 'chain' AS space FROM chains
         UNION ALL SELECT intention_name, intention_id AS id, 'intention' FROM intentions
         WHERE no_autolink = 0
-        UNION ALL SELECT name,   open_item_id AS id, 'open_item' FROM open_items
+        UNION ALL SELECT open_item_name,   open_item_id AS id, 'open_item' FROM open_items
         """
     ).fetchall()
     return [{"alias": r["alias"], "id": r["id"], "space": r["space"]} for r in rows]

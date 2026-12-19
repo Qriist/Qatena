@@ -273,7 +273,7 @@ class StressBijection(unittest.TestCase):
             oid = new_uuid7()
             name = f"Task {WORDS[o % 40]} {o:02d}"
             conn.execute(
-                "INSERT INTO open_items (open_item_id, name, state, text, created, updated, "
+                "INSERT INTO open_items (open_item_id, open_item_name, state, text, created, updated, "
                 "freeform_current, freeform_pending, freeform_total, "
                 "freeform_next, freeform_last, freeform_due, freeform_priority) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -1436,7 +1436,7 @@ class StressBijection(unittest.TestCase):
                     {"action": "put", "name": "Stress Task One",
                      "state": "shelved"}, {})
         oiid = self._q(
-            "SELECT open_item_id FROM open_items WHERE name = 'Stress Task One'")["open_item_id"]
+            "SELECT open_item_id FROM open_items WHERE open_item_name = 'Stress Task One'")["open_item_id"]
         oi_tgt = self._first_chain()
         self._write("S29a reblade_put (outgoing from the open item)",
                     "reblade_put",
@@ -1562,7 +1562,7 @@ class StressBijection(unittest.TestCase):
                     "blade_delete", {"id": rb1},
                     {"touched": [rk2]})
         rk3 = self._q(
-            "SELECT open_item_id FROM open_items ORDER BY name LIMIT 1")["open_item_id"]
+            "SELECT open_item_id FROM open_items ORDER BY open_item_name LIMIT 1")["open_item_id"]
         self._write("R14 ruling put (under an open item)", "ruling",
                     {"action": "put", "name": "Stress Ruling Item",
                      "parents": [rk3]},
@@ -1621,9 +1621,9 @@ class StressBijection(unittest.TestCase):
                     {"chain": hb1, "text": txt(),
                      "rulings": [{"name": "Host Rule C"}]},
                     {"touched": [hb1], "r_touched": ["__host__"]})
-        hoi = self._q("SELECT open_item_id FROM open_items ORDER BY name LIMIT 1")["open_item_id"]
-        hoin = self._q("SELECT name FROM open_items WHERE open_item_id = ?",
-                       (hoi,))["name"]
+        hoi = self._q("SELECT open_item_id FROM open_items ORDER BY open_item_name LIMIT 1")["open_item_id"]
+        hoin = self._q("SELECT open_item_name FROM open_items WHERE open_item_id = ?",
+                       (hoi,))["open_item_name"]
         self._write("R20 open_item put (host-side ruling: an existing "
                     "entry's state change claims its O1 row)", "open_item",
                     {"action": "put", "name": hoin,
@@ -1761,9 +1761,9 @@ class StressBijection(unittest.TestCase):
                             {"id": c}, {"touched": []})
             elif action == "oi_put":
                 name = self._q(
-                    "SELECT name, state FROM open_items ORDER BY name LIMIT 1"
+                    "SELECT open_item_name, state FROM open_items ORDER BY open_item_name LIMIT 1"
                 )
-                args = {"action": "put", "name": name["name"]}
+                args = {"action": "put", "name": name["open_item_name"]}
                 if rng.random() < 0.5:
                     args["state"] = name["state"]  # no-op
                 else:

@@ -99,7 +99,7 @@ class SeededRegisters(QatenaTestCase):
                   "conflict", "depends-on", "ruled-at"})
 
     def test_open_item_states_exact(self):
-        got = {r["name"] for r in self.conn.execute("SELECT name FROM open_item_states")}
+        got = {r["open_item_state"] for r in self.conn.execute("SELECT open_item_state FROM open_item_states")}
         self.assertEqual(got, {"open", "shelved", "resolved"})
 
     def test_ruling_states_exact(self):
@@ -140,11 +140,16 @@ class OpenItemsFreeform(QatenaTestCase):
     )
 
     # Pre-change open_items DDL, verbatim from git show HEAD:qatena/schema.py
-    # (HEAD 7227558, before the freeform columns landed).
+    # (HEAD 7227558, before the freeform columns landed); the name column
+    # re-points to `open_item_name` and the register FK to
+    # `open_item_state` (the 2026-12-18 name-family rename) so the
+    # post-migration table matches the live shape the migrations target
+    # (the entity-PK `id` stays -- that rename deliberately has no
+    # migration machinery)
     LEGACY_OPEN_ITEMS = """CREATE TABLE open_items (
   id      TEXT(36) NOT NULL PRIMARY KEY,
-  name    TEXT    NOT NULL UNIQUE COLLATE NOCASE,
-  state   TEXT    NOT NULL REFERENCES open_item_states(name),
+  open_item_name    TEXT    NOT NULL UNIQUE COLLATE NOCASE,
+  state   TEXT    NOT NULL REFERENCES open_item_states(open_item_state),
   text    TEXT,
   created INTEGER NOT NULL,
   updated INTEGER NOT NULL
@@ -173,14 +178,14 @@ class OpenItemsFreeform(QatenaTestCase):
         # must add all seven in place, and a second run must no-op.
         con = db.connect(os.path.join(self._tmp, "legacy.db"))
         con.execute(
-            "CREATE TABLE open_item_states (name TEXT NOT NULL PRIMARY KEY)")
+            "CREATE TABLE open_item_states (open_item_state TEXT NOT NULL PRIMARY KEY)")
         con.execute(
-            "INSERT INTO open_item_states (name) "
+            "INSERT INTO open_item_states (open_item_state) "
             "VALUES ('open'), ('shelved'), ('resolved')")
         con.execute(self.LEGACY_OPEN_ITEMS)
         self.assertEqual(
             [c for c in self._columns(con)],
-            ["id", "name", "state", "text", "created", "updated"])
+            ["id", "open_item_name", "state", "text", "created", "updated"])
         schema.bootstrap(con)
         cols = self._columns(con)
         for name, decl in self.FREEFORM:
@@ -195,9 +200,9 @@ class OpenItemsFreeform(QatenaTestCase):
         # two in place, and a second run must no-op.
         con = db.connect(os.path.join(self._tmp, "post_five.db"))
         con.execute(
-            "CREATE TABLE open_item_states (name TEXT NOT NULL PRIMARY KEY)")
+            "CREATE TABLE open_item_states (open_item_state TEXT NOT NULL PRIMARY KEY)")
         con.execute(
-            "INSERT INTO open_item_states (name) "
+            "INSERT INTO open_item_states (open_item_state) "
             "VALUES ('open'), ('shelved'), ('resolved')")
         con.execute(self.LEGACY_OPEN_ITEMS)
         for name, decl in self.FREEFORM[:5]:

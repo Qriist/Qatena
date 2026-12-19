@@ -199,7 +199,7 @@ class QatenaTestCase(unittest.TestCase):
 
     def open_item_family_rows(self, history_id=None):
         """The sidecar's historical_open_items rows as
-        (history_ordinal, name, state, text, freeform_current,
+        (history_ordinal, open_item_name, state, text, freeform_current,
         freeform_pending, freeform_total, freeform_next, freeform_last,
         freeform_due, freeform_priority) in rowid (insertion) order --
         the Phase 2 visit 2 family rows (ruled 2026-12-05, wide
@@ -214,7 +214,7 @@ class QatenaTestCase(unittest.TestCase):
         called."""
         if getattr(self, "_sidecar", None) is None:
             return []
-        sql = ("SELECT history_ordinal, name, state, text, "
+        sql = ("SELECT history_ordinal, open_item_name, state, text, "
                "freeform_current, freeform_pending, freeform_total, "
                "freeform_next, freeform_last, freeform_due, "
                "freeform_priority "
@@ -557,7 +557,7 @@ class QatenaTestCase(unittest.TestCase):
     def insert_open_item(self, name, state="open", text=None):
         oid, now = new_uuid7(), self._now()
         self.conn.execute(
-            "INSERT INTO open_items (open_item_id,name,state,text,created,updated) VALUES (?,?,?,?,?,?)",
+            "INSERT INTO open_items (open_item_id,open_item_name,state,text,created,updated) VALUES (?,?,?,?,?,?)",
             (oid, name, state, text, now, now))
         return oid
 

@@ -55,7 +55,7 @@ _ENDPOINTS = (
     ("chain", "chains", "chain_name"),
     ("intention", "intentions", "intention_name"),
     ("blade", "blades", None),   # no name column; reported as its chain's name
-    ("open_item", "open_items", "name"),
+    ("open_item", "open_items", "open_item_name"),
     ("ruling", "rulings", "name"),
 )
 
@@ -436,7 +436,7 @@ def _mint_events(conn, write_id, tx):
             elif op == _op_token("open_item", "put"):
                 conn.execute(
                     "INSERT INTO hist.historical_open_items "
-                    "(history_ordinal, write_id, name, state, text, "
+                    "(history_ordinal, write_id, open_item_name, state, text, "
                     "freeform_current, freeform_pending, freeform_total, "
                     "freeform_next, freeform_last, freeform_due, "
                     "freeform_priority) "
@@ -1984,7 +1984,7 @@ def _oi_column(field):
 def _oi_family_row(row):
     """The historical_open_items payload for a put that claims this
     item's row (ruled 2026-12-05, wide snapshot): the COMPLETE POST-PUT
-    image of the row's ten content columns (name / state / text /
+    image of the row's ten content columns (open_item_name / state / text /
     freeform_*) as they stand AFTER the put, whether or not this put
     touched them -- the recorded datum is the state after the verb, not
     the delta (the historical_blade_order species). A clear records
@@ -1994,7 +1994,7 @@ def _oi_family_row(row):
     all ten columns supplied (NULL where the snapshot is NULL); the
     live verb's presence-masked diffing absorbs the unchanged columns
     and reproduces exactly the changed ones, clears included."""
-    return (row["name"], row["state"], row["text"],
+    return (row["open_item_name"], row["state"], row["text"],
             row["freeform_current"], row["freeform_pending"],
             row["freeform_total"], row["freeform_next"], row["freeform_last"],
             row["freeform_due"], row["freeform_priority"])
@@ -2007,8 +2007,8 @@ def _oi_check_state(conn, state):
         raise VerbError("validation_failed", "state is not clearable (explicit null rejected)")
     if not isinstance(state, str):
         raise VerbError("validation_failed", "state must be a string")
-    if conn.execute("SELECT 1 FROM open_item_states WHERE name = ?", (state,)).fetchone() is None:
-        known = [r["name"] for r in conn.execute("SELECT name FROM open_item_states ORDER BY name")]
+    if conn.execute("SELECT 1 FROM open_item_states WHERE open_item_state = ?", (state,)).fetchone() is None:
+        known = [r["open_item_state"] for r in conn.execute("SELECT open_item_state FROM open_item_states ORDER BY open_item_state")]
         raise VerbError("validation_failed", f"unknown state {state!r} (known: {known})")
     return state
 
@@ -2047,7 +2047,7 @@ def _oi_render(row):
         v = row[k]
         if v is None:
             continue
-        out["id" if k == "open_item_id" else k] = (
+        out[{"open_item_id": "id", "open_item_name": "name"}.get(k, k)] = (
             ns_to_iso(v) if k in ("created", "updated") else v)
     return out
 
@@ -2099,7 +2099,7 @@ def _h_open_item_put(conn, args, tx):
             # name; an id-addressed put never mints).
             raise VerbError("not_found", f"id {i} does not resolve to an open item")
     elif name is not None:
-        row = conn.execute("SELECT * FROM open_items WHERE name = ?", (name,)).fetchone()
+        row = conn.execute("SELECT * FROM open_items WHERE open_item_name = ?", (name,)).fetchone()
 
     state, sets = _oi_validate_fields(conn, args)
 
@@ -2109,7 +2109,7 @@ def _h_open_item_put(conn, args, tx):
         oid = new_uuid7()
         final_state = state if state is not None else "open"
         conn.execute(
-            "INSERT INTO open_items (open_item_id, name, state, text, created, updated, "
+            "INSERT INTO open_items (open_item_id, open_item_name, state, text, created, updated, "
             "freeform_current, freeform_pending, freeform_total, "
             "freeform_next, freeform_last, freeform_due, freeform_priority) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -2135,15 +2135,15 @@ def _h_open_item_put(conn, args, tx):
         oid = row["open_item_id"]
         created = False
         changed = []
-        renamed = name is not None and row["name"].casefold() != name.casefold()
+        renamed = name is not None and row["open_item_name"].casefold() != name.casefold()
         if renamed:
             # id-addressed put with a differing name = rename (as chain_put).
             dup = conn.execute(
-                "SELECT open_item_id FROM open_items WHERE name = ? AND open_item_id <> ?", (name, oid)
+                "SELECT open_item_id FROM open_items WHERE open_item_name = ? AND open_item_id <> ?", (name, oid)
             ).fetchone()
             if dup is not None:
                 raise VerbError("duplicate_name", f"open item name {name!r} is taken (id {dup['open_item_id']})")
-            changed.append(("name", name))
+            changed.append(("open_item_name", name))
         if state is not None and row["state"] != state:
             changed.append(("state", state))
         for f, v in sets.items():
@@ -2165,13 +2165,13 @@ def _h_open_item_put(conn, args, tx):
             # clear records NULL), anchored on the primary row.
             idx = len(tx.revisions)
             tx.revisions.append(
-                (tx.op, oid, "name", row["name"],
-                 name if renamed else row["name"]))
+                (tx.op, oid, "name", row["open_item_name"],
+                 name if renamed else row["open_item_name"]))
             fresh = conn.execute(
                 "SELECT * FROM open_items WHERE open_item_id = ?", (oid,)).fetchone()
             tx.families[idx] = _oi_family_row(fresh)
         # A no-op put changes nothing: no row event, updated untouched.
-        final_name = name if renamed else row["name"]
+        final_name = name if renamed else row["open_item_name"]
 
     # The host-side `rulings` array (ruled 2026-12-03, §4.2): the
     # ride-alongs FOLLOW the host's primary row (array order) -- a no-op
@@ -2208,15 +2208,15 @@ def _find_open_item(conn, args):
             raise VerbError("not_found", f"open item {i} not found")
         if n is not None:
             _need_str(n, "name")
-            if row["name"].casefold() != n.casefold():
+            if row["open_item_name"].casefold() != n.casefold():
                 raise VerbError(
                     "validation_failed",
-                    f"name {n!r} does not match open item {i} (current name {row['name']!r})",
+                    f"name {n!r} does not match open item {i} (current name {row['open_item_name']!r})",
                 )
         return row
     if n is not None:
         _need_str(n, "name")
-        row = conn.execute("SELECT * FROM open_items WHERE name = ?", (n,)).fetchone()
+        row = conn.execute("SELECT * FROM open_items WHERE open_item_name = ?", (n,)).fetchone()
         if row is None:
             raise VerbError("not_found", f"open item {n!r} not found")
         return row
@@ -2225,7 +2225,7 @@ def _find_open_item(conn, args):
 
 def _h_open_item_delete(conn, args, tx):
     row = _find_open_item(conn, args)
-    oid, oname = row["open_item_id"], row["name"]
+    oid, oname = row["open_item_id"], row["open_item_name"]
     incoming = conn.execute("SELECT * FROM reblades WHERE dst_uuid = ?", (oid,)).fetchall()
     # The ruling cascade (one of the EXACTLY three delete-verb triggers,
     # ruled 2026-12-03): the item dies as a parent; child rulings left
@@ -2364,13 +2364,20 @@ def _read_surface(args, fetch, count_total, wrap, ndjson_records=False):
     return wrap(fetch(_DEFAULT if limit is None else limit)[0])
 
 
-# get's per-table select override: the intention branch aliases the
-# renamed column back to the API's `name` key (deferred-API convention --
-# render keys stay, storage columns move).
+# get's per-table select override: the intention / open_item branches
+# alias the renamed columns back to the API's `name` key (deferred-API
+# convention -- render keys stay, storage columns move).
 _INTENTION_GET_SELECT = (
     "SELECT intention_id AS intention_id, intention_name AS name, "
     "no_autolink AS no_autolink, created AS created, updated AS updated "
     "FROM intentions")
+_OPEN_ITEM_GET_SELECT = (
+    "SELECT open_item_id AS open_item_id, open_item_name AS name, "
+    "state AS state, text AS text, created AS created, updated AS updated, "
+    "freeform_current AS freeform_current, freeform_pending AS freeform_pending, "
+    "freeform_total AS freeform_total, freeform_next AS freeform_next, "
+    "freeform_last AS freeform_last, freeform_due AS freeform_due, "
+    "freeform_priority AS freeform_priority FROM open_items")
 
 
 def _h_get(conn, args):
@@ -2392,8 +2399,9 @@ def _h_get(conn, args):
             rec, size = None, 0
             for table, idcol in (("intentions", "intention_id"),
                                 ("open_items", "open_item_id"), ("rulings", "ruling_id")):
-                sel = (_INTENTION_GET_SELECT if table == "intentions"
-                       else f"SELECT * FROM {table}")
+                sel = {"intentions": _INTENTION_GET_SELECT,
+                       "open_items": _OPEN_ITEM_GET_SELECT}.get(
+                    table, f"SELECT * FROM {table}")
                 row = conn.execute(f"{sel} WHERE {idcol} = ?", (uid,)).fetchone()
                 if row is not None:
                     rec = _bare(row)
@@ -2422,7 +2430,7 @@ _SEARCH_SOURCES = {
     "chain": [("chains", "chain_name", "chain_name")],
     "blade": [("blades", "text", "chain_name")],
     "intention": [("intentions", "intention_name", "intention_name")],
-    "open_item": [("open_items", "name", "name"), ("open_items", "text", "name")],
+    "open_item": [("open_items", "open_item_name", "open_item_name"), ("open_items", "text", "open_item_name")],
     "ruling": [("rulings", "name", "name"), ("rulings", "body", "name")],
 }
 # the timeline probe (SPEC 3.17): the sidecar's event rows -- the
@@ -2613,7 +2621,15 @@ def _h_list(conn, args):
                     for k, v in _bare(r).items()}
     elif space in ("open_item", "ruling"):
         table = {"open_item": "open_items", "ruling": "rulings"}[space]
-        select = f"SELECT * FROM {table} WHERE "
+        # 2026-12-18 naming pass: open_items' storage column renamed
+        # (name -> open_item_name); the render key stays "name"
+        # (deferred-API), so the open_item select aliases it back
+        namecol = {"open_item": "open_item_name", "ruling": "name"}[space]
+        select = (f"SELECT open_item_id, open_item_name AS name, state, text, "
+                  "created, updated, freeform_current, freeform_pending, "
+                  "freeform_total, freeform_next, freeform_last, freeform_due, "
+                  "freeform_priority FROM open_items WHERE "
+                  if space == "open_item" else f"SELECT * FROM {table} WHERE ")
         from_where = f"FROM {table} WHERE "
         order = {"open_item": "ORDER BY created, open_item_id",
                  "ruling": "ORDER BY created, ruling_id"}.get(
@@ -2622,7 +2638,7 @@ def _h_list(conn, args):
             where_parts.append("state = ?")
             params.append(filt["state"])
         if "name_prefix" in filt:
-            where_parts.append("lower(name) LIKE lower(?) ESCAPE '\\'")
+            where_parts.append(f"lower({namecol}) LIKE lower(?) ESCAPE '\\'")
             params.append(_like_escaped(str(filt["name_prefix"])) + "%")
 
         def render(r):

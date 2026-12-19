@@ -86,13 +86,13 @@ STATEMENTS = [
     "CREATE INDEX IF NOT EXISTS idx_history_refs_write ON history_refs (write_id)",
     "CREATE INDEX IF NOT EXISTS idx_history_refs_subject_uuid ON history_refs (subject_uuid, write_id)",
     """CREATE TABLE IF NOT EXISTS open_item_states (
-  name TEXT NOT NULL PRIMARY KEY
+  open_item_state TEXT NOT NULL PRIMARY KEY
 )""",
-    "INSERT OR IGNORE INTO open_item_states (name) VALUES ('open'), ('shelved'), ('resolved')",
+    "INSERT OR IGNORE INTO open_item_states (open_item_state) VALUES ('open'), ('shelved'), ('resolved')",
     """CREATE TABLE IF NOT EXISTS open_items (
   open_item_id TEXT(36) NOT NULL PRIMARY KEY,
-  name    TEXT    NOT NULL UNIQUE COLLATE NOCASE,
-  state   TEXT    NOT NULL REFERENCES open_item_states(name),
+  open_item_name    TEXT    NOT NULL UNIQUE COLLATE NOCASE,
+  state   TEXT    NOT NULL REFERENCES open_item_states(open_item_state),
   text    TEXT,
   created INTEGER NOT NULL,
   updated INTEGER NOT NULL,
@@ -395,7 +395,7 @@ SIDECAR_STATEMENTS = [
     """CREATE TABLE IF NOT EXISTS historical_open_items (
     history_ordinal INTEGER PRIMARY KEY,
     write_id          TEXT(36),
-    name              TEXT,
+    open_item_name      TEXT,
     state             TEXT,
     text              TEXT,
     freeform_current  INTEGER   DEFAULT NULL,
