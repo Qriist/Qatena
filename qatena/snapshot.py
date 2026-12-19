@@ -120,7 +120,8 @@ def compute_mythos(conn, key):
         for r in conn.execute("SELECT * FROM open_items ORDER BY created, open_item_id")
     ]
     spaces["rulings"] = [
-        _rec(r) for r in conn.execute("SELECT * FROM rulings ORDER BY created, id")
+        {"id" if k == "ruling_id" else k: v for k, v in _rec(r).items()}
+        for r in conn.execute("SELECT * FROM rulings ORDER BY created, ruling_id")
     ]
 
     payload["spaces"] = spaces
@@ -697,7 +698,7 @@ def import_mythos(vambrace_path, key, payload, source_path, saga=None):
                 _need(rec, "rulings", "id", "name", "state",
                       "created", "updated")
                 conn.execute(
-                    "INSERT INTO rulings (id, name, state, body, "
+                    "INSERT INTO rulings (ruling_id, name, state, body, "
                     "created, updated) VALUES (?, ?, ?, ?, ?, ?)",
                     (rec["id"], rec["name"], rec["state"],
                      rec.get("body"), db.iso_to_ns(rec["created"]),

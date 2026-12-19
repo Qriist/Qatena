@@ -109,7 +109,7 @@ STATEMENTS = [
 )""",
     "INSERT OR IGNORE INTO ruling_states (name) VALUES ('active'), ('retracted'), ('corrected'), ('final')",
     """CREATE TABLE IF NOT EXISTS rulings (
-  id      TEXT(36) NOT NULL PRIMARY KEY,
+  ruling_id TEXT(36) NOT NULL PRIMARY KEY,
   name    TEXT    NOT NULL UNIQUE COLLATE NOCASE,
   state   TEXT    NOT NULL REFERENCES ruling_states(name),
   body    TEXT,

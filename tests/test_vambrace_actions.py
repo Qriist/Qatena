@@ -1319,7 +1319,7 @@ class Acquire(Base):
             now = db.now_ns()
             conn.execute("BEGIN IMMEDIATE")
             conn.execute(
-                "INSERT INTO rulings (id, name, state, body, "
+                "INSERT INTO rulings (ruling_id, name, state, body, "
                 "created, updated) VALUES (?, ?, ?, ?, ?, ?)",
                 (new_uuid7(), "First Ruling", "active",
                  "ruling body", now, now))

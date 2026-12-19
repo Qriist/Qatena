@@ -564,7 +564,7 @@ class QatenaTestCase(unittest.TestCase):
     def insert_ruling(self, name, state="active", body=None):
         rid, now = new_uuid7(), self._now()
         self.conn.execute(
-            "INSERT INTO rulings (id,name,state,body,created,updated) "
+            "INSERT INTO rulings (ruling_id,name,state,body,created,updated) "
             "VALUES (?,?,?,?,?,?)",
             (rid, name, state, body, now, now))
         return rid

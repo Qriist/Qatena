@@ -165,7 +165,7 @@ IN_SCOPE = {
     "chain_intention_map": ("chain_id", "intention_id"),
     "chain_blades": ("id",),
     "open_items": ("open_item_id",),
-    "rulings": ("id",),
+    "rulings": ("ruling_id",),
     "reblades": ("src_uuid", "dst_uuid", "kind"),
 }
 EXCLUDE = ("created", "updated")  # machine columns, never content
@@ -1047,8 +1047,9 @@ class StressBijection(unittest.TestCase):
             (cid,))]
 
     def _alive(self, table, eid):
+        idcol = {"rulings": "ruling_id"}.get(table, "id")
         return self.main.execute(
-            f"SELECT 1 FROM {table} WHERE id = ?", (eid,)).fetchone() is not None
+            f"SELECT 1 FROM {table} WHERE {idcol} = ?", (eid,)).fetchone() is not None
 
     def _chain_counts(self):
         # aggregate only -- no uuid-ordered selection
@@ -1462,7 +1463,7 @@ class StressBijection(unittest.TestCase):
                      "state": "final",
                      "parents": [rpar1, rpar2]}, {})
         r1 = self._q(
-            "SELECT id FROM rulings WHERE name = 'Stress Ruling One'")["id"]
+            "SELECT ruling_id FROM rulings WHERE name = 'Stress Ruling One'")["ruling_id"]
         self._write("R4 ruling put (gained parent: O1 row + slot)",
                     "ruling",
                     {"action": "put", "id": r1,
@@ -1475,7 +1476,7 @@ class StressBijection(unittest.TestCase):
                      "parents": [r4p1, r4p2]},
                     {"r_touched": [r4p1, r4p2]})
         r4 = self._q(
-            "SELECT id FROM rulings WHERE name = 'Stress Ruling Two'")["id"]
+            "SELECT ruling_id FROM rulings WHERE name = 'Stress Ruling Two'")["ruling_id"]
         self._write("R6 ruling detach (one of two: no rescue)", "ruling",
                     {"action": "detach", "id": r4, "parents": [r4p1]},
                     {"r_touched": [r4p1]})
@@ -1582,9 +1583,9 @@ class StressBijection(unittest.TestCase):
                      "parents": [sp]},
                     {"r_touched": [sp]})
         rm = self._q(
-            "SELECT id FROM rulings WHERE name = 'Split Move R'")["id"]
+            "SELECT ruling_id FROM rulings WHERE name = 'Split Move R'")["ruling_id"]
         rs = self._q(
-            "SELECT id FROM rulings WHERE name = 'Split Stay R'")["id"]
+            "SELECT ruling_id FROM rulings WHERE name = 'Split Stay R'")["ruling_id"]
         self._write("R16 chain_split (ruling dispositions: clone + move "
                     "+ stay; the driver anchors BOTH order snapshots)",
                     "chain_split",

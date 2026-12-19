@@ -336,7 +336,7 @@ class RulingMove(QatenaTestCase):
         rid = self.verb("ruling", action="put", name="Rule",
                         parents=[c1])["id"]
         pre_updated = self.conn.execute(
-            "SELECT updated FROM rulings WHERE id = ?", (rid,)).fetchone()["updated"]
+            "SELECT updated FROM rulings WHERE ruling_id = ?", (rid,)).fetchone()["updated"]
         before = self.log_count()
         pre = self.max_history_id()
         res = self.verb("ruling", action="move", id=rid, to_parent=c2)
@@ -364,7 +364,7 @@ class RulingMove(QatenaTestCase):
             [(anchor, wid, c2, rid, 0)])
         # the rulings row is UNMODIFIED (parentage is not content)
         post_updated = self.conn.execute(
-            "SELECT updated FROM rulings WHERE id = ?", (rid,)).fetchone()["updated"]
+            "SELECT updated FROM rulings WHERE ruling_id = ?", (rid,)).fetchone()["updated"]
         self.assertEqual(pre_updated, post_updated)
 
     def test_move_by_name(self):
@@ -676,7 +676,7 @@ class RulingDelete(QatenaTestCase):
         self.assertEqual(res["incoming"], [kept])
         # the ruling row + the sole edge are gone
         self.assertIsNone(self.conn.execute(
-            "SELECT 1 FROM rulings WHERE id = ?", (rid,)).fetchone())
+            "SELECT 1 FROM rulings WHERE ruling_id = ?", (rid,)).fetchone())
         self.assertEqual(
             self.reblades(src_uuid=c1, dst_uuid=rid, kind="ruled-at"), [])
         self.assertEqual(self.reblades(src_uuid=rid, kind="source"), [])
@@ -1130,7 +1130,7 @@ class CascadeKilled(QatenaTestCase):
         self.assertEqual(res["killed_rulings"],
                          [{"id": rid, "name": "Doomed Rule"}])
         self.assertIsNone(self.conn.execute(
-            "SELECT 1 FROM rulings WHERE id = ?", (rid,)).fetchone())
+            "SELECT 1 FROM rulings WHERE ruling_id = ?", (rid,)).fetchone())
         self.assertEqual(self.reblades(src_uuid=rid), [])  # outgoing gone
         self.assertEqual(
             len(self.reblades(dst_uuid=rid, kind="conflict")), 1)  # preserved
@@ -1153,7 +1153,7 @@ class CascadeKilled(QatenaTestCase):
         self.assertEqual(res["killed_rulings"],
                          [{"id": rid, "name": "Blade Ruling"}])
         self.assertIsNone(self.conn.execute(
-            "SELECT 1 FROM rulings WHERE id = ?", (rid,)).fetchone())
+            "SELECT 1 FROM rulings WHERE ruling_id = ?", (rid,)).fetchone())
 
     def test_open_item_delete_kills_ruling(self):
         o1 = self.insert_open_item("Doomed Task")
@@ -1488,7 +1488,7 @@ class HostSideRulings(QatenaTestCase):
         # the ride-along's state change is recorded on the ruling row
         # (the response entries are {id, name} only)
         self.assertEqual(self.conn.execute(
-            "SELECT state FROM rulings WHERE id = ?",
+            "SELECT state FROM rulings WHERE ruling_id = ?",
             (b["id"],)).fetchone()["state"], "final")
         # the host's slot list + the disk-only edges
         self.assertEqual(self.ruling_slots(cid), [a["id"], b["id"]])
@@ -1575,7 +1575,7 @@ class HostSideRulings(QatenaTestCase):
             self.ruling_family_rows(ohid),
             [(ohid, "Rule A", "final", None)])
         self.assertEqual(self.conn.execute(
-            "SELECT state FROM rulings WHERE id = ?", (rid,)).fetchone()["state"],
+            "SELECT state FROM rulings WHERE ruling_id = ?", (rid,)).fetchone()["state"],
             "final")
 
     def test_host_rulings_entry_validation(self):
