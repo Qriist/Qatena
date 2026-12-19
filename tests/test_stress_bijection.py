@@ -160,7 +160,7 @@ NONCE = [f"nonce{j:03d}" for j in range(300)]
 # the sidecar historical_blade_order snapshot instead; ruling_order the
 # same, via historical_ruling_order).
 IN_SCOPE = {
-    "chain_headers": ("chain_id",),
+    "chains": ("chain_id",),
     "chain_intentions": ("intention_id",),
     "chain_intention_map": ("chain_id", "intention_id"),
     "blades": ("blade_id",),
@@ -234,7 +234,7 @@ class StressBijection(unittest.TestCase):
             cid = new_uuid7()
             name = f"{WORDS[(c * 3 + 1) % 40]} Node {c:03d}"
             conn.execute(
-                "INSERT INTO chain_headers (chain_id, name, created, updated) "
+                "INSERT INTO chains (chain_id, name, created, updated) "
                 "VALUES (?, ?, ?, ?)", (cid, name, now, now))
             self.chain_ids.append(cid)
             self.chain_names.append(name)
@@ -408,8 +408,8 @@ class StressBijection(unittest.TestCase):
         split's minted chain (__new__), the orphanage's holding pen
         (__pen__), and the host-side array's minted host (__host__)
         resolved from the post state."""
-        new_headers = [k[0] for k in post["chain_headers"]
-                       if k not in pre["chain_headers"]]
+        new_headers = [k[0] for k in post["chains"]
+                       if k not in pre["chains"]]
         new_blades = [k[0] for k in post["blades"]
                       if k not in pre["blades"]]
         new_oi = [k[0] for k in post["open_items"]
@@ -571,7 +571,7 @@ class StressBijection(unittest.TestCase):
                 if rid not in deleted_rulings:  # a cascade kill: unclaimed
                     removed["rulings"].remove(k)
                     mod_count -= 1
-            pre_names = {v[1]: k[0] for k, v in pre_t["chain_headers"].items()}
+            pre_names = {v[1]: k[0] for k, v in pre_t["chains"].items()}
             pre_hdr_ids = set(pre_names.values())
             for (ov, oa, om), (_rov, rch) in zip(ops, resolved):
                 # chain_put: NO exclusions -- the map inserts are CLAIMED
@@ -582,9 +582,9 @@ class StressBijection(unittest.TestCase):
                     ncid, srcs = new_c[0], set(rch) - set(new_c)
                     self.assertEqual(len(srcs), 1, f"{label}: split source")
                     src = srcs.pop()
-                    for k in [k for k in added["chain_headers"]
+                    for k in [k for k in added["chains"]
                               if k[0] == ncid]:
-                        added["chain_headers"].remove(k)
+                        added["chains"].remove(k)
                         mod_count -= 1
                     # the map inserts are intrinsic too (user ruling
                     # 2026-12-06: the split's intention attaches are
@@ -651,8 +651,8 @@ class StressBijection(unittest.TestCase):
                     if "id" in oa:
                         dcid = oa["id"]
                     else:  # name-addressed: the sole removed header
-                        self.assertEqual(len(removed["chain_headers"]), 1)
-                        dcid = removed["chain_headers"][0][0]
+                        self.assertEqual(len(removed["chains"]), 1)
+                        dcid = removed["chains"][0][0]
                     # the doomed chain's blades: every pre-verb slot of
                     # it dies with the header (its post order is gone)
                     dead = set(pre_o.get(dcid, []))
@@ -1047,7 +1047,7 @@ class StressBijection(unittest.TestCase):
             (cid,))]
 
     def _alive(self, table, eid):
-        idcol = {"chain_headers": "chain_id",
+        idcol = {"chains": "chain_id",
                   "rulings": "ruling_id",
                   "blades": "blade_id"}.get(table, "id")
         return self.main.execute(
@@ -1062,7 +1062,7 @@ class StressBijection(unittest.TestCase):
         """First LIVE chain in feed order (the registry), skipping the
         excluded ids. None if the registry holds none."""
         for cid in self.chain_reg:
-            if cid not in exclude and self._alive("chain_headers", cid):
+            if cid not in exclude and self._alive("chains", cid):
                 return cid
         return None
 
@@ -1100,7 +1100,7 @@ class StressBijection(unittest.TestCase):
     def _chain_with(self, n):
         counts = self._chain_counts()
         for cid in self.chain_reg:
-            if counts.get(cid, 0) >= n and self._alive("chain_headers", cid):
+            if counts.get(cid, 0) >= n and self._alive("chains", cid):
                 return cid
         self.fail(f"no chain with >= {n} blades")
 
@@ -1108,7 +1108,7 @@ class StressBijection(unittest.TestCase):
         counts = self._chain_counts()
         for c in self.chain_reg:
             if (c != cid and counts.get(c, 0) >= n
-                    and self._alive("chain_headers", c)):
+                    and self._alive("chains", c)):
                 return c
         self.fail(f"no chain distinct from {cid} with >= {n} blades")
 
@@ -1121,11 +1121,11 @@ class StressBijection(unittest.TestCase):
         valid reblade_put targets)."""
         r = self._q(
             "SELECT r.src_uuid, r.dst_uuid, r.kind FROM reblades r "
-            "WHERE (EXISTS (SELECT 1 FROM chain_headers h WHERE h.chain_id = r.dst_uuid) "
+            "WHERE (EXISTS (SELECT 1 FROM chains h WHERE h.chain_id = r.dst_uuid) "
             "   OR EXISTS (SELECT 1 FROM blades b WHERE b.blade_id = r.dst_uuid) "
             "   OR EXISTS (SELECT 1 FROM chain_intentions i WHERE i.intention_id = r.dst_uuid) "
             "   OR EXISTS (SELECT 1 FROM open_items o WHERE o.open_item_id = r.dst_uuid)) "
-            "  AND (EXISTS (SELECT 1 FROM chain_headers h2 WHERE h2.chain_id = r.src_uuid) "
+            "  AND (EXISTS (SELECT 1 FROM chains h2 WHERE h2.chain_id = r.src_uuid) "
             "   OR EXISTS (SELECT 1 FROM blades b2 WHERE b2.blade_id = r.src_uuid) "
             "   OR EXISTS (SELECT 1 FROM chain_intentions i2 WHERE i2.intention_id = r.src_uuid) "
             "   OR EXISTS (SELECT 1 FROM open_items o2 WHERE o2.open_item_id = r.src_uuid)) "
@@ -1134,13 +1134,13 @@ class StressBijection(unittest.TestCase):
             all_rb = self._qa("SELECT COUNT(*) c FROM reblades")[0]["c"]
             dst_live = self._qa(
                 "SELECT COUNT(*) c FROM reblades r WHERE "
-                "(EXISTS (SELECT 1 FROM chain_headers h WHERE h.chain_id = r.dst_uuid) "
+                "(EXISTS (SELECT 1 FROM chains h WHERE h.chain_id = r.dst_uuid) "
                 " OR EXISTS (SELECT 1 FROM blades b WHERE b.blade_id = r.dst_uuid) "
                 " OR EXISTS (SELECT 1 FROM chain_intentions i WHERE i.intention_id = r.dst_uuid) "
                 " OR EXISTS (SELECT 1 FROM open_items o WHERE o.open_item_id = r.dst_uuid))")[0]["c"]
             src_live = self._qa(
                 "SELECT COUNT(*) c FROM reblades r WHERE "
-                "(EXISTS (SELECT 1 FROM chain_headers h WHERE h.chain_id = r.src_uuid) "
+                "(EXISTS (SELECT 1 FROM chains h WHERE h.chain_id = r.src_uuid) "
                 " OR EXISTS (SELECT 1 FROM blades b WHERE b.blade_id = r.src_uuid) "
                 " OR EXISTS (SELECT 1 FROM chain_intentions i WHERE i.intention_id = r.src_uuid) "
                 " OR EXISTS (SELECT 1 FROM open_items o WHERE o.open_item_id = r.src_uuid))")[0]["c"]
@@ -1183,7 +1183,7 @@ class StressBijection(unittest.TestCase):
                          {"name": "Stress Stratum Two", "no_autolink": 1}]},
                     {"touched": []})
         alpha = self._q(
-            "SELECT chain_id FROM chain_headers WHERE name = 'Stress Alpha'")["chain_id"]
+            "SELECT chain_id FROM chains WHERE name = 'Stress Alpha'")["chain_id"]
         self._write("S3 chain_put rename", "chain_put",
                     {"id": alpha, "name": "Stress Alpha Renamed"},
                     {"touched": []})
@@ -1214,7 +1214,7 @@ class StressBijection(unittest.TestCase):
                      "new_name": "Stress Int Renamed"}, {})
         m = None
         for cid in self.chain_reg:
-            if not self._alive("chain_headers", cid):
+            if not self._alive("chains", cid):
                 continue
             r = self._q(
                 "SELECT i.name FROM chain_intention_map m "
@@ -1238,7 +1238,7 @@ class StressBijection(unittest.TestCase):
         self.assertIsNotNone(
             src_i, "the battery leaves a 2+-member intention")
         movers = [cid for cid in self.chain_reg
-                  if self._alive("chain_headers", cid)
+                  if self._alive("chains", cid)
                   and self._q("SELECT 1 FROM chain_intention_map "
                               "WHERE chain_id = ? AND intention_id = ?",
                               (cid, src_i["intention_id"]))][:2]
@@ -1256,14 +1256,14 @@ class StressBijection(unittest.TestCase):
                     "blade_insert", {"chain": c1, "text": txt()},
                     {"touched": [c1]})
         c2 = self._chain_with(0)
-        cname = self._q("SELECT name FROM chain_headers WHERE chain_id = ?",
+        cname = self._q("SELECT name FROM chains WHERE chain_id = ?",
                         (c2,))["name"]
         self._write("S13 blade_insert (text = a chain name verbatim)",
                     "blade_insert",
                     {"chain": c2, "text": f"{cname} {self._next_nonce()}"},
                     {"touched": [c2]})
         b14 = self._first_blade()
-        target = self._q("SELECT name FROM chain_headers WHERE chain_id = ?",
+        target = self._q("SELECT name FROM chains WHERE chain_id = ?",
                          (self._first_chain(),))["name"]
         self._write("S14 blade_edit (new text: refs minted, stale died)",
                     "blade_edit",
@@ -1295,7 +1295,7 @@ class StressBijection(unittest.TestCase):
         counts = self._chain_counts()
         one = None
         for cid in self.chain_reg:
-            if self._alive("chain_headers", cid) and counts.get(cid, 0) == 1:
+            if self._alive("chains", cid) and counts.get(cid, 0) == 1:
                 one = cid
                 break
         self.assertIsNotNone(one, "the fixture needs a single-blade chain")
@@ -1328,7 +1328,7 @@ class StressBijection(unittest.TestCase):
         self._write("S21a chain_put create (dedicated split source)",
                     "chain_put", {"name": "Stress Split Src"}, {})
         ssrc = self._q(
-            "SELECT chain_id FROM chain_headers WHERE name = 'Stress Split Src'")["chain_id"]
+            "SELECT chain_id FROM chains WHERE name = 'Stress Split Src'")["chain_id"]
         for i in (1, 2):
             self._write(f"S21a.{i} blade_insert (split source blade)",
                         "blade_insert",
@@ -1366,7 +1366,7 @@ class StressBijection(unittest.TestCase):
             "SELECT dst_uuid FROM reblades")}
         efold = None
         for cid in self.chain_reg:
-            if (self._alive("chain_headers", cid)
+            if (self._alive("chains", cid)
                     and counts.get(cid, 0) == 0
                     and cid not in mapped and cid not in rsrc
                     and cid not in rdst):
@@ -1396,7 +1396,7 @@ class StressBijection(unittest.TestCase):
             "SELECT chain_id FROM chain_intention_map")}
         cdel = None
         for cid in self.chain_reg:
-            if (self._alive("chain_headers", cid)
+            if (self._alive("chains", cid)
                     and counts.get(cid, 0) >= 1 and cid in mapped):
                 cdel = cid
                 break

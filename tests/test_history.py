@@ -26,7 +26,7 @@ from helpers import ISO_RE, UUID_RE
 # Phase 2 visit 4 (the chain family): the chain_put / chain_delete rows
 # carry the COMPLETE stamp (put CONFIRMED by the user 2026-12-06 -- the
 # deferred pen-birth ruling is recorded, mint-map rows 56/66); the
-# post-put name rides historical_chain_headers instead. The chain /
+# post-put name rides historical_chains instead. The chain /
 # split driver row is STAMPED COMPLETE (CONFIRMED by the user
 # 2026-12-06 after the on-disk verification of the attach-is-intrinsic
 # build, mint-map rows 7/8/9 OK; the placeholder field + the new
@@ -156,14 +156,14 @@ class Base(unittest.TestCase):
         return [r for r in self.rev_rows(self.sidecar_path(key)) if r[0] == uuid]
 
     def chain_header_family_rows(self, key, history_id=None):
-        """The sidecar's historical_chain_headers rows (the visit-4
+        """The sidecar's historical_chains rows (the visit-4
         chain-family wide snapshot) as (history_ordinal, name) in rowid
         (insertion) order; optionally filtered on the anchor
         history_ordinal."""
         conn = db.connect(self.sidecar_path(key))
         try:
             sql = ("SELECT history_ordinal, name "
-                   "FROM historical_chain_headers WHERE 1=1")
+                   "FROM historical_chains WHERE 1=1")
             args = []
             if history_id is not None:
                 sql += " AND history_ordinal=?"
@@ -198,7 +198,7 @@ class Base(unittest.TestCase):
         second half) in rowid (insertion) order."""
         conn = db.connect(self.sidecar_path(key))
         try:
-            sql = ("SELECT write_id FROM historical_chain_headers "
+            sql = ("SELECT write_id FROM historical_chains "
                    "WHERE 1=1")
             args = []
             if history_id is not None:
@@ -384,7 +384,7 @@ class Birth(Base):
         conn = db.connect(self.live_path(key))
         try:
             self.assertEqual(conn.execute(
-                "SELECT COUNT(*) c FROM chain_headers").fetchone()["c"], 1)
+                "SELECT COUNT(*) c FROM chains").fetchone()["c"], 1)
         finally:
             conn.close()
 
@@ -701,7 +701,7 @@ class BladeMinting(Base):
                 "SELECT updated FROM blades WHERE blade_id = ?",
                 (c,)).fetchone()[0]
             header_updated = conn.execute(
-                "SELECT updated FROM chain_headers WHERE chain_id = ?",
+                "SELECT updated FROM chains WHERE chain_id = ?",
                 (a,)).fetchone()[0]
             refs = conn.execute(
                 "SELECT COUNT(*) FROM history_refs").fetchone()[0]
@@ -736,7 +736,7 @@ class BladeMinting(Base):
                 "SELECT updated FROM blades WHERE blade_id = ?",
                 (c,)).fetchone()[0], blade_updated)
             self.assertEqual(conn.execute(
-                "SELECT updated FROM chain_headers WHERE chain_id = ?",
+                "SELECT updated FROM chains WHERE chain_id = ?",
                 (a,)).fetchone()[0], header_updated)
         finally:
             conn.close()
@@ -752,7 +752,7 @@ class BladeMinting(Base):
 class ChainMinting(Base):
     """SPEC 3.17 chain-header rows + the intention ride-alongs: the
     chain_put primary is STAMPED (visit 4; put/delete confirmed) -- its
-    post-put name rides historical_chain_headers; the
+    post-put name rides historical_chains; the
     supplied intentions mint ride-alongs under their own uuids (a fresh
     entity -> `intention / put`; a refining-variable-only change -> one
     O1 event on the entity; each newly mapped membership -> an
@@ -924,7 +924,7 @@ class ChainMinting(Base):
             [(driver[4], res["write_id"], cid, b2, 0),
              (driver[4], res["write_id"], nid, b1, 0)])
         # the family payload (user ruling 2026-12-07): the new chain's
-        # name rides historical_chain_headers on the DRIVER's
+        # name rides historical_chains on the DRIVER's
         # history_ordinal (the double anchor's write_id included) -- a
         # standard header birth, no specialized table
         self.assertEqual(
@@ -1083,7 +1083,7 @@ class ChainMinting(Base):
         conn = db.connect(self.live_path(key))
         try:
             self.assertIsNone(conn.execute(
-                "SELECT 1 FROM chain_headers WHERE chain_id = ?", (cid,)).fetchone())
+                "SELECT 1 FROM chains WHERE chain_id = ?", (cid,)).fetchone())
             self.assertIsNone(conn.execute(
                 "SELECT 1 FROM blades WHERE blade_id = ?", (b1,)).fetchone())
         finally:

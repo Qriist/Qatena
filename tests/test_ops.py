@@ -583,7 +583,7 @@ class SystemLogs(QatenaTestCase):
         self.assertEqual(item["ops"], ["chain / put"])
         self.assertRegex(item["created"], ISO_RE)
         # the chain_put row is stamped (visit 4): the name no longer
-        # rides the row (it rides historical_chain_headers)
+        # rides the row (it rides historical_chains)
         self.assertEqual(item["events"], [
             {"uuid": cid, "field": "[PHASE 2][COMPLETE]", "op": "chain / put",
              "old": "[PHASE 2][COMPLETE]", "new": "[PHASE 2][COMPLETE]",

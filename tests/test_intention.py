@@ -480,7 +480,7 @@ class Move(QatenaTestCase):
         before = self.log_count()
         pre = self.max_history_id()
         bumped = self.conn.execute(
-            "SELECT updated FROM chain_headers WHERE chain_id = ?",
+            "SELECT updated FROM chains WHERE chain_id = ?",
             (cid,)).fetchone()["updated"]
         res = self.verb("intention", action="move", name="Vault",
                         chain="Alpha", to_intention="Vault")
@@ -491,7 +491,7 @@ class Move(QatenaTestCase):
         self.assertEqual(self.history_ref_rows(res["write_id"]), [])
         self.assertEqual(self.section_names(cid), ["Vault"])
         self.assertEqual(self.conn.execute(
-            "SELECT updated FROM chain_headers WHERE chain_id = ?",
+            "SELECT updated FROM chains WHERE chain_id = ?",
             (cid,)).fetchone()["updated"], bumped)
         # the id form addresses the same edge
         res = self.verb("intention", action="move",
@@ -875,7 +875,7 @@ class EntityRows(QatenaTestCase):
         # the chain claims only the primary header row (the attach
         # ride-alongs are above, under the intentions' own uuids) --
         # stamped by the visit-4 chain spin-out (the name rides
-        # historical_chain_headers)
+        # historical_chains)
         self.assertEqual(self.sidecar_rev_rows(cid),
                          [("chain / put", cid, "[PHASE 2][COMPLETE]",
                            "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]")])

@@ -1,7 +1,7 @@
 """Auto-linking engine (SPEC 1.6).
 
 Loaded alias registry (name column of every entity space):
-  chain_headers.name  -> space "chain"
+  chains.name  -> space "chain"
   chain_intentions.name -> space "intention"  (no_autolink = 1 rows excluded
   entirely - a flagged intention silences BOTH the exact-mint and the
   candidate suggestion, not merely minting)
@@ -29,7 +29,7 @@ def load_aliases(conn) -> list:
     """Return the alias registry as dicts: {"alias", "id", "space"}."""
     rows = conn.execute(
         """
-        SELECT name AS alias, chain_id AS id, 'chain' AS space FROM chain_headers
+        SELECT name AS alias, chain_id AS id, 'chain' AS space FROM chains
         UNION ALL SELECT name, intention_id AS id, 'intention' FROM chain_intentions
         WHERE no_autolink = 0
         UNION ALL SELECT name,   open_item_id AS id, 'open_item' FROM open_items

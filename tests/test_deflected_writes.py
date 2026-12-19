@@ -521,7 +521,7 @@ class BootstrapMigration(DeflectedTestCase):
             conn.execute(stmt)
         now = db.now_ns()
         conn.execute(
-            "INSERT INTO chain_headers (chain_id, name, created, updated) "
+            "INSERT INTO chains (chain_id, name, created, updated) "
             "VALUES (?,?,?,?)", (new_uuid7(), "pre-existing", now, now))
         conn.close()
         self.assertIsNone(db.connect(path).execute(
@@ -535,7 +535,7 @@ class BootstrapMigration(DeflectedTestCase):
             "SELECT name FROM sqlite_master WHERE type='table' AND name='deflected_writes'"
         ).fetchone())
         self.assertEqual(c2.execute(
-            "SELECT COUNT(*) c FROM chain_headers").fetchone()["c"], 1)
+            "SELECT COUNT(*) c FROM chains").fetchone()["c"], 1)
         # and the new space is immediately usable on the migrated vambrace
         res = server._call_routed(self.armory, "list",
                                   {"vambrace": old_key, "space": "deflected_write"})[0]

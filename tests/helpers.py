@@ -359,10 +359,10 @@ class QatenaTestCase(unittest.TestCase):
         return [r[0] for r in self.conn.execute(sql, args).fetchall()]
 
     def chain_header_family_rows(self, history_id=None):
-        """The sidecar's historical_chain_headers rows as
+        """The sidecar's historical_chains rows as
         (history_ordinal, name) in rowid (insertion) order -- the Phase 2
         visit 4 family rows (ruled 2026-12-06, wide snapshot): the
-        COMPLETE POST-PUT name image of the claimed chain_headers row
+        COMPLETE POST-PUT name image of the claimed chains row
         (the subject uuid rides the anchor row -- "derived on the JOIN
         walk", so the table carries no chain_id), 1:1 with the claiming
         main row via the history_ordinal PK. The double anchor's second half
@@ -373,7 +373,7 @@ class QatenaTestCase(unittest.TestCase):
         if getattr(self, "_sidecar", None) is None:
             return []
         sql = ("SELECT history_ordinal, name "
-               "FROM hist.historical_chain_headers WHERE 1=1")
+               "FROM hist.historical_chains WHERE 1=1")
         args = []
         if history_id is not None:
             sql += " AND history_ordinal=?"
@@ -388,7 +388,7 @@ class QatenaTestCase(unittest.TestCase):
         equal the request that minted its anchor main row."""
         if getattr(self, "_sidecar", None) is None:
             return []
-        sql = ("SELECT write_id FROM hist.historical_chain_headers "
+        sql = ("SELECT write_id FROM hist.historical_chains "
                "WHERE 1=1")
         args = []
         if history_id is not None:
@@ -527,7 +527,7 @@ class QatenaTestCase(unittest.TestCase):
         return {(p[0], p[1], p[2]) for p in self.reblades(**where)}
 
     def chain_ids(self, name=None):
-        sql, args = "SELECT chain_id FROM chain_headers", ()
+        sql, args = "SELECT chain_id FROM chains", ()
         if name is not None:
             sql, args = sql + " WHERE name=?", (name,)
         return [r["chain_id"] for r in self.conn.execute(sql, args)]

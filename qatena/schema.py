@@ -9,7 +9,7 @@ the spec (modulo the idempotency keywords).
 """
 
 STATEMENTS = [
-    """CREATE TABLE IF NOT EXISTS chain_headers (
+    """CREATE TABLE IF NOT EXISTS chains (
   chain_id TEXT(36) NOT NULL PRIMARY KEY,          -- UUIDv7
   name    TEXT    NOT NULL UNIQUE COLLATE NOCASE,  -- alias
   created INTEGER NOT NULL,                        -- Unix ns
@@ -23,21 +23,21 @@ STATEMENTS = [
   updated     INTEGER NOT NULL
 )""",
     """CREATE TABLE IF NOT EXISTS chain_intention_map (
-  chain_id   TEXT(36) NOT NULL REFERENCES chain_headers(chain_id)  ON DELETE CASCADE,
+  chain_id   TEXT(36) NOT NULL REFERENCES chains(chain_id)  ON DELETE CASCADE,
   intention_id TEXT(36) NOT NULL REFERENCES chain_intentions(intention_id) ON DELETE CASCADE,
   PRIMARY KEY (chain_id, intention_id)
 )""",
     "CREATE INDEX IF NOT EXISTS idx_csm_intention ON chain_intention_map (intention_id)",
     """CREATE TABLE IF NOT EXISTS blades (
   blade_id TEXT(36) NOT NULL PRIMARY KEY,          -- UUIDv7
-  chain_id TEXT(36) NOT NULL REFERENCES chain_headers(chain_id) ON DELETE CASCADE,
+  chain_id TEXT(36) NOT NULL REFERENCES chains(chain_id) ON DELETE CASCADE,
   text     TEXT    NOT NULL,
   created  INTEGER NOT NULL,
   updated  INTEGER NOT NULL
 )""",
     "CREATE INDEX IF NOT EXISTS idx_blades_chain ON blades (chain_id)",
     """CREATE TABLE IF NOT EXISTS blade_order (
-  chain_id TEXT(36) NOT NULL REFERENCES chain_headers(chain_id) ON DELETE CASCADE,
+  chain_id TEXT(36) NOT NULL REFERENCES chains(chain_id) ON DELETE CASCADE,
   blade_id TEXT(36) NOT NULL REFERENCES blades(blade_id)  ON DELETE CASCADE,
   blade_pos INTEGER NOT NULL,
   PRIMARY KEY (chain_id, blade_pos),
@@ -478,7 +478,7 @@ SIDECAR_STATEMENTS = [
     # name (birth requires it, rename always sets it, no clear path).
     # No history_refs mirror (the order-twin + visit-1/2/3 precedent);
     # the table sits outside the full-bijection subject set.
-    """CREATE TABLE IF NOT EXISTS historical_chain_headers (
+    """CREATE TABLE IF NOT EXISTS historical_chains (
     history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
     write_id   TEXT(36) NOT NULL,
     name       TEXT NOT NULL

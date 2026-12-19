@@ -77,7 +77,7 @@ class Base(unittest.TestCase):
         }
         conn = self.conn
         conn.execute(
-            "INSERT INTO chain_headers (chain_id, name, created, updated) "
+            "INSERT INTO chains (chain_id, name, created, updated) "
             "VALUES (?,?,?,?)", (f["chain"], "Alpha", now, now))
         conn.execute(
             "INSERT INTO chain_intentions (intention_id, name, "
@@ -478,7 +478,7 @@ class FurnishMythos(Base):
         # an unresolvable uppercase UUID is still UUID-shaped: the stack
         # path decides (not_found), the malformed gate does not overreach
         cid = self.conn.execute(
-            "SELECT chain_id FROM chain_headers LIMIT 1").fetchone()["chain_id"]
+            "SELECT chain_id FROM chains LIMIT 1").fetchone()["chain_id"]
         p, e = self._furnish(cid.upper(), out)
         self.assertTrue(e)
         self.assertEqual(self._code(p), "not_found")

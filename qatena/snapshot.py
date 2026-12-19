@@ -93,7 +93,7 @@ def compute_mythos(conn, key):
         {"id" if k == "chain_id" else k: v for k, v in
          dict(_rec(r), intentions=_intention_names(conn, r["chain_id"])).items()}
         for r in conn.execute(
-            "SELECT * FROM chain_headers ORDER BY created, chain_id")
+            "SELECT * FROM chains ORDER BY created, chain_id")
     ]
     blades = []
     for r in conn.execute(
@@ -102,7 +102,7 @@ def compute_mythos(conn, key):
         "h.name AS chain_name "
         "FROM blades b "
         "JOIN blade_order o ON o.chain_id = b.chain_id AND o.blade_id = b.blade_id "
-        "JOIN chain_headers h ON h.chain_id = b.chain_id "
+        "JOIN chains h ON h.chain_id = b.chain_id "
         "ORDER BY h.created, h.chain_id, o.blade_pos"
     ):
         rec = _rec(r)
@@ -630,7 +630,7 @@ def import_mythos(vambrace_path, key, payload, source_path, saga=None):
             for rec in spaces["chains"]:
                 _need(rec, "chains", "id", "name", "created", "updated")
                 conn.execute(
-                    "INSERT INTO chain_headers "
+                    "INSERT INTO chains "
                     "(chain_id, name, created, updated) VALUES (?, ?, ?, ?)",
                     (rec["id"], rec["name"],
                      db.iso_to_ns(rec["created"]),

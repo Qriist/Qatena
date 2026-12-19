@@ -526,7 +526,7 @@ class VambraceOpFamilyRows(Base):
         cid = self.routed_write(key, "chain_put", name="Alpha")["id"]
         # the table holds only the birth row; the chain_put's history
         # row is stamped (visit 4) -- its name rides
-        # historical_chain_headers, NOT historical_vambrace_ops
+        # historical_chains, NOT historical_vambrace_ops
         self.assertEqual(self.fam_rows(key), [(key, None)])
         rows = self.rev_rows(key)
         self.assertEqual(rows[1][:4], (cid, "[PHASE 2][COMPLETE]",

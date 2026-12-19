@@ -127,7 +127,7 @@ class Delete(QatenaTestCase):
         # under the delete request's one write_id -- but the SUBJECT ROW
         # ONLY (ruling 2026-12-01 18:11, "cascades ride on the verb"):
         # BOTH the birth and the delete rows carry the visit-4 stamp --
-        # the birth's name rides historical_chain_headers, the delete
+        # the birth's name rides historical_chains, the delete
         # mints ZERO family rows (op + uuid only; the visit-2 precedent).
         # The cascade CONSEQUENCE rows are modified-but-unclaimed: the
         # two blades' rows, and each cascade OUTGOING reblade (the

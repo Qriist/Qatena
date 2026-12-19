@@ -512,8 +512,8 @@ class RulingDetach(QatenaTestCase):
         self.assertEqual(
             self.intention_family_rows(anchor), [(anchor, ORPHAN_PEN, 1)])
         self.assertEqual(self.intention_family_write_ids(anchor), [wid])
-        # NO chain-side trace anywhere: no chain_headers row, no
-        # historical_chain_headers row
+        # NO chain-side trace anywhere: no chains row, no
+        # historical_chains row
         self.assertEqual(self.chain_ids(ORPHAN_PEN), [])
         self.assertNotIn(ORPHAN_PEN,
                          [r[1] for r in self.chain_header_family_rows()])
@@ -1463,7 +1463,7 @@ class HostSideRulings(QatenaTestCase):
         self.assertEqual([r["name"] for r in res["rulings"]],
                          ["Rule A", "Rule B"])
         # host primary FIRST (stamped, visit 4 -- the name rides
-        # historical_chain_headers), then the ride-alongs in array order
+        # historical_chains), then the ride-alongs in array order
         # (stamped, visit 7 -- the content images ride
         # historical_rulings)
         rows = _rows_for_wid(self, res["write_id"])
@@ -1667,7 +1667,7 @@ class ServerPath(QatenaTestCase):
         self.assertEqual(res["error"]["code"], "protected_kind")
         # the whole batch rolled back
         self.assertIsNone(self.conn.execute(
-            "SELECT 1 FROM chain_headers WHERE name = 'Never Lands'"
+            "SELECT 1 FROM chains WHERE name = 'Never Lands'"
         ).fetchone())
         # ALL ops parked under one group: the error on the failing op,
         # NULL on the sibling
