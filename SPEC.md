@@ -219,11 +219,15 @@ CREATE TABLE ruling_order (
 );
 
 CREATE TABLE reblade_kinds (                        -- seeded register, extensible
-  kind TEXT NOT NULL PRIMARY KEY
+  reblade_kind_ordinal INTEGER PRIMARY KEY,  -- dense value ordinal (Phase 3
+                                             -- normalization, "like history" --
+                                             -- the rowid alias; new values
+                                             -- auto-assign max+1)
+  kind TEXT NOT NULL UNIQUE
 );
-INSERT INTO reblade_kinds (kind) VALUES
-  ('name-ref'), ('supersedes'), ('part-of'), ('source'), ('see'),
-  ('conflict'), ('depends-on'), ('ruled-at');
+INSERT INTO reblade_kinds (reblade_kind_ordinal, kind) VALUES
+  (1, 'name-ref'), (2, 'supersedes'), (3, 'part-of'), (4, 'source'), (5, 'see'),
+  (6, 'conflict'), (7, 'depends-on'), (8, 'ruled-at');
 
 CREATE TABLE reblades (
   src_uuid TEXT(36) NOT NULL,   -- endpoint, validated server-side (polymorphic)
@@ -270,9 +274,13 @@ CREATE INDEX IF NOT EXISTS idx_history_refs_write ON history_refs (write_id);
 CREATE INDEX IF NOT EXISTS idx_history_refs_subject_uuid ON history_refs (subject_uuid, write_id);
 
 CREATE TABLE open_item_states (
-  open_item_state TEXT NOT NULL PRIMARY KEY
+  open_item_state_ordinal INTEGER PRIMARY KEY,  -- dense value ordinal (Phase 3
+                                             -- normalization, "like history"; the
+                                             -- rowid alias -- new values auto-assign
+                                             -- max+1)
+  open_item_state TEXT NOT NULL UNIQUE
 );
-INSERT INTO open_item_states (open_item_state) VALUES ('open'), ('shelved'), ('resolved');
+INSERT INTO open_item_states (open_item_state_ordinal, open_item_state) VALUES (1, 'open'), (2, 'shelved'), (3, 'resolved');
 
 CREATE TABLE open_items (
   open_item_id TEXT(36) NOT NULL PRIMARY KEY,
@@ -291,9 +299,13 @@ CREATE TABLE open_items (
 );
 
 CREATE TABLE ruling_states (
-  ruling_state TEXT NOT NULL PRIMARY KEY
+  ruling_state_ordinal INTEGER PRIMARY KEY,  -- dense value ordinal (Phase 3
+                                             -- normalization, "like history"; the
+                                             -- rowid alias -- new values auto-assign
+                                             -- max+1)
+  ruling_state TEXT NOT NULL UNIQUE
 );
-INSERT INTO ruling_states (ruling_state) VALUES ('active'), ('retracted'), ('corrected'), ('final');
+INSERT INTO ruling_states (ruling_state_ordinal, ruling_state) VALUES (1, 'active'), (2, 'retracted'), (3, 'corrected'), (4, 'final');
 
 CREATE TABLE rulings (
   ruling_id TEXT(36) NOT NULL PRIMARY KEY,
@@ -304,6 +316,17 @@ CREATE TABLE rulings (
   updated INTEGER NOT NULL
 );
 ```
+
+**Normalization note (Phase 3, step 1 — user ruling 2026-12-18: "We're about to move
+into the normalizing portion").** All three value registers — `reblade_kinds` (above) and
+`open_item_states` / `ruling_states` (here) — gain a dense value-ordinal
+`<thing>_ordinal INTEGER PRIMARY KEY`, "like `history`" (the rowid alias; new values
+auto-assign max+1 — the acquire upsert path is unchanged); the seeds carry EXPLICIT dense
+ordinals in seed order. The entity state/kind columns still FK by VALUE
+(`reblades.kind` / `open_items.state` / `rulings.state`); the future indexed-value step
+(values → small ints — the PK0 method recorded in the Phase 2 visit-2 record) would point
+them at the ordinals. No migration machinery for the ordinal add — re-emit policy (no
+installed base). Convention home: §3.17 "Response keys vs storage columns."
 
 *The `terms` space is dropped (5 item 4, RESOLVED): entryless chains + stratum intentions replace it — see §5 item 4.*
 
