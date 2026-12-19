@@ -195,13 +195,13 @@ never reused.
 | `chain_intentions` | intention_id (UUIDv7), name, no_autolink flag | 1 = excluded from the autolink alias registry entirely |
 | `chain_intention_map` | chain_id, intention_id | M2M — independent and **overlapping** groups |
 | `chain_blades` | blade_id (UUIDv7), chain_id, text | |
-| `blade_order` | chain_id, blade_id, pos | One total order per chain (gapless 0..n−1) |
-| `ruling_order` | parent_id, ruling_id, pos | The fourth ordering axis: a ruling's per-parent slot list, essentially identical to `blade_order` (gapless 0..n−1 per parent); no FK — the parent is polymorphic (chain / blade / open item / intention), the three delete verbs sweep a dying parent's slots explicitly (intention delete GATES on ruling parents — user ruling 2026-12-18 — so it never sweeps) |
+| `blade_order` | chain_id, blade_id, blade_pos | One total order per chain (gapless 0..n−1) |
+| `ruling_order` | parent_id, ruling_id, ruling_pos | The fourth ordering axis: a ruling's per-parent slot list, essentially identical to `blade_order` (gapless 0..n−1 per parent); no FK — the parent is polymorphic (chain / blade / open item / intention), the three delete verbs sweep a dying parent's slots explicitly (intention delete GATES on ruling parents — user ruling 2026-12-18 — so it never sweeps) |
 | `reblades` | src_uuid, dst_uuid, kind, note?, created | No UUID of its own — the `(src, dst, kind)` triple is the identity (the `UNIQUE` PK); polymorphic over the whole UUID space |
 
 **Invariants**
 
-- `blade_order` indices are **gapless per chain**, maintained in the same transaction as any blade insert/delete/move: a full gapless rebuild when an existing blade's slot shifts, a targeted append/removal for tail-only legs (visit 5 shift gate, ruled 2026-12-07 — the gapless invariant holds either way).
+- `blade_order` indices are **gapless per chain**, maintained in the same transaction as any blade insert/delete/move: a full gapless rebuild when an existing blade's slot shifts, a targeted append/removal for tail-only legs (visit 5 shift gate, ruled 2026-12-07 — the gapless invariant holds either way). Storage columns disambiguated per table (user ruling 2026-12-18): `blade_pos` / `ruling_pos` (main + twins); the API response keys stay `pos` via the blade-side render-boundary aliases until the API pass.
 - `ruling_order` slots are **gapless per parent**, re-established in the same transaction as the ruling verb that changes them; a parent that ends a verb empty contributes no ordering rows; the sidecar `historical_ruling_order` keeps the complete post-verb slot lists anchored by the verb's first own minted row (append-only, no `history_refs` mirror — the `historical_blade_order` parity invariants, SPEC §3.17).
 - `reblades` endpoints are any UUID in the tracked-entity space (chains, blades, intentions, open items, rulings); endpoint *type* is implicit in the UUID, never stored as a column.
 - Intention membership is **chain-only** — intentions are the view layer of the note space; operational entities are not filed into intentions. Membership is unconstrained in degree: a chain can belong to any number of intentions (including zero), and an intention can contain any number of chains — groups are independent and overlapping by design.

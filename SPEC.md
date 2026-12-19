@@ -120,7 +120,7 @@ to drive the timeline at all — the system's own footprint.
 
 ### 1.8 Invariants (enforced server-side, inside the write transaction)
 
-- `blade_order.pos` is **gapless 0..n−1 per chain**; re-established in the same transaction as
+- `blade_order.blade_pos` is **gapless 0..n−1 per chain**; re-established in the same transaction as
   any blade insert / delete / move / split / merge.
 - Intention membership writes and the owning chain's `updated` are always written together.
 - Auto-log (§1.5) and auto-linking (§1.6) are part of the write transaction, not afterthoughts.
@@ -196,12 +196,12 @@ CREATE TABLE chain_blades (
 );
 CREATE INDEX idx_blades_chain ON chain_blades (chain_id);
 
--- One total order per chain. `pos` is the design's INDEX: 0-based, gapless.
+-- One total order per chain. `blade_pos` is the design's INDEX: 0-based, gapless.
 CREATE TABLE blade_order (
   chain_id TEXT(36) NOT NULL REFERENCES chain_headers(chain_id) ON DELETE CASCADE,
   blade_id TEXT(36) NOT NULL REFERENCES chain_blades(blade_id)  ON DELETE CASCADE,
-  pos      INTEGER NOT NULL,
-  PRIMARY KEY (chain_id, pos),
+  blade_pos INTEGER NOT NULL,
+  PRIMARY KEY (chain_id, blade_pos),
   UNIQUE (chain_id, blade_id)
 );
 -- The fourth ordering axis (ruled 2026-12-03): a ruling's per-parent slot list --
@@ -212,8 +212,8 @@ CREATE TABLE blade_order (
 CREATE TABLE ruling_order (
   parent_id TEXT(36) NOT NULL,     -- the ruling's parent entity (polymorphic)
   ruling_id TEXT(36) NOT NULL,
-  pos       INTEGER NOT NULL,
-  PRIMARY KEY (parent_id, pos),
+  ruling_pos INTEGER NOT NULL,
+  PRIMARY KEY (parent_id, ruling_pos),
   UNIQUE (parent_id, ruling_id)
 );
 
@@ -938,7 +938,7 @@ CREATE TABLE IF NOT EXISTS historical_blade_order (
   write_id   TEXT(36),
   chain_id   TEXT(36),
   blade_id   TEXT(36),
-  pos        INTEGER NOT NULL
+  blade_pos  INTEGER NOT NULL
 );
 -- the ruling-order twin of the blade-order log (the fourth ordering axis, ruled
 -- 2026-12-03): the same parity invariants verbatim -- strictly append-only, the
@@ -954,7 +954,7 @@ CREATE TABLE IF NOT EXISTS historical_ruling_order (
   write_id   TEXT(36),
   parent_id  TEXT(36),
   ruling_id  TEXT(36),
-  pos        INTEGER NOT NULL
+  ruling_pos INTEGER NOT NULL
 );
 -- the vambrace-ops family table (Phase 2 visit 1, ruled 2026-12-05): one
 -- row per claiming history row of the vambrace ops (equip / acquire /
@@ -1585,7 +1585,7 @@ actual post-write slot list, and every group is gapless — max-anchor is safe
 because the anchor is the first row the VERB mints, `history_ordinal` is dense in
 emission order, and earlier groups within W are the intermediate post-op
 states of a batch's earlier ops. Direct lookup: `SELECT … FROM
-historical_blade_order WHERE chain_id = C AND write_id = W ORDER BY pos`.
+historical_blade_order WHERE chain_id = C AND write_id = W ORDER BY blade_pos`.
 
 **`historical_ruling_order` — the ruling order's post-verb truth.** The fourth
 ordering axis's twin of the blade-order log, parity invariants verbatim: any
@@ -1601,7 +1601,7 @@ no `history` rows and no `history_refs` mirror (the anchor is a pointer, not a
 claim); the table sits outside the full-bijection subject set. The consumer rule is
 the blade-order one (the maximum-anchor group per (request, parent) is the actual
 post-write slot list; every group gapless). Direct lookup: `SELECT … FROM
-historical_ruling_order WHERE parent_id = P AND write_id = W ORDER BY pos`. The live
+historical_ruling_order WHERE parent_id = P AND write_id = W ORDER BY ruling_pos`. The live
 `ruling_order` has no FK (the parent is polymorphic — chain / blade / open item /
 intention): the three delete verbs sweep a dying parent's slots explicitly
 (intention delete GATES on ruling parents — user ruling 2026-12-18 — so it never sweeps) (§3.22).
@@ -1655,7 +1655,7 @@ digit-based will be `<thing>_ordinal`.") renamed the ONE remaining digit-based
 ID column: `deflected_writes.id` → `deflected_write_ordinal` (AUTOINCREMENT kept,
 column stays first). The deflected-row renderer maps the column BACK to the `id`
 response key (the bare records under `list` space `deflected_write` and the clear
-response), and the `deflected_write` tool's `id` parameter is unchanged — the API pass is deferred (user ruling 2026-12-18). Entity-PK stage (same day, user rulings 2026-12-18, under the same governing convention + the incremental directive -- one rename per checkpointed commit, each gated by the full suite + stress seeds): the five entity tables' UUIDv7 PK columns were renamed to their `<thing>_id` monikers -- `open_items.open_item_id`, `rulings.ruling_id`, `chain_intentions.intention_id`, `chain_blades.blade_id`, `chain_headers.chain_id`. The API surface is UNCHANGED: the render boundaries keep the `id` response key (the `_oi_render` / `_ruling_response` / `_intention_rec` / snapshot remaps, the autolink-registry + autoexport-stack `AS id` aliases, the get/list/search idcol maps), the tool parameters stay `id`, the error text stays. The FK/slot columns that already carried the names (`chain_blades.chain_id`, `chain_intention_map.intention_id`, `blade_order.blade_id`, `ruling_order.ruling_id`) kept theirs; after the hub rename `chain_headers.chain_id` (PK) shares its name with those FK/slot columns -- the joining SQL is alias-qualified. The API pass (response keys -> the actual types, `chain_id` instead of `id`) remains deferred to its own pass (user ruling 2026-12-18).
+response), and the `deflected_write` tool's `id` parameter is unchanged — the API pass is deferred (user ruling 2026-12-18). Entity-PK stage (same day, user rulings 2026-12-18, under the same governing convention + the incremental directive -- one rename per checkpointed commit, each gated by the full suite + stress seeds): the five entity tables' UUIDv7 PK columns were renamed to their `<thing>_id` monikers -- `open_items.open_item_id`, `rulings.ruling_id`, `chain_intentions.intention_id`, `chain_blades.blade_id`, `chain_headers.chain_id`. The API surface is UNCHANGED: the render boundaries keep the `id` response key (the `_oi_render` / `_ruling_response` / `_intention_rec` / snapshot remaps, the autolink-registry + autoexport-stack `AS id` aliases, the get/list/search idcol maps), the tool parameters stay `id`, the error text stays. The FK/slot columns that already carried the names (`chain_blades.chain_id`, `chain_intention_map.intention_id`, `blade_order.blade_id`, `ruling_order.ruling_id`) kept theirs; after the hub rename `chain_headers.chain_id` (PK) shares its name with those FK/slot columns -- the joining SQL is alias-qualified. The API pass (response keys -> the actual types, `chain_id` instead of `id`) remains deferred to its own pass (user ruling 2026-12-18). POS family (same day, user ruling 2026-12-18 -- "change blade_order.pos to blade_order.blade_pos / change rulings.pos to rulings.ruling_pos / apply to both dbs" -- partially revising the companion ruling "pos can stay as-is" for the COLUMN NAMES): the two ordering tables' duplicate `pos` columns were disambiguated per table -- `blade_order.pos` -> `blade_pos`, `ruling_order.pos` -> `ruling_pos`, in BOTH dbs (main + the sidecar twins `historical_blade_order` / `historical_ruling_order`). The response keys stay `pos`: the blade-side render boundaries alias `blade_pos AS pos` (the chain composite, the autoexport stack signature, the mythos codec); the ruling side renders no pos at all (`ruling_order` is absent from mythos + autoexport). The API pass (response keys -> the actual types) remains deferred to its own pass.
 
 No live state in the response: current state is `get`'s single plane, and this
 shape carries no `include_live`.
