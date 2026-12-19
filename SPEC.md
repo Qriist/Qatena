@@ -49,7 +49,7 @@ the autoexport child process' single small per-export transaction (§3.18).
 
 The timeline is system-minted and lives in TWO files of the vambrace: the sidecar
 `<key>.history.db` (the `history` event rows + the `genesis` birth frames + the
-`historical_blade_order` / `historical_ruling_order` snapshot logs + the Phase 2 family tables (`historical_vambrace_ops` — visit 1; `historical_open_items` — visit 2; `historical_chain_intentions` / `historical_chain_intention_map` / `historical_intention_moves` — visit 3 + its extension; `historical_chain_headers` — visit 4; `historical_chain_blades` — visit 5; `historical_reblades` — visit 6; `historical_rulings` — visit 7; `historical_chain_merges` — field-sweep gap-fix, 2026-12-18), §3.17) and the main db's `history_refs` —
+`historical_blade_order` / `historical_ruling_order` snapshot logs + the Phase 2 family tables (`historical_vambrace_ops` — visit 1; `historical_open_items` — visit 2; `historical_intentions` / `historical_chain_intention_map` / `historical_intention_moves` — visit 3 + its extension; `historical_chains` — visit 4; `historical_blades` — visit 5; `historical_reblades` — visit 6; `historical_rulings` — visit 7; `historical_chain_merges` — field-sweep gap-fix, 2026-12-18), §3.17) and the main db's `history_refs` —
 a 1:1 mirror of the sidecar's event keys, landed in the SAME spanning transaction.
 
 **Three ids.**
@@ -106,7 +106,7 @@ to drive the timeline at all — the system's own footprint.
 
 ### 1.7 Reblade endpoints
 
-- A valid endpoint is any UUID resolving in `chain_headers`, `chain_blades`, `chain_intentions`,
+- A valid endpoint is any UUID resolving in `chains`, `blades`, `intentions`,
   `open_items`, or `rulings`. Reblades, history rows, and state registers are **not** endpoints.
 - `reblades.src_uuid` / `dst_uuid` are validated **by the server**, not by foreign keys —
   the endpoint space is polymorphic.
@@ -166,14 +166,14 @@ PRAGMA busy_timeout = 5000;
 ### Core
 
 ```sql
-CREATE TABLE chain_headers (
+CREATE TABLE chains (
   chain_id TEXT(36) NOT NULL PRIMARY KEY,           -- UUIDv7
   name    TEXT    NOT NULL UNIQUE COLLATE NOCASE,  -- alias
   created INTEGER NOT NULL,                        -- Unix ns
   updated INTEGER NOT NULL
 );
 
-CREATE TABLE chain_intentions (
+CREATE TABLE intentions (
   intention_id TEXT(36) NOT NULL PRIMARY KEY,       -- UUIDv7
   name        TEXT    NOT NULL UNIQUE COLLATE NOCASE,
   created     INTEGER NOT NULL,
@@ -181,25 +181,25 @@ CREATE TABLE chain_intentions (
 );
 
 CREATE TABLE chain_intention_map (
-  chain_id   TEXT(36) NOT NULL REFERENCES chain_headers(chain_id)  ON DELETE CASCADE,
-  intention_id TEXT(36) NOT NULL REFERENCES chain_intentions(intention_id) ON DELETE CASCADE,
+  chain_id   TEXT(36) NOT NULL REFERENCES chains(chain_id)  ON DELETE CASCADE,
+  intention_id TEXT(36) NOT NULL REFERENCES intentions(intention_id) ON DELETE CASCADE,
   PRIMARY KEY (chain_id, intention_id)
 );
 CREATE INDEX idx_csm_intention ON chain_intention_map (intention_id);
 
-CREATE TABLE chain_blades (
+CREATE TABLE blades (
   blade_id TEXT(36) NOT NULL PRIMARY KEY,          -- UUIDv7
-  chain_id TEXT(36) NOT NULL REFERENCES chain_headers(chain_id) ON DELETE CASCADE,
+  chain_id TEXT(36) NOT NULL REFERENCES chains(chain_id) ON DELETE CASCADE,
   text     TEXT    NOT NULL,
   created  INTEGER NOT NULL,
   updated  INTEGER NOT NULL
 );
-CREATE INDEX idx_blades_chain ON chain_blades (chain_id);
+CREATE INDEX idx_blades_chain ON blades (chain_id);
 
 -- One total order per chain. `blade_pos` is the design's INDEX: 0-based, gapless.
 CREATE TABLE blade_order (
-  chain_id TEXT(36) NOT NULL REFERENCES chain_headers(chain_id) ON DELETE CASCADE,
-  blade_id TEXT(36) NOT NULL REFERENCES chain_blades(blade_id)  ON DELETE CASCADE,
+  chain_id TEXT(36) NOT NULL REFERENCES chains(chain_id) ON DELETE CASCADE,
+  blade_id TEXT(36) NOT NULL REFERENCES blades(blade_id)  ON DELETE CASCADE,
   blade_pos INTEGER NOT NULL,
   PRIMARY KEY (chain_id, blade_pos),
   UNIQUE (chain_id, blade_id)
@@ -1003,7 +1003,7 @@ CREATE TABLE IF NOT EXISTS historical_open_items (
 );
 -- the intention-entity family table (Phase 2 visit 3, ruled 2026-12-06;
 -- put + delete first): the COMPLETE POST-PUT image of the
--- chain_intentions row an `intention / put` claims - the wide SNAPSHOT
+-- intentions row an `intention / put` claims - the wide SNAPSHOT
 -- shape (visit 2's precedent): name + no_autolink are the row's ENTIRE
 -- content surface; id / created / updated excluded (the anchor row
 -- carries the uuid and created), and the subject uuid is excluded too
@@ -1021,7 +1021,7 @@ CREATE TABLE IF NOT EXISTS historical_open_items (
 -- request's UUIDv7 as a regular column (the double anchor). No history
 -- rows and no history_refs mirror -- the anchor is a pointer, not a
 -- claim; the table sits outside the full-bijection subject set.
-CREATE TABLE IF NOT EXISTS historical_chain_intentions (
+CREATE TABLE IF NOT EXISTS historical_intentions (
   history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
   write_id   TEXT(36) NOT NULL,
   name       TEXT NOT NULL,
@@ -1064,14 +1064,14 @@ CREATE TABLE IF NOT EXISTS historical_intention_moves (
 );
 -- the chain-header family table (Phase 2 visit 4, ruled 2026-12-06; the
 -- chain family's put + delete increment): the COMPLETE POST-PUT name
--- image of the chain_headers row a `chain / put` claims - the wide
--- SNAPSHOT shape (the historical_open_items / historical_chain_intentions
+-- image of the chains row a `chain / put` claims - the wide
+-- SNAPSHOT shape (the historical_open_items / historical_intentions
 -- species: the recorded datum is the state AFTER the verb, not the
 -- delta). Covers BOTH `chain / put` row sites -- the fresh birth,
 -- the rename's post-image (the old name stays derivable: walk the prior
 -- snapshots -- the visit-1 new-value-only ruling). (The orphan-rescue
 -- PEN BIRTH moved OUT of this table -- user ruling 2026-12-18: the pen
--- is an intention now, riding historical_chain_intentions.) The
+-- is an intention now, riding historical_intentions.) The
 -- `chain / split` driver row IS the new chain's birth (the new uuid rides
 -- its value slot) and ALSO carries that name here, anchored on the
 -- driver's history_ordinal (user ruling 2026-12-07 -- a standard header, no
@@ -1086,13 +1086,13 @@ CREATE TABLE IF NOT EXISTS historical_intention_moves (
 -- request's UUIDv7 as a regular column (the double anchor). No history
 -- rows and no history_refs mirror -- the anchor is a pointer, not a
 -- claim; the table sits outside the full-bijection subject set.
-CREATE TABLE IF NOT EXISTS historical_chain_headers (
+CREATE TABLE IF NOT EXISTS historical_chains (
   history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
   write_id   TEXT(36) NOT NULL,
   name       TEXT NOT NULL
 );
 -- the blade value-address family table (Phase 2 blade-family visit, ruled
--- 2026-12-07): mirrors the live `chain_blades` row -- a VALUE ADDRESS
+-- 2026-12-07): mirrors the live `blades` row -- a VALUE ADDRESS
 -- table "just like in the live db" (membership and the text value are
 -- distinct axes; their coexistence here is MIRRORING the live db with
 -- deference to reconstruction needs, not conflation) -- plus the
@@ -1109,7 +1109,7 @@ CREATE TABLE IF NOT EXISTS historical_chain_headers (
 -- chain_merge bypass this table entirely (replay-side: split = full
 -- automatic rewrite, merge = full automatic append). No history_refs
 -- mirror; outside the full-bijection subject set.
-CREATE TABLE IF NOT EXISTS historical_chain_blades (
+CREATE TABLE IF NOT EXISTS historical_blades (
   history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
   write_id   TEXT(36) NOT NULL,
   chain_id   TEXT(36) NOT NULL,
@@ -1156,7 +1156,7 @@ CREATE TABLE IF NOT EXISTS historical_reblades (
 -- mints ZERO family rows (the visit-2 precedent -- replay re-fires the
 -- delete by uuid off the anchor; the forensic name no longer rides the
 -- row). The pen birth rides the intention family (op `intention / put`,
--- historical_chain_intentions -- the carrier migration 2026-12-18).
+-- historical_intentions -- the carrier migration 2026-12-18).
 -- id / created / updated excluded (the anchor row carries the uuid +
 -- created; updated is the machine-timestamp sidekick, never an
 -- independent claim). Rows mint NO history rows and NO history_refs
@@ -1226,7 +1226,7 @@ their own shape-establishing visit). Visit 3 (ruled 2026-12-06; BUILT
 2026-12-06, put + delete + rename + detach + attach; move joined as the
 visit-3 extension; CONFIRMED by the user 2026-12-06 — the stamp flip
 landed in the confirmation pass): `intention / put` AND
-`intention / rename` → `historical_chain_intentions` (the wide SNAPSHOT
+`intention / rename` → `historical_intentions` (the wide SNAPSHOT
 of the entity's ENTIRE content surface - name + no_autolink; the
 subject uuid is derived from the anchor -- "derived on the JOIN walk"
 -- so the table carries no intention_id; the chain_put / chain_split
@@ -1244,19 +1244,19 @@ its row carries the stamp); the family is confirmed, so all six
 tokens' rows carry `[PHASE 2][COMPLETE]`. Visit 4 (ruled 2026-12-06;
 BUILT 2026-12-06, the chain family's put + delete increment; DELETE
 CONFIRMED by the user 2026-12-06, PUT held): `chain / put` AND
-`chain / delete` → `historical_chain_headers` (the wide SNAPSHOT of the
+`chain / delete` → `historical_chains` (the wide SNAPSHOT of the
 post-put name — the `chain / put` sites ride the SAME table: the
 fresh birth, the rename's post-image — the old name stays derivable:
 walk the prior snapshots, the visit-1 new-value-only ruling (the
 orphan-rescue pen birth moved OUT of this table -- user ruling 2026-12-18:
-the pen is an intention now, riding `historical_chain_intentions` under op
+the pen is an intention now, riding `historical_intentions` under op
 `intention / put`, seeded no_autolink=1);
 `chain / delete` mints NO family row (the visit-2 precedent) and its
 row carries the stamp — op + uuid only, the forensic name no longer
 riding the row (the name derivable from the last snapshot)). Visit 5
 (ruled 2026-12-07; BUILT 2026-12-07): `blade / insert`, `blade / edit`,
-`blade / move`, `blade / delete` → `historical_chain_blades` (the live
-chain_blades value-address mirror + the `reordered` flag; EVERY claiming
+`blade / move`, `blade / delete` → `historical_blades` (the live
+blades value-address mirror + the `reordered` flag; EVERY claiming
 row gets exactly one family row — "the blade family uses the blade
 tables"). The twin (historical_blade_order) is SHIFT-GATED as of this
 visit: it fires only on genuine rebuilds (an existing blade's slot
@@ -1340,12 +1340,12 @@ modifies no in-scope row mints nothing — a true no-op is not an event.
   increment): the header row is SPUN OUT — the value slots carry the
   spin-out stamp (`[PHASE 2][COMPLETE]` — CONFIRMED by the user
   2026-12-06) and the
-  complete POST-PUT name rides 1:1 in `historical_chain_headers` (the
+  complete POST-PUT name rides 1:1 in `historical_chains` (the
   wide SNAPSHOT: the `chain / put` sites — the fresh birth, the
   rename's post-image (the old name stays derivable — walk the prior
   snapshots, the visit-1 new-value-only ruling) (the orphan-rescue pen
   birth moved OUT of this table -- user ruling 2026-12-18: the pen is an
-  intention now, riding `historical_chain_intentions` under op
+  intention now, riding `historical_intentions` under op
   `intention / put`, seeded no_autolink=1). The
   ride-alongs keep their own tokens / families; the `chain_split`
   drivers carry `[PHASE 2][COMPLETE]` (CONFIRMED by the user
@@ -1356,7 +1356,7 @@ modifies no in-scope row mints nothing — a true no-op is not an event.
   anchors the `historical_blade_order` AND the `historical_ruling_order` snapshots
   below); the driver row IS the new chain's BIRTH (the new uuid rides its
   value slot) and carries the new chain's NAME as its family payload — it
-  rides `historical_chain_headers` anchored on the driver's history_ordinal (user
+  rides `historical_chains` anchored on the driver's history_ordinal (user
   ruling 2026-12-07 — a standard header, no specialized table) — plus the
   RIDE-ALONG mints for the fresh SUPPLIED intentions only
   (inherited strata already exist from write time) and the ruling disposition rows:
@@ -1373,7 +1373,7 @@ modifies no in-scope row mints nothing — a true no-op is not an event.
   UNCLAIMED (verb-inherent, re-derived on replay): the map rows, the
   travels (the moved blades' `chain_id`), and the travelers' new name-refs.
   The header birth is NOT unclaimed — the driver row IS the birth (its NAME
-  rides `historical_chain_headers` anchored on the driver's history_ordinal). A
+  rides `historical_chains` anchored on the driver's history_ordinal). A
   plain
   split (no fresh intentions, no rulings) = 1 row; a split of a chain
   WITH members mints NO attach rows for the inherited memberships
@@ -1408,11 +1408,11 @@ modifies no in-scope row mints nothing — a true no-op is not an event.
   uuid only; the forensic name no longer rides the row; ZERO family
   rows (replay walks the main `history` as the source of truth — the
   delete re-fired by uuid, the name derivable from the last
-  `historical_chain_headers` snapshot); the cascade (blades, membership
+  `historical_chains` snapshot); the cascade (blades, membership
   rows, outgoing reblades) mints nothing — incoming reblades are
   preserved + reported.
 - **`blade_insert`** — the blade row (STAMPED, visit 5) + its
-  `historical_chain_blades` family row (chain_id, blade_id, the new text,
+  `historical_blades` family row (chain_id, blade_id, the new text,
   `reordered`); the autolink `name-ref` mints mint nothing — replay re-fires
   the blade write and re-derives them. The twin fires ONLY for a mid-chain
   insert (an existing blade's slot shifts); a tail append writes ZERO order
@@ -1655,7 +1655,7 @@ digit-based will be `<thing>_ordinal`.") renamed the ONE remaining digit-based
 ID column: `deflected_writes.id` → `deflected_write_ordinal` (AUTOINCREMENT kept,
 column stays first). The deflected-row renderer maps the column BACK to the `id`
 response key (the bare records under `list` space `deflected_write` and the clear
-response), and the `deflected_write` tool's `id` parameter is unchanged — the API pass is deferred (user ruling 2026-12-18). Entity-PK stage (same day, user rulings 2026-12-18, under the same governing convention + the incremental directive -- one rename per checkpointed commit, each gated by the full suite + stress seeds): the five entity tables' UUIDv7 PK columns were renamed to their `<thing>_id` monikers -- `open_items.open_item_id`, `rulings.ruling_id`, `chain_intentions.intention_id`, `chain_blades.blade_id`, `chain_headers.chain_id`. The API surface is UNCHANGED: the render boundaries keep the `id` response key (the `_oi_render` / `_ruling_response` / `_intention_rec` / snapshot remaps, the autolink-registry + autoexport-stack `AS id` aliases, the get/list/search idcol maps), the tool parameters stay `id`, the error text stays. The FK/slot columns that already carried the names (`chain_blades.chain_id`, `chain_intention_map.intention_id`, `blade_order.blade_id`, `ruling_order.ruling_id`) kept theirs; after the hub rename `chain_headers.chain_id` (PK) shares its name with those FK/slot columns -- the joining SQL is alias-qualified. The API pass (response keys -> the actual types, `chain_id` instead of `id`) remains deferred to its own pass (user ruling 2026-12-18). POS family (same day, user ruling 2026-12-18 -- "change blade_order.pos to blade_order.blade_pos / change rulings.pos to rulings.ruling_pos / apply to both dbs" -- partially revising the companion ruling "pos can stay as-is" for the COLUMN NAMES): the two ordering tables' duplicate `pos` columns were disambiguated per table -- `blade_order.pos` -> `blade_pos`, `ruling_order.pos` -> `ruling_pos`, in BOTH dbs (main + the sidecar twins `historical_blade_order` / `historical_ruling_order`). The response keys stay `pos`: the blade-side render boundaries alias `blade_pos AS pos` (the chain composite, the autoexport stack signature, the mythos codec); the ruling side renders no pos at all (`ruling_order` is absent from mythos + autoexport). The API pass (response keys -> the actual types) remains deferred to its own pass.
+response), and the `deflected_write` tool's `id` parameter is unchanged — the API pass is deferred (user ruling 2026-12-18). Entity-PK stage (same day, user rulings 2026-12-18, under the same governing convention + the incremental directive -- one rename per checkpointed commit, each gated by the full suite + stress seeds): the five entity tables' UUIDv7 PK columns were renamed to their `<thing>_id` monikers -- `open_items.open_item_id`, `rulings.ruling_id`, `chain_intentions.intention_id`, `chain_blades.blade_id`, `chain_headers.chain_id`. The API surface is UNCHANGED: the render boundaries keep the `id` response key (the `_oi_render` / `_ruling_response` / `_intention_rec` / snapshot remaps, the autolink-registry + autoexport-stack `AS id` aliases, the get/list/search idcol maps), the tool parameters stay `id`, the error text stays. The FK/slot columns that already carried the names (`chain_blades.chain_id`, `chain_intention_map.intention_id`, `blade_order.blade_id`, `ruling_order.ruling_id`) kept theirs; after the hub rename `chain_headers.chain_id` (PK) shares its name with those FK/slot columns -- the joining SQL is alias-qualified. The API pass (response keys -> the actual types, `chain_id` instead of `id`) remains deferred to its own pass (user ruling 2026-12-18). POS family (same day, user ruling 2026-12-18 -- "change blade_order.pos to blade_order.blade_pos / change rulings.pos to rulings.ruling_pos / apply to both dbs" -- partially revising the companion ruling "pos can stay as-is" for the COLUMN NAMES): the two ordering tables' duplicate `pos` columns were disambiguated per table -- `blade_order.pos` -> `blade_pos`, `ruling_order.pos` -> `ruling_pos`, in BOTH dbs (main + the sidecar twins `historical_blade_order` / `historical_ruling_order`). The response keys stay `pos`: the blade-side render boundaries alias `blade_pos AS pos` (the chain composite, the autoexport stack signature, the mythos codec); the ruling side renders no pos at all (`ruling_order` is absent from mythos + autoexport). The API pass (response keys -> the actual types) remains deferred to its own pass. Table renames (same day, user ruling 2026-12-18 -- "Let's adjust the table names. 1) chain_blades = blades 2) chain_headers = chains 3) chain_intentions = intentions / apply to both dbs"): the three entity tables were renamed to their space/stack vocabulary -- `chain_headers` -> `chains`, `chain_blades` -> `blades`, `chain_intentions` -> `intentions` -- with the sidecar twins: `historical_chain_headers` -> `historical_chains`, `historical_chain_blades` -> `historical_blades`, `historical_chain_intentions` -> `historical_intentions`. The mythos SPACES already carried these names -- the rename aligns the TABLES with the existing space/stack vocabulary; no file-format or space-key change. The FK clauses retargeted (blades.chain_id / chain_intention_map.chain_id / blade_order.chain_id -> REFERENCES chains(chain_id); chain_intention_map.intention_id -> REFERENCES intentions(intention_id)); `chain_intention_map` / `historical_chain_intention_map` / `historical_chain_merges` keep their names (not on the ruling's list). Checkpoints `9f0a48b` / `66b6aa6` / `61c3fad`; the API surface is UNCHANGED (the response keys / params stay; the API pass remains deferred).
 
 No live state in the response: current state is `get`'s single plane, and this
 shape carries no `include_live`.
@@ -2159,7 +2159,7 @@ re-validated against the current state).
 
 - Migration output lands in a vambrace created by the `vambrace` verb (`action: "equip"`); there is
   no separate migration database path, and `QATENA_DB` is retired (§1.9).
-- Source pins → `chain_headers` (+ blades from split points; migration script's problem, not the schema's).
+- Source pins → `chains` (+ blades from split points; migration script's problem, not the schema's).
 - Source `pins` prose references → `reblades` rows (`name-ref` for bare mentions; `source` /
   `part-of` where the prose is structural).
 - Source `open_items.refs` and `ruling_tags` → dissolved into `reblades` (the one-graph design).
@@ -2183,7 +2183,7 @@ the visit-3 extension): the
 put/rename/detach/attach/move/delete rows carry the stamp in their value slots
 (now `[PHASE 2][COMPLETE]` — the family CONFIRMED by the user
 2026-12-06) — the
-put's AND the rename's payload ride 1:1 in `historical_chain_intentions`
+put's AND the rename's payload ride 1:1 in `historical_intentions`
 (the wide snapshot: name + no_autolink -- the entity's entire content
 surface; the subject is derived from the anchor, so the table carries no
 intention_id; the chain_put / chain_split ride-along mints land there
@@ -2244,7 +2244,7 @@ family row (replay re-fires delete by uuid off the anchor).
   destination is a non-blocking dedupe — the detach leg runs, the attach leg no-ops, the
   move row STILL mints (no marker). A `to_intention` NAME that does not resolve is MINTED —
   an `intention / put` ride-along emitted BEFORE the move rows (payload →
-  `historical_chain_intentions`); an unresolvable `to_intention` ID (uuid format) stays
+  `historical_intentions`); an unresolvable `to_intention` ID (uuid format) stays
   `not_found`. Each moved chain mints ONE `intention / move` history row UNDER THE SOURCE
   intention (the subject — the membership being popped; field/old_val/new_val ALL stamped
   `[PHASE 2][COMPLETE]` — the visit-3 family, CONFIRMED by the user
