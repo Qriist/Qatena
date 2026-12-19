@@ -855,29 +855,35 @@ class SidecarDdl(unittest.TestCase):
         # content surface -- fed by `ruling / put` CONTENT rows ONLY
         # (the ruled-at edge payloads ride historical_reblades, F5
         # UNIFIED); every claiming content history row gets exactly
-        # one family row
+        # one family row. Content normalization walk 1 pass 6 (ruled
+        # 2026-12-19): the name + body ride the STRICT+ANY
+        # historical_freeform via verb-aware ordinals
         cols = {r["name"]: r["type"] for r in self.conn.execute(
             "PRAGMA table_info(historical_rulings)")}
         self.assertEqual(
             list(cols),
-            ["history_ordinal", "write_id", "ruling_name",
-             "ruling_state_ordinal", "ruling_body"])
+            ["history_ordinal", "write_id", "ruling_name_ordinal",
+             "ruling_state_ordinal", "ruling_body_ordinal"])
         self.assertEqual(cols["write_id"], "TEXT(36)")
+        self.assertEqual(cols["ruling_name_ordinal"], "INTEGER")
         self.assertEqual(cols["ruling_state_ordinal"], "INTEGER")
+        self.assertEqual(cols["ruling_body_ordinal"], "INTEGER")
         notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
             "PRAGMA table_info(historical_rulings)")}
         self.assertEqual(notnull["write_id"], 1)
-        self.assertEqual(notnull["ruling_name"], 1)
+        self.assertEqual(notnull["ruling_name_ordinal"], 1)
         self.assertEqual(notnull["ruling_state_ordinal"], 1)
-        self.assertEqual(notnull["ruling_body"], 0)
+        self.assertEqual(notnull["ruling_body_ordinal"], 0)
         # the FK onto the sidecar's OWN states register (the
         # self-contained-lookup pattern; normalization pass 2,
-        # ruled 2026-12-19)
+        # ruled 2026-12-19); the name + body ordinals carry NO FK
+        # (verb-aware freeform -- the history-car rule)
         sql = self.conn.execute(
             "SELECT sql FROM sqlite_master WHERE type = 'table' "
             "AND name = 'historical_rulings'").fetchone()["sql"]
         self.assertIn(
             "REFERENCES historical_ruling_states(ruling_state_ordinal)", sql)
+        self.assertNotIn("REFERENCES historical_freeform", sql)
 
     def test_historical_ruling_states_columns_and_seed(self):
         # the sidecar's self-contained states register (normalization

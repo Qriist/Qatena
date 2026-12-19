@@ -522,6 +522,8 @@ Convention home: §3.17 "Response keys vs storage columns."
 
 **THE STRICT+ANY REGISTER (the approved solution report, user-ratified 2026-12-19, after an external consult; supersedes the original TEXT declaration — an AGENT choice made in the reblade pass before the type question existed; recorded for provenance).** `historical_freeform (freeform_ordinal INTEGER PRIMARY KEY, freeform_value ANY NOT NULL) STRICT` + `CREATE UNIQUE INDEX ux_historical_freeform_value ON historical_freeform (typeof(freeform_value), freeform_value)`. ANY = no affinity: values store AS-IS with their SQLite storage class (integer / real / text / blob; NULL prohibited by NOT NULL). The expression index makes uniqueness STORAGE-CLASS-SENSITIVE: INTEGER 5 / REAL 5.0 / TEXT '5' are distinct registrations (deliberate); within a class, normal equality. The column RENAMED `freeform_text` → `freeform_value` (user: "good name change, do that" — freeform_text was never accurate for any-class content). Resolver `_freeform_ordinal`: `ON CONFLICT(typeof(freeform_value), freeform_value) DO NOTHING` registration + typeof()-gated lookup; TYPE-AWARE cache key (storage-class, value) — a plain dict collides 5 with 5.0; the value bound in its ORIGINAL Python type. Views: zero reconstruction logic (no CAST/GLOB) — plain pass-through retains the stored class. Requires SQLite >= 3.37.0 (STRICT; machine: 3.45.3). Migration: moot under the no-installed-base re-emit policy. Design verified in isolation first — `scratch/_test_strict_any_register.py` (all tests passed before the build).
 
+**WALK 1 PASS 6 (the ruling pass) BUILT — WALK 1 COMPLETE** (§3.17 DDLs): the ruling family's freeform content surface is EXACTLY TWO things — the name and the body (`ruling_id` is an entity reference — walk 2's uuid leg; `ruling_state_ordinal` rides the seeded register — pass 2, a register value, not freeform; live content stays raw — walk 1 is sidecar-only; NO new registers — the two ride the EXISTING `historical_freeform`). (1) `historical_rulings`: `ruling_name TEXT NOT NULL` → `ruling_name_ordinal INTEGER NOT NULL`, `ruling_body TEXT` → `ruling_body_ordinal INTEGER` — NO FKs (the history-car rule; verb-aware freeform references via `_freeform_ordinal`). Capture sites: the put's fresh mint + the O1 update (the two content-row sites; the host-side ride-along helpers share them); the edge ops (move / detach) ride `historical_reblades` (F5 UNIFIED — no content payload), `ruling / delete` mints ZERO family rows (visit-2 precedent), and the pen birth rides the intention family (carrier migration). (2) `vHistorical_rulings` REBUILT: two LEFT JOINs to `historical_freeform` rendering ruling_name / ruling_body back (the open_item-pass precedent; pass-through, no reconstruction) + the state register JOIN. (3) The family-dispatch INSERT column list re-pointed. SURFACED during the smoke (pre-existing live semantics, NOT changed by this pass): the ruling put's presence-mask reads body via `args.get` — `body=None` is ABSENT (no clear path for ruling body, unlike open_item's explicit-null path). The API boundary is UNCHANGED — the ruling tool's params (`name` / `state` / `body` / `parents`) stay values. Gate protocol: the full suite + stress seeds 999 / 862065475 + battery 88/88 + ref suite 81 (in flight at this entry's write time). **WALK 1 IS COMPLETE** — reblade → blade → intention → chain → open_item → ruling, all six families walked; walk 2 = the UUID leg, both dbs, pending.
+
 *The `terms` space is dropped (5 item 4, RESOLVED): entryless chains + stratum intentions replace it — see §5 item 4.*
 
 **Freeform tracking.** `open_items` carries seven NULL-defaulted
@@ -1583,7 +1585,11 @@ LEFT JOIN historical_uuids u ON u.uuid_ordinal = f.note_ordinal;
 -- Phase 2 visit 7 (the ruling family, ruled 2026-12-18): the WIDE
 -- SNAPSHOT (the open_item precedent) of a ruling's content surface --
 -- ruling_name / state / ruling_body (the state slot is
--- `ruling_state_ordinal` since normalization pass 2, user rulings 2026-12-19),
+-- `ruling_state_ordinal` since normalization pass 2, user rulings 2026-12-19;
+-- the name + body slots are `ruling_name_ordinal` / `ruling_body_ordinal`
+-- since content normalization walk 1 pass 6, user rulings 2026-12-19 -- they
+-- ride `historical_freeform` as verb-aware ordinals, NO FKs -- the
+-- history-car rule),
 -- the COMPLETE POST-PUT image as it stands AFTER
 -- the put. Fed by `ruling / put` CONTENT rows ONLY (field 'name' -- the
 -- fresh mint + the O1 row-changing update + the host-side
@@ -1610,18 +1616,23 @@ INSERT INTO historical_ruling_states (ruling_state_ordinal, ruling_state) VALUES
 CREATE TABLE IF NOT EXISTS historical_rulings (
   history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
   write_id   TEXT(36) NOT NULL,
-  ruling_name TEXT    NOT NULL,
-  ruling_state_ordinal INTEGER REFERENCES historical_ruling_states(ruling_state_ordinal),
-  ruling_body TEXT
+  ruling_name_ordinal INTEGER NOT NULL,
+  ruling_state_ordinal INTEGER NOT NULL REFERENCES historical_ruling_states(ruling_state_ordinal),
+  ruling_body_ordinal INTEGER
 );
 -- the view convention (user rulings 2026-12-19): `v<Table>` -- the denormalized
 -- CHECK/REVIEW surface for the sidecar family table; NO stripping aliases (the
--- register's disambiguated column name is exposed as-is -- pass 2).
+-- register's disambiguated column name is exposed as-is -- pass 2). REBUILT at
+-- content normalization walk 1 pass 6 (user rulings 2026-12-19): the name + body
+-- slots denormalize back through `historical_freeform` (two LEFT JOINs -- the
+-- open_item-pass precedent; pass-through, no reconstruction).
 CREATE VIEW IF NOT EXISTS vHistorical_rulings AS
-SELECT f.history_ordinal, f.write_id, f.ruling_name, k.ruling_state,
-       f.ruling_body
-FROM historical_rulings f JOIN historical_ruling_states k
-  ON k.ruling_state_ordinal = f.ruling_state_ordinal;
+SELECT f.history_ordinal, f.write_id, f_n.freeform_value AS ruling_name,
+       k.ruling_state, f_b.freeform_value AS ruling_body
+FROM historical_rulings f
+JOIN historical_ruling_states k ON k.ruling_state_ordinal = f.ruling_state_ordinal
+LEFT JOIN historical_freeform f_n ON f_n.freeform_ordinal = f.ruling_name_ordinal
+LEFT JOIN historical_freeform f_b ON f_b.freeform_ordinal = f.ruling_body_ordinal;
 
 -- The field sweep (2026-12-18, scratch/HISTORY_FIELD_SWEEP.md -- gitignored)
 -- found the ONE fourth-bucket gap: `chain_merge.into` (the survivor's
@@ -1759,7 +1770,10 @@ landed in the confirmation pass, one event per family). Visit 7
 `ruling / put` CONTENT rows → `historical_rulings` (the wide SNAPSHOT:
 ruling_name / state / ruling_body — the open_item precedent; the state
 slot rides `ruling_state_ordinal` (FK onto the sidecar's own seeded register
-`historical_ruling_states`) since normalization pass 2, user rulings 2026-12-19); the ruled-at EDGE
+`historical_ruling_states`) since normalization pass 2, user rulings 2026-12-19;
+the name + body slots ride `ruling_name_ordinal` / `ruling_body_ordinal`
+(verb-aware `historical_freeform` ordinals, NO FK) since content normalization
+walk 1, pass 6, user rulings 2026-12-19); the ruled-at EDGE
 payloads (`ruling / put` edge rows — the split clones + the rescue
 parent-gains — plus `ruling / move` + `ruling / detach`) →
 `historical_reblades` (F5 UNIFIED, the visit's open question 9
@@ -2029,7 +2043,10 @@ modifies no in-scope row mints nothing — a true no-op is not an event.
   (CONFIRMED by the user 2026-12-18); the `ruling / put` CONTENT rows' payload
   rides 1:1 in `historical_rulings` (the WIDE SNAPSHOT: ruling_name / state / ruling_body — the state
   slot rides `ruling_state_ordinal` since normalization pass 2, user rulings
-  2026-12-19 — the complete post-put image, fed by the fresh mint + the O1 update + the
+  2026-12-19; the name + body slots ride `ruling_name_ordinal` /
+  `ruling_body_ordinal` -- verb-aware `historical_freeform` ordinals, NO FK --
+  since content normalization walk 1, pass 6, user rulings 2026-12-19 — the
+  complete post-put image, fed by the fresh mint + the O1 update + the
   host-side ride-along fresh/O1 rows; id/created/updated excluded — the anchor
   row carries uuid + timestamp); the ruled-at EDGE payloads (`ruling / put`
   edge rows — the split clones + the rescue parent-gains — plus `ruling / move`
@@ -2153,7 +2170,7 @@ funnel); the views `vRulings` / `vHistorical_rulings` expose `ruling_state` AS-I
 NO-stripping rule travels); the API boundary is UNCHANGED (the response key `state`,
 the tool param `state=` on values, the mint default `active`, the plain-value/
 no-state-machine guards — value-level). THE NORMALIZATION SEQUENCE IS COMPLETE
-(all three legs: reblades pass 0, open_item pass 1, ruling pass 2). See §2. CONTENT NORMALIZATION walk 1, pass 1 (user rulings 2026-12-19): `historical_reblades.note` -> `note_ordinal` (polymorphic -- `historical_freeform` for reblade rows, `historical_uuids` for moved ruled-at rows; NO FK -- the history-car rule); the API boundary is UNCHANGED -- `reblade_put`'s `note` param stays a string VALUE and the `note` rendering is unaffected (the CHECK surface `vHistorical_reblades` resolves op-aware). CONTENT NORMALIZATION walk 1, pass 2 (user rulings 2026-12-19): `historical_blades.blade_body` -> `blade_body_ordinal` (the body rides `historical_freeform` -- NO FK -- the history-car rule); the API boundary is UNCHANGED -- `blade_insert` / `blade_edit`'s `text` param stays a string VALUE, and the rendering column keeps the name `blade_body` via the `vHistorical_blades` view's alias. CONTENT NORMALIZATION walk 1, pass 3 (user rulings 2026-12-19): `historical_intentions.intention_name` -> `intention_name_ordinal` (the name rides `historical_freeform` -- NO FK -- the history-car rule); the API boundary is UNCHANGED -- the intention verb's `name` param / response key stays a string VALUE, and the rendering column keeps the name `intention_name` via the `vHistorical_intentions` view's alias. CONTENT NORMALIZATION walk 1, pass 4 (user rulings 2026-12-19): `historical_chains.chain_name` -> `chain_name_ordinal` (the name rides `historical_freeform` -- NO FK -- the history-car rule); the API boundary is UNCHANGED -- the chain verb's `name` param / response key stays a string VALUE, and the rendering column keeps the name `chain_name` via the `vHistorical_chains` view's alias. CONTENT NORMALIZATION walk 1, pass 5 (user rulings 2026-12-19): `historical_open_items`' nine content columns EXCEPT state -> `*_ordinal` (they ride `historical_freeform` -- NO FK -- the history-car rule; the complete-snapshot semantics the user settled: "Every historical_open_item row is a complete snapshot of the live row, just now normalized" -- NULL stays NULL, NO clear-tracking); the view `vHistorical_open_items` was REBUILT to denormalize all nine back to their pre-normalization names (zero reconstruction logic); the API boundary is UNCHANGED -- the `open_item` tool's params (`name` / `text` / `state` / the seven freeform fields) stay values. THE FREEFORM REGISTER ITSELF became STRICT + ANY the same day (the approved solution report, user-ratified 2026-12-19): `freeform_text` -> `freeform_value ANY NOT NULL` (no affinity -- values store AS-IS with their storage class), storage-class-sensitive uniqueness via the expression index `ux_historical_freeform_value (typeof(freeform_value), freeform_value)`, the resolver `_freeform_ordinal` type-aware (cache key (storage class, value)); requires SQLite >= 3.37.0 -- see §2.
+(all three legs: reblades pass 0, open_item pass 1, ruling pass 2). See §2. CONTENT NORMALIZATION walk 1, pass 1 (user rulings 2026-12-19): `historical_reblades.note` -> `note_ordinal` (polymorphic -- `historical_freeform` for reblade rows, `historical_uuids` for moved ruled-at rows; NO FK -- the history-car rule); the API boundary is UNCHANGED -- `reblade_put`'s `note` param stays a string VALUE and the `note` rendering is unaffected (the CHECK surface `vHistorical_reblades` resolves op-aware). CONTENT NORMALIZATION walk 1, pass 2 (user rulings 2026-12-19): `historical_blades.blade_body` -> `blade_body_ordinal` (the body rides `historical_freeform` -- NO FK -- the history-car rule); the API boundary is UNCHANGED -- `blade_insert` / `blade_edit`'s `text` param stays a string VALUE, and the rendering column keeps the name `blade_body` via the `vHistorical_blades` view's alias. CONTENT NORMALIZATION walk 1, pass 3 (user rulings 2026-12-19): `historical_intentions.intention_name` -> `intention_name_ordinal` (the name rides `historical_freeform` -- NO FK -- the history-car rule); the API boundary is UNCHANGED -- the intention verb's `name` param / response key stays a string VALUE, and the rendering column keeps the name `intention_name` via the `vHistorical_intentions` view's alias. CONTENT NORMALIZATION walk 1, pass 4 (user rulings 2026-12-19): `historical_chains.chain_name` -> `chain_name_ordinal` (the name rides `historical_freeform` -- NO FK -- the history-car rule); the API boundary is UNCHANGED -- the chain verb's `name` param / response key stays a string VALUE, and the rendering column keeps the name `chain_name` via the `vHistorical_chains` view's alias. CONTENT NORMALIZATION walk 1, pass 5 (user rulings 2026-12-19): `historical_open_items`' nine content columns EXCEPT state -> `*_ordinal` (they ride `historical_freeform` -- NO FK -- the history-car rule; the complete-snapshot semantics the user settled: "Every historical_open_item row is a complete snapshot of the live row, just now normalized" -- NULL stays NULL, NO clear-tracking); the view `vHistorical_open_items` was REBUILT to denormalize all nine back to their pre-normalization names (zero reconstruction logic); the API boundary is UNCHANGED -- the `open_item` tool's params (`name` / `text` / `state` / the seven freeform fields) stay values. THE FREEFORM REGISTER ITSELF became STRICT + ANY the same day (the approved solution report, user-ratified 2026-12-19): `freeform_text` -> `freeform_value ANY NOT NULL` (no affinity -- values store AS-IS with their storage class), storage-class-sensitive uniqueness via the expression index `ux_historical_freeform_value (typeof(freeform_value), freeform_value)`, the resolver `_freeform_ordinal` type-aware (cache key (storage class, value)); requires SQLite >= 3.37.0 -- see §2. CONTENT NORMALIZATION walk 1, pass 6 (user rulings 2026-12-19): `historical_rulings`' `ruling_name` / `ruling_body` -> `ruling_name_ordinal` / `ruling_body_ordinal` (they ride `historical_freeform` -- NO FK -- the history-car rule; captured at the put's fresh + O1 sites, shared by the host-side ride-along helpers); the view `vHistorical_rulings` was REBUILT to denormalize both back to their pre-normalization names (the open_item-pass precedent; pass-through); the API boundary is UNCHANGED -- the ruling tool's params stay values. **WALK 1 IS COMPLETE** (all six families: reblade -> blade -> intention -> chain -> open_item -> ruling); walk 2 = the uuid leg, both dbs, pending -- see §2.
 
 No live state in the response: current state is `get`'s single plane, and this
 shape carries no `include_live`.

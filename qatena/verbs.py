@@ -485,7 +485,7 @@ def _mint_events(conn, write_id, tx):
                 if raw_field == "name":
                     conn.execute(
                         "INSERT INTO hist.historical_rulings "
-                        "(history_ordinal, write_id, ruling_name, ruling_state_ordinal, ruling_body) "
+                        "(history_ordinal, write_id, ruling_name_ordinal, ruling_state_ordinal, ruling_body_ordinal) "
                         "VALUES (?, ?, ?, ?, ?)",
                         (hid, write_id, *family))
                 else:
@@ -4076,7 +4076,7 @@ def _host_rulings(conn, tx, host_id, entries):
             # the ride-along: a first appearance is a change (array order)
             idx = len(tx.revisions)
             _rev(tx, rid, "name", None, name, op=_op_token("ruling", "put"))
-            tx.families[idx] = _ruling_family_row(conn.execute(
+            tx.families[idx] = _ruling_family_row(conn, conn.execute(
                 "SELECT * FROM rulings WHERE ruling_id = ?", (rid,)).fetchone())
             final_name = name
         else:
@@ -4099,7 +4099,7 @@ def _host_rulings(conn, tx, host_id, entries):
                 tx.revisions.append(
                     (_op_token("ruling", "put"), rid, "name",
                      row["ruling_name"], row["ruling_name"]))
-                tx.families[idx] = _ruling_family_row(conn.execute(
+                tx.families[idx] = _ruling_family_row(conn, conn.execute(
                     "SELECT * FROM rulings WHERE ruling_id = ?", (rid,)).fetchone())
         # the host edge + slot: disk-only; a FRESH edge touches the host
         if _ruled_at_edge(conn, host_id, rid, tx.now):
@@ -4141,7 +4141,7 @@ def _find_ruling(conn, args):
     raise VerbError("not_found", "ruling requires id or name")
 
 
-def _ruling_family_row(row):
+def _ruling_family_row(conn, row):
     """The historical_rulings payload for a put that claims this
     ruling's row (ruled 2026-12-18, wide snapshot -- the open_item
     precedent): the COMPLETE POST-PUT image of the row's content
@@ -4152,8 +4152,15 @@ def _ruling_family_row(row):
     created; updated is the machine-timestamp sidekick). Replay re-
     fires the put with the snapshot's columns supplied; the live
     verb's presence-masked diffing absorbs the unchanged columns and
-    reproduces exactly the changed ones."""
-    return (row["ruling_name"], row["ruling_state_ordinal"], row["ruling_body"])
+    reproduces exactly the changed ones.
+
+    Walk 1 pass 6 (ruled 2026-12-19): the snapshot is NORMALIZED -- the
+    name + body ride historical_freeform as verb-aware ordinals (NULL
+    stays NULL); state stays on its seeded register."""
+    def _ord(v):
+        return _freeform_ordinal(conn, v) if v is not None else None
+    return (_ord(row["ruling_name"]), row["ruling_state_ordinal"],
+            _ord(row["ruling_body"]))
 
 
 def _h_ruling(conn, args, tx):
@@ -4286,9 +4293,9 @@ def _h_ruling_put(conn, args, tx):
     # visit 7: the content row's family payload -- the complete
     # post-put image (wide snapshot), on the fresh row or the O1
     if created:
-        tx.families[fresh_idx] = _ruling_family_row(fresh)
+        tx.families[fresh_idx] = _ruling_family_row(conn, fresh)
     elif o1_idx is not None:
-        tx.families[o1_idx] = _ruling_family_row(fresh)
+        tx.families[o1_idx] = _ruling_family_row(conn, fresh)
     out = {}
     for k, v in _bare(fresh).items():
         if k == "ruling_state_ordinal":

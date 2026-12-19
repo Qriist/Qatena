@@ -839,21 +839,36 @@ LEFT JOIN historical_uuids u ON u.uuid_ordinal = f.note_ordinal""",
 )""",
     """INSERT OR IGNORE INTO historical_ruling_states (ruling_state_ordinal, ruling_state) VALUES
   (1, 'active'), (2, 'retracted'), (3, 'corrected'), (4, 'final')""",
+    # ruling_name_ordinal / ruling_body_ordinal (content-normalization
+    # walk 1, pass 6, ruled 2026-12-19 -- the LAST walk-1 family): the
+    # name + body ride historical_freeform as verb-aware ordinals (the
+    # open_item pass's precedent). STATE stays on its seeded register
+    # (historical_ruling_states -- pass 2, a register value, not
+    # freeform). The wide-snapshot substance stands (the COMPLETE
+    # POST-PUT image; a clear records NULL); its storage changed. The
+    # edge ops (move / detach) ride historical_reblades (F5 UNIFIED --
+    # no content payload); delete mints ZERO family rows (visit-2
+    # precedent); the pen birth rides the intention family (carrier
+    # migration). NO FKs on the freeform ordinals (the history-car
+    # rule). The view (vHistorical_rulings) denormalizes both back.
     """CREATE TABLE IF NOT EXISTS historical_rulings (
     history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
     write_id   TEXT(36) NOT NULL,
-    ruling_name       TEXT    NOT NULL,
+    ruling_name_ordinal       INTEGER NOT NULL,
     ruling_state_ordinal INTEGER NOT NULL REFERENCES historical_ruling_states(ruling_state_ordinal),
-    ruling_body       TEXT
+    ruling_body_ordinal       INTEGER
 )""",
     # The view convention (user rulings 2026-12-19): `v<Table>` -- the
     # denormalized CHECK/REVIEW surface for the sidecar family table;
     # NO stripping aliases (the register's disambiguated column name is
     # exposed as-is).
     """CREATE VIEW IF NOT EXISTS vHistorical_rulings AS
-SELECT f.history_ordinal, f.write_id, f.ruling_name, k.ruling_state, f.ruling_body
-FROM historical_rulings f JOIN historical_ruling_states k
-  ON k.ruling_state_ordinal = f.ruling_state_ordinal""",
+SELECT f.history_ordinal, f.write_id, f_n.freeform_value AS ruling_name,
+       k.ruling_state, f_b.freeform_value AS ruling_body
+FROM historical_rulings f
+JOIN historical_ruling_states k ON k.ruling_state_ordinal = f.ruling_state_ordinal
+LEFT JOIN historical_freeform f_n ON f_n.freeform_ordinal = f.ruling_name_ordinal
+LEFT JOIN historical_freeform f_b ON f_b.freeform_ordinal = f.ruling_body_ordinal""",
     # The field sweep (2026-12-18, scratch/HISTORY_FIELD_SWEEP.md) found
     # the ONE fourth-bucket gap: `chain_merge.into` (the survivor's
     # uuid). The driver row's value slot carried it pre-stamp (the
