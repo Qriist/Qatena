@@ -214,16 +214,23 @@ class QatenaTestCase(unittest.TestCase):
         called."""
         if getattr(self, "_sidecar", None) is None:
             return []
-        sql = ("SELECT history_ordinal, open_item_name, state, open_item_body, "
+        # read through vHistorical_open_items (the `v<Table>` view
+        # convention, user ruling 2026-12-19): the sidecar view
+        # denormalizes the state ordinal back to the register's TEXT
+        # value under its DISAMBIGUATED column name `open_item_state`
+        # (the tuple's slot stays value-shaped). Views carry no rowid;
+        # ordering by history_ordinal (the family PK) reproduces
+        # insertion order -- the reblade-family precedent.
+        sql = ("SELECT history_ordinal, open_item_name, open_item_state, open_item_body, "
                "freeform_current, freeform_pending, freeform_total, "
                "freeform_next, freeform_last, freeform_due, "
                "freeform_priority "
-               "FROM hist.historical_open_items WHERE 1=1")
+               "FROM hist.vHistorical_open_items WHERE 1=1")
         args = []
         if history_id is not None:
             sql += " AND history_ordinal=?"
             args.append(history_id)
-        sql += " ORDER BY rowid"
+        sql += " ORDER BY history_ordinal"
         return [tuple(r) for r in
                 self.conn.execute(sql, args).fetchall()]
 
@@ -570,9 +577,16 @@ class QatenaTestCase(unittest.TestCase):
         return db.now_ns()
 
     def insert_open_item(self, name, state="open", text=None):
+        # open_item_state_ordinal (normalization pass 1, 2026-12-19):
+        # the direct-SQL fixture resolves the state VALUE to its
+        # register ordinal inline (the seed ordinals are deterministic;
+        # the subselect keeps the call site value-shaped).
         oid, now = new_uuid7(), self._now()
         self.conn.execute(
-            "INSERT INTO open_items (open_item_id,open_item_name,state,open_item_body,created,updated) VALUES (?,?,?,?,?,?)",
+            "INSERT INTO open_items (open_item_id,open_item_name,"
+            "open_item_state_ordinal,open_item_body,created,updated) "
+            "VALUES (?,?, (SELECT open_item_state_ordinal FROM open_item_states "
+            "WHERE open_item_state=?), ?,?,?)",
             (oid, name, state, text, now, now))
         return oid
 

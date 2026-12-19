@@ -121,7 +121,11 @@ FROM reblades r JOIN reblade_kinds k
     """CREATE TABLE IF NOT EXISTS open_items (
   open_item_id TEXT(36) NOT NULL PRIMARY KEY,
   open_item_name    TEXT    NOT NULL UNIQUE COLLATE NOCASE,
-  state   TEXT    NOT NULL REFERENCES open_item_states(open_item_state),
+  open_item_state_ordinal INTEGER NOT NULL REFERENCES open_item_states(open_item_state_ordinal),
+                                             -- the indexed-value reference (normalization
+                                             -- pass 1, user rulings 2026-12-19: the item
+                                             -- carries the register's ORDINAL; the API
+                                             -- boundary keeps the value vocabulary)
   open_item_body TEXT,
   created INTEGER NOT NULL,
   updated INTEGER NOT NULL,
@@ -133,6 +137,16 @@ FROM reblades r JOIN reblade_kinds k
   freeform_due      TEXT    DEFAULT NULL,
   freeform_priority TEXT    DEFAULT NULL
 )""",
+    # The view convention (user rulings 2026-12-19): `v<Table>` -- the
+    # denormalized CHECK/REVIEW surface; NO stripping aliases (the view
+    # exposes the register's disambiguated column name as-is).
+    """CREATE VIEW IF NOT EXISTS vOpen_items AS
+SELECT o.open_item_id, o.open_item_name, k.open_item_state, o.open_item_body,
+       o.created, o.updated, o.freeform_current, o.freeform_pending,
+       o.freeform_total, o.freeform_next, o.freeform_last, o.freeform_due,
+       o.freeform_priority
+FROM open_items o JOIN open_item_states k
+  ON k.open_item_state_ordinal = o.open_item_state_ordinal""",
     """CREATE TABLE IF NOT EXISTS ruling_states (
   ruling_state_ordinal INTEGER PRIMARY KEY,  -- dense value ordinal (Phase 3
                                              -- normalization, "like history"; the
@@ -424,11 +438,17 @@ SIDECAR_STATEMENTS = [
     # and NO history_refs mirror (the anchor is a pointer, not a claim);
     # the table sits outside the full-bijection subject set (the visit-1
     # precedent).
+    """CREATE TABLE IF NOT EXISTS historical_open_item_states (
+    open_item_state_ordinal INTEGER PRIMARY KEY,
+    open_item_state TEXT NOT NULL UNIQUE
+)""",
+    """INSERT OR IGNORE INTO historical_open_item_states (open_item_state_ordinal, open_item_state) VALUES
+  (1, 'open'), (2, 'shelved'), (3, 'resolved')""",
     """CREATE TABLE IF NOT EXISTS historical_open_items (
     history_ordinal INTEGER PRIMARY KEY,
     write_id          TEXT(36),
     open_item_name      TEXT,
-    state             TEXT,
+    open_item_state_ordinal INTEGER REFERENCES historical_open_item_states(open_item_state_ordinal),
     open_item_body    TEXT,
     freeform_current  INTEGER   DEFAULT NULL,
     freeform_pending  INTEGER   DEFAULT NULL,
@@ -438,6 +458,16 @@ SIDECAR_STATEMENTS = [
     freeform_due      TEXT      DEFAULT NULL,
     freeform_priority TEXT      DEFAULT NULL
 )""",
+    # The view convention (user rulings 2026-12-19): `v<Table>` -- the
+    # denormalized CHECK/REVIEW surface for the sidecar family table;
+    # NO stripping aliases (the register's disambiguated column name
+    # is exposed as-is).
+    """CREATE VIEW IF NOT EXISTS vHistorical_open_items AS
+SELECT f.history_ordinal, f.write_id, f.open_item_name, k.open_item_state,
+       f.open_item_body, f.freeform_current, f.freeform_pending, f.freeform_total,
+       f.freeform_next, f.freeform_last, f.freeform_due, f.freeform_priority
+FROM historical_open_items f JOIN historical_open_item_states k
+  ON k.open_item_state_ordinal = f.open_item_state_ordinal""",
     # the intention-entity family table (Phase 2 visit 3, ruled
     # 2026-12-06; put + delete first): the COMPLETE POST-PUT image of
     # the intentions row an `intention / put` claims -- the wide

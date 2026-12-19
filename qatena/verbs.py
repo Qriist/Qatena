@@ -436,7 +436,7 @@ def _mint_events(conn, write_id, tx):
             elif op == _op_token("open_item", "put"):
                 conn.execute(
                     "INSERT INTO hist.historical_open_items "
-                    "(history_ordinal, write_id, open_item_name, state, open_item_body, "
+                    "(history_ordinal, write_id, open_item_name, open_item_state_ordinal, open_item_body, "
                     "freeform_current, freeform_pending, freeform_total, "
                     "freeform_next, freeform_last, freeform_due, "
                     "freeform_priority) "
@@ -1874,6 +1874,30 @@ def _kind_ordinal(conn, value):
     return ordinal
 
 
+# The open-item state resolver (normalization pass 1, user rulings
+# 2026-12-19): same per-vambrace cache shape as _kind_ordinal, bound to
+# ITS OWN register -- the resolver discipline (user: the cache function
+# "must not be used generically for all ordinals. We'll have more
+# ordinals later as we normalize content"): register-specific resolvers
+# only, no generic funnel.
+_OI_STATE_CACHE = {}
+
+
+def _open_item_state_ordinal(conn, value):
+    path = conn.execute("PRAGMA database_list").fetchone()[2]
+    cache = _OI_STATE_CACHE.setdefault(path, {})
+    ordinal = cache.get(value)
+    if ordinal is None:
+        row = conn.execute(
+            "SELECT open_item_state_ordinal FROM open_item_states "
+            "WHERE open_item_state = ?", (value,)).fetchone()
+        if row is None:
+            raise VerbError("validation_failed", f"unknown open item state {value!r}")
+        ordinal = row["open_item_state_ordinal"]
+        cache[value] = ordinal
+    return ordinal
+
+
 def _h_reblade_put(conn, args, tx):
     src, dst = args.get("src"), args.get("dst")
     kind, note = args.get("kind"), args.get("note")
@@ -2056,7 +2080,8 @@ def _oi_column(field):
 def _oi_family_row(row):
     """The historical_open_items payload for a put that claims this
     item's row (ruled 2026-12-05, wide snapshot): the COMPLETE POST-PUT
-    image of the row's ten content columns (open_item_name / state /
+    image of the row's ten content columns (open_item_name /
+    open_item_state_ordinal /
     open_item_body /
     freeform_*) as they stand AFTER the put, whether or not this put
     touched them -- the recorded datum is the state after the verb, not
@@ -2067,7 +2092,7 @@ def _oi_family_row(row):
     all ten columns supplied (NULL where the snapshot is NULL); the
     live verb's presence-masked diffing absorbs the unchanged columns
     and reproduces exactly the changed ones, clears included."""
-    return (row["open_item_name"], row["state"], row["open_item_body"],
+    return (row["open_item_name"], row["open_item_state_ordinal"], row["open_item_body"],
             row["freeform_current"], row["freeform_pending"],
             row["freeform_total"], row["freeform_next"], row["freeform_last"],
             row["freeform_due"], row["freeform_priority"])
@@ -2112,13 +2137,21 @@ def _oi_validate_fields(conn, args):
     return state, sets
 
 
-def _oi_render(row):
+def _oi_render(conn, row):
     """The item's row as all non-null fields (NULLs omitted, not zero-filled);
-    created/updated rendered as ISO-8601 (as _bare does)."""
+    created/updated rendered as ISO-8601 (as _bare does). The state slot
+    is the register's ORDINAL (normalization pass 1) -- rendered under the
+    API's "state" key as its VALUE via a direct register read (the read
+    direction needs no cache; the register is tiny)."""
     out = {}
     for k in row.keys():
         v = row[k]
         if v is None:
+            continue
+        if k == "open_item_state_ordinal":
+            out["state"] = conn.execute(
+                "SELECT open_item_state FROM open_item_states "
+                "WHERE open_item_state_ordinal = ?", (v,)).fetchone()[0]
             continue
         out[{"open_item_id": "id", "open_item_name": "name",
           "open_item_body": "text"}.get(k, k)] = (
@@ -2183,11 +2216,11 @@ def _h_open_item_put(conn, args, tx):
         oid = new_uuid7()
         final_state = state if state is not None else "open"
         conn.execute(
-            "INSERT INTO open_items (open_item_id, open_item_name, state, open_item_body, created, updated, "
+            "INSERT INTO open_items (open_item_id, open_item_name, open_item_state_ordinal, open_item_body, created, updated, "
             "freeform_current, freeform_pending, freeform_total, "
             "freeform_next, freeform_last, freeform_due, freeform_priority) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (oid, name, final_state,
+            (oid, name, _open_item_state_ordinal(conn, final_state),
              sets.get("text"), tx.now, tx.now,
              sets.get("current"), sets.get("pending"), sets.get("total"),
              sets.get("next"), sets.get("last"), sets.get("due"), sets.get("priority")),
@@ -2218,8 +2251,10 @@ def _h_open_item_put(conn, args, tx):
             if dup is not None:
                 raise VerbError("duplicate_name", f"open item name {name!r} is taken (id {dup['open_item_id']})")
             changed.append(("open_item_name", name))
-        if state is not None and row["state"] != state:
-            changed.append(("state", state))
+        if state is not None:
+            oi_state_ord = _open_item_state_ordinal(conn, state)
+            if row["open_item_state_ordinal"] != oi_state_ord:
+                changed.append(("open_item_state_ordinal", oi_state_ord))
         for f, v in sets.items():
             if row[_oi_column(f)] != v:
                 changed.append((_oi_column(f), v))
@@ -2258,7 +2293,7 @@ def _h_open_item_put(conn, args, tx):
         # response still renders the live row.
         fresh = conn.execute(
             "SELECT * FROM open_items WHERE open_item_id = ?", (oid,)).fetchone()
-    out = _oi_render(fresh)
+    out = _oi_render(conn, fresh)
     if i is None:
         # Name-addressed call (the mint path: fresh mint or found-existing):
         # the created-vs-found marker is ALWAYS present on this path only.
@@ -2449,12 +2484,15 @@ _INTENTION_GET_SELECT = (
     "no_autolink AS no_autolink, created AS created, updated AS updated "
     "FROM intentions")
 _OPEN_ITEM_GET_SELECT = (
-    "SELECT open_item_id AS open_item_id, open_item_name AS name, "
-    "state AS state, open_item_body AS text, created AS created, updated AS updated, "
+    "SELECT o.open_item_id AS open_item_id, o.open_item_name AS name, "
+    "k.open_item_state AS state, o.open_item_body AS text, "
+    "o.created AS created, o.updated AS updated, "
     "freeform_current AS freeform_current, freeform_pending AS freeform_pending, "
     "freeform_total AS freeform_total, freeform_next AS freeform_next, "
     "freeform_last AS freeform_last, freeform_due AS freeform_due, "
-    "freeform_priority AS freeform_priority FROM open_items")
+    "freeform_priority AS freeform_priority "
+    "FROM open_items o JOIN open_item_states k "
+    "ON k.open_item_state_ordinal = o.open_item_state_ordinal")
 _RULING_GET_SELECT = (
     "SELECT ruling_id AS ruling_id, ruling_name AS name, "
     "state AS state, ruling_body AS body, created AS created, updated AS updated "
@@ -2708,21 +2746,33 @@ def _h_list(conn, args):
         # (deferred-API), so those selects alias them back (ruling joined the
         # 2026-12-18 pass)
         namecol = {"open_item": "open_item_name", "ruling": "ruling_name"}[space]
-        select = (f"SELECT open_item_id, open_item_name AS name, state, "
-                  "open_item_body AS text, "
-                  "created, updated, freeform_current, freeform_pending, "
-                  "freeform_total, freeform_next, freeform_last, freeform_due, "
-                  "freeform_priority FROM open_items WHERE "
+        # normalization pass 1: open_items carries the state ORDINAL --
+        # the list select JOINs the register and renders the VALUE under
+        # the API's "state" key (ruling joins the normalization in pass 2)
+        select = (f"SELECT o.open_item_id, o.open_item_name AS name, k.open_item_state AS state, "
+                  "o.open_item_body AS text, "
+                  "o.created, o.updated, o.freeform_current, o.freeform_pending, "
+                  "o.freeform_total, o.freeform_next, o.freeform_last, o.freeform_due, "
+                  "o.freeform_priority FROM open_items o JOIN open_item_states k "
+                  "ON k.open_item_state_ordinal = o.open_item_state_ordinal WHERE "
                   if space == "open_item" else (
                   "SELECT ruling_id, ruling_name AS name, state, ruling_body AS body, "
                   "created, updated FROM rulings WHERE "))
-        from_where = f"FROM {table} WHERE "
+        from_where = (f"FROM open_items o JOIN open_item_states k "
+                      f"ON k.open_item_state_ordinal = o.open_item_state_ordinal WHERE "
+                      if space == "open_item" else f"FROM {table} WHERE ")
         order = {"open_item": "ORDER BY created, open_item_id",
                  "ruling": "ORDER BY created, ruling_id"}.get(
                      space, "ORDER BY created, id")
         if "state" in filt:
-            where_parts.append("state = ?")
-            params.append(filt["state"])
+            if space == "open_item":
+                # QUALIFIED: the JOIN puts open_item_state_ordinal on BOTH
+                # tables (the item's column + the register's PK)
+                where_parts.append("o.open_item_state_ordinal = ?")
+                params.append(_open_item_state_ordinal(conn, filt["state"]))
+            else:
+                where_parts.append("state = ?")
+                params.append(filt["state"])
         if "name_prefix" in filt:
             where_parts.append(f"lower({namecol}) LIKE lower(?) ESCAPE '\\'")
             params.append(_like_escaped(str(filt["name_prefix"])) + "%")

@@ -147,11 +147,17 @@ class OpenItemsFreeform(QatenaTestCase):
 # to `open_item_body` (the 2026-12-18 body-family rename) so the
     # post-migration table matches the live shape the migrations target
     # (the entity-PK `id` stays -- that rename deliberately has no
-    # migration machinery)
+    # migration machinery). The state column re-points to
+    # `open_item_state_ordinal` + the register-ordinal FK (the
+    # 2026-12-19 normalization pass 1 -- the fixture registers are
+    # already ordinal-shaped; the freeform migration never touches the
+    # state column, the re-point keeps the fixture live-shape-
+    # consistent per the established precedent)
     LEGACY_OPEN_ITEMS = """CREATE TABLE open_items (
   id      TEXT(36) NOT NULL PRIMARY KEY,
   open_item_name    TEXT    NOT NULL UNIQUE COLLATE NOCASE,
-  state   TEXT    NOT NULL REFERENCES open_item_states(open_item_state),
+  open_item_state_ordinal INTEGER NOT NULL
+    REFERENCES open_item_states(open_item_state_ordinal),
   open_item_body TEXT,
   created INTEGER NOT NULL,
   updated INTEGER NOT NULL
@@ -194,7 +200,8 @@ class OpenItemsFreeform(QatenaTestCase):
         con.execute(self.LEGACY_OPEN_ITEMS)
         self.assertEqual(
             [c for c in self._columns(con)],
-            ["id", "open_item_name", "state", "open_item_body", "created", "updated"])
+            ["id", "open_item_name", "open_item_state_ordinal",
+             "open_item_body", "created", "updated"])
         schema.bootstrap(con)
         cols = self._columns(con)
         for name, decl in self.FREEFORM:

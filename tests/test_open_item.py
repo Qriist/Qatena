@@ -447,7 +447,11 @@ class RowGrainPermutation(QatenaTestCase):
     FIELDS = ("name", "state", "text", "current", "pending", "total",
               "next", "last", "due", "priority")
 
-    FAMILY_COLS = ("open_item_name", "state", "open_item_body", "freeform_current",
+    # the tuple stays VALUE-shaped: the live read goes through vOpen_items
+    # (the `v<Table>` view convention, user ruling 2026-12-19), which
+    # denormalizes the state ordinal to the register's TEXT under
+    # `open_item_state`
+    FAMILY_COLS = ("open_item_name", "open_item_state", "open_item_body", "freeform_current",
                    "freeform_pending", "freeform_total", "freeform_next",
                    "freeform_last", "freeform_due", "freeform_priority")
 
@@ -459,7 +463,7 @@ class RowGrainPermutation(QatenaTestCase):
         """The item's family columns as a live row (FAMILY_COLS order)."""
         return self.conn.execute(
             "SELECT " + ", ".join(self.FAMILY_COLS) +
-            " FROM open_items WHERE open_item_id=?", (oid,)).fetchone()
+            " FROM vOpen_items WHERE open_item_id=?", (oid,)).fetchone()
 
     def _family_row_for(self, hid, live):
         """The family row a put claims for one item (wide snapshot):

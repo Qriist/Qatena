@@ -313,7 +313,11 @@ INSERT INTO open_item_states (open_item_state_ordinal, open_item_state) VALUES (
 CREATE TABLE open_items (
   open_item_id TEXT(36) NOT NULL PRIMARY KEY,
   open_item_name TEXT NOT NULL UNIQUE COLLATE NOCASE,
-  state   TEXT    NOT NULL REFERENCES open_item_states(open_item_state),
+  open_item_state_ordinal INTEGER NOT NULL REFERENCES open_item_states(open_item_state_ordinal),
+                                             -- the indexed-value reference (normalization
+                                             -- pass 1, user rulings 2026-12-19: the item
+                                             -- carries the register's ORDINAL; the API
+                                             -- boundary keeps the value vocabulary)
   open_item_body TEXT,
   created INTEGER NOT NULL,
   updated INTEGER NOT NULL,
@@ -325,6 +329,17 @@ CREATE TABLE open_items (
   freeform_due      TEXT    DEFAULT NULL,
   freeform_priority TEXT    DEFAULT NULL
 );
+
+-- The view convention (user rulings 2026-12-19): `v<Table>` -- the denormalized
+-- CHECK/REVIEW surface; NO stripping aliases (the view exposes the register's
+-- disambiguated column name `open_item_state` as-is -- pass 1).
+CREATE VIEW IF NOT EXISTS vOpen_items AS
+SELECT o.open_item_id, o.open_item_name, k.open_item_state, o.open_item_body,
+       o.created, o.updated, o.freeform_current, o.freeform_pending,
+       o.freeform_total, o.freeform_next, o.freeform_last, o.freeform_due,
+       o.freeform_priority
+FROM open_items o JOIN open_item_states k
+  ON k.open_item_state_ordinal = o.open_item_state_ordinal;
 
 CREATE TABLE ruling_states (
   ruling_state_ordinal INTEGER PRIMARY KEY,  -- dense value ordinal (Phase 3
@@ -375,9 +390,10 @@ and alias the value back — the API / response vocabulary stays `kind` on value
 The protected-kind guard stays VALUE-level: the `ruled-at` refusal is 2 Python checks at
 the public reblade handlers (caller-boundary enforcement — SQLite has no caller
 identity); the ruling machinery's own edge ops are trusted by construction.
-`RULED_AT` (the value constant) stays as vocabulary. The entity STATE columns
-(`open_items.state` / `rulings.state`) still FK by VALUE — the indexed-value step for
-them (the PK0 method recorded in the Phase 2 visit-2 record) is a future step.
+`RULED_AT` (the value constant) stays as vocabulary. The entity STATE legs indexed incrementally: `open_items` landed in PASS 1 (user
+rulings 2026-12-19 -- `open_item_state_ordinal`, the pass-1 paragraph below);
+`rulings.state` still FKs by VALUE -- its indexed-value step (the PK0 method
+recorded in the Phase 2 visit-2 record) is pass 2's.
 No migration machinery for the step-2 change — re-emit policy (no installed base).
 
 **Pass 0 (user rulings 2026-12-19): the `v<Table>` VIEW layer.** The user settled the
@@ -409,6 +425,28 @@ the state normalization) — each checkpointed. The resolver discipline (user ru
 the step-2 per-VAMBRACE-cached resolver is REGISTER-SPECIFIC — "must not be used
 generically for all ordinals. We'll have more ordinals later as we normalize
 content" — no generic ordinal funnel.
+**Pass 1 (user rulings 2026-12-19): the open_item state leg -- the second pass of
+the sequence.** The STATE leg indexed after the reblade kind leg: `open_items.state`
+(the value FK) -> `open_item_state_ordinal INTEGER NOT NULL` (FK ->
+`open_item_states(open_item_state_ordinal)`); the register's value column KEEPS
+`open_item_state` (the naming pass already disambiguated it -- no rename). The
+self-contained-lookup pattern extends: the sidecar gains its OWN register
+`historical_open_item_states` (ordinal PK + value, seeded directly at bootstrap with
+the same 3 seeds / ordinals -- 1 open / 2 shelved / 3 resolved; §3.17), and the
+family snapshot `historical_open_items`' state slot becomes
+`open_item_state_ordinal` (FK -> the sidecar register -- the family carries the
+ordinal, mirroring the live table). Resolver: `_open_item_state_ordinal(conn, value)`
+-- REGISTER-SPECIFIC, per-vambrace cache (the resolver discipline: no generic
+ordinal funnel). Read direction: production rendering JOINs the register and renders
+the VALUE under the API's `state` key (the get override + the list select
+JOIN-alias; `_oi_render` resolves the ordinal slot via a direct register read) --
+the API boundary is UNCHANGED (the response key `state`, the tool param `state=` on
+VALUES, the mint default `open`, the not-clearable guard -- all VALUE-level).
+The CHECK surfaces read the new views `vOpen_items` (main) +
+`vHistorical_open_items` (sidecar), exposing `open_item_state` AS-IS -- the
+NO-stripping rule travels (the pass-0 correction). Pass 2 (`ruling_states`:
+`vRulings` + `vHistorical_rulings` + the ruling state normalization) is next.
+
 Convention home: §3.17 "Response keys vs storage columns."
 
 *The `terms` space is dropped (5 item 4, RESOLVED): entryless chains + stratum intentions replace it — see §5 item 4.*
@@ -1094,11 +1132,21 @@ CREATE TABLE IF NOT EXISTS historical_vambrace_ops (
 -- and no history_refs mirror -- the anchor is a pointer, not a claim;
 -- the table sits outside the full-bijection subject set (the visit-1
 -- precedent).
+
+-- the self-contained states register (Phase 3 normalization pass 1, user
+-- rulings 2026-12-19): the sidecar's OWN seeded twin of open_item_states --
+-- the self-contained-lookup pattern extended; same 3 seeds / ordinals.
+CREATE TABLE IF NOT EXISTS historical_open_item_states (
+  open_item_state_ordinal INTEGER PRIMARY KEY,
+  open_item_state TEXT NOT NULL UNIQUE
+);
+INSERT INTO historical_open_item_states (open_item_state_ordinal, open_item_state) VALUES (1, 'open'), (2, 'shelved'), (3, 'resolved');
+
 CREATE TABLE IF NOT EXISTS historical_open_items (
   history_ordinal   INTEGER PRIMARY KEY,
   write_id          TEXT(36),
   open_item_name    TEXT,
-  state             TEXT,
+  open_item_state_ordinal INTEGER REFERENCES historical_open_item_states(open_item_state_ordinal),
   open_item_body    TEXT,
   freeform_current  INTEGER   DEFAULT NULL,
   freeform_pending  INTEGER   DEFAULT NULL,
@@ -1108,6 +1156,16 @@ CREATE TABLE IF NOT EXISTS historical_open_items (
   freeform_due      TEXT      DEFAULT NULL,
   freeform_priority TEXT      DEFAULT NULL
 );
+-- the view convention (user rulings 2026-12-19): `v<Table>` -- the denormalized
+-- CHECK/REVIEW surface for the sidecar family table; NO stripping aliases (the
+-- register's disambiguated column name is exposed as-is -- pass 1).
+CREATE VIEW IF NOT EXISTS vHistorical_open_items AS
+SELECT f.history_ordinal, f.write_id, f.open_item_name, k.open_item_state,
+       f.open_item_body, f.freeform_current, f.freeform_pending, f.freeform_total,
+       f.freeform_next, f.freeform_last, f.freeform_due, f.freeform_priority
+FROM historical_open_items f JOIN historical_open_item_states k
+  ON k.open_item_state_ordinal = f.open_item_state_ordinal;
+
 -- the intention-entity family table (Phase 2 visit 3, ruled 2026-12-06;
 -- put + delete first): the COMPLETE POST-PUT image of the
 -- intentions row an `intention / put` claims - the wide SNAPSHOT
@@ -1353,7 +1411,10 @@ vambrace ops (`vambrace / equip`, `vambrace / acquire`, `vambrace / saga`) →
 `historical_vambrace_ops`. Visit 2 (ruled 2026-12-05; BUILT 2026-12-05,
 `aadda0b`; CONFIRMED by the user 2026-12-05): `open_item / put` →
 `historical_open_items` (the wide SNAPSHOT shape: the complete post-put
-image of the item's ten content columns - a clear records NULL; the
+image of the item's ten content columns - a clear records NULL; the state
+slot rides `open_item_state_ordinal` (FK onto the sidecar's own seeded register
+`historical_open_item_states`) since normalization pass 1, user rulings
+2026-12-19; the
 double anchor: the claiming row's `history_ordinal` (the family table's own `history_ordinal` PK) + the request's
 `write_id` as a regular column); `open_item / delete` mints NO family
 row (replay walks the main `history` as the source of truth), and its
@@ -1798,7 +1859,7 @@ digit-based will be `<thing>_ordinal`.") renamed the ONE remaining digit-based
 ID column: `deflected_writes.id` → `deflected_write_ordinal` (AUTOINCREMENT kept,
 column stays first). The deflected-row renderer maps the column BACK to the `id`
 response key (the bare records under `list` space `deflected_write` and the clear
-response), and the `deflected_write` tool's `id` parameter is unchanged — the API pass is deferred (user ruling 2026-12-18). Entity-PK stage (same day, user rulings 2026-12-18, under the same governing convention + the incremental directive -- one rename per checkpointed commit, each gated by the full suite + stress seeds): the five entity tables' UUIDv7 PK columns were renamed to their `<thing>_id` monikers -- `open_items.open_item_id`, `rulings.ruling_id`, `chain_intentions.intention_id`, `chain_blades.blade_id`, `chain_headers.chain_id`. The API surface is UNCHANGED: the render boundaries keep the `id` response key (the `_oi_render` / `_ruling_response` / `_intention_rec` / snapshot remaps, the autolink-registry + autoexport-stack `AS id` aliases, the get/list/search idcol maps), the tool parameters stay `id`, the error text stays. The FK/slot columns that already carried the names (`chain_blades.chain_id`, `chain_intention_map.intention_id`, `blade_order.blade_id`, `ruling_order.ruling_id`) kept theirs; after the hub rename `chain_headers.chain_id` (PK) shares its name with those FK/slot columns -- the joining SQL is alias-qualified. The API pass (response keys -> the actual types, `chain_id` instead of `id`) remains deferred to its own pass (user ruling 2026-12-18). POS family (same day, user ruling 2026-12-18 -- "change blade_order.pos to blade_order.blade_pos / change rulings.pos to rulings.ruling_pos / apply to both dbs" -- partially revising the companion ruling "pos can stay as-is" for the COLUMN NAMES): the two ordering tables' duplicate `pos` columns were disambiguated per table -- `blade_order.pos` -> `blade_pos`, `ruling_order.pos` -> `ruling_pos`, in BOTH dbs (main + the sidecar twins `historical_blade_order` / `historical_ruling_order`). The response keys stay `pos`: the blade-side render boundaries alias `blade_pos AS pos` (the chain composite, the autoexport stack signature, the mythos codec); the ruling side renders no pos at all (`ruling_order` is absent from mythos + autoexport). The API pass (response keys -> the actual types) remains deferred to its own pass. Table renames (same day, user ruling 2026-12-18 -- "Let's adjust the table names. 1) chain_blades = blades 2) chain_headers = chains 3) chain_intentions = intentions / apply to both dbs"): the three entity tables were renamed to their space/stack vocabulary -- `chain_headers` -> `chains`, `chain_blades` -> `blades`, `chain_intentions` -> `intentions` -- with the sidecar twins: `historical_chain_headers` -> `historical_chains`, `historical_chain_blades` -> `historical_blades`, `historical_chain_intentions` -> `historical_intentions`. The mythos SPACES already carried these names -- the rename aligns the TABLES with the existing space/stack vocabulary; no file-format or space-key change. The FK clauses retargeted (blades.chain_id / chain_intention_map.chain_id / blade_order.chain_id -> REFERENCES chains(chain_id); chain_intention_map.intention_id -> REFERENCES intentions(intention_id)); `chain_intention_map` / `historical_chain_intention_map` / `historical_chain_merges` keep their names (not on the ruling's list). Checkpoints `9f0a48b` / `66b6aa6` / `61c3fad`; the API surface is UNCHANGED (the response keys / params stay; the API pass remains deferred). NAME FAMILY (same day, user rulings 2026-12-18 -- "chains.name = chain_name / intentions.name = intention_name / open_item_states.name = open_item_state / open_items.name = open_item_name / ruling_states.name = ruling_state / rulings.name = ruling_name"): the six generic `name` columns were disambiguated per table -- the four entity tables' name columns to their `<thing>_name` monikers and the two state registers' PK columns to `open_item_state` / `ruling_state`, the FK clauses retargeted (`open_items.state REFERENCES open_item_states(open_item_state)`, `rulings.state REFERENCES ruling_states(ruling_state)`). STANDING RULE (user ruling 2026-12-18, verbatim): "unless explicitly mentioned for whatever reason, the column renames apply to their live AND historical tables." -- the four twins (`historical_chains` / `historical_intentions` / `historical_open_items` / `historical_rulings`) renamed with their live tables; this generalizes the Stage 1b surface-first rule for all future renames. Checkpoints `e1eada9` / `6fcdac4` / `74e7a36` / `674b73c`. The API surface is UNCHANGED: response keys stay `name` / `state` -- the render-boundary remaps (`_oi_render` / `_ruling_response` / `_intention_rec` / the snapshot remaps) and the select / registry / autoexport `AS` aliases carry them; `deflected_writes` is OFF-LIMITS until its own pass (user ruling 2026-12-18). The API pass (response keys -> the actual types) remains deferred to its own pass. BODY FAMILY (same day, user rulings 2026-12-18 -- "blades.text = blade_body / open_items.text = open_item_body / rulings.body = ruling_body"): the three generic content columns were disambiguated per table -- `blades.text` -> `blade_body`, `open_items.text` -> `open_item_body`, `rulings.body` -> `ruling_body` -- in BOTH dbs under the STANDING RULE. The `historical_blades` twin's column was `blade_text`, an exact-NAME mismatch that surfaced the surface-first question; the user verified and ruled: "I believe blade_text was an early disambiguation that we're resolving now. Double check that it does in fact mirror the current blades.text field. If so, then blade_body would be the appropriate rename." -- VERIFIED: the three family captures (`_h_blade_insert` / `_h_blade_edit` / `_h_blade_delete`) feed the twin the blade's text value; the twin renamed `blade_body`. Checkpoints `3d5cab1` / `51de42c` / `6e21b22`, each gated by the full suite + stress seeds 999 / 862065475. The API surface is UNCHANGED: response keys stay `text` / `body` -- the render-boundary remaps (`_oi_render` / `_ruling_response` / the snapshot remaps) and the select `AS` aliases carry them; the tool parameters stay `text=` / `body=`; the `_rev` field token `text` (history vocabulary) stays. `created` / `updated` are ruled OUT of the naming pass (row-local timestamps); `reblade_kinds.kind` + `reblades.kind` stay NOT on the list [ANNOTATED: superseded as of Phase 3 NORMALIZATION step 2 (same day, user rulings 2026-12-18) -- the kind x2 renames landed as the normalization's indexed-value reference, not a naming-pass rename: `reblade_kinds.kind` -> `reblade_kind`, `reblades.kind` -> `reblade_kind_ordinal` (FK to the register's ordinal), + the self-contained sidecar register `historical_reblade_kinds` -- see the §2 normalization note; the API / response vocabulary stays `kind` on values]; `deflected_writes` remains OFF-LIMITS until its own pass. The API pass (response keys -> the actual types) remains deferred to its own pass. PASS 0 (user rulings 2026-12-19): the `v<Table>` VIEW convention (the home this paragraph is pointed at by the §2 Pass 0 prose) — the views denormalize an ordinal reference back to its register's TEXT for the CHECK/REVIEW surfaces, and expose the register's DISAMBIGUATED column name AS-IS: NO stripping aliases (user correction 2026-12-19, verbatim: "Don't strip away the type label in the view. That completely defeats the renames we did" — `vReblades` / `vHistorical_reblades` expose `reblade_kind`, never `kind`; the rule generalizes: the future passes' state views expose `open_item_state` / `ruling_state`, never bare `state`). Production rendering keeps the register-JOIN shape and its `AS` aliases (the API vocabulary is unchanged).
+response), and the `deflected_write` tool's `id` parameter is unchanged — the API pass is deferred (user ruling 2026-12-18). Entity-PK stage (same day, user rulings 2026-12-18, under the same governing convention + the incremental directive -- one rename per checkpointed commit, each gated by the full suite + stress seeds): the five entity tables' UUIDv7 PK columns were renamed to their `<thing>_id` monikers -- `open_items.open_item_id`, `rulings.ruling_id`, `chain_intentions.intention_id`, `chain_blades.blade_id`, `chain_headers.chain_id`. The API surface is UNCHANGED: the render boundaries keep the `id` response key (the `_oi_render` / `_ruling_response` / `_intention_rec` / snapshot remaps, the autolink-registry + autoexport-stack `AS id` aliases, the get/list/search idcol maps), the tool parameters stay `id`, the error text stays. The FK/slot columns that already carried the names (`chain_blades.chain_id`, `chain_intention_map.intention_id`, `blade_order.blade_id`, `ruling_order.ruling_id`) kept theirs; after the hub rename `chain_headers.chain_id` (PK) shares its name with those FK/slot columns -- the joining SQL is alias-qualified. The API pass (response keys -> the actual types, `chain_id` instead of `id`) remains deferred to its own pass (user ruling 2026-12-18). POS family (same day, user ruling 2026-12-18 -- "change blade_order.pos to blade_order.blade_pos / change rulings.pos to rulings.ruling_pos / apply to both dbs" -- partially revising the companion ruling "pos can stay as-is" for the COLUMN NAMES): the two ordering tables' duplicate `pos` columns were disambiguated per table -- `blade_order.pos` -> `blade_pos`, `ruling_order.pos` -> `ruling_pos`, in BOTH dbs (main + the sidecar twins `historical_blade_order` / `historical_ruling_order`). The response keys stay `pos`: the blade-side render boundaries alias `blade_pos AS pos` (the chain composite, the autoexport stack signature, the mythos codec); the ruling side renders no pos at all (`ruling_order` is absent from mythos + autoexport). The API pass (response keys -> the actual types) remains deferred to its own pass. Table renames (same day, user ruling 2026-12-18 -- "Let's adjust the table names. 1) chain_blades = blades 2) chain_headers = chains 3) chain_intentions = intentions / apply to both dbs"): the three entity tables were renamed to their space/stack vocabulary -- `chain_headers` -> `chains`, `chain_blades` -> `blades`, `chain_intentions` -> `intentions` -- with the sidecar twins: `historical_chain_headers` -> `historical_chains`, `historical_chain_blades` -> `historical_blades`, `historical_chain_intentions` -> `historical_intentions`. The mythos SPACES already carried these names -- the rename aligns the TABLES with the existing space/stack vocabulary; no file-format or space-key change. The FK clauses retargeted (blades.chain_id / chain_intention_map.chain_id / blade_order.chain_id -> REFERENCES chains(chain_id); chain_intention_map.intention_id -> REFERENCES intentions(intention_id)); `chain_intention_map` / `historical_chain_intention_map` / `historical_chain_merges` keep their names (not on the ruling's list). Checkpoints `9f0a48b` / `66b6aa6` / `61c3fad`; the API surface is UNCHANGED (the response keys / params stay; the API pass remains deferred). NAME FAMILY (same day, user rulings 2026-12-18 -- "chains.name = chain_name / intentions.name = intention_name / open_item_states.name = open_item_state / open_items.name = open_item_name / ruling_states.name = ruling_state / rulings.name = ruling_name"): the six generic `name` columns were disambiguated per table -- the four entity tables' name columns to their `<thing>_name` monikers and the two state registers' PK columns to `open_item_state` / `ruling_state`, the FK clauses retargeted (`open_items.state REFERENCES open_item_states(open_item_state)`, `rulings.state REFERENCES ruling_states(ruling_state)`). STANDING RULE (user ruling 2026-12-18, verbatim): "unless explicitly mentioned for whatever reason, the column renames apply to their live AND historical tables." -- the four twins (`historical_chains` / `historical_intentions` / `historical_open_items` / `historical_rulings`) renamed with their live tables; this generalizes the Stage 1b surface-first rule for all future renames. Checkpoints `e1eada9` / `6fcdac4` / `74e7a36` / `674b73c`. The API surface is UNCHANGED: response keys stay `name` / `state` -- the render-boundary remaps (`_oi_render` / `_ruling_response` / `_intention_rec` / the snapshot remaps) and the select / registry / autoexport `AS` aliases carry them; `deflected_writes` is OFF-LIMITS until its own pass (user ruling 2026-12-18). The API pass (response keys -> the actual types) remains deferred to its own pass. BODY FAMILY (same day, user rulings 2026-12-18 -- "blades.text = blade_body / open_items.text = open_item_body / rulings.body = ruling_body"): the three generic content columns were disambiguated per table -- `blades.text` -> `blade_body`, `open_items.text` -> `open_item_body`, `rulings.body` -> `ruling_body` -- in BOTH dbs under the STANDING RULE. The `historical_blades` twin's column was `blade_text`, an exact-NAME mismatch that surfaced the surface-first question; the user verified and ruled: "I believe blade_text was an early disambiguation that we're resolving now. Double check that it does in fact mirror the current blades.text field. If so, then blade_body would be the appropriate rename." -- VERIFIED: the three family captures (`_h_blade_insert` / `_h_blade_edit` / `_h_blade_delete`) feed the twin the blade's text value; the twin renamed `blade_body`. Checkpoints `3d5cab1` / `51de42c` / `6e21b22`, each gated by the full suite + stress seeds 999 / 862065475. The API surface is UNCHANGED: response keys stay `text` / `body` -- the render-boundary remaps (`_oi_render` / `_ruling_response` / the snapshot remaps) and the select `AS` aliases carry them; the tool parameters stay `text=` / `body=`; the `_rev` field token `text` (history vocabulary) stays. `created` / `updated` are ruled OUT of the naming pass (row-local timestamps); `reblade_kinds.kind` + `reblades.kind` stay NOT on the list [ANNOTATED: superseded as of Phase 3 NORMALIZATION step 2 (same day, user rulings 2026-12-18) -- the kind x2 renames landed as the normalization's indexed-value reference, not a naming-pass rename: `reblade_kinds.kind` -> `reblade_kind`, `reblades.kind` -> `reblade_kind_ordinal` (FK to the register's ordinal), + the self-contained sidecar register `historical_reblade_kinds` -- see the §2 normalization note; the API / response vocabulary stays `kind` on values]; `deflected_writes` remains OFF-LIMITS until its own pass. The API pass (response keys -> the actual types) remains deferred to its own pass. PASS 0 (user rulings 2026-12-19): the `v<Table>` VIEW convention (the home this paragraph is pointed at by the §2 Pass 0 prose) — the views denormalize an ordinal reference back to its register's TEXT for the CHECK/REVIEW surfaces, and expose the register's DISAMBIGUATED column name AS-IS: NO stripping aliases (user correction 2026-12-19, verbatim: "Don't strip away the type label in the view. That completely defeats the renames we did" — `vReblades` / `vHistorical_reblades` expose `reblade_kind`, never `kind`; the rule generalizes: the future passes' state views expose `open_item_state` / `ruling_state`, never bare `state`). Production rendering keeps the register-JOIN shape and its `AS` aliases (the API vocabulary is unchanged). PASS 1 (user rulings 2026-12-19) indexed the open_item state leg: `open_items.state` -> `open_item_state_ordinal` (FK to the register's ordinal) + the self-contained sidecar register `historical_open_item_states` (the same 3 seeds / ordinals, seeded at bootstrap) + `historical_open_items`' state slot now the ordinal (FK onto the sidecar register) + the resolver `_open_item_state_ordinal` (register-specific, per-vambrace cache -- no generic funnel); the views `vOpen_items` / `vHistorical_open_items` expose `open_item_state` AS-IS (the NO-stripping rule travels); the API boundary is UNCHANGED (the response key `state`, the tool param `state=` on values, the mint default `open`, the not-clearable guard -- value-level). Pass 2 (`ruling_states`) is next. See §2.
 
 No live state in the response: current state is `get`'s single plane, and this
 shape carries no `include_live`.
@@ -2158,7 +2219,7 @@ agent interpretation. The table below explains this verb’s divergent behaviors
 | no-op put | a zero-event write: the `write_id` is minted but unrecorded (no `history` row, no refs); does not bump `updated` |
 | rename | `id` + a differing `name` on `put` (as `chain_put` is); a rename onto another item’s name fails `duplicate_name` |
 | presence-mask | `name`, `state`, body, all seven freeform — all OPTIONAL; an explicit `null` clears a stored field, an absent one leaves it unchanged; `state` defaults to `open` on creation |
-| state | validates against the `open_item_states` register (`validation_failed` otherwise); not clearable; defaults to `open` on mint |
+| state | validates against the `open_item_states` register (`validation_failed` otherwise); not clearable; defaults to `open` on mint -- all VALUE-level; stored as the register's ORDINAL (`open_item_state_ordinal`, normalization pass 1, user rulings 2026-12-19) |
 | response | the row’s non-null fields (NULLs omitted, not zero-filled), `created`/`updated` as iso, plus `write_id` |
 | addressing guard | missing/empty `name` is checked against `id` first: resolvable → update of it; unresolvable → `not_found`. Hard guard, not a convention: this is the human-driven space, and it must not get mangled by the agent |
 | surface shape | one `action`-driven verb (`put` \| `delete`), not a set of verbs — the surface stays under the ~25 enabled-tools threshold where goose degrades; no separate rename or state actions (`state` is a field); reads stay on the generic `get` / `list` / `search` |

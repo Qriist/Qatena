@@ -122,7 +122,7 @@ intended-value consistency fixes on rows 8/9 and the stale row-51 pointer in row
 </details>
 
 <details>
-<summary><strong>open_item</strong> — rows 23–28 · reviewed live on `review-openitem` 2026-11-30 (5 OK, 1 NULL ISSUE) + visit-2 spin-out built 2026-12-05</summary>
+<summary><strong>open_item</strong> — rows 23–28 · reviewed live on `review-openitem` 2026-11-30 (5 OK, 1 NULL ISSUE) + visit-2 spin-out built 2026-12-05 · normalization pass 1 (user rulings 2026-12-19): the family snapshot's state slot is now `open_item_state_ordinal` (FK onto the sidecar's seeded register `historical_open_item_states`) — a new storage layer on the CONFIRMED family; row states stay (the confirmation governs; the normalization is not a re-review)</summary>
 
 | # | Review State | Verb/Action | history_ordinal Mint Event |
 |---|--------------|-------------|-----------------------|
@@ -260,4 +260,4 @@ deflection-cache insert on a failed write.
    int→decimal-string normalization. **SUPERSEDED (visit 2, 2026-12-05):** the history
    row claims only `name` (the O1 identity shape); the ten content columns (under their
    storage names) ride `historical_open_items` as the complete post-put snapshot; the
-   value slots themselves are slated for deletion at the end of Phase 3.
+   value slots themselves are slated for deletion at the end of Phase 3. **ANNOTATED (normalization pass 1, user rulings 2026-12-19):** the state slot of the family tuple rides `open_item_state_ordinal` (FK onto the sidecar's own seeded register `historical_open_item_states`) — the ordinal, not the value string; the resolver is `_open_item_state_ordinal`.

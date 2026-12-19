@@ -245,9 +245,12 @@ class AutoClear(DeflectedTestCase):
         self.route("reblade_put", src=chain["id"], dst=tid, kind="see")  # fails: unresolvable
         self.assertEqual(len(self.rows(state="pending")), 1)
         now = db.now_ns()
+        # open_item_state_ordinal (normalization pass 1): the fixture
+        # state VALUE resolves to its register ordinal inline
         self.conn.execute(
-            "INSERT INTO open_items (open_item_id, open_item_name, state, open_item_body, created, updated) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
+            "INSERT INTO open_items (open_item_id, open_item_name, open_item_state_ordinal, "
+            "open_item_body, created, updated) "
+            "VALUES (?, ?, (SELECT open_item_state_ordinal FROM open_item_states WHERE open_item_state=?), ?, ?, ?)",
             (tid, "An item", "open", None, now, now))
         self.conn.commit()
         self.route("reblade_put", kind="see", dst=tid, src=chain["id"])  # succeeds; key order differs
@@ -319,11 +322,14 @@ class AutoClear(DeflectedTestCase):
         tid = new_uuid7()  # pre-minted: an open item will be inserted under this id
         self.route("reblade_put", src=chain["id"], dst=tid, kind="see")  # fails: unresolvable
         self.assertEqual(len(self.rows(state="pending")), 1)
-        # make the endpoint resolve (direct SQL, like the open_item/ruling fixtures)
+        # make the endpoint resolve (direct SQL, like the open_item/ruling fixtures);
+        # the state VALUE resolves to its register ordinal inline
+        # (open_item_state_ordinal, normalization pass 1)
         now = db.now_ns()
         self.conn.execute(
-            "INSERT INTO open_items (open_item_id, open_item_name, state, open_item_body, created, updated) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
+            "INSERT INTO open_items (open_item_id, open_item_name, open_item_state_ordinal, "
+            "open_item_body, created, updated) "
+            "VALUES (?, ?, (SELECT open_item_state_ordinal FROM open_item_states WHERE open_item_state=?), ?, ?, ?)",
             (tid, "An item", "open", None, now, now))
         self.conn.commit()
         # identical re-issue now succeeds and pays off the row

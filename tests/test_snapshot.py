@@ -114,10 +114,13 @@ class Base(unittest.TestCase):
             "INSERT INTO reblades (src_uuid, dst_uuid, reblade_kind_ordinal, "
             "note, created) VALUES (?,?,?,?,?)",
             (f["blade2"], f["chain"], kinds["source"], "outer", now))
+        # open_item_state_ordinal (normalization pass 1): the state VALUE
+        # resolves to its register ordinal inline
         conn.execute(
-            "INSERT INTO open_items (open_item_id, open_item_name, state, open_item_body, created, "
-            "updated, freeform_current, freeform_due) "
-            "VALUES (?,?,?,?,?,?,?,?)",
+            "INSERT INTO open_items (open_item_id, open_item_name, open_item_state_ordinal, "
+            "open_item_body, created, updated, freeform_current, freeform_due) "
+            "VALUES (?,?, (SELECT open_item_state_ordinal FROM open_item_states "
+            "WHERE open_item_state=?), ?,?,?,?,?)",
             (f["open_item"], "A Task", "open", "task body", now, now,
              1, "2026-12-01"))
         conn.execute(

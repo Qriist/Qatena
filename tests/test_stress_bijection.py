@@ -272,11 +272,15 @@ class StressBijection(unittest.TestCase):
         for o in range(N_OI):
             oid = new_uuid7()
             name = f"Task {WORDS[o % 40]} {o:02d}"
+            # open_item_state_ordinal (normalization pass 1): the state
+            # VALUE resolves to its register ordinal inline
             conn.execute(
-                "INSERT INTO open_items (open_item_id, open_item_name, state, open_item_body, created, updated, "
+                "INSERT INTO open_items (open_item_id, open_item_name, open_item_state_ordinal, "
+                "open_item_body, created, updated, "
                 "freeform_current, freeform_pending, freeform_total, "
                 "freeform_next, freeform_last, freeform_due, freeform_priority) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "VALUES (?, ?, (SELECT open_item_state_ordinal FROM open_item_states "
+                "WHERE open_item_state=?), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (oid, name, rng.choice(["open", "shelved", "resolved"]),
                  None if rng.random() < 0.2
                  else self._text(rng, self.int_names + self.chain_names, 40, 80, 0.1),
@@ -356,6 +360,14 @@ class StressBijection(unittest.TestCase):
     SNAP_SQL = {
         "reblades": ("SELECT src_uuid, dst_uuid, reblade_kind, note, "
                      "created FROM vReblades"),
+        # open_items (normalization pass 1): the snapshot reads vOpen_items
+        # so the state slot stays at the VALUE level (the view denormalizes
+        # the register ordinal back to its TEXT)
+        "open_items": ("SELECT open_item_id, open_item_name, open_item_state, "
+                       "open_item_body, created, updated, freeform_current, "
+                       "freeform_pending, freeform_total, freeform_next, "
+                       "freeform_last, freeform_due, freeform_priority "
+                       "FROM vOpen_items"),
     }
 
     def _snapshot(self):
@@ -1772,12 +1784,14 @@ class StressBijection(unittest.TestCase):
                 self._write(f"T{i:02d} random chain_put no-op", "chain_put",
                             {"id": c}, {"touched": []})
             elif action == "oi_put":
+                # read through vOpen_items (the `v<Table>` view convention):
+                # the state slot stays VALUE-shaped (denormalized register text)
                 name = self._q(
-                    "SELECT open_item_name, state FROM open_items ORDER BY open_item_name LIMIT 1"
+                    "SELECT open_item_name, open_item_state FROM vOpen_items ORDER BY open_item_name LIMIT 1"
                 )
                 args = {"action": "put", "name": name["open_item_name"]}
                 if rng.random() < 0.5:
-                    args["state"] = name["state"]  # no-op
+                    args["state"] = name["open_item_state"]  # no-op
                 else:
                     args["state"] = rng.choice(
                         ["open", "shelved", "resolved"])
