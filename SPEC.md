@@ -167,29 +167,29 @@ PRAGMA busy_timeout = 5000;
 
 ```sql
 CREATE TABLE chain_headers (
-  id      TEXT(36) NOT NULL PRIMARY KEY,           -- UUIDv7
+  chain_id TEXT(36) NOT NULL PRIMARY KEY,           -- UUIDv7
   name    TEXT    NOT NULL UNIQUE COLLATE NOCASE,  -- alias
   created INTEGER NOT NULL,                        -- Unix ns
   updated INTEGER NOT NULL
 );
 
 CREATE TABLE chain_intentions (
-  id          TEXT(36) NOT NULL PRIMARY KEY,       -- UUIDv7
+  intention_id TEXT(36) NOT NULL PRIMARY KEY,       -- UUIDv7
   name        TEXT    NOT NULL UNIQUE COLLATE NOCASE,
   created     INTEGER NOT NULL,
   updated     INTEGER NOT NULL
 );
 
 CREATE TABLE chain_intention_map (
-  chain_id   TEXT(36) NOT NULL REFERENCES chain_headers(id)  ON DELETE CASCADE,
-  intention_id TEXT(36) NOT NULL REFERENCES chain_intentions(id) ON DELETE CASCADE,
+  chain_id   TEXT(36) NOT NULL REFERENCES chain_headers(chain_id)  ON DELETE CASCADE,
+  intention_id TEXT(36) NOT NULL REFERENCES chain_intentions(intention_id) ON DELETE CASCADE,
   PRIMARY KEY (chain_id, intention_id)
 );
 CREATE INDEX idx_csm_intention ON chain_intention_map (intention_id);
 
 CREATE TABLE chain_blades (
-  id       TEXT(36) NOT NULL PRIMARY KEY,          -- UUIDv7
-  chain_id TEXT(36) NOT NULL REFERENCES chain_headers(id) ON DELETE CASCADE,
+  blade_id TEXT(36) NOT NULL PRIMARY KEY,          -- UUIDv7
+  chain_id TEXT(36) NOT NULL REFERENCES chain_headers(chain_id) ON DELETE CASCADE,
   text     TEXT    NOT NULL,
   created  INTEGER NOT NULL,
   updated  INTEGER NOT NULL
@@ -198,8 +198,8 @@ CREATE INDEX idx_blades_chain ON chain_blades (chain_id);
 
 -- One total order per chain. `pos` is the design's INDEX: 0-based, gapless.
 CREATE TABLE blade_order (
-  chain_id TEXT(36) NOT NULL REFERENCES chain_headers(id) ON DELETE CASCADE,
-  blade_id TEXT(36) NOT NULL REFERENCES chain_blades(id)  ON DELETE CASCADE,
+  chain_id TEXT(36) NOT NULL REFERENCES chain_headers(chain_id) ON DELETE CASCADE,
+  blade_id TEXT(36) NOT NULL REFERENCES chain_blades(blade_id)  ON DELETE CASCADE,
   pos      INTEGER NOT NULL,
   PRIMARY KEY (chain_id, pos),
   UNIQUE (chain_id, blade_id)
@@ -274,7 +274,7 @@ CREATE TABLE open_item_states (
 INSERT INTO open_item_states (name) VALUES ('open'), ('shelved'), ('resolved');
 
 CREATE TABLE open_items (
-  id      TEXT(36) NOT NULL PRIMARY KEY,
+  open_item_id TEXT(36) NOT NULL PRIMARY KEY,
   name    TEXT    NOT NULL UNIQUE COLLATE NOCASE,
   state   TEXT    NOT NULL REFERENCES open_item_states(name),
   text    TEXT,
@@ -295,7 +295,7 @@ CREATE TABLE ruling_states (
 INSERT INTO ruling_states (name) VALUES ('active'), ('retracted'), ('corrected'), ('final');
 
 CREATE TABLE rulings (
-  id      TEXT(36) NOT NULL PRIMARY KEY,
+  ruling_id TEXT(36) NOT NULL PRIMARY KEY,
   name    TEXT    NOT NULL UNIQUE COLLATE NOCASE,
   state   TEXT    NOT NULL REFERENCES ruling_states(name),
   body    TEXT,
@@ -1655,7 +1655,7 @@ digit-based will be `<thing>_ordinal`.") renamed the ONE remaining digit-based
 ID column: `deflected_writes.id` → `deflected_write_ordinal` (AUTOINCREMENT kept,
 column stays first). The deflected-row renderer maps the column BACK to the `id`
 response key (the bare records under `list` space `deflected_write` and the clear
-response), and the `deflected_write` tool's `id` parameter is unchanged — the API pass is deferred (user ruling 2026-12-18).
+response), and the `deflected_write` tool's `id` parameter is unchanged — the API pass is deferred (user ruling 2026-12-18). Entity-PK stage (same day, user rulings 2026-12-18, under the same governing convention + the incremental directive -- one rename per checkpointed commit, each gated by the full suite + stress seeds): the five entity tables' UUIDv7 PK columns were renamed to their `<thing>_id` monikers -- `open_items.open_item_id`, `rulings.ruling_id`, `chain_intentions.intention_id`, `chain_blades.blade_id`, `chain_headers.chain_id`. The API surface is UNCHANGED: the render boundaries keep the `id` response key (the `_oi_render` / `_ruling_response` / `_intention_rec` / snapshot remaps, the autolink-registry + autoexport-stack `AS id` aliases, the get/list/search idcol maps), the tool parameters stay `id`, the error text stays. The FK/slot columns that already carried the names (`chain_blades.chain_id`, `chain_intention_map.intention_id`, `blade_order.blade_id`, `ruling_order.ruling_id`) kept theirs; after the hub rename `chain_headers.chain_id` (PK) shares its name with those FK/slot columns -- the joining SQL is alias-qualified. The API pass (response keys -> the actual types, `chain_id` instead of `id`) remains deferred to its own pass (user ruling 2026-12-18).
 
 No live state in the response: current state is `get`'s single plane, and this
 shape carries no `include_live`.
