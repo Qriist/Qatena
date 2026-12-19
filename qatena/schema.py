@@ -39,8 +39,8 @@ STATEMENTS = [
     """CREATE TABLE IF NOT EXISTS blade_order (
   chain_id TEXT(36) NOT NULL REFERENCES chain_headers(chain_id) ON DELETE CASCADE,
   blade_id TEXT(36) NOT NULL REFERENCES chain_blades(blade_id)  ON DELETE CASCADE,
-  pos      INTEGER NOT NULL,
-  PRIMARY KEY (chain_id, pos),
+  blade_pos INTEGER NOT NULL,
+  PRIMARY KEY (chain_id, blade_pos),
   UNIQUE (chain_id, blade_id)
 )""",
     # The fourth ordering axis (ruled 2026-12-03, the ruling build): the
@@ -341,7 +341,7 @@ SIDECAR_STATEMENTS = [
     write_id TEXT (36),
     chain_id TEXT (36),
     blade_id TEXT (36),
-    pos      INTEGER NOT NULL
+    blade_pos INTEGER NOT NULL
 )""",
     # The ruling-order twin of the blade-order log (the fourth ordering
     # axis, ruled 2026-12-03): the same parity invariants verbatim --

@@ -414,19 +414,19 @@ class SidecarDdl(unittest.TestCase):
         cols = {r["name"]: r["type"] for r in self.conn.execute(
             "PRAGMA table_info(historical_blade_order)")}
         self.assertEqual(
-            list(cols), ["history_ordinal", "write_id", "chain_id", "blade_id", "pos"])
+            list(cols), ["history_ordinal", "write_id", "chain_id", "blade_id", "blade_pos"])
         self.assertEqual(cols["history_ordinal"], "INTEGER")
         self.assertEqual(cols["write_id"], "TEXT (36)")
         self.assertEqual(cols["chain_id"], "TEXT (36)")
         self.assertEqual(cols["blade_id"], "TEXT (36)")
-        self.assertEqual(cols["pos"], "INTEGER")
+        self.assertEqual(cols["blade_pos"], "INTEGER")
         notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
             "PRAGMA table_info(historical_blade_order)")}
         self.assertEqual(notnull["history_ordinal"], 1)
         self.assertEqual(notnull["write_id"], 0)
         self.assertEqual(notnull["chain_id"], 0)
         self.assertEqual(notnull["blade_id"], 0)
-        self.assertEqual(notnull["pos"], 1)
+        self.assertEqual(notnull["blade_pos"], 1)
 
     def test_historical_blade_order_no_pk_no_index(self):
         # no PK / index / constraint ceremony (a log, single server

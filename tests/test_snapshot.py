@@ -95,10 +95,10 @@ class Base(unittest.TestCase):
             "updated) VALUES (?,?,?,?,?)", (f["blade2"], f["chain"],
             "second blade", now, now))
         conn.execute(
-            "INSERT INTO blade_order (chain_id, blade_id, pos) "
+            "INSERT INTO blade_order (chain_id, blade_id, blade_pos) "
             "VALUES (?,?,?)", (f["chain"], f["blade1"], 0))
         conn.execute(
-            "INSERT INTO blade_order (chain_id, blade_id, pos) "
+            "INSERT INTO blade_order (chain_id, blade_id, blade_pos) "
             "VALUES (?,?,?)", (f["chain"], f["blade2"], 1))
         conn.execute(
             "INSERT INTO reblades (src_uuid, dst_uuid, kind, note, "

@@ -98,12 +98,12 @@ def compute_mythos(conn, key):
     blades = []
     for r in conn.execute(
         "SELECT b.blade_id AS id, b.chain_id AS chain_id, b.text AS text, "
-        "b.created AS created, b.updated AS updated, o.pos AS pos, "
+        "b.created AS created, b.updated AS updated, o.blade_pos AS pos, "
         "h.name AS chain_name "
         "FROM chain_blades b "
         "JOIN blade_order o ON o.chain_id = b.chain_id AND o.blade_id = b.blade_id "
         "JOIN chain_headers h ON h.chain_id = b.chain_id "
-        "ORDER BY h.created, h.chain_id, o.pos"
+        "ORDER BY h.created, h.chain_id, o.blade_pos"
     ):
         rec = _rec(r)
         rec["chain"] = rec.pop("chain_name")
@@ -664,7 +664,7 @@ def import_mythos(vambrace_path, key, payload, source_path, saga=None):
                      db.iso_to_ns(rec["created"]),
                      db.iso_to_ns(rec["updated"])))
                 conn.execute(
-                    "INSERT INTO blade_order (chain_id, blade_id, pos) "
+                    "INSERT INTO blade_order (chain_id, blade_id, blade_pos) "
                     "VALUES (?, ?, ?)",
                     (rec["chain_id"], rec["id"], int(rec["pos"])))
             # f. reblades (endpoints are NOT resolved: polymorphic by design)

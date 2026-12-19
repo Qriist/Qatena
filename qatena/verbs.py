@@ -155,10 +155,10 @@ def _reblade_dict(row):
 
 def _ordered_blades(conn, chain_id):
     return conn.execute(
-        "SELECT b.blade_id AS id, b.text AS text, o.pos AS pos "
+        "SELECT b.blade_id AS id, b.text AS text, o.blade_pos AS pos "
         "FROM chain_blades b "
         "JOIN blade_order o ON o.chain_id = b.chain_id AND o.blade_id = b.blade_id "
-        "WHERE b.chain_id = ? ORDER BY o.pos",
+        "WHERE b.chain_id = ? ORDER BY o.blade_pos",
         (chain_id,),
     ).fetchall()
 
@@ -168,7 +168,7 @@ def _rebuild_order(conn, chain_id, blade_ids):
     conn.execute("DELETE FROM blade_order WHERE chain_id = ?", (chain_id,))
     for pos, bid in enumerate(blade_ids):
         conn.execute(
-            "INSERT INTO blade_order (chain_id, blade_id, pos) VALUES (?, ?, ?)",
+            "INSERT INTO blade_order (chain_id, blade_id, blade_pos) VALUES (?, ?, ?)",
             (chain_id, bid, pos),
         )
 
@@ -302,7 +302,7 @@ class _Tx:
         for cid in dict.fromkeys(chain_ids):
             ids = [r["blade_id"] for r in conn.execute(
                 "SELECT blade_id FROM blade_order "
-                "WHERE chain_id = ? ORDER BY pos", (cid,))]
+                "WHERE chain_id = ? ORDER BY blade_pos", (cid,))]
             self._current["snapshots"].append((cid, ids))
 
     def snapshot_ruling_order(self, conn, parent_ids):
@@ -536,7 +536,7 @@ def _mint_events(conn, write_id, tx):
             for pos, bid in enumerate(ids):
                 conn.execute(
                     "INSERT INTO hist.historical_blade_order "
-                    "(history_ordinal, write_id, chain_id, blade_id, pos) "
+                    "(history_ordinal, write_id, chain_id, blade_id, blade_pos) "
                     "VALUES (?, ?, ?, ?, ?)",
                     (anchor, write_id, cid, bid, pos))
         # historical_ruling_order (the fourth ordering axis, ruled
@@ -1555,7 +1555,7 @@ def _h_blade_insert(conn, args, tx):
         _rebuild_order(conn, cid, ids)
     else:
         conn.execute(
-            "INSERT INTO blade_order (chain_id, blade_id, pos) VALUES (?, ?, ?)",
+            "INSERT INTO blade_order (chain_id, blade_id, blade_pos) VALUES (?, ?, ?)",
             (cid, bid, count),
         )
     conn.execute("UPDATE chain_headers SET updated = ? WHERE chain_id = ?", (tx.now, cid))
@@ -1635,8 +1635,8 @@ def _h_blade_edit(conn, args, tx):
         conn.execute(
             "UPDATE chain_headers SET updated = ? WHERE chain_id = ?", (tx.now, cid))
     pos = conn.execute(
-        "SELECT pos FROM blade_order WHERE chain_id = ? AND blade_id = ?", (cid, bid)
-    ).fetchone()["pos"]
+        "SELECT blade_pos FROM blade_order WHERE chain_id = ? AND blade_id = ?", (cid, bid)
+    ).fetchone()["blade_pos"]
     return {
         "blade": {"id": bid, "pos": pos, "text": text, "chain_id": cid},
         "minted": minted,
@@ -1717,7 +1717,7 @@ def _h_blade_move(conn, args, tx):
             touched.append(dst_cid)
         else:
             conn.execute(
-                "INSERT INTO blade_order (chain_id, blade_id, pos) VALUES (?, ?, ?)",
+                "INSERT INTO blade_order (chain_id, blade_id, blade_pos) VALUES (?, ?, ?)",
                 (dst_cid, bid, index),
             )
         conn.execute("UPDATE chain_headers SET updated = ? WHERE chain_id = ?", (tx.now, dst_cid))
@@ -1745,7 +1745,7 @@ def _h_blade_move(conn, args, tx):
         # always true post-J1; the gate stands for parity with the
         # historical shape)
         post = [r["blade_id"] for r in conn.execute(
-            "SELECT blade_id FROM blade_order WHERE chain_id = ? ORDER BY pos",
+            "SELECT blade_id FROM blade_order WHERE chain_id = ? ORDER BY blade_pos",
             (dst_cid,))]
         if post != pre_dst:
             tx.snapshot_order(conn, [dst_cid])
@@ -1772,10 +1772,10 @@ def _h_blade_delete(conn, args, tx):
     # remaining blades gapless (a targeted delete, ZERO twin rows); a
     # mid-chain delete shifts the tail up (full reorder + twin).
     pos_row = conn.execute(
-        "SELECT pos FROM blade_order WHERE chain_id = ? AND blade_id = ?",
+        "SELECT blade_pos FROM blade_order WHERE chain_id = ? AND blade_id = ?",
         (cid, bid)).fetchone()
     at_tail = (pos_row is not None
-               and pos_row["pos"] == len(_ordered_blades(conn, cid)) - 1)
+               and pos_row["blade_pos"] == len(_ordered_blades(conn, cid)) - 1)
     reordered = not at_tail
     # The ruling cascade (one of the EXACTLY three delete-verb triggers,
     # ruled 2026-12-03): the blade dies as a parent; child rulings left

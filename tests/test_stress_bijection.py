@@ -265,7 +265,7 @@ class StressBijection(unittest.TestCase):
                     "(blade_id, chain_id, text, created, updated) VALUES (?, ?, ?, ?, ?)",
                     (bid, self.chain_ids[c], self._text(rng, pools), now, now))
                 conn.execute(
-                    "INSERT INTO blade_order (chain_id, blade_id, pos) "
+                    "INSERT INTO blade_order (chain_id, blade_id, blade_pos) "
                     "VALUES (?, ?, ?)", (self.chain_ids[c], bid, pos))
                 self.blade_ids.append(bid)
         self.oi_ids, self.oi_names = [], []
@@ -360,7 +360,7 @@ class StressBijection(unittest.TestCase):
         orders = {}
         for r in self.main.execute(
                 "SELECT chain_id, blade_id FROM blade_order "
-                "ORDER BY chain_id, pos"):
+                "ORDER BY chain_id, blade_pos"):
             orders.setdefault(r["chain_id"], []).append(r["blade_id"])
         rorders = {}
         for r in self.main.execute(
@@ -455,7 +455,7 @@ class StressBijection(unittest.TestCase):
 
     def _hbo_rows(self, wid):
         return [dict(r) for r in self.hist.execute(
-            "SELECT history_ordinal, chain_id, blade_id, pos "
+            "SELECT history_ordinal, chain_id, blade_id, blade_pos "
             "FROM historical_blade_order WHERE write_id = ? ORDER BY rowid",
             (wid,))]
 
@@ -884,7 +884,7 @@ class StressBijection(unittest.TestCase):
                 for hid, chains in groups.items():
                     for cid, g in chains.items():
                         self.assertEqual(
-                            [r["pos"] for r in g], list(range(len(g))),
+                            [r["blade_pos"] for r in g], list(range(len(g))),
                             f"{label}: gapless pos for chain {cid}")
                 # per-op precision (stronger than the old write-level
                 # latest-equals-post check): every expected anchor group
@@ -1043,7 +1043,7 @@ class StressBijection(unittest.TestCase):
 
     def _orders(self, cid):
         return [r["blade_id"] for r in self.main.execute(
-            "SELECT blade_id FROM blade_order WHERE chain_id = ? ORDER BY pos",
+            "SELECT blade_id FROM blade_order WHERE chain_id = ? ORDER BY blade_pos",
             (cid,))]
 
     def _alive(self, table, eid):

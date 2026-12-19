@@ -121,11 +121,11 @@ class Base(unittest.TestCase):
     def order_snapshots(self, key, history_id=None, write_id=None,
                         chain_id=None):
         """The sidecar's historical_blade_order rows as
-        (history_ordinal, write_id, chain_id, blade_id, pos) in rowid order
+        (history_ordinal, write_id, chain_id, blade_id, blade_pos) in rowid order
         (the append-only post-verb slot-list snapshots)."""
         conn = db.connect(self.sidecar_path(key))
         try:
-            sql = ("SELECT history_ordinal, write_id, chain_id, blade_id, pos "
+            sql = ("SELECT history_ordinal, write_id, chain_id, blade_id, blade_pos "
                    "FROM historical_blade_order WHERE 1=1")
             args = []
             for col, val in (("history_ordinal", history_id),

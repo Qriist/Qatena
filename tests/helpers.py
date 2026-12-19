@@ -63,11 +63,11 @@ class QatenaTestCase(unittest.TestCase):
     # -- storage-level queries ----------------------------------------------
     def positions(self, chain_id):
         return [r["blade_id"] for r in self.conn.execute(
-            "SELECT blade_id FROM blade_order WHERE chain_id=? ORDER BY pos", (chain_id,))]
+            "SELECT blade_id FROM blade_order WHERE chain_id=? ORDER BY blade_pos", (chain_id,))]
 
     def assert_gapless(self, chain_id):
-        pos = [r["pos"] for r in self.conn.execute(
-            "SELECT pos FROM blade_order WHERE chain_id=? ORDER BY pos", (chain_id,))]
+        pos = [r["blade_pos"] for r in self.conn.execute(
+            "SELECT blade_pos FROM blade_order WHERE chain_id=? ORDER BY blade_pos", (chain_id,))]
         self.assertEqual(pos, list(range(len(pos))))
 
     # -- timeline (SPEC 3.17, three-id model) --------------------------------
@@ -127,13 +127,13 @@ class QatenaTestCase(unittest.TestCase):
 
     def order_snapshot_rows(self, history_id=None, write_id=None, chain_id=None):
         """The sidecar's historical_blade_order rows as
-        (history_ordinal, write_id, chain_id, blade_id, pos) in rowid (insertion)
+        (history_ordinal, write_id, chain_id, blade_id, blade_pos) in rowid (insertion)
         order -- the append-only post-verb slot-list snapshots. Empty when
         attach_sidecar was never called. Filterable by the anchor
         history_ordinal, the request's write_id, or a chain_id."""
         if getattr(self, "_sidecar", None) is None:
             return []
-        sql = ("SELECT history_ordinal, write_id, chain_id, blade_id, pos "
+        sql = ("SELECT history_ordinal, write_id, chain_id, blade_id, blade_pos "
                "FROM hist.historical_blade_order WHERE 1=1")
         args = []
         if history_id is not None:
