@@ -653,14 +653,14 @@ class SidecarDdl(unittest.TestCase):
             "PRAGMA table_info(historical_rulings)")}
         self.assertEqual(
             list(cols),
-            ["history_ordinal", "write_id", "ruling_name", "state", "body"])
+            ["history_ordinal", "write_id", "ruling_name", "state", "ruling_body"])
         self.assertEqual(cols["write_id"], "TEXT(36)")
         notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
             "PRAGMA table_info(historical_rulings)")}
         self.assertEqual(notnull["write_id"], 1)
         self.assertEqual(notnull["ruling_name"], 1)
         self.assertEqual(notnull["state"], 1)
-        self.assertEqual(notnull["body"], 0)
+        self.assertEqual(notnull["ruling_body"], 0)
 
     def test_historical_rulings_pk_and_fk(self):
         # history_ordinal is the PK (1:1 with the claiming history row) and

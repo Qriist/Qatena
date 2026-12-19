@@ -401,7 +401,7 @@ def _mint_events(conn, write_id, tx):
         # blade_id + blade_body + the reordered flag -- every claiming
         # row gets exactly one family row, PK 1:1); the ruling family
         # (visit 7) -- `ruling / put` CONTENT rows (field 'name') ->
-        # historical_rulings (ruling_name / state / body -- the wide
+        # historical_rulings (ruling_name / state / ruling_body -- the wide
         # snapshot); `ruling / put` EDGE rows (field 'ruled-at' -- the
         # split clones + the rescue parent-gains) AND `ruling / move`
         # / `ruling / detach` -> historical_reblades (F5 UNIFIED:
@@ -481,7 +481,7 @@ def _mint_events(conn, write_id, tx):
                 if raw_field == "name":
                     conn.execute(
                         "INSERT INTO hist.historical_rulings "
-                        "(history_ordinal, write_id, ruling_name, state, body) "
+                        "(history_ordinal, write_id, ruling_name, state, ruling_body) "
                         "VALUES (?, ?, ?, ?, ?)",
                         (hid, write_id, *family))
                 else:
@@ -727,7 +727,7 @@ _PHASE2_STAMPS = {
     _OP_TOKENS["reblade_delete"]: PHASE2_STAMP_COMPLETE,
     # the ruling family (visit 7, ruled 2026-12-18): the LAST family.
     # put's content payload rides historical_rulings (the WIDE
-    # SNAPSHOT: ruling_name / state / body -- the open_item precedent); the
+    # SNAPSHOT: ruling_name / state / ruling_body -- the open_item precedent); the
     # ruled-at EDGE payloads ride historical_reblades (F5 UNIFIED:
     # kind='ruled-at', dst_uuid = the PARENT endpoint -- the subject
     # principle holds, the anchor uuid = the ruling; direction from
@@ -2382,7 +2382,7 @@ _OPEN_ITEM_GET_SELECT = (
     "freeform_priority AS freeform_priority FROM open_items")
 _RULING_GET_SELECT = (
     "SELECT ruling_id AS ruling_id, ruling_name AS name, "
-    "state AS state, body AS body, created AS created, updated AS updated "
+    "state AS state, ruling_body AS body, created AS created, updated AS updated "
     "FROM rulings")
 
 
@@ -2438,7 +2438,7 @@ _SEARCH_SOURCES = {
     "blade": [("blades", "blade_body", "chain_name")],
     "intention": [("intentions", "intention_name", "intention_name")],
     "open_item": [("open_items", "open_item_name", "open_item_name"), ("open_items", "open_item_body", "open_item_name")],
-    "ruling": [("rulings", "ruling_name", "ruling_name"), ("rulings", "body", "ruling_name")],
+    "ruling": [("rulings", "ruling_name", "ruling_name"), ("rulings", "ruling_body", "ruling_name")],
 }
 # the timeline probe (SPEC 3.17): the sidecar's event rows -- the
 # request's op, the field name, and the old/new values. A hit's id is
@@ -2639,7 +2639,7 @@ def _h_list(conn, args):
                   "freeform_total, freeform_next, freeform_last, freeform_due, "
                   "freeform_priority FROM open_items WHERE "
                   if space == "open_item" else (
-                  "SELECT ruling_id, ruling_name AS name, state, body, "
+                  "SELECT ruling_id, ruling_name AS name, state, ruling_body AS body, "
                   "created, updated FROM rulings WHERE "))
         from_where = f"FROM {table} WHERE "
         order = {"open_item": "ORDER BY created, open_item_id",
@@ -3709,7 +3709,7 @@ def _ruling_response(row, parents, orphaned=None):
         v = row[k]
         if v is None:
             continue
-        out["id" if k == "ruling_id" else ("name" if k == "ruling_name" else k)] = (
+        out["id" if k == "ruling_id" else ("name" if k == "ruling_name" else ("body" if k == "ruling_body" else k))] = (
             ns_to_iso(v) if k in ("created", "updated") else v)
     out["parents"] = parents
     if orphaned is not None:
@@ -3784,7 +3784,7 @@ def _host_rulings(conn, tx, host_id, entries):
         if row is None:
             rid = new_uuid7()
             conn.execute(
-                "INSERT INTO rulings (ruling_id, ruling_name, state, body, created, updated) "
+                "INSERT INTO rulings (ruling_id, ruling_name, state, ruling_body, created, updated) "
                 "VALUES (?, ?, ?, ?, ?, ?)",
                 (rid, name, state or "active", body, tx.now, tx.now))
             # the ride-along: a first appearance is a change (array order)
@@ -3798,8 +3798,8 @@ def _host_rulings(conn, tx, host_id, entries):
             changed = []
             if state is not None and row["state"] != state:
                 changed.append(("state", state))
-            if body is not None and row["body"] != body:
-                changed.append(("body", body))
+            if body is not None and row["ruling_body"] != body:
+                changed.append(("ruling_body", body))
             if changed:
                 cols = ", ".join(c + " = ?" for c, _ in changed)
                 conn.execute(
@@ -3857,7 +3857,7 @@ def _ruling_family_row(row):
     """The historical_rulings payload for a put that claims this
     ruling's row (ruled 2026-12-18, wide snapshot -- the open_item
     precedent): the COMPLETE POST-PUT image of the row's content
-    columns (ruling_name / state / body) as they stand AFTER the put, whether
+    columns (ruling_name / state / ruling_body) as they stand AFTER the put, whether
     or not this put touched them -- the recorded datum is the state
     after the verb, not the delta. A clear records NULL. id / created
     / updated are not recorded (the anchor row carries the uuid +
@@ -3865,7 +3865,7 @@ def _ruling_family_row(row):
     fires the put with the snapshot's columns supplied; the live
     verb's presence-masked diffing absorbs the unchanged columns and
     reproduces exactly the changed ones."""
-    return (row["ruling_name"], row["state"], row["body"])
+    return (row["ruling_name"], row["state"], row["ruling_body"])
 
 
 def _h_ruling(conn, args, tx):
@@ -3951,7 +3951,7 @@ def _h_ruling_put(conn, args, tx):
         rid = new_uuid7()
         final_state = state if state is not None else "active"
         conn.execute(
-            "INSERT INTO rulings (ruling_id, ruling_name, state, body, created, updated) "
+            "INSERT INTO rulings (ruling_id, ruling_name, state, ruling_body, created, updated) "
             "VALUES (?, ?, ?, ?, ?, ?)",
             (rid, name, final_state, body, tx.now, tx.now))
         fresh_idx = len(tx.revisions)
@@ -3963,8 +3963,8 @@ def _h_ruling_put(conn, args, tx):
         changed = []
         if state is not None and row["state"] != state:
             changed.append(("state", state))
-        if body is not None and row["body"] != body:
-            changed.append(("body", body))
+        if body is not None and row["ruling_body"] != body:
+            changed.append(("ruling_body", body))
         if changed:
             cols = ", ".join(c + " = ?" for c, _ in changed)
             conn.execute(
@@ -3999,7 +3999,7 @@ def _h_ruling_put(conn, args, tx):
         tx.families[fresh_idx] = _ruling_family_row(fresh)
     elif o1_idx is not None:
         tx.families[o1_idx] = _ruling_family_row(fresh)
-    out = {"id" if k == "ruling_id" else ("name" if k == "ruling_name" else k): v
+    out = {"id" if k == "ruling_id" else ("name" if k == "ruling_name" else ("body" if k == "ruling_body" else k)): v
            for k, v in _bare(fresh).items()}
     if i is None:
         out["created"] = created
@@ -4211,7 +4211,7 @@ def _h_ruling_delete(conn, args, tx):
     _rebuild_ruling_order(
         conn, sole, [x for x in _parent_list(conn, sole) if x != rid])
     tx.snapshot_ruling_order(conn, [sole])
-    out = {"id" if k == "ruling_id" else ("name" if k == "ruling_name" else k): v
+    out = {"id" if k == "ruling_id" else ("name" if k == "ruling_name" else ("body" if k == "ruling_body" else k)): v
            for k, v in _bare(row).items()}
     out["incoming"] = [_reblade_dict(r) for r in incoming]
     return out

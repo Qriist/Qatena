@@ -36,7 +36,7 @@ Phase 2 visit 7 (ruled 2026-12-18): the four ruling tokens stamp
 '[PHASE 2][COMPLETE]' in all three value columns (confirmed by the
 user 2026-12-18); the `ruling / put` CONTENT
 rows (field 'name') ride the wide-snapshot `historical_rulings`
-(name / state / body -- the open_item precedent); the ruled-at EDGE
+(ruling_name / state / ruling_body -- the open_item precedent); the ruled-at EDGE
 payloads (split clones + the rescue parent-gains + move + detach) ride
 `historical_reblades` with kind='ruled-at', dst_uuid = the parent
 endpoint, note NULL -- EXCEPT `ruling / move` rows (standalone AND

@@ -112,7 +112,7 @@ STATEMENTS = [
   ruling_id TEXT(36) NOT NULL PRIMARY KEY,
   ruling_name    TEXT    NOT NULL UNIQUE COLLATE NOCASE,
   state   TEXT    NOT NULL REFERENCES ruling_states(ruling_state),
-  body    TEXT,
+  ruling_body    TEXT,
   created INTEGER NOT NULL,
   updated INTEGER NOT NULL
 )""",
@@ -545,7 +545,7 @@ SIDECAR_STATEMENTS = [
 )""",
     # Phase 2 visit 7 (the ruling family, ruled 2026-12-18): the WIDE
     # SNAPSHOT (the open_item precedent) of a ruling's content surface
-    # -- ruling_name / state / body, the COMPLETE POST-PUT image as it stands
+    # -- ruling_name / state / ruling_body, the COMPLETE POST-PUT image as it stands
     # AFTER the put. Fed by `ruling / put` ONLY (the content rows --
     # the fresh mint + the O1 refining row); move / detach change no
     # content column (their payloads ride historical_reblades as
@@ -564,7 +564,7 @@ SIDECAR_STATEMENTS = [
     write_id   TEXT(36) NOT NULL,
     ruling_name       TEXT    NOT NULL,
     state      TEXT    NOT NULL,
-    body       TEXT
+    ruling_body       TEXT
 )""",
     # The field sweep (2026-12-18, scratch/HISTORY_FIELD_SWEEP.md) found
     # the ONE fourth-bucket gap: `chain_merge.into` (the survivor's

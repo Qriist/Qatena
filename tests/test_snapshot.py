@@ -115,7 +115,7 @@ class Base(unittest.TestCase):
             (f["open_item"], "A Task", "open", "task body", now, now,
              1, "2026-12-01"))
         conn.execute(
-            "INSERT INTO rulings (ruling_id, ruling_name, state, body, created, "
+            "INSERT INTO rulings (ruling_id, ruling_name, state, ruling_body, created, "
             "updated) VALUES (?,?,?,?,?,?)",
             (f["ruling"], "A Ruling", "active", "ruling body",
              now, now))
