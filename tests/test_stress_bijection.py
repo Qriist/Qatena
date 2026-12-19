@@ -222,11 +222,18 @@ class StressBijection(unittest.TestCase):
         for i in range(N_INT):
             iid = new_uuid7()
             name = f"{WORDS[i % 40]} {i:03d}"
+            # walk 2 pass B (2026-12-19): lockstep registration, then
+            # the ordinal INSERT (same inline pattern as the open_item
+            # fixture below)
+            conn.execute("INSERT OR IGNORE INTO uuids (uuid) VALUES (?)", (iid,))
+            iord = conn.execute(
+                "SELECT uuid_ordinal FROM uuids WHERE uuid = ?",
+                (iid,)).fetchone()["uuid_ordinal"]
             conn.execute(
                 "INSERT INTO intentions "
-                "(intention_id, intention_name, no_autolink, created, updated) "
+                "(intention_uuid_ordinal, intention_name, no_autolink, created, updated) "
                 "VALUES (?, ?, ?, ?, ?)",
-                (iid, name, 1 if i % 13 == 7 else 0, now, now))
+                (iord, name, 1 if i % 13 == 7 else 0, now, now))
             self.int_ids.append(iid)
             self.int_names.append(name)
         self.chain_ids, self.chain_names = [], []
@@ -241,8 +248,10 @@ class StressBijection(unittest.TestCase):
             for sid in rng.sample(self.int_ids,
                                   rng.choice([0, 0, 1, 1, 1, 2, 2, 3])):
                 conn.execute(
-                    "INSERT INTO chain_intention_map (chain_id, intention_id) "
-                    "VALUES (?, ?)", (cid, sid))
+                    "INSERT INTO chain_intention_map "
+                    "(chain_id, intention_uuid_ordinal) "
+                    "VALUES (?, (SELECT uuid_ordinal FROM uuids WHERE uuid = ?))",
+                    (cid, sid))
         # irregular lengths, exactly N_BLADE blades in total
         lengths = [0] * N_CHAIN
         for c in range(N_CHAIN):
@@ -379,6 +388,14 @@ class StressBijection(unittest.TestCase):
         # denormalizes the register ordinal back to its TEXT)
         "rulings": ("SELECT ruling_id, ruling_name, ruling_state, "
                     "ruling_body, created, updated FROM vRulings"),
+        # intentions (walk 2 pass B, 2026-12-19): the snapshot reads
+        # vIntentions / vChain_intention_map so the state stays
+        # value-shaped (the views render the ordinal back to the uuid
+        # string under the API's key)
+        "intentions": ("SELECT intention_id, intention_name, no_autolink, "
+                       "created, updated FROM vIntentions"),
+        "chain_intention_map": ("SELECT chain_id, intention_id "
+                                "FROM vChain_intention_map"),
     }
 
     def _snapshot(self):
@@ -1175,11 +1192,11 @@ class StressBijection(unittest.TestCase):
             "SELECT r.src_uuid, r.dst_uuid, r.reblade_kind FROM vReblades r "
             "WHERE (EXISTS (SELECT 1 FROM chains h WHERE h.chain_id = r.dst_uuid) "
             "   OR EXISTS (SELECT 1 FROM blades b WHERE b.blade_id = r.dst_uuid) "
-            "   OR EXISTS (SELECT 1 FROM intentions i WHERE i.intention_id = r.dst_uuid) "
+            "   OR EXISTS (SELECT 1 FROM vIntentions i WHERE i.intention_id = r.dst_uuid) "
             "   OR EXISTS (SELECT 1 FROM vOpen_items o WHERE o.open_item_id = r.dst_uuid)) "
             "  AND (EXISTS (SELECT 1 FROM chains h2 WHERE h2.chain_id = r.src_uuid) "
             "   OR EXISTS (SELECT 1 FROM blades b2 WHERE b2.blade_id = r.src_uuid) "
-            "   OR EXISTS (SELECT 1 FROM intentions i2 WHERE i2.intention_id = r.src_uuid) "
+            "   OR EXISTS (SELECT 1 FROM vIntentions i2 WHERE i2.intention_id = r.src_uuid) "
             "   OR EXISTS (SELECT 1 FROM vOpen_items o2 WHERE o2.open_item_id = r.src_uuid)) "
             "ORDER BY r.src_uuid, r.reblade_kind, r.dst_uuid LIMIT 1")
         if r is None:
@@ -1188,13 +1205,13 @@ class StressBijection(unittest.TestCase):
                 "SELECT COUNT(*) c FROM reblades r WHERE "
                 "(EXISTS (SELECT 1 FROM chains h WHERE h.chain_id = r.dst_uuid) "
                 " OR EXISTS (SELECT 1 FROM blades b WHERE b.blade_id = r.dst_uuid) "
-                " OR EXISTS (SELECT 1 FROM intentions i WHERE i.intention_id = r.dst_uuid) "
+                " OR EXISTS (SELECT 1 FROM vIntentions i WHERE i.intention_id = r.dst_uuid) "
                 " OR EXISTS (SELECT 1 FROM vOpen_items o WHERE o.open_item_id = r.dst_uuid))")[0]["c"]
             src_live = self._qa(
                 "SELECT COUNT(*) c FROM reblades r WHERE "
                 "(EXISTS (SELECT 1 FROM chains h WHERE h.chain_id = r.src_uuid) "
                 " OR EXISTS (SELECT 1 FROM blades b WHERE b.blade_id = r.src_uuid) "
-                " OR EXISTS (SELECT 1 FROM intentions i WHERE i.intention_id = r.src_uuid) "
+                " OR EXISTS (SELECT 1 FROM vIntentions i WHERE i.intention_id = r.src_uuid) "
                 " OR EXISTS (SELECT 1 FROM vOpen_items o WHERE o.open_item_id = r.src_uuid))")[0]["c"]
             first = self._qa(
                 "SELECT r.src_uuid, r.dst_uuid, r.reblade_kind "
@@ -1270,8 +1287,8 @@ class StressBijection(unittest.TestCase):
             if not self._alive("chains", cid):
                 continue
             r = self._q(
-                "SELECT i.intention_name FROM chain_intention_map m "
-                "JOIN intentions i ON i.intention_id = m.intention_id "
+                "SELECT i.intention_name FROM vChain_intention_map m "
+                "JOIN vIntentions i ON i.intention_id = m.intention_id "
                 "WHERE m.chain_id = ? ORDER BY i.intention_name LIMIT 1", (cid,))
             if r is not None:
                 m = {"name": r["intention_name"], "chain_id": cid}
@@ -1284,15 +1301,15 @@ class StressBijection(unittest.TestCase):
         # 1:1 by its own row); the map changes are verb-inherent
         # consequences (unclaimed) and the move rows are ruled extras
         src_i = self._q(
-            "SELECT i.intention_id, i.intention_name FROM intentions i "
-            "JOIN chain_intention_map m ON m.intention_id = i.intention_id "
+            "SELECT i.intention_id, i.intention_name FROM vIntentions i "
+            "JOIN vChain_intention_map m ON m.intention_id = i.intention_id "
             "GROUP BY i.intention_id HAVING COUNT(*) >= 2 "
             "ORDER BY i.intention_name LIMIT 1")
         self.assertIsNotNone(
             src_i, "the battery leaves a 2+-member intention")
         movers = [cid for cid in self.chain_reg
                   if self._alive("chains", cid)
-                  and self._q("SELECT 1 FROM chain_intention_map "
+                  and self._q("SELECT 1 FROM vChain_intention_map "
                               "WHERE chain_id = ? AND intention_id = ?",
                               (cid, src_i["intention_id"]))][:2]
         self.assertEqual(len(movers), 2)
@@ -1540,7 +1557,7 @@ class StressBijection(unittest.TestCase):
                     {"action": "detach", "id": r4, "parents": [r4p2]},
                     {"r_touched": [r4p2, "__pen__"]})
         pen = self._q(
-            "SELECT intention_id FROM intentions "
+            "SELECT intention_id FROM vIntentions "
             "WHERE intention_name = 'Orphaned Qatena Rulings'")["intention_id"]
         # the guard refusals + the reblade closure: all deflected
         with self.subTest("R8 the ruling guard refusals + the reblade "
@@ -1861,7 +1878,7 @@ class StressBijection(unittest.TestCase):
                 rr = self._pick_ruling(lambda c: c >= 2)
                 if rr is None:
                     pen_row = self._q(
-                        "SELECT intention_id FROM intentions "
+                        "SELECT intention_id FROM vIntentions "
                         "WHERE intention_name = 'Orphaned Qatena Rulings'")
                     rr = self._pick_ruling(
                         lambda c: c == 1,
@@ -1890,7 +1907,7 @@ class StressBijection(unittest.TestCase):
                             self.main.execute(
                                 "SELECT COUNT(*) FROM ruling_order "
                                 "WHERE ruling_id = ? AND parent_id = "
-                                "(SELECT intention_id FROM intentions WHERE "
+                                "(SELECT intention_id FROM vIntentions WHERE "
                                 "intention_name = 'Orphaned Qatena Rulings')",
                                 (rr["ruling_id"],)).fetchone()[0], 1)
             elif action == "ru_delete":

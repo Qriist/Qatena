@@ -1031,7 +1031,7 @@ class OrphanPenIntention(QatenaTestCase):
         res = self.verb("intention", action="delete", id=pen)
         self.assertEqual(res["id"], pen)
         self.assertIsNone(self.conn.execute(
-            "SELECT 1 FROM intentions WHERE intention_id = ?",
+            "SELECT 1 FROM vIntentions WHERE intention_id = ?",
             (pen,)).fetchone())
         # the next orphanage re-mints the pen (lookup-then-birth): a
         # NEW uuid stands under the same name
@@ -1395,7 +1395,7 @@ class SplitRulings(QatenaTestCase):
         # the intention ride-along row carries the NEW intention's uuid
         # (the entity mint, family op `intention`)
         iid = self.conn.execute(
-            "SELECT intention_id FROM intentions WHERE intention_name = 'Fresh Stratum'"
+            "SELECT intention_id FROM vIntentions WHERE intention_name = 'Fresh Stratum'"
         ).fetchone()["intention_id"]
         rows = _rows_for_wid(self, res["write_id"])
         self.assertEqual(rows[0],

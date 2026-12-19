@@ -79,13 +79,17 @@ class Base(unittest.TestCase):
         conn.execute(
             "INSERT INTO chains (chain_id, chain_name, created, updated) "
             "VALUES (?,?,?,?)", (f["chain"], "Alpha", now, now))
+        # walk 2 pass B (2026-12-19): intention_id ordinalizes -- the
+        # fixture registers the uuid into `uuids` first (lockstep) and
+        # INSERTs the ordinal; the map's intention side rides with it.
+        iord = register_uuid(conn, f["intention"])
         conn.execute(
-            "INSERT INTO intentions (intention_id, intention_name, "
+            "INSERT INTO intentions (intention_uuid_ordinal, intention_name, "
             "created, updated) VALUES (?,?,?,?)",
-            (f["intention"], "Sec", now, now))
+            (iord, "Sec", now, now))
         conn.execute(
-            "INSERT INTO chain_intention_map (chain_id, intention_id) "
-            "VALUES (?,?)", (f["chain"], f["intention"]))
+            "INSERT INTO chain_intention_map (chain_id, intention_uuid_ordinal) "
+            "VALUES (?,?)", (f["chain"], iord))
         conn.execute(
             "INSERT INTO blades (blade_id, chain_id, blade_body, created, "
             "updated) VALUES (?,?,?,?,?)", (f["blade1"], f["chain"],

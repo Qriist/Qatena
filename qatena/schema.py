@@ -15,19 +15,30 @@ STATEMENTS = [
   created INTEGER NOT NULL,                        -- Unix ns
   updated INTEGER NOT NULL
 )""",
+    # intention_uuid_ordinal (walk 2 pass B, user rulings 2026-12-19):
+    # the entity PK is the uuid registry's ORDINAL (FK onto `uuids`;
+    # lockstep registration at mint). The map's intention side
+    # ordinalizes WITH it (the JOIN side rides this pass; the chain side
+    # rides pass C). Views + render boundaries keep the external key
+    # `intention_id` (the uuid string -- the x_id ruling).
     """CREATE TABLE IF NOT EXISTS intentions (
-  intention_id TEXT(36) NOT NULL PRIMARY KEY,      -- UUIDv7
+  intention_uuid_ordinal INTEGER PRIMARY KEY REFERENCES uuids(uuid_ordinal),
   intention_name TEXT NOT NULL UNIQUE COLLATE NOCASE,
   no_autolink INTEGER NOT NULL DEFAULT 0,          -- 1 = excluded from the alias registry
   created     INTEGER NOT NULL,
   updated     INTEGER NOT NULL
 )""",
+    # walk 2 pass B: the intention side ordinalizes (the chain side
+    # rides pass C). The FK onto uuids REPLACES the FK onto intentions
+    # (the ON DELETE CASCADE intent is covered by the delete GATE --
+    # a member-less intention is deletable and its map rows are empty;
+    # the chain-side cascade stands until pass C).
     """CREATE TABLE IF NOT EXISTS chain_intention_map (
   chain_id   TEXT(36) NOT NULL REFERENCES chains(chain_id)  ON DELETE CASCADE,
-  intention_id TEXT(36) NOT NULL REFERENCES intentions(intention_id) ON DELETE CASCADE,
-  PRIMARY KEY (chain_id, intention_id)
+  intention_uuid_ordinal INTEGER NOT NULL REFERENCES uuids(uuid_ordinal),
+  PRIMARY KEY (chain_id, intention_uuid_ordinal)
 )""",
-    "CREATE INDEX IF NOT EXISTS idx_csm_intention ON chain_intention_map (intention_id)",
+    "CREATE INDEX IF NOT EXISTS idx_csm_intention ON chain_intention_map (intention_uuid_ordinal)",
     """CREATE TABLE IF NOT EXISTS blades (
   blade_id TEXT(36) NOT NULL PRIMARY KEY,          -- UUIDv7
   chain_id TEXT(36) NOT NULL REFERENCES chains(chain_id) ON DELETE CASCADE,
@@ -107,10 +118,14 @@ STATEMENTS = [
     # state/kind legs) are NOT re-created here.
     """CREATE VIEW IF NOT EXISTS vChains AS SELECT * FROM chains""",
     """CREATE VIEW IF NOT EXISTS vBlades AS SELECT * FROM blades""",
-    """CREATE VIEW IF NOT EXISTS vIntentions AS SELECT * FROM intentions""",
+    """CREATE VIEW IF NOT EXISTS vIntentions AS
+SELECT u.uuid AS intention_id, i.intention_name, i.no_autolink, i.created, i.updated
+FROM intentions i JOIN uuids u ON u.uuid_ordinal = i.intention_uuid_ordinal""",
     """CREATE VIEW IF NOT EXISTS vBlade_order AS SELECT * FROM blade_order""",
     """CREATE VIEW IF NOT EXISTS vRuling_order AS SELECT * FROM ruling_order""",
-    """CREATE VIEW IF NOT EXISTS vChain_intention_map AS SELECT * FROM chain_intention_map""",
+    """CREATE VIEW IF NOT EXISTS vChain_intention_map AS
+SELECT m.chain_id, u.uuid AS intention_id
+FROM chain_intention_map m JOIN uuids u ON u.uuid_ordinal = m.intention_uuid_ordinal""",
     # The view convention (user ruling 2026-12-19): `v<Table>` -- the v
     # prefix disambiguates views from tables in the db viewer. A view
     # denormalizes an ordinal reference back to its register's TEXT

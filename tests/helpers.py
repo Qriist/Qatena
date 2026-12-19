@@ -667,14 +667,14 @@ class QatenaTestCase(unittest.TestCase):
     def intention_ids(self, name=None):
         """The intentions ids (name-filtered when supplied; the
         name is UNIQUE COLLATE NOCASE, so a name lookup yields 0 or 1)."""
-        sql, args = "SELECT intention_id FROM intentions", ()
+        sql, args = "SELECT intention_id FROM vIntentions", ()
         if name is not None:
             sql, args = sql + " WHERE intention_name=?", (name,)
         return [r["intention_id"] for r in self.conn.execute(sql, args)]
 
     def section_names(self, chain_id):
         return [r["name"] for r in self.conn.execute(
-            "SELECT s.intention_name AS name FROM chain_intention_map m JOIN intentions s ON s.intention_id=m.intention_id "
+            "SELECT s.intention_name AS name FROM vChain_intention_map m JOIN vIntentions s ON s.intention_id=m.intention_id "
             "WHERE m.chain_id=? ORDER BY s.intention_name COLLATE NOCASE", (chain_id,))]
 
     def section_no_autolink(self, name):
@@ -734,10 +734,15 @@ class QatenaTestCase(unittest.TestCase):
             "ORDER BY ruling_pos", (parent_id,))]
 
     def insert_section(self, name, no_autolink=0):
+        # walk 2 pass B (2026-12-19): intention_id ordinalizes -- the
+        # direct-SQL fixture registers the uuid into the `uuids` registry
+        # first (lockstep, mirroring the mint path) and INSERTs the
+        # ordinal; the helper still RETURNS the uuid string (call sites
+        # stay value-shaped).
         sid, now = new_uuid7(), self._now()
         self.conn.execute(
             "INSERT INTO intentions "
-            "(intention_id,intention_name,no_autolink,created,updated) "
+            "(intention_uuid_ordinal,intention_name,no_autolink,created,updated) "
             "VALUES (?,?,?,?,?)",
-            (sid, name, no_autolink, now, now))
+            (register_uuid(self.conn, sid), name, no_autolink, now, now))
         return sid

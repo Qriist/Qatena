@@ -262,13 +262,18 @@ class ChainIntentionsNoAutolink(QatenaTestCase):
     the column, and bootstrap migrates pre-flag vambraces in place."""
 
     # Pre-flag DDL from git show 945299d:qatena/schema.py, table name
-    # re-pointed to `intentions` (the 2026-12-18 rename); the PK `id`
-    # stays (the entity-PK rename deliberately has no migration
-    # machinery) and the name column re-points to `intention_name`
-    # (the 2026-12-18 name-family rename) so the post-migration table
-    # matches the live shape the migrations target
+    # re-pointed to `intentions` (the 2026-12-18 rename); the PK
+    # re-points to `intention_uuid_ordinal` (walk 2 pass B, 2026-12-19:
+    # the entity-PK ordinalization has no migration machinery -- no
+    # installed base, re-emit policy -- so the fixture takes the CURRENT
+    # shape per the orientation's LEGACY-fixture precedent; the
+    # denormalized vIntentions view must resolve against the table or
+    # the orientation-drop ALTER fails on the view dependency) and the
+    # name column re-points to `intention_name` (the 2026-12-18
+    # name-family rename) so the post-migration table matches the live
+    # shape the migrations target
     LEGACY_INTENTIONS = """CREATE TABLE intentions (
-  id          TEXT(36) NOT NULL PRIMARY KEY,
+  intention_uuid_ordinal INTEGER NOT NULL PRIMARY KEY,
   intention_name TEXT NOT NULL UNIQUE COLLATE NOCASE,
   orientation TEXT    NOT NULL CHECK (orientation IN ('W', 'B')),
   created     INTEGER NOT NULL,
@@ -296,8 +301,8 @@ class ChainIntentionsNoAutolink(QatenaTestCase):
         now = time.time_ns()
         con.execute(
             "INSERT INTO intentions "
-            "(id, intention_name, orientation, created, updated) "
-            "VALUES ('00000000-0000-7000-8000-000000000001', 'Old', 'B', ?, ?)",
+            "(intention_uuid_ordinal, intention_name, orientation, created, updated) "
+            "VALUES (1, 'Old', 'B', ?, ?)",
             (now, now))
         self.assertNotIn("no_autolink", self._columns(con))
         self.assertIn("orientation", self._columns(con))

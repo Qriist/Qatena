@@ -30,8 +30,9 @@ def load_aliases(conn) -> list:
     rows = conn.execute(
         """
         SELECT chain_name AS alias, chain_id AS id, 'chain' AS space FROM chains
-        UNION ALL SELECT intention_name, intention_id AS id, 'intention' FROM intentions
-        WHERE no_autolink = 0
+        UNION ALL SELECT i.intention_name, w.uuid AS id, 'intention' FROM intentions i
+        JOIN uuids w ON w.uuid_ordinal = i.intention_uuid_ordinal
+        WHERE i.no_autolink = 0
         UNION ALL SELECT o.open_item_name, u.uuid AS id, 'open_item' FROM open_items o JOIN uuids u ON u.uuid_ordinal = o.open_item_uuid_ordinal
         """
     ).fetchall()

@@ -121,9 +121,10 @@ def compute_mythos(conn, key):
     spaces["intentions"] = [
         {"id" if k == "intention_id" else k: v for k, v in _rec(r).items()}
         for r in conn.execute(
-            "SELECT intention_id AS intention_id, intention_name AS name, "
-            "no_autolink, created, updated FROM intentions "
-            "ORDER BY created, intention_id")
+            "SELECT w.uuid AS intention_id, i.intention_name AS name, "
+            "i.no_autolink, i.created, i.updated FROM intentions i "
+            "JOIN uuids w ON w.uuid_ordinal = i.intention_uuid_ordinal "
+            "ORDER BY i.created, i.intention_uuid_ordinal")
     ]
     spaces["open_items"] = [
         {"id" if k == "open_item_id" else k: v for k, v in _rec(r).items()}
@@ -641,9 +642,9 @@ def import_mythos(vambrace_path, key, payload, source_path, saga=None):
                         f"in intentions record {rec.get('name')!r}")
                 conn.execute(
                     "INSERT INTO intentions "
-                    "(intention_id, intention_name, no_autolink, created, updated) "
+                    "(intention_uuid_ordinal, intention_name, no_autolink, created, updated) "
                     "VALUES (?, ?, ?, ?, ?)",
-                    (rec["id"], rec["name"], no_autolink,
+                    (_main_uuid_ordinal(conn, rec["id"]), rec["name"], no_autolink,
                      db.iso_to_ns(rec["created"]), db.iso_to_ns(rec["updated"])))
             # c. chains
             for rec in spaces["chains"]:
@@ -659,7 +660,7 @@ def import_mythos(vambrace_path, key, payload, source_path, saga=None):
             for ch in spaces["chains"]:
                 for iname in ch.get("intentions", []):
                     row = conn.execute(
-                        "SELECT intention_id FROM intentions WHERE intention_name = ? "
+                        "SELECT intention_uuid_ordinal FROM intentions WHERE intention_name = ? "
                         "COLLATE NOCASE", (iname,)).fetchone()
                     if row is None:
                         raise ValueError(
@@ -668,8 +669,8 @@ def import_mythos(vambrace_path, key, payload, source_path, saga=None):
                             f"{iname!r}")
                     conn.execute(
                         "INSERT OR IGNORE INTO chain_intention_map "
-                        "(chain_id, intention_id) VALUES (?, ?)",
-                        (ch["id"], row["intention_id"]))
+                        "(chain_id, intention_uuid_ordinal) VALUES (?, ?)",
+                        (ch["id"], row["intention_uuid_ordinal"]))
             # e. blades + order (the display name rides the record, the FK
             # chain_id is truth and is what lands)
             for rec in spaces["blades"]:

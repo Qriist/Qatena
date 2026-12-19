@@ -34,7 +34,7 @@ from helpers import QatenaTestCase, ISO_RE
 
 def sid_of(case, name):
     return case.conn.execute(
-        "SELECT intention_id FROM intentions WHERE intention_name = ?", (name,)).fetchone()["intention_id"]
+        "SELECT intention_id FROM vIntentions WHERE intention_name = ?", (name,)).fetchone()["intention_id"]
 
 
 class Put(QatenaTestCase):
@@ -430,7 +430,7 @@ class Move(QatenaTestCase):
             self.assertEqual(self.section_names(cid), ["Mint"])
         # the source ends memberless
         self.assertEqual(self.conn.execute(
-            "SELECT COUNT(*) FROM chain_intention_map "
+            "SELECT COUNT(*) FROM vChain_intention_map "
             "WHERE intention_id = ?", (sid,)).fetchone()[0], 0)
         # N move rows under ONE write_id, write_rank_ordinal spanning 1..N
         refs = self.history_ref_rows(res["write_id"])
@@ -782,7 +782,7 @@ class EntityRows(QatenaTestCase):
 
     def _sid(self, name):
         return self.conn.execute(
-            "SELECT intention_id FROM intentions WHERE intention_name = ?",
+            "SELECT intention_id FROM vIntentions WHERE intention_name = ?",
             (name,)).fetchone()["intention_id"]
 
     def test_fresh_mint_mints_only_the_name(self):
