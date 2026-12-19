@@ -522,6 +522,24 @@ SIDECAR_STATEMENTS = [
 )""",
     "CREATE INDEX IF NOT EXISTS idx_history_write_uuid_ordinal ON history (write_uuid_ordinal)",
     "CREATE INDEX IF NOT EXISTS idx_history_subject_uuid ON history (subject_uuid_ordinal, field, timestamp)",
+    # The timeline's denormalized CHECK/REVIEW surface (user request
+    # 2026-12-19): the view convention applied to the history table --
+    # every registry reference renders back to its value: write_uuid_ordinal
+    # -> the uuid under the EXISTING external key write_id (the x_id
+    # ruling), op_id -> the `class / action` token string (the rendered
+    # vocabulary), subject_uuid_ordinal -> the uuid under subject_uuid.
+    # The dense integers render as-is (they ARE the values); the field /
+    # value slots pass through (the stamps or the real values, per the
+    # family's stamp state).
+    """CREATE VIEW IF NOT EXISTS vHistory AS
+SELECT h.history_ordinal, w.uuid AS write_id, h.write_rank_ordinal,
+       o.op_class || ' / ' || o.op_action AS op,
+       s.uuid AS subject_uuid, h.field, h.old_val, h.new_val,
+       h.timestamp
+FROM history h
+JOIN historical_uuids w ON w.uuid_ordinal = h.write_uuid_ordinal
+JOIN historical_ops o ON o.op_id = h.op_id
+JOIN historical_uuids s ON s.uuid_ordinal = h.subject_uuid_ordinal""",
     # the blade-order snapshot log (user-penned DDL, 2026-12-01 ruling):
     # a strictly append-only copy of the post-verb slot lists of every
     # chain whose order a successful verb changes, tagged with the
