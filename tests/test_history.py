@@ -252,19 +252,20 @@ class Base(unittest.TestCase):
         on the anchor history_ordinal."""
         conn = db.connect(self.sidecar_path(key))
         try:
-            # normalization step 2: the row carries the ordinal; the
-            # sidecar's self-contained register JOINs the VALUE back.
-            sql = ("SELECT f.history_ordinal, k.reblade_kind, f.dst_uuid, "
-                   "f.note FROM historical_reblades f "
-                   "JOIN historical_reblade_kinds k "
-                   "ON k.reblade_kind_ordinal = f.reblade_kind_ordinal "
+            # read through vHistorical_reblades (the `v<Table>` view
+            # convention, user ruling 2026-12-19): the view denormalizes
+            # the ordinal back to the register's TEXT value. Views carry
+            # no rowid; the family PK is a rowid alias, so ordering by
+            # history_ordinal reproduces insertion order.
+            sql = ("SELECT history_ordinal, kind, dst_uuid, "
+                   "note FROM vHistorical_reblades "
                    "WHERE 1=1")
             args = []
             if history_id is not None:
-                sql += " AND f.history_ordinal=?"
+                sql += " AND history_ordinal=?"
                 args.append(history_id)
             return [tuple(r) for r in conn.execute(
-                sql + " ORDER BY f.rowid", args).fetchall()]
+                sql + " ORDER BY history_ordinal", args).fetchall()]
         finally:
             conn.close()
 
@@ -1001,10 +1002,8 @@ class ChainMinting(Base):
         try:
             self.assertEqual(
                 [(r["src_uuid"], r["dst_uuid"]) for r in conn.execute(
-                    "SELECT r.src_uuid, r.dst_uuid FROM reblades r "
-                    "JOIN reblade_kinds k "
-                    "ON k.reblade_kind_ordinal = r.reblade_kind_ordinal "
-                    "WHERE k.reblade_kind = 'name-ref'")],
+                    "SELECT src_uuid, dst_uuid FROM vReblades "
+                    "WHERE kind = 'name-ref'")],
                 [(b1, sid)])
         finally:
             conn.close()

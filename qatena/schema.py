@@ -83,6 +83,16 @@ STATEMENTS = [
   created  INTEGER NOT NULL,
   PRIMARY KEY (src_uuid, dst_uuid, reblade_kind_ordinal)
 )""",
+    # The view convention (user ruling 2026-12-19): `v<Table>` -- the v
+    # prefix disambiguates views from tables in the db viewer. A view
+    # denormalizes an ordinal reference back to its register's TEXT
+    # value: the CHECK/REVIEW surfaces read the views and expect plain
+    # text ("checking against ordinals ... doesn't tell us if we're
+    # storing correctly"). Production rendering keeps the JOIN shape.
+    """CREATE VIEW IF NOT EXISTS vReblades AS
+SELECT r.src_uuid, r.dst_uuid, k.reblade_kind AS kind, r.note, r.created
+FROM reblades r JOIN reblade_kinds k
+  ON k.reblade_kind_ordinal = r.reblade_kind_ordinal""",
     "CREATE INDEX IF NOT EXISTS idx_reblades_dst ON reblades (dst_uuid)",
     # No `logs` table: the timeline lives in the sidecar <key>.history.db
     # (history + genesis, SPEC 3.17, three-id model). The main db carries the
@@ -577,6 +587,14 @@ SIDECAR_STATEMENTS = [
     dst_uuid   TEXT(36) NOT NULL,
     note       TEXT
 )""",
+    # The view convention (user ruling 2026-12-19): `v<Table>` -- the
+    # denormalized CHECK/REVIEW surface for the sidecar family table
+    # (the battery's family checks read the view; the pins stay
+    # value-shaped). Production rendering keeps the JOIN shape.
+    """CREATE VIEW IF NOT EXISTS vHistorical_reblades AS
+SELECT f.history_ordinal, f.write_id, k.reblade_kind AS kind, f.dst_uuid, f.note
+FROM historical_reblades f JOIN historical_reblade_kinds k
+  ON k.reblade_kind_ordinal = f.reblade_kind_ordinal""",
     # Phase 2 visit 7 (the ruling family, ruled 2026-12-18): the WIDE
     # SNAPSHOT (the open_item precedent) of a ruling's content surface
     # -- ruling_name / state / ruling_body, the COMPLETE POST-PUT image as it stands

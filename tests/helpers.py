@@ -448,18 +448,19 @@ class QatenaTestCase(unittest.TestCase):
         attach_sidecar was never called."""
         if getattr(self, "_sidecar", None) is None:
             return []
-        # normalization step 2: the row CARRIES the ordinal; the sidecar's
-        # self-contained register JOINs the VALUE back for readability.
-        sql = ("SELECT f.history_ordinal, k.reblade_kind, f.dst_uuid, "
-               "f.note FROM hist.historical_reblades f "
-               "JOIN hist.historical_reblade_kinds k "
-               "ON k.reblade_kind_ordinal = f.reblade_kind_ordinal "
+        # read through vHistorical_reblades (the `v<Table>` view
+        # convention, user ruling 2026-12-19): the sidecar view
+        # denormalizes the ordinal back to the register's TEXT value.
+        # Views carry no rowid; the family PK is a rowid alias, so
+        # ordering by history_ordinal reproduces insertion order.
+        sql = ("SELECT history_ordinal, kind, dst_uuid, "
+               "note FROM hist.vHistorical_reblades "
                "WHERE 1=1")
         args = []
         if history_id is not None:
-            sql += " AND f.history_ordinal=?"
+            sql += " AND history_ordinal=?"
             args.append(history_id)
-        sql += " ORDER BY f.rowid"
+        sql += " ORDER BY history_ordinal"
         return [tuple(r) for r in
                 self.conn.execute(sql, args).fetchall()]
 
@@ -521,21 +522,17 @@ class QatenaTestCase(unittest.TestCase):
         return [r[0] for r in self.conn.execute(sql, args).fetchall()]
 
     def reblades(self, **where):
-        # normalization step 2: the live row carries reblade_kind_ordinal;
-        # the register JOINs the VALUE back (the `kind` kwarg filters on
-        # the VALUE, mirroring the API's value-level vocabulary).
-        sql = ("SELECT r.src_uuid, r.dst_uuid, k.reblade_kind, r.note, "
-               "r.created FROM reblades r "
-               "JOIN reblade_kinds k "
-               "ON k.reblade_kind_ordinal = r.reblade_kind_ordinal "
+        # read through vReblades (the `v<Table>` view convention, user
+        # ruling 2026-12-19): the view denormalizes the ordinal back to
+        # the register's TEXT value (the `kind` kwarg filters on the
+        # VALUE, mirroring the API's value-level vocabulary).
+        sql = ("SELECT src_uuid, dst_uuid, kind, note, "
+               "created FROM vReblades "
                "WHERE 1=1")
         args = []
         for col in ("src_uuid", "dst_uuid", "kind"):
             if col in where:
-                if col == "kind":
-                    sql += " AND k.reblade_kind=?"
-                else:
-                    sql += " AND r.%s=?" % col
+                sql += " AND %s=?" % col
                 args.append(where[col])
         return [tuple(r) for r in self.conn.execute(sql + " ORDER BY 1,2,3", tuple(args))]
 

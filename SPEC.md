@@ -249,6 +249,17 @@ CREATE TABLE reblades (
   PRIMARY KEY (src_uuid, dst_uuid, reblade_kind_ordinal)
 );
 CREATE INDEX idx_reblades_dst ON reblades (dst_uuid);
+
+-- The view convention (user ruling 2026-12-19): `v<Table>` -- the v prefix
+-- disambiguates views from tables in the db viewer. A view denormalizes an
+-- ordinal reference back to its register's TEXT value: the CHECK/REVIEW
+-- surfaces read the views and expect plain text (checking against ordinals
+-- "doesn't tell us if we're storing correctly"); production rendering
+-- (responses / mythos / autoexport) keeps the register-JOIN shape.
+CREATE VIEW IF NOT EXISTS vReblades AS
+SELECT r.src_uuid, r.dst_uuid, k.reblade_kind AS kind, r.note, r.created
+FROM reblades r JOIN reblade_kinds k
+  ON k.reblade_kind_ordinal = r.reblade_kind_ordinal;
 ```
 
 **Intentions are the view layer.** Chains and intentions are many-to-many: a chain can belong to **any number of intentions** (including zero), and an intention can contain any number of chains — overlapping membership is the design, not an exception. Membership is written via `chain_put` (add-only merge), `chain_split` (initialize a fresh chain), and `intention` detach (remove one membership), with `batch` as the full-picture escape hatch, and cascade-deletes with the chain. Membership is chain-only: operational entities (open items, rulings) are not filed into intentions.
@@ -362,6 +373,29 @@ identity); the ruling machinery's own edge ops are trusted by construction.
 (`open_items.state` / `rulings.state`) still FK by VALUE — the indexed-value step for
 them (the PK0 method recorded in the Phase 2 visit-2 record) is a future step.
 No migration machinery for the step-2 change — re-emit policy (no installed base).
+
+**Pass 0 (user rulings 2026-12-19): the `v<Table>` VIEW layer.** The user settled the
+convention through two iterations: "As a general convention, I prefer
+vOpen_items/vHistorical_open_items/etc. It helps disambiguate in my db viewer." (a `v`
+prefix; NO `_view` suffix). A view denormalizes an ordinal reference back to its register's
+TEXT value: "expect the actual plain text values, but do it through a stored view that
+denormalizes the text. We almost never want to check against ordinals because that doesn't
+tell us if we're storing correctly." So the CHECK/REVIEW surfaces read the VIEWS; production
+rendering (responses / mythos / autoexport) KEEPS the register-JOIN shape. Built: `vReblades`
+(main: `reblades` joined to `reblade_kinds`, kind as text) + `vHistorical_reblades`
+(sidecar: `historical_reblades` joined to `historical_reblade_kinds`) — the reblade
+tables were already ordinal-normalized (step 2 above); this pass adds the view layer (the
+DDLs sit with their tables, §2 + §3.17) and rewires the check surfaces (the battery's
+rbrows check, the stress snapshot, the test helpers' value reads) to read them. SEQUENCE
+(user: "two passes. Don't mix'n'match when normalizing as that will make it harder to
+identify bugs as they arise."; the sequence opened with "Add a third pass, executed first,
+that extends this same plan to the reblade tables" — pass 0 is that pass): pass 0 (the
+reblade views) → pass 1 (`open_item_states`: `vOpen_items` + `vHistorical_open_items` +
+the state normalization) → pass 2 (`ruling_states`: `vRulings` + `vHistorical_rulings` +
+the state normalization) — each checkpointed. The resolver discipline (user ruling):
+the step-2 per-VAMBRACE-cached resolver is REGISTER-SPECIFIC — "must not be used
+generically for all ordinals. We'll have more ordinals later as we normalize
+content" — no generic ordinal funnel.
 Convention home: §3.17 "Response keys vs storage columns."
 
 *The `terms` space is dropped (5 item 4, RESOLVED): entryless chains + stratum intentions replace it — see §5 item 4.*
@@ -1223,6 +1257,15 @@ CREATE TABLE IF NOT EXISTS historical_reblades (
   dst_uuid   TEXT(36) NOT NULL,
   note       TEXT
 );
+
+-- The view convention (user ruling 2026-12-19, SPEC §2): the denormalized
+-- CHECK/REVIEW surface for the sidecar family table -- the battery's family
+-- checks read the VIEW; the pins stay value-shaped. Production rendering
+-- keeps the register-JOIN shape.
+CREATE VIEW IF NOT EXISTS vHistorical_reblades AS
+SELECT f.history_ordinal, f.write_id, k.reblade_kind AS kind, f.dst_uuid, f.note
+FROM historical_reblades f JOIN historical_reblade_kinds k
+  ON k.reblade_kind_ordinal = f.reblade_kind_ordinal;
 
 -- Phase 2 visit 7 (the ruling family, ruled 2026-12-18): the WIDE
 -- SNAPSHOT (the open_item precedent) of a ruling's content surface --
