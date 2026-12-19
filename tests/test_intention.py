@@ -34,7 +34,7 @@ from helpers import QatenaTestCase, ISO_RE
 
 def sid_of(case, name):
     return case.conn.execute(
-        "SELECT intention_id FROM intentions WHERE name = ?", (name,)).fetchone()["intention_id"]
+        "SELECT intention_id FROM intentions WHERE intention_name = ?", (name,)).fetchone()["intention_id"]
 
 
 class Put(QatenaTestCase):
@@ -535,7 +535,7 @@ class Move(QatenaTestCase):
         self.assertEqual(self.section_names(cid), ["Vault"])
         self.assertEqual(self.conn.execute(
             "SELECT COUNT(*) FROM intentions "
-            "WHERE name = 'Mint'").fetchone()[0], 0)
+            "WHERE intention_name = 'Mint'").fetchone()[0], 0)
 
     def test_already_under_destination_dedupe(self):
         self.attach_sidecar()
@@ -782,7 +782,7 @@ class EntityRows(QatenaTestCase):
 
     def _sid(self, name):
         return self.conn.execute(
-            "SELECT intention_id FROM intentions WHERE name = ?",
+            "SELECT intention_id FROM intentions WHERE intention_name = ?",
             (name,)).fetchone()["intention_id"]
 
     def test_fresh_mint_mints_only_the_name(self):

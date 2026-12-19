@@ -17,7 +17,7 @@ STATEMENTS = [
 )""",
     """CREATE TABLE IF NOT EXISTS intentions (
   intention_id TEXT(36) NOT NULL PRIMARY KEY,      -- UUIDv7
-  name        TEXT    NOT NULL UNIQUE COLLATE NOCASE,
+  intention_name TEXT NOT NULL UNIQUE COLLATE NOCASE,
   no_autolink INTEGER NOT NULL DEFAULT 0,          -- 1 = excluded from the alias registry
   created     INTEGER NOT NULL,
   updated     INTEGER NOT NULL
@@ -409,7 +409,7 @@ SIDECAR_STATEMENTS = [
     # the intention-entity family table (Phase 2 visit 3, ruled
     # 2026-12-06; put + delete first): the COMPLETE POST-PUT image of
     # the intentions row an `intention / put` claims -- the wide
-    # SNAPSHOT shape (visit 2's precedent): name + no_autolink are the
+    # SNAPSHOT shape (visit 2's precedent): intention_name + no_autolink are the
     # row's ENTIRE content surface (id/created/updated excluded -- the
     # anchor row carries the uuid; the subject is "derived on the JOIN
     # walk", so intention_id is excluded too -- the user-penned DDL
@@ -428,7 +428,7 @@ SIDECAR_STATEMENTS = [
     """CREATE TABLE IF NOT EXISTS historical_intentions (
     history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
     write_id   TEXT(36) NOT NULL,
-    name       TEXT NOT NULL,
+    intention_name TEXT NOT NULL,
     no_autolink INTEGER NOT NULL DEFAULT 0
 )""",
     # the membership-event family table (Phase 2 visit 3, ruled

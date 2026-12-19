@@ -80,7 +80,7 @@ class Base(unittest.TestCase):
             "INSERT INTO chains (chain_id, chain_name, created, updated) "
             "VALUES (?,?,?,?)", (f["chain"], "Alpha", now, now))
         conn.execute(
-            "INSERT INTO intentions (intention_id, name, "
+            "INSERT INTO intentions (intention_id, intention_name, "
             "created, updated) VALUES (?,?,?,?)",
             (f["intention"], "Sec", now, now))
         conn.execute(

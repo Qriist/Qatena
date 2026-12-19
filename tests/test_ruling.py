@@ -1395,7 +1395,7 @@ class SplitRulings(QatenaTestCase):
         # the intention ride-along row carries the NEW intention's uuid
         # (the entity mint, family op `intention`)
         iid = self.conn.execute(
-            "SELECT intention_id FROM intentions WHERE name = 'Fresh Stratum'"
+            "SELECT intention_id FROM intentions WHERE intention_name = 'Fresh Stratum'"
         ).fetchone()["intention_id"]
         rows = _rows_for_wid(self, res["write_id"])
         self.assertEqual(rows[0],

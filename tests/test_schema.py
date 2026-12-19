@@ -221,12 +221,14 @@ class ChainIntentionsNoAutolink(QatenaTestCase):
     the column, and bootstrap migrates pre-flag vambraces in place."""
 
     # Pre-flag DDL from git show 945299d:qatena/schema.py, table name
-    # re-pointed to `intentions` (the 2026-12-18 rename); the rest verbatim
-    # (the PK `id` stays -- the migration touches columns only, and the
-    # entity-PK rename deliberately has no migration machinery)
+    # re-pointed to `intentions` (the 2026-12-18 rename); the PK `id`
+    # stays (the entity-PK rename deliberately has no migration
+    # machinery) and the name column re-points to `intention_name`
+    # (the 2026-12-18 name-family rename) so the post-migration table
+    # matches the live shape the migrations target
     LEGACY_INTENTIONS = """CREATE TABLE intentions (
   id          TEXT(36) NOT NULL PRIMARY KEY,
-  name        TEXT    NOT NULL UNIQUE COLLATE NOCASE,
+  intention_name TEXT NOT NULL UNIQUE COLLATE NOCASE,
   orientation TEXT    NOT NULL CHECK (orientation IN ('W', 'B')),
   created     INTEGER NOT NULL,
   updated     INTEGER NOT NULL
@@ -253,7 +255,7 @@ class ChainIntentionsNoAutolink(QatenaTestCase):
         now = time.time_ns()
         con.execute(
             "INSERT INTO intentions "
-            "(id, name, orientation, created, updated) "
+            "(id, intention_name, orientation, created, updated) "
             "VALUES ('00000000-0000-7000-8000-000000000001', 'Old', 'B', ?, ?)",
             (now, now))
         self.assertNotIn("no_autolink", self._columns(con))
@@ -498,17 +500,17 @@ class SidecarDdl(unittest.TestCase):
 
     def test_historical_intentions_columns(self):
         # the intention-entity family table (Phase 2 visit 3, ruled
-        # 2026-12-06): the wide snapshot -- name + no_autolink are the
+        # 2026-12-06): the wide snapshot -- intention_name + no_autolink are the
         # row's ENTIRE content surface; the subject uuid rides the
         # anchor row ("derived on the JOIN walk"), so no intention_id
         cols = {r["name"]: r["type"] for r in self.conn.execute(
             "PRAGMA table_info(historical_intentions)")}
         self.assertEqual(
-            list(cols), ["history_ordinal", "write_id", "name", "no_autolink"])
+            list(cols), ["history_ordinal", "write_id", "intention_name", "no_autolink"])
         notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
             "PRAGMA table_info(historical_intentions)")}
         self.assertEqual(notnull["write_id"], 1)
-        self.assertEqual(notnull["name"], 1)
+        self.assertEqual(notnull["intention_name"], 1)
         self.assertEqual(notnull["no_autolink"], 1)
 
     def test_historical_intentions_pk_and_fk(self):

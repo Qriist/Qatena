@@ -117,7 +117,9 @@ def compute_mythos(conn, key):
     spaces["intentions"] = [
         {"id" if k == "intention_id" else k: v for k, v in _rec(r).items()}
         for r in conn.execute(
-            "SELECT * FROM intentions ORDER BY created, intention_id")
+            "SELECT intention_id AS intention_id, intention_name AS name, "
+            "no_autolink, created, updated FROM intentions "
+            "ORDER BY created, intention_id")
     ]
     spaces["open_items"] = [
         {"id" if k == "open_item_id" else k: v for k, v in _rec(r).items()}
@@ -623,7 +625,7 @@ def import_mythos(vambrace_path, key, payload, source_path, saga=None):
                         f"in intentions record {rec.get('name')!r}")
                 conn.execute(
                     "INSERT INTO intentions "
-                    "(intention_id, name, no_autolink, created, updated) "
+                    "(intention_id, intention_name, no_autolink, created, updated) "
                     "VALUES (?, ?, ?, ?, ?)",
                     (rec["id"], rec["name"], no_autolink,
                      db.iso_to_ns(rec["created"]), db.iso_to_ns(rec["updated"])))
@@ -641,7 +643,7 @@ def import_mythos(vambrace_path, key, payload, source_path, saga=None):
             for ch in spaces["chains"]:
                 for iname in ch.get("intentions", []):
                     row = conn.execute(
-                        "SELECT intention_id FROM intentions WHERE name = ? "
+                        "SELECT intention_id FROM intentions WHERE intention_name = ? "
                         "COLLATE NOCASE", (iname,)).fetchone()
                     if row is None:
                         raise ValueError(

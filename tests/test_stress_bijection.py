@@ -224,7 +224,7 @@ class StressBijection(unittest.TestCase):
             name = f"{WORDS[i % 40]} {i:03d}"
             conn.execute(
                 "INSERT INTO intentions "
-                "(intention_id, name, no_autolink, created, updated) "
+                "(intention_id, intention_name, no_autolink, created, updated) "
                 "VALUES (?, ?, ?, ?, ?)",
                 (iid, name, 1 if i % 13 == 7 else 0, now, now))
             self.int_ids.append(iid)
@@ -1166,8 +1166,8 @@ class StressBijection(unittest.TestCase):
                     + " " + self._next_nonce())
 
         ints = self._qa(
-            "SELECT name FROM intentions ORDER BY name LIMIT 3")
-        ints = [r["name"] for r in ints]
+            "SELECT intention_name FROM intentions ORDER BY intention_name LIMIT 3")
+        ints = [r["intention_name"] for r in ints]
 
         # -- chains -------------------------------------------------------
         self._write("S1 chain_put create (3 existing intentions)",
@@ -1217,11 +1217,11 @@ class StressBijection(unittest.TestCase):
             if not self._alive("chains", cid):
                 continue
             r = self._q(
-                "SELECT i.name FROM chain_intention_map m "
+                "SELECT i.intention_name FROM chain_intention_map m "
                 "JOIN intentions i ON i.intention_id = m.intention_id "
-                "WHERE m.chain_id = ? ORDER BY i.name LIMIT 1", (cid,))
+                "WHERE m.chain_id = ? ORDER BY i.intention_name LIMIT 1", (cid,))
             if r is not None:
-                m = {"name": r["name"], "chain_id": cid}
+                m = {"name": r["intention_name"], "chain_id": cid}
                 break
         self._write("S11 intention detach (map row death)", "intention",
                     {"action": "detach", "name": m["name"],
@@ -1231,10 +1231,10 @@ class StressBijection(unittest.TestCase):
         # 1:1 by its own row); the map changes are verb-inherent
         # consequences (unclaimed) and the move rows are ruled extras
         src_i = self._q(
-            "SELECT i.intention_id, i.name FROM intentions i "
+            "SELECT i.intention_id, i.intention_name FROM intentions i "
             "JOIN chain_intention_map m ON m.intention_id = i.intention_id "
             "GROUP BY i.intention_id HAVING COUNT(*) >= 2 "
-            "ORDER BY i.name LIMIT 1")
+            "ORDER BY i.intention_name LIMIT 1")
         self.assertIsNotNone(
             src_i, "the battery leaves a 2+-member intention")
         movers = [cid for cid in self.chain_reg
@@ -1245,7 +1245,7 @@ class StressBijection(unittest.TestCase):
         self.assertEqual(len(movers), 2)
         self._write("S11a intention move (2 chains, fresh destination)",
                     "intention",
-                    {"action": "move", "name": src_i["name"],
+                    {"action": "move", "name": src_i["intention_name"],
                      "chain": movers,
                      "to_intention": "Stress Int Moved"},
                     {"touched": movers})
@@ -1488,7 +1488,7 @@ class StressBijection(unittest.TestCase):
                     {"r_touched": [r4p2, "__pen__"]})
         pen = self._q(
             "SELECT intention_id FROM intentions "
-            "WHERE name = 'Orphaned Qatena Rulings'")["intention_id"]
+            "WHERE intention_name = 'Orphaned Qatena Rulings'")["intention_id"]
         # the guard refusals + the reblade closure: all deflected
         with self.subTest("R8 the ruling guard refusals + the reblade "
                           "closure refuse and deflect"):
@@ -1807,7 +1807,7 @@ class StressBijection(unittest.TestCase):
                 if rr is None:
                     pen_row = self._q(
                         "SELECT intention_id FROM intentions "
-                        "WHERE name = 'Orphaned Qatena Rulings'")
+                        "WHERE intention_name = 'Orphaned Qatena Rulings'")
                     rr = self._pick_ruling(
                         lambda c: c == 1,
                         skip=(lambda cand: pen_row is not None
@@ -1836,7 +1836,7 @@ class StressBijection(unittest.TestCase):
                                 "SELECT COUNT(*) FROM ruling_order "
                                 "WHERE ruling_id = ? AND parent_id = "
                                 "(SELECT intention_id FROM intentions WHERE "
-                                "name = 'Orphaned Qatena Rulings')",
+                                "intention_name = 'Orphaned Qatena Rulings')",
                                 (rr["ruling_id"],)).fetchone()[0], 1)
             elif action == "ru_delete":
                 # The gate honors whatever the pool offers: probe the

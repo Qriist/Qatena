@@ -53,7 +53,7 @@ class VerbError(Exception):
 # and state registers are NOT endpoints.
 _ENDPOINTS = (
     ("chain", "chains", "chain_name"),
-    ("intention", "intentions", "name"),
+    ("intention", "intentions", "intention_name"),
     ("blade", "blades", None),   # no name column; reported as its chain's name
     ("open_item", "open_items", "name"),
     ("ruling", "rulings", "name"),
@@ -177,9 +177,9 @@ def _intention_names(conn, chain_id):
     return [
         r["name"]
         for r in conn.execute(
-            "SELECT s.name FROM chain_intention_map m "
+            "SELECT s.intention_name AS name FROM chain_intention_map m "
             "JOIN intentions s ON s.intention_id = m.intention_id "
-            "WHERE m.chain_id = ? ORDER BY s.name COLLATE NOCASE",
+            "WHERE m.chain_id = ? ORDER BY s.intention_name COLLATE NOCASE",
             (chain_id,),
         )
     ]
@@ -417,7 +417,7 @@ def _mint_events(conn, write_id, tx):
                       _op_token("intention", "rename")):
                 conn.execute(
                     "INSERT INTO hist.historical_intentions "
-                    "(history_ordinal, write_id, name, no_autolink) "
+                    "(history_ordinal, write_id, intention_name, no_autolink) "
                     "VALUES (?, ?, ?, ?)",
                     (hid, write_id, *family))
             elif op in (_op_token("intention", "detach"),
@@ -947,12 +947,12 @@ def _intention_entries(conn, tx, intentions):
         if no_autolink is not None and no_autolink not in (0, 1):
             raise VerbError("validation_failed", f"intention no_autolink must be 0 or 1, got {no_autolink!r}")
         row = conn.execute(
-            "SELECT intention_id, no_autolink FROM intentions WHERE name = ?", (name,)
+            "SELECT intention_id, no_autolink FROM intentions WHERE intention_name = ?", (name,)
         ).fetchone()
         if row is None:
             sid = new_uuid7()
             conn.execute(
-                "INSERT INTO intentions (intention_id, name, no_autolink, created, updated) "
+                "INSERT INTO intentions (intention_id, intention_name, no_autolink, created, updated) "
                 "VALUES (?, ?, ?, ?, ?)",
                 (sid, name, no_autolink or 0, tx.now, tx.now),
             )
@@ -1258,11 +1258,11 @@ def _h_chain_split(conn, args, tx):
     # the source's membership maps once, at the inherited slot
     # (INSERT OR IGNORE dedupes the second occurrence).
     inherited = [
-        (r["intention_id"], r["name"], r["no_autolink"])
+        (r["intention_id"], r["intention_name"], r["no_autolink"])
         for r in conn.execute(
-            "SELECT s.intention_id, s.name, s.no_autolink FROM chain_intention_map m "
+            "SELECT s.intention_id, s.intention_name, s.no_autolink FROM chain_intention_map m "
             "JOIN intentions s ON s.intention_id = m.intention_id "
-            "WHERE m.chain_id = ? ORDER BY s.name COLLATE NOCASE", (sid,))
+            "WHERE m.chain_id = ? ORDER BY s.intention_name COLLATE NOCASE", (sid,))
     ]
     # Phase 2: the effective chain_put. The header birth IS recorded
     # by the `chain / split` driver row (phase 3a): the new chain's
@@ -1413,11 +1413,11 @@ def _h_chain_merge(conn, args, tx):
     _rebuild_order(conn, vid, vid_ids + did_ids)
     # intention memberships are unioned into the survivor
     fold_secs = [
-        (r["intention_id"], r["name"])
+        (r["intention_id"], r["intention_name"])
         for r in conn.execute(
-            "SELECT m.intention_id, i.name FROM chain_intention_map m "
+            "SELECT m.intention_id, i.intention_name FROM chain_intention_map m "
             "JOIN intentions i ON i.intention_id = m.intention_id "
-            "WHERE m.chain_id = ? ORDER BY i.name COLLATE NOCASE", (did,)
+            "WHERE m.chain_id = ? ORDER BY i.intention_name COLLATE NOCASE", (did,)
         )
     ]
     for sec_id, _sname in fold_secs:
@@ -2364,6 +2364,15 @@ def _read_surface(args, fetch, count_total, wrap, ndjson_records=False):
     return wrap(fetch(_DEFAULT if limit is None else limit)[0])
 
 
+# get's per-table select override: the intention branch aliases the
+# renamed column back to the API's `name` key (deferred-API convention --
+# render keys stay, storage columns move).
+_INTENTION_GET_SELECT = (
+    "SELECT intention_id AS intention_id, intention_name AS name, "
+    "no_autolink AS no_autolink, created AS created, updated AS updated "
+    "FROM intentions")
+
+
 def _h_get(conn, args):
     uid = args.get("id")
     if not isinstance(uid, str) or not uid:
@@ -2383,7 +2392,9 @@ def _h_get(conn, args):
             rec, size = None, 0
             for table, idcol in (("intentions", "intention_id"),
                                 ("open_items", "open_item_id"), ("rulings", "ruling_id")):
-                row = conn.execute(f"SELECT * FROM {table} WHERE {idcol} = ?", (uid,)).fetchone()
+                sel = (_INTENTION_GET_SELECT if table == "intentions"
+                       else f"SELECT * FROM {table}")
+                row = conn.execute(f"{sel} WHERE {idcol} = ?", (uid,)).fetchone()
                 if row is not None:
                     rec = _bare(row)
                     if idcol != "id":
@@ -2410,7 +2421,7 @@ _SEARCH_SPACES = ("chain", "blade", "intention", "open_item", "ruling", "log")
 _SEARCH_SOURCES = {
     "chain": [("chains", "chain_name", "chain_name")],
     "blade": [("blades", "text", "chain_name")],
-    "intention": [("intentions", "name", "name")],
+    "intention": [("intentions", "intention_name", "intention_name")],
     "open_item": [("open_items", "name", "name"), ("open_items", "text", "name")],
     "ruling": [("rulings", "name", "name"), ("rulings", "body", "name")],
 }
@@ -2571,7 +2582,7 @@ def _h_list(conn, args):
             where_parts.append(
                 "EXISTS (SELECT 1 FROM chain_intention_map m "
                 "JOIN intentions s ON s.intention_id = m.intention_id "
-                "WHERE m.chain_id = h.chain_id AND s.name = ?)")
+                "WHERE m.chain_id = h.chain_id AND s.intention_name = ?)")
             params.append(filt["intention"])
         if "name_prefix" in filt:
             where_parts.append("lower(h.chain_name) LIKE lower(?) ESCAPE '\\'")
@@ -2587,29 +2598,38 @@ def _h_list(conn, args):
                     for b in _ordered_blades(conn, r["chain_id"])
                 ]
             return rec
-    elif space in ("intention", "open_item", "ruling"):
-        table = {"intention": "intentions", "open_item": "open_items", "ruling": "rulings"}[space]
+    elif space == "intention":
+        select = ("SELECT i.intention_id AS intention_id, i.intention_name AS name, "
+                  "i.no_autolink AS no_autolink, i.created AS created, "
+                  "i.updated AS updated FROM intentions i WHERE ")
+        from_where = "FROM intentions i WHERE "
+        order = "ORDER BY i.created, i.intention_id"
+        if "name_prefix" in filt:
+            where_parts.append("lower(i.intention_name) LIKE lower(?) ESCAPE '\\'")
+            params.append(_like_escaped(str(filt["name_prefix"])) + "%")
+
+        def render(r):
+            return {"id" if k == "intention_id" else k: v
+                    for k, v in _bare(r).items()}
+    elif space in ("open_item", "ruling"):
+        table = {"open_item": "open_items", "ruling": "rulings"}[space]
         select = f"SELECT * FROM {table} WHERE "
         from_where = f"FROM {table} WHERE "
-        order = {"intention": "ORDER BY created, intention_id",
-                 "open_item": "ORDER BY created, open_item_id",
+        order = {"open_item": "ORDER BY created, open_item_id",
                  "ruling": "ORDER BY created, ruling_id"}.get(
                      space, "ORDER BY created, id")
-        if "state" in filt and space != "intention":
+        if "state" in filt:
             where_parts.append("state = ?")
             params.append(filt["state"])
         if "name_prefix" in filt:
             where_parts.append("lower(name) LIKE lower(?) ESCAPE '\\'")
             params.append(_like_escaped(str(filt["name_prefix"])) + "%")
-        if space in ("intention", "open_item", "ruling"):
-            def render(r):
-                idcol = {"intention": "intention_id",
-                         "open_item": "open_item_id",
-                         "ruling": "ruling_id"}[space]
-                return {"id" if k == idcol else k: v
-                        for k, v in _bare(r).items()}
-        else:
-            render = _bare
+
+        def render(r):
+            idcol = {"open_item": "open_item_id",
+                     "ruling": "ruling_id"}[space]
+            return {"id" if k == idcol else k: v
+                    for k, v in _bare(r).items()}
     elif space == "deflected_write":
         select = "SELECT * FROM deflected_writes WHERE "
         from_where = "FROM deflected_writes WHERE "
@@ -3147,15 +3167,15 @@ def _find_intention(conn, args):
             raise VerbError("not_found", f"intention {i} not found")
         if n is not None:
             _need_str(n, "name")
-            if row["name"].casefold() != n.casefold():
+            if row["intention_name"].casefold() != n.casefold():
                 raise VerbError(
                     "validation_failed",
-                    f"intention id {i} is named {row['name']!r}, not {n!r}")
+                    f"intention id {i} is named {row['intention_name']!r}, not {n!r}")
         return row
     if n is not None:
         _need_str(n, "name")
         row = conn.execute(
-            "SELECT * FROM intentions WHERE name = ?", (n,)).fetchone()
+            "SELECT * FROM intentions WHERE intention_name = ?", (n,)).fetchone()
         if row is None:
             raise VerbError("not_found", f"intention {n!r} not found")
         return row
@@ -3163,10 +3183,12 @@ def _find_intention(conn, args):
 
 
 def _intention_rec(row):
-    """An intention row rendered for responses: the storage column
-    `intention_id` re-exposed under the API's `id` key (the naming-pass
-    deferred-API convention -- render keys stay, storage columns move)."""
-    return {"id" if k == "intention_id" else k: v
+    """An intention row rendered for responses: the storage columns
+    `intention_id` / `intention_name` re-exposed under the API's `id` /
+    `name` keys (the naming-pass deferred-API convention -- render keys
+    stay, storage columns move)."""
+    return {"id" if k == "intention_id"
+            else "name" if k == "intention_name" else k: v
             for k, v in _bare(row).items()}
 
 
@@ -3199,18 +3221,18 @@ def _h_intention_put(conn, args, tx):
         if row is None:
             raise VerbError(
                 "not_found", f"id {i} does not resolve to an intention")
-        if name is not None and row["name"].casefold() != name.casefold():
+        if name is not None and row["intention_name"].casefold() != name.casefold():
             # an id-addressed put is not a rename: name is the name-change path
             raise VerbError(
                 "validation_failed",
-                f"intention id {i} is named {row['name']!r}, not {name!r}")
+                f"intention id {i} is named {row['intention_name']!r}, not {name!r}")
     elif name is not None:
         row = conn.execute(
-            "SELECT * FROM intentions WHERE name = ?", (name,)).fetchone()
+            "SELECT * FROM intentions WHERE intention_name = ?", (name,)).fetchone()
     if row is None:
         sid = new_uuid7()
         conn.execute(
-            "INSERT INTO intentions (intention_id, name, no_autolink, "
+            "INSERT INTO intentions (intention_id, intention_name, no_autolink, "
             "created, updated) VALUES (?, ?, ?, ?, ?)",
             (sid, name, no_autolink or 0, tx.now, tx.now),
         )
@@ -3247,8 +3269,8 @@ def _h_intention_put(conn, args, tx):
             idx = len(tx.revisions)
             tx.revisions.append(
                 (_op_token("intention", "put"), sid, "name",
-                 row["name"], row["name"]))
-            tx.families[idx] = (row["name"], no_autolink)
+                 row["intention_name"], row["intention_name"]))
+            tx.families[idx] = (row["intention_name"], no_autolink)
     fresh = conn.execute(
         "SELECT * FROM intentions WHERE intention_id = ?", (sid,)).fetchone()
     out = _intention_rec(fresh)
@@ -3271,16 +3293,16 @@ def _h_intention_rename(conn, args, tx):
             "validation_failed", "new_name is required (non-empty string)")
     sid = row["intention_id"]
     dup = conn.execute(
-        "SELECT intention_id FROM intentions WHERE name = ? AND intention_id <> ?",
+        "SELECT intention_id FROM intentions WHERE intention_name = ? AND intention_id <> ?",
         (new_name, sid)).fetchone()
     if dup is not None:
         raise VerbError(
             "duplicate_name",
             f"intention name {new_name!r} is taken (id {dup['intention_id']})")
-    old = row["name"]
+    old = row["intention_name"]
     if old.casefold() != new_name.casefold():
         conn.execute(
-            "UPDATE intentions SET name = ?, updated = ? WHERE intention_id = ?",
+            "UPDATE intentions SET intention_name = ?, updated = ? WHERE intention_id = ?",
             (new_name, tx.now, sid),
         )
         # visit 3 spin-out: the rename's post-image rides the SAME
@@ -3429,7 +3451,7 @@ def _h_intention_move(conn, args, tx):
             raise VerbError("not_found", f"to_intention {to} not found")
     else:
         dest = conn.execute(
-            "SELECT * FROM intentions WHERE name = ?",
+            "SELECT * FROM intentions WHERE intention_name = ?",
             (to,)).fetchone()
     # #1 to == from: a true no-op (zero events)
     if dest is not None and dest["intention_id"] == sid:
@@ -3440,7 +3462,7 @@ def _h_intention_move(conn, args, tx):
     if dest is None:
         dest_id = new_uuid7()
         conn.execute(
-            "INSERT INTO intentions (intention_id, name, no_autolink, "
+            "INSERT INTO intentions (intention_id, intention_name, no_autolink, "
             "created, updated) VALUES (?, ?, ?, ?, ?)",
             (dest_id, to, 0, tx.now, tx.now))
         idx = len(tx.revisions)
@@ -3460,7 +3482,7 @@ def _h_intention_move(conn, args, tx):
             raise VerbError(
                 "not_found",
                 f"chain {crow['chain_name']!r} is not mapped to intention "
-                f"{src['name']!r} - nothing to move")
+                f"{src['intention_name']!r} - nothing to move")
         conn.execute(
             "DELETE FROM chain_intention_map WHERE chain_id = ? "
             "AND intention_id = ?", (cid, sid))
@@ -3488,7 +3510,7 @@ def _h_intention_delete(conn, args, tx):
     write id.
     """
     row = _find_intention(conn, args)
-    sid, sname = row["intention_id"], row["name"]
+    sid, sname = row["intention_id"], row["intention_name"]
     members = [
         r["chain_name"] for r in conn.execute(
             "SELECT c.chain_name FROM chain_intention_map m "
@@ -4046,7 +4068,7 @@ def _h_ruling_detach(conn, args, tx):
     post = [p for p in live if p not in set(detached)]
 
     o_row = conn.execute(
-        "SELECT intention_id FROM intentions WHERE name = ?", (ORPHAN_PEN,)
+        "SELECT intention_id FROM intentions WHERE intention_name = ?", (ORPHAN_PEN,)
     ).fetchone()
     if o_row is not None and live == [o_row["intention_id"]] and o_row["intention_id"] in detached:
         raise VerbError(
@@ -4067,7 +4089,7 @@ def _h_ruling_detach(conn, args, tx):
             # no_autolink=1 (the backbone pattern).
             orphaned_id = new_uuid7()
             conn.execute(
-                "INSERT INTO intentions (intention_id, name, no_autolink, "
+                "INSERT INTO intentions (intention_id, intention_name, no_autolink, "
                 "created, updated) VALUES (?, ?, 1, ?, ?)",
                 (orphaned_id, ORPHAN_PEN, tx.now, tx.now))
             idx = len(tx.revisions)

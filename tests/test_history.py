@@ -810,7 +810,7 @@ class ChainMinting(Base):
         conn = db.connect(self.live_path(key))
         try:
             sid = conn.execute(
-                "SELECT intention_id FROM intentions WHERE name = 'alpha'"
+                "SELECT intention_id FROM intentions WHERE intention_name = 'alpha'"
             ).fetchone()["intention_id"]
         finally:
             conn.close()
@@ -838,7 +838,7 @@ class ChainMinting(Base):
         conn = db.connect(self.live_path(key))
         try:
             sid = conn.execute(
-                "SELECT intention_id FROM intentions WHERE name = 'alpha'"
+                "SELECT intention_id FROM intentions WHERE intention_name = 'alpha'"
             ).fetchone()["intention_id"]
         finally:
             conn.close()
@@ -870,7 +870,7 @@ class ChainMinting(Base):
         conn = db.connect(self.live_path(key))
         try:
             sid = conn.execute(
-                "SELECT intention_id FROM intentions WHERE name = 'alpha'"
+                "SELECT intention_id FROM intentions WHERE intention_name = 'alpha'"
             ).fetchone()["intention_id"]
         finally:
             conn.close()
@@ -975,7 +975,7 @@ class ChainMinting(Base):
         conn = db.connect(self.live_path(key))
         try:
             sid = conn.execute(
-                "SELECT intention_id FROM intentions WHERE name = 'One'"
+                "SELECT intention_id FROM intentions WHERE intention_name = 'One'"
             ).fetchone()["intention_id"]
         finally:
             conn.close()
@@ -1121,7 +1121,7 @@ class IntentionMoveMinting(Base):
         conn = db.connect(self.live_path(key))
         try:
             sid = conn.execute(
-                "SELECT intention_id FROM intentions WHERE name = 'alpha'"
+                "SELECT intention_id FROM intentions WHERE intention_name = 'alpha'"
             ).fetchone()["intention_id"]
         finally:
             conn.close()
@@ -1152,7 +1152,7 @@ class IntentionMoveMinting(Base):
         conn = db.connect(self.live_path(key))
         try:
             ids = dict(conn.execute(
-                "SELECT name, intention_id FROM intentions").fetchall())
+                "SELECT intention_name, intention_id FROM intentions").fetchall())
         finally:
             conn.close()
         sid, fid = ids["alpha"], ids["fresh"]
@@ -1174,7 +1174,7 @@ class IntentionMoveMinting(Base):
         conn = db.connect(self.sidecar_path(key))
         try:
             fam = [tuple(r) for r in conn.execute(
-                "SELECT history_ordinal, name, no_autolink FROM "
+                "SELECT history_ordinal, intention_name, no_autolink FROM "
                 "historical_intentions WHERE history_ordinal = ?",
                 (put[0][4],))]
         finally:
@@ -1197,7 +1197,7 @@ class IntentionMoveMinting(Base):
         conn = db.connect(self.live_path(key))
         try:
             sid = conn.execute(
-                "SELECT intention_id FROM intentions WHERE name = 'alpha'"
+                "SELECT intention_id FROM intentions WHERE intention_name = 'alpha'"
             ).fetchone()["intention_id"]
         finally:
             conn.close()
