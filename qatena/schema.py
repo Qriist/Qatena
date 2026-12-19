@@ -16,7 +16,7 @@ STATEMENTS = [
   updated INTEGER NOT NULL
 )""",
     """CREATE TABLE IF NOT EXISTS chain_intentions (
-  id          TEXT(36) NOT NULL PRIMARY KEY,       -- UUIDv7
+  intention_id TEXT(36) NOT NULL PRIMARY KEY,      -- UUIDv7
   name        TEXT    NOT NULL UNIQUE COLLATE NOCASE,
   no_autolink INTEGER NOT NULL DEFAULT 0,          -- 1 = excluded from the alias registry
   created     INTEGER NOT NULL,
@@ -24,7 +24,7 @@ STATEMENTS = [
 )""",
     """CREATE TABLE IF NOT EXISTS chain_intention_map (
   chain_id   TEXT(36) NOT NULL REFERENCES chain_headers(id)  ON DELETE CASCADE,
-  intention_id TEXT(36) NOT NULL REFERENCES chain_intentions(id) ON DELETE CASCADE,
+  intention_id TEXT(36) NOT NULL REFERENCES chain_intentions(intention_id) ON DELETE CASCADE,
   PRIMARY KEY (chain_id, intention_id)
 )""",
     "CREATE INDEX IF NOT EXISTS idx_csm_intention ON chain_intention_map (intention_id)",

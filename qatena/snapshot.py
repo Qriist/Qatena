@@ -112,8 +112,9 @@ def compute_mythos(conn, key):
             "SELECT * FROM reblades ORDER BY src_uuid, dst_uuid, kind")
     ]
     spaces["intentions"] = [
-        _rec(r) for r in conn.execute(
-            "SELECT * FROM chain_intentions ORDER BY created, id")
+        {"id" if k == "intention_id" else k: v for k, v in _rec(r).items()}
+        for r in conn.execute(
+            "SELECT * FROM chain_intentions ORDER BY created, intention_id")
     ]
     spaces["open_items"] = [
         {"id" if k == "open_item_id" else k: v for k, v in _rec(r).items()}
@@ -619,7 +620,7 @@ def import_mythos(vambrace_path, key, payload, source_path, saga=None):
                         f"in intentions record {rec.get('name')!r}")
                 conn.execute(
                     "INSERT INTO chain_intentions "
-                    "(id, name, no_autolink, created, updated) "
+                    "(intention_id, name, no_autolink, created, updated) "
                     "VALUES (?, ?, ?, ?, ?)",
                     (rec["id"], rec["name"], no_autolink,
                      db.iso_to_ns(rec["created"]), db.iso_to_ns(rec["updated"])))
@@ -637,7 +638,7 @@ def import_mythos(vambrace_path, key, payload, source_path, saga=None):
             for ch in spaces["chains"]:
                 for iname in ch.get("intentions", []):
                     row = conn.execute(
-                        "SELECT id FROM chain_intentions WHERE name = ? "
+                        "SELECT intention_id FROM chain_intentions WHERE name = ? "
                         "COLLATE NOCASE", (iname,)).fetchone()
                     if row is None:
                         raise ValueError(
@@ -647,7 +648,7 @@ def import_mythos(vambrace_path, key, payload, source_path, saga=None):
                     conn.execute(
                         "INSERT OR IGNORE INTO chain_intention_map "
                         "(chain_id, intention_id) VALUES (?, ?)",
-                        (ch["id"], row["id"]))
+                        (ch["id"], row["intention_id"]))
             # e. blades + order (the display name rides the record, the FK
             # chain_id is truth and is what lands)
             for rec in spaces["blades"]:

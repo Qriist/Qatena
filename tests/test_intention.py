@@ -34,7 +34,7 @@ from helpers import QatenaTestCase, ISO_RE
 
 def sid_of(case, name):
     return case.conn.execute(
-        "SELECT id FROM chain_intentions WHERE name = ?", (name,)).fetchone()["id"]
+        "SELECT intention_id FROM chain_intentions WHERE name = ?", (name,)).fetchone()["intention_id"]
 
 
 class Put(QatenaTestCase):
@@ -782,8 +782,8 @@ class EntityRows(QatenaTestCase):
 
     def _sid(self, name):
         return self.conn.execute(
-            "SELECT id FROM chain_intentions WHERE name = ?",
-            (name,)).fetchone()["id"]
+            "SELECT intention_id FROM chain_intentions WHERE name = ?",
+            (name,)).fetchone()["intention_id"]
 
     def test_fresh_mint_mints_only_the_name(self):
         # a default creation mints the single name row; the visit-3

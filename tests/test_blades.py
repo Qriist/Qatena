@@ -355,7 +355,7 @@ class AutoLink(QatenaTestCase):
         cid = self.verb("chain_put", name="Alpha",
                         intentions=[{"name": "Vault"}])["id"]
         sid = self.conn.execute(
-            "SELECT id FROM chain_intentions WHERE name = 'Vault'").fetchone()["id"]
+            "SELECT intention_id FROM chain_intentions WHERE name = 'Vault'").fetchone()["intention_id"]
         res = insert(self, cid, "the vault opens")
         self.assertEqual(
             res["minted"],

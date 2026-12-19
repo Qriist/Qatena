@@ -810,8 +810,8 @@ class ChainMinting(Base):
         conn = db.connect(self.live_path(key))
         try:
             sid = conn.execute(
-                "SELECT id FROM chain_intentions WHERE name = 'alpha'"
-            ).fetchone()["id"]
+                "SELECT intention_id FROM chain_intentions WHERE name = 'alpha'"
+            ).fetchone()["intention_id"]
         finally:
             conn.close()
         self.assertEqual(
@@ -838,8 +838,8 @@ class ChainMinting(Base):
         conn = db.connect(self.live_path(key))
         try:
             sid = conn.execute(
-                "SELECT id FROM chain_intentions WHERE name = 'alpha'"
-            ).fetchone()["id"]
+                "SELECT intention_id FROM chain_intentions WHERE name = 'alpha'"
+            ).fetchone()["intention_id"]
         finally:
             conn.close()
         before = self.rows_for(key, cid)
@@ -854,7 +854,7 @@ class ChainMinting(Base):
         conn = db.connect(self.live_path(key))
         try:
             self.assertEqual(conn.execute(
-                "SELECT no_autolink FROM chain_intentions WHERE id = ?",
+                "SELECT no_autolink FROM chain_intentions WHERE intention_id = ?",
                 (sid,)).fetchone()["no_autolink"], 1)
         finally:
             conn.close()
@@ -870,8 +870,8 @@ class ChainMinting(Base):
         conn = db.connect(self.live_path(key))
         try:
             sid = conn.execute(
-                "SELECT id FROM chain_intentions WHERE name = 'alpha'"
-            ).fetchone()["id"]
+                "SELECT intention_id FROM chain_intentions WHERE name = 'alpha'"
+            ).fetchone()["intention_id"]
         finally:
             conn.close()
         # the ride-along: the supplied intention entity ONLY (family
@@ -975,8 +975,8 @@ class ChainMinting(Base):
         conn = db.connect(self.live_path(key))
         try:
             sid = conn.execute(
-                "SELECT id FROM chain_intentions WHERE name = 'One'"
-            ).fetchone()["id"]
+                "SELECT intention_id FROM chain_intentions WHERE name = 'One'"
+            ).fetchone()["intention_id"]
         finally:
             conn.close()
         # the traveling blade whose text exactly matches a SUPPLIED split
@@ -1121,8 +1121,8 @@ class IntentionMoveMinting(Base):
         conn = db.connect(self.live_path(key))
         try:
             sid = conn.execute(
-                "SELECT id FROM chain_intentions WHERE name = 'alpha'"
-            ).fetchone()["id"]
+                "SELECT intention_id FROM chain_intentions WHERE name = 'alpha'"
+            ).fetchone()["intention_id"]
         finally:
             conn.close()
         res = self.w(key, "intention", action="move", name="alpha",
@@ -1152,7 +1152,7 @@ class IntentionMoveMinting(Base):
         conn = db.connect(self.live_path(key))
         try:
             ids = dict(conn.execute(
-                "SELECT name, id FROM chain_intentions").fetchall())
+                "SELECT name, intention_id FROM chain_intentions").fetchall())
         finally:
             conn.close()
         sid, fid = ids["alpha"], ids["fresh"]
@@ -1197,8 +1197,8 @@ class IntentionMoveMinting(Base):
         conn = db.connect(self.live_path(key))
         try:
             sid = conn.execute(
-                "SELECT id FROM chain_intentions WHERE name = 'alpha'"
-            ).fetchone()["id"]
+                "SELECT intention_id FROM chain_intentions WHERE name = 'alpha'"
+            ).fetchone()["intention_id"]
         finally:
             conn.close()
         rows = self.moves(key)
