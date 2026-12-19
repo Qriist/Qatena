@@ -163,7 +163,7 @@ IN_SCOPE = {
     "chain_headers": ("id",),
     "chain_intentions": ("intention_id",),
     "chain_intention_map": ("chain_id", "intention_id"),
-    "chain_blades": ("id",),
+    "chain_blades": ("blade_id",),
     "open_items": ("open_item_id",),
     "rulings": ("ruling_id",),
     "reblades": ("src_uuid", "dst_uuid", "kind"),
@@ -262,7 +262,7 @@ class StressBijection(unittest.TestCase):
                 bid = new_uuid7()
                 conn.execute(
                     "INSERT INTO chain_blades "
-                    "(id, chain_id, text, created, updated) VALUES (?, ?, ?, ?, ?)",
+                    "(blade_id, chain_id, text, created, updated) VALUES (?, ?, ?, ?, ?)",
                     (bid, self.chain_ids[c], self._text(rng, pools), now, now))
                 conn.execute(
                     "INSERT INTO blade_order (chain_id, blade_id, pos) "
@@ -1047,7 +1047,7 @@ class StressBijection(unittest.TestCase):
             (cid,))]
 
     def _alive(self, table, eid):
-        idcol = {"rulings": "ruling_id"}.get(table, "id")
+        idcol = {"rulings": "ruling_id", "chain_blades": "blade_id"}.get(table, "id")
         return self.main.execute(
             f"SELECT 1 FROM {table} WHERE {idcol} = ?", (eid,)).fetchone() is not None
 
@@ -1120,11 +1120,11 @@ class StressBijection(unittest.TestCase):
         r = self._q(
             "SELECT r.src_uuid, r.dst_uuid, r.kind FROM reblades r "
             "WHERE (EXISTS (SELECT 1 FROM chain_headers h WHERE h.id = r.dst_uuid) "
-            "   OR EXISTS (SELECT 1 FROM chain_blades b WHERE b.id = r.dst_uuid) "
+            "   OR EXISTS (SELECT 1 FROM chain_blades b WHERE b.blade_id = r.dst_uuid) "
             "   OR EXISTS (SELECT 1 FROM chain_intentions i WHERE i.intention_id = r.dst_uuid) "
             "   OR EXISTS (SELECT 1 FROM open_items o WHERE o.open_item_id = r.dst_uuid)) "
             "  AND (EXISTS (SELECT 1 FROM chain_headers h2 WHERE h2.id = r.src_uuid) "
-            "   OR EXISTS (SELECT 1 FROM chain_blades b2 WHERE b2.id = r.src_uuid) "
+            "   OR EXISTS (SELECT 1 FROM chain_blades b2 WHERE b2.blade_id = r.src_uuid) "
             "   OR EXISTS (SELECT 1 FROM chain_intentions i2 WHERE i2.intention_id = r.src_uuid) "
             "   OR EXISTS (SELECT 1 FROM open_items o2 WHERE o2.open_item_id = r.src_uuid)) "
             "ORDER BY r.src_uuid, r.kind, r.dst_uuid LIMIT 1")
@@ -1133,13 +1133,13 @@ class StressBijection(unittest.TestCase):
             dst_live = self._qa(
                 "SELECT COUNT(*) c FROM reblades r WHERE "
                 "(EXISTS (SELECT 1 FROM chain_headers h WHERE h.id = r.dst_uuid) "
-                " OR EXISTS (SELECT 1 FROM chain_blades b WHERE b.id = r.dst_uuid) "
+                " OR EXISTS (SELECT 1 FROM chain_blades b WHERE b.blade_id = r.dst_uuid) "
                 " OR EXISTS (SELECT 1 FROM chain_intentions i WHERE i.intention_id = r.dst_uuid) "
                 " OR EXISTS (SELECT 1 FROM open_items o WHERE o.open_item_id = r.dst_uuid))")[0]["c"]
             src_live = self._qa(
                 "SELECT COUNT(*) c FROM reblades r WHERE "
                 "(EXISTS (SELECT 1 FROM chain_headers h WHERE h.id = r.src_uuid) "
-                " OR EXISTS (SELECT 1 FROM chain_blades b WHERE b.id = r.src_uuid) "
+                " OR EXISTS (SELECT 1 FROM chain_blades b WHERE b.blade_id = r.src_uuid) "
                 " OR EXISTS (SELECT 1 FROM chain_intentions i WHERE i.intention_id = r.src_uuid) "
                 " OR EXISTS (SELECT 1 FROM open_items o WHERE o.open_item_id = r.src_uuid))")[0]["c"]
             first = self._qa(
@@ -1268,10 +1268,10 @@ class StressBijection(unittest.TestCase):
                     {"id": b14,
                      "text": f"the {target} again {self._next_nonce()}"},
                     {})
-        b15 = self._q("SELECT id, text FROM chain_blades WHERE id = ?",
+        b15 = self._q("SELECT blade_id, text FROM chain_blades WHERE blade_id = ?",
                       (self._first_blade(),))
         self._write("S15 blade_edit identical text (zero-event)",
-                    "blade_edit", {"id": b15["id"], "text": b15["text"]}, {})
+                    "blade_edit", {"id": b15["blade_id"], "text": b15["text"]}, {})
         src = self._chain_with(2)
         dst = self._other_chain(src)
         bid16 = self._orders(src)[0]
@@ -1312,14 +1312,14 @@ class StressBijection(unittest.TestCase):
                 b20_id = bid
                 break
         self.assertIsNotNone(b20_id, "the fixture needs a reblade-free blade")
-        b20 = self._q("SELECT id, chain_id FROM chain_blades WHERE id = ?",
+        b20 = self._q("SELECT blade_id, chain_id FROM chain_blades WHERE blade_id = ?",
                       (b20_id,))
         c20 = self._other_chain(b20["chain_id"])
         self._write("S20a reblade_put (blade -> chain)", "reblade_put",
-                    {"src": b20["id"], "dst": c20, "kind": "source",
+                    {"src": b20["blade_id"], "dst": c20, "kind": "source",
                      "note": "stress"}, {})
         self._write("S20b blade_delete (outgoing reblade dies)",
-                    "blade_delete", {"id": b20["id"]},
+                    "blade_delete", {"id": b20["blade_id"]},
                     {"touched": [b20["chain_id"]]})
 
         # -- splits / merges / deletes -------------------------------------
@@ -1733,7 +1733,7 @@ class StressBijection(unittest.TestCase):
             elif action == "delete":
                 b = self._first_blade()
                 bchain = self._q("SELECT chain_id FROM chain_blades "
-                                 "WHERE id = ?", (b,))["chain_id"]
+                                 "WHERE blade_id = ?", (b,))["chain_id"]
                 self._write(f"T{i:02d} random blade_delete", "blade_delete",
                             {"id": b}, {"touched": [bchain]})
             elif action == "reblade_put":

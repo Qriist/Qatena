@@ -66,7 +66,7 @@ def _resolve_endpoint(conn, uuid):
         if space == "blade":
             row = conn.execute(
                 "SELECT h.name AS name FROM chain_blades b "
-                "JOIN chain_headers h ON h.id = b.chain_id WHERE b.id = ?",
+                "JOIN chain_headers h ON h.id = b.chain_id WHERE b.blade_id = ?",
                 (uuid,),
             ).fetchone()
         else:
@@ -154,9 +154,9 @@ def _reblade_dict(row):
 
 def _ordered_blades(conn, chain_id):
     return conn.execute(
-        "SELECT b.id AS id, b.text AS text, o.pos AS pos "
+        "SELECT b.blade_id AS id, b.text AS text, o.pos AS pos "
         "FROM chain_blades b "
-        "JOIN blade_order o ON o.chain_id = b.chain_id AND o.blade_id = b.id "
+        "JOIN blade_order o ON o.chain_id = b.chain_id AND o.blade_id = b.blade_id "
         "WHERE b.chain_id = ? ORDER BY o.pos",
         (chain_id,),
     ).fetchall()
@@ -1153,8 +1153,8 @@ def _h_chain_delete(conn, args, tx):
     # autoexport-register cleanup DELETE over it (SPEC 3.18). NO
     # history rows for the cascade (cascades ride on the verb).
     blade_ids = [
-        r["id"] for r in conn.execute(
-            "SELECT id FROM chain_blades WHERE chain_id = ?", (cid,))
+        r["blade_id"] for r in conn.execute(
+            "SELECT blade_id FROM chain_blades WHERE chain_id = ?", (cid,))
     ]
     # The ruling cascade (ruled 2026-12-03: the trigger set is EXACTLY the
     # three delete verbs): the chain and its cascade blades die as
@@ -1165,7 +1165,7 @@ def _h_chain_delete(conn, args, tx):
     conn.execute("DELETE FROM reblades WHERE src_uuid = ?", (cid,))  # outgoing (header)
     conn.execute(
         "DELETE FROM reblades WHERE src_uuid IN "
-        "(SELECT id FROM chain_blades WHERE chain_id = ?)",
+        "(SELECT blade_id FROM chain_blades WHERE chain_id = ?)",
         (cid,),
     )
     conn.execute("DELETE FROM chain_headers WHERE id = ?", (cid,))   # blades + map cascade
@@ -1193,7 +1193,7 @@ def _h_chain_split(conn, args, tx):
     for bid in blades_arg:
         if not isinstance(bid, str) or bid not in by_id:
             existing = conn.execute(
-                "SELECT chain_id FROM chain_blades WHERE id = ?",
+                "SELECT chain_id FROM chain_blades WHERE blade_id = ?",
                 ((bid,) if isinstance(bid, str) else (None,)),
             ).fetchone()
             if existing is None:
@@ -1326,7 +1326,7 @@ def _h_chain_split(conn, args, tx):
     moved_set = set(moved)
     for bid in moved:
         conn.execute(
-            "UPDATE chain_blades SET chain_id = ?, updated = ? WHERE id = ?",
+            "UPDATE chain_blades SET chain_id = ?, updated = ? WHERE blade_id = ?",
             (nid, tx.now, bid),
         )
     # 3c: name-refs from the traveling blades to THE SPLIT'S OWN SUPPLIED
@@ -1406,7 +1406,7 @@ def _h_chain_merge(conn, args, tx):
     for bid in did_ids:  # appended in the dissolved chain's order
         # (the travel is a derived consequence -- NO rows, ruled 2026-12-02)
         conn.execute(
-            "UPDATE chain_blades SET chain_id = ?, updated = ? WHERE id = ?",
+            "UPDATE chain_blades SET chain_id = ?, updated = ? WHERE blade_id = ?",
             (vid, tx.now, bid),
         )
     _rebuild_order(conn, vid, vid_ids + did_ids)
@@ -1537,7 +1537,7 @@ def _h_blade_insert(conn, args, tx):
         )
     bid = new_uuid7()
     conn.execute(
-        "INSERT INTO chain_blades (id, chain_id, text, created, updated) VALUES (?, ?, ?, ?, ?)",
+        "INSERT INTO chain_blades (blade_id, chain_id, text, created, updated) VALUES (?, ?, ?, ?, ?)",
         (bid, cid, text, tx.now, tx.now),
     )
     # Shift gate (visit 5, ruled 2026-12-07): a mid-chain insert shifts
@@ -1580,7 +1580,7 @@ def _h_blade_edit(conn, args, tx):
     bid = args.get("id")
     if not isinstance(bid, str) or not bid:
         raise VerbError("validation_failed", "id is required (blade uuid)")
-    row = conn.execute("SELECT * FROM chain_blades WHERE id = ?", (bid,)).fetchone()
+    row = conn.execute("SELECT * FROM chain_blades WHERE blade_id = ?", (bid,)).fetchone()
     if row is None:
         raise VerbError("not_found", f"blade {bid} not found")
     text = args.get("text")
@@ -1615,7 +1615,7 @@ def _h_blade_edit(conn, args, tx):
     text_changed = row["text"] != text
     if text_changed or deleted:
         conn.execute(
-            "UPDATE chain_blades SET text = ?, updated = ? WHERE id = ?",
+            "UPDATE chain_blades SET text = ?, updated = ? WHERE blade_id = ?",
             (text, tx.now, bid))
         idx = len(tx.revisions)
         if text_changed:
@@ -1648,7 +1648,7 @@ def _h_blade_move(conn, args, tx):
     bid = args.get("id")
     if not isinstance(bid, str) or not bid:
         raise VerbError("validation_failed", "id is required (blade uuid)")
-    row = conn.execute("SELECT * FROM chain_blades WHERE id = ?", (bid,)).fetchone()
+    row = conn.execute("SELECT * FROM chain_blades WHERE blade_id = ?", (bid,)).fetchone()
     if row is None:
         raise VerbError("not_found", f"blade {bid} not found")
     src_cid = row["chain_id"]
@@ -1683,7 +1683,7 @@ def _h_blade_move(conn, args, tx):
                           "chain_id": dst_cid}}
     if dst_cid != src_cid:
         conn.execute(
-            "UPDATE chain_blades SET chain_id = ?, updated = ? WHERE id = ?",
+            "UPDATE chain_blades SET chain_id = ?, updated = ? WHERE blade_id = ?",
             (dst_cid, tx.now, bid),
         )
         # the travel: the blade row's `chain` field claims the move
@@ -1762,7 +1762,7 @@ def _h_blade_delete(conn, args, tx):
     bid = args.get("id")
     if not isinstance(bid, str) or not bid:
         raise VerbError("validation_failed", "id is required (blade uuid)")
-    row = conn.execute("SELECT * FROM chain_blades WHERE id = ?", (bid,)).fetchone()
+    row = conn.execute("SELECT * FROM chain_blades WHERE blade_id = ?", (bid,)).fetchone()
     if row is None:
         raise VerbError("not_found", f"blade {bid} not found")
     cid = row["chain_id"]
@@ -1782,7 +1782,7 @@ def _h_blade_delete(conn, args, tx):
     # BEFORE the outgoing reblades (the ruled-at edges) are gone.
     killed_rulings = _ruling_cascade(conn, [bid])
     conn.execute("DELETE FROM reblades WHERE src_uuid = ?", (bid,))  # outgoing
-    conn.execute("DELETE FROM chain_blades WHERE id = ?", (bid,))
+    conn.execute("DELETE FROM chain_blades WHERE blade_id = ?", (bid,))
     idx = len(tx.revisions)
     _rev(tx, bid, "text", row["text"], None)
     # family row (visit 5, ruled 2026-12-07): delete mints its family row
@@ -2372,8 +2372,8 @@ def _h_get(conn, args):
         size = len(rec["blades"])
     else:
         row = conn.execute(
-            "SELECT b.id, b.chain_id, b.text, b.created, b.updated, h.name AS chain_name "
-            "FROM chain_blades b JOIN chain_headers h ON h.id = b.chain_id WHERE b.id = ?",
+            "SELECT b.blade_id AS id, b.chain_id, b.text, b.created, b.updated, h.name AS chain_name "
+            "FROM chain_blades b JOIN chain_headers h ON h.id = b.chain_id WHERE b.blade_id = ?",
             (uid,),
         ).fetchone()
         if row is not None:
@@ -2446,7 +2446,7 @@ def _search_rows(conn, space, probes):
                  "rulings": "ruling_id"}.get(table, "id")
         if space == "blade":
             base = (
-                f"SELECT b.id AS id, b.{vcol} AS v, h.name AS n "
+                f"SELECT b.blade_id AS id, b.{vcol} AS v, h.name AS n "
                 "FROM chain_blades b JOIN chain_headers h ON h.id = b.chain_id"
             )
             where = f"lower(b.{vcol}) LIKE lower('%' || ? || '%') ESCAPE '\\'"
@@ -3561,7 +3561,8 @@ def _resolve_parent(conn, uuid):
     a ruling / other entity -- rulings are not valid parents)."""
     for space, table in _PARENT_SPACES:
         idcol = {"open_items": "open_item_id",
-                 "chain_intentions": "intention_id"}.get(table, "id")
+                 "chain_intentions": "intention_id",
+                 "chain_blades": "blade_id"}.get(table, "id")
         if conn.execute(
             f"SELECT 1 FROM {table} WHERE {idcol} = ?", (uuid,)
         ).fetchone() is not None:

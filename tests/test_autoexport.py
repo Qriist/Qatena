@@ -89,12 +89,12 @@ class AutoexportTests(QatenaTestCase):
         return res["id"]
 
     def _blade_id(self, chain_id, text=None):
-        sql = "SELECT id FROM chain_blades WHERE chain_id = ?"
+        sql = "SELECT blade_id FROM chain_blades WHERE chain_id = ?"
         args = [chain_id]
         if text is not None:
             sql += " AND text = ?"
             args.append(text)
-        return self.conn.execute(sql + " ORDER BY id LIMIT 1", args).fetchone()["id"]
+        return self.conn.execute(sql + " ORDER BY blade_id LIMIT 1", args).fetchone()["blade_id"]
 
     def _stored_writes(self):
         # stored-write count over the main history_refs mirror (a

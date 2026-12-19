@@ -617,7 +617,7 @@ class BladeMinting(Base):
         conn = db.connect(self.live_path(key))
         try:
             self.assertIsNone(conn.execute(
-                "SELECT 1 FROM chain_blades WHERE id = ?", (bid,)).fetchone())
+                "SELECT 1 FROM chain_blades WHERE blade_id = ?", (bid,)).fetchone())
         finally:
             conn.close()
         # both rows stamped (visit 5): the forensic text no longer
@@ -698,7 +698,7 @@ class BladeMinting(Base):
         conn = db.connect(self.live_path(key))
         try:
             blade_updated = conn.execute(
-                "SELECT updated FROM chain_blades WHERE id = ?",
+                "SELECT updated FROM chain_blades WHERE blade_id = ?",
                 (c,)).fetchone()[0]
             header_updated = conn.execute(
                 "SELECT updated FROM chain_headers WHERE id = ?",
@@ -733,7 +733,7 @@ class BladeMinting(Base):
             self.assertEqual(conn.execute(
                 "SELECT COUNT(*) FROM history_refs").fetchone()[0], refs)
             self.assertEqual(conn.execute(
-                "SELECT updated FROM chain_blades WHERE id = ?",
+                "SELECT updated FROM chain_blades WHERE blade_id = ?",
                 (c,)).fetchone()[0], blade_updated)
             self.assertEqual(conn.execute(
                 "SELECT updated FROM chain_headers WHERE id = ?",
@@ -1085,7 +1085,7 @@ class ChainMinting(Base):
             self.assertIsNone(conn.execute(
                 "SELECT 1 FROM chain_headers WHERE id = ?", (cid,)).fetchone())
             self.assertIsNone(conn.execute(
-                "SELECT 1 FROM chain_blades WHERE id = ?", (b1,)).fetchone())
+                "SELECT 1 FROM chain_blades WHERE blade_id = ?", (b1,)).fetchone())
         finally:
             conn.close()
 

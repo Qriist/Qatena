@@ -29,7 +29,7 @@ STATEMENTS = [
 )""",
     "CREATE INDEX IF NOT EXISTS idx_csm_intention ON chain_intention_map (intention_id)",
     """CREATE TABLE IF NOT EXISTS chain_blades (
-  id       TEXT(36) NOT NULL PRIMARY KEY,          -- UUIDv7
+  blade_id TEXT(36) NOT NULL PRIMARY KEY,          -- UUIDv7
   chain_id TEXT(36) NOT NULL REFERENCES chain_headers(id) ON DELETE CASCADE,
   text     TEXT    NOT NULL,
   created  INTEGER NOT NULL,
@@ -38,7 +38,7 @@ STATEMENTS = [
     "CREATE INDEX IF NOT EXISTS idx_blades_chain ON chain_blades (chain_id)",
     """CREATE TABLE IF NOT EXISTS blade_order (
   chain_id TEXT(36) NOT NULL REFERENCES chain_headers(id) ON DELETE CASCADE,
-  blade_id TEXT(36) NOT NULL REFERENCES chain_blades(id)  ON DELETE CASCADE,
+  blade_id TEXT(36) NOT NULL REFERENCES chain_blades(blade_id)  ON DELETE CASCADE,
   pos      INTEGER NOT NULL,
   PRIMARY KEY (chain_id, pos),
   UNIQUE (chain_id, blade_id)

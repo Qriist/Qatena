@@ -55,9 +55,9 @@ def _chain_stack(conn, chain_id):
     blades = [
         {"id": b["id"], "pos": b["pos"], "text": b["text"]}
         for b in conn.execute(
-            "SELECT b.id AS id, b.text AS text, o.pos AS pos "
+            "SELECT b.blade_id AS id, b.text AS text, o.pos AS pos "
             "FROM chain_blades b "
-            "JOIN blade_order o ON o.chain_id = b.chain_id AND o.blade_id = b.id "
+            "JOIN blade_order o ON o.chain_id = b.chain_id AND o.blade_id = b.blade_id "
             "WHERE b.chain_id = ? ORDER BY o.pos",
             (chain_id,),
         )
@@ -181,12 +181,12 @@ def _compute_stack_base(conn, root_uuid):
         }
 
     row = conn.execute(
-        "SELECT b.id AS id, b.text AS text, b.chain_id AS chain_id, "
+        "SELECT b.blade_id AS id, b.text AS text, b.chain_id AS chain_id, "
         "o.pos AS pos, h.name AS chain_name "
         "FROM chain_blades b "
-        "JOIN blade_order o ON o.chain_id = b.chain_id AND o.blade_id = b.id "
+        "JOIN blade_order o ON o.chain_id = b.chain_id AND o.blade_id = b.blade_id "
         "JOIN chain_headers h ON h.id = b.chain_id "
-        "WHERE b.id = ?",
+        "WHERE b.blade_id = ?",
         (root_uuid,),
     ).fetchone()
     if row is not None:
