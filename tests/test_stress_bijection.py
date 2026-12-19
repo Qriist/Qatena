@@ -488,15 +488,26 @@ class StressBijection(unittest.TestCase):
             "WHERE u.uuid = ? ORDER BY h.history_ordinal", (wid,))]
 
     def _hbo_rows(self, wid):
+        # walk-2 op 4: the twin stores write_uuid_ordinal -- resolve the
+        # response's uuid string through the sidecar registry (the
+        # _hist_rows precedent); the selected slots stay write_id-free
         return [dict(r) for r in self.hist.execute(
-            "SELECT history_ordinal, chain_id, blade_id, blade_pos "
-            "FROM historical_blade_order WHERE write_id = ? ORDER BY rowid",
+            "SELECT t.history_ordinal, t.chain_id, t.blade_id, t.blade_pos "
+            "FROM historical_blade_order t "
+            "JOIN historical_uuids u "
+            "ON u.uuid_ordinal = t.write_uuid_ordinal "
+            "WHERE u.uuid = ? ORDER BY t.rowid",
             (wid,))]
 
     def _hro_rows(self, wid):
+        # walk-2 op 4: ordinal storage + registry resolution (the
+        # _hbo_rows precedent)
         return [dict(r) for r in self.hist.execute(
-            "SELECT history_ordinal, parent_id, ruling_id, ruling_pos "
-            "FROM historical_ruling_order WHERE write_id = ? ORDER BY rowid",
+            "SELECT t.history_ordinal, t.parent_id, t.ruling_id, t.ruling_pos "
+            "FROM historical_ruling_order t "
+            "JOIN historical_uuids u "
+            "ON u.uuid_ordinal = t.write_uuid_ordinal "
+            "WHERE u.uuid = ? ORDER BY t.rowid",
             (wid,))]
 
     def _anchor_hid(self, rows, ov, oa, om):

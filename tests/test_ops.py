@@ -221,9 +221,13 @@ class Merge(QatenaTestCase):
         # the 2026-12-07 COMPLETE flip; the row SET is unchanged (the
         # driver remains the merge's ONLY history row)
         self.assertEqual(
+            # walk-2 op 4: ordinal storage -- registry JOIN-RENDER of
+            # the uuid string (the pin compares the response's string)
             [tuple(r) for r in self.conn.execute(
-                "SELECT history_ordinal, write_id, into_uuid "
-                "FROM hist.historical_chain_merges").fetchall()],
+                "SELECT m.history_ordinal, u.uuid, m.into_uuid "
+                "FROM hist.historical_chain_merges m "
+                "JOIN hist.historical_uuids u "
+                "ON u.uuid_ordinal = m.write_uuid_ordinal").fetchall()],
             [(self.history_ref_rows(res["write_id"])[0][0],
               res["write_id"], vid)])
 
@@ -259,9 +263,13 @@ class Merge(QatenaTestCase):
         # position-changing rulings: the conditional ruling-order twin
         # stays silent); the carrier is the family row, not the twin
         self.assertEqual(
+            # walk-2 op 4: ordinal storage -- registry JOIN-RENDER of
+            # the uuid string (the pin compares the response's string)
             [tuple(r) for r in self.conn.execute(
-                "SELECT history_ordinal, write_id, into_uuid "
-                "FROM hist.historical_chain_merges").fetchall()],
+                "SELECT m.history_ordinal, u.uuid, m.into_uuid "
+                "FROM hist.historical_chain_merges m "
+                "JOIN hist.historical_uuids u "
+                "ON u.uuid_ordinal = m.write_uuid_ordinal").fetchall()],
             [(self.history_ref_rows(res["write_id"])[0][0],
               res["write_id"], vid)])
 

@@ -429,7 +429,7 @@ SIDECAR_STATEMENTS = [
     # (supersedes the as-is did_ids-conditional survivor snapshot).
     """CREATE TABLE IF NOT EXISTS historical_blade_order (
     history_ordinal INTEGER NOT NULL,
-    write_id TEXT (36),
+    write_uuid_ordinal INTEGER,
     chain_id TEXT (36),
     blade_id TEXT (36),
     blade_pos INTEGER NOT NULL
@@ -445,7 +445,7 @@ SIDECAR_STATEMENTS = [
     # subject set.
     """CREATE TABLE IF NOT EXISTS historical_ruling_order (
     history_ordinal INTEGER NOT NULL,
-    write_id TEXT (36),
+    write_uuid_ordinal INTEGER,
     parent_id TEXT (36),
     ruling_id TEXT (36),
     ruling_pos INTEGER NOT NULL
@@ -506,7 +506,7 @@ SIDECAR_STATEMENTS = [
     # denormalizes all nine back to text.
     """CREATE TABLE IF NOT EXISTS historical_open_items (
     history_ordinal INTEGER PRIMARY KEY,
-    write_id          TEXT(36),
+    write_uuid_ordinal INTEGER,
     open_item_name_ordinal      INTEGER,
     open_item_state_ordinal INTEGER REFERENCES historical_open_item_states(open_item_state_ordinal),
     open_item_body_ordinal      INTEGER,
@@ -523,7 +523,7 @@ SIDECAR_STATEMENTS = [
     # NO stripping aliases (the register's disambiguated column name
     # is exposed as-is).
     """CREATE VIEW IF NOT EXISTS vHistorical_open_items AS
-SELECT f.history_ordinal, f.write_id, f_n.freeform_value AS open_item_name,
+SELECT f.history_ordinal, w.uuid AS write_id, f_n.freeform_value AS open_item_name,
        k.open_item_state, f_b.freeform_value AS open_item_body,
        f_cu.freeform_value AS freeform_current, f_pe.freeform_value AS freeform_pending,
        f_to.freeform_value AS freeform_total, f_nx.freeform_value AS freeform_next,
@@ -539,7 +539,8 @@ LEFT JOIN historical_freeform f_to ON f_to.freeform_ordinal = f.freeform_total_o
 LEFT JOIN historical_freeform f_nx ON f_nx.freeform_ordinal = f.freeform_next_ordinal
 LEFT JOIN historical_freeform f_la ON f_la.freeform_ordinal = f.freeform_last_ordinal
 LEFT JOIN historical_freeform f_du ON f_du.freeform_ordinal = f.freeform_due_ordinal
-LEFT JOIN historical_freeform f_pr ON f_pr.freeform_ordinal = f.freeform_priority_ordinal""",
+LEFT JOIN historical_freeform f_pr ON f_pr.freeform_ordinal = f.freeform_priority_ordinal
+JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal""",
     # the intention-entity family table (Phase 2 visit 3, ruled
     # 2026-12-06; put + delete first): the COMPLETE POST-PUT image of
     # the intentions row an `intention / put` claims -- the wide
@@ -571,7 +572,7 @@ LEFT JOIN historical_freeform f_pr ON f_pr.freeform_ordinal = f.freeform_priorit
     # (vHistorical_intentions) denormalizes the ordinal back to text.
     """CREATE TABLE IF NOT EXISTS historical_intentions (
     history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
-    write_id   TEXT(36) NOT NULL,
+    write_uuid_ordinal INTEGER NOT NULL,
     intention_name_ordinal INTEGER NOT NULL,
     no_autolink INTEGER NOT NULL DEFAULT 0
 )""",
@@ -580,10 +581,11 @@ LEFT JOIN historical_freeform f_pr ON f_pr.freeform_ordinal = f.freeform_priorit
     # pre-normalization name (intention_name) -- the vHistorical_blades
     # precedent; no_autolink renders as-is.
     """CREATE VIEW IF NOT EXISTS vHistorical_intentions AS
-SELECT f.history_ordinal, f.write_id,
+SELECT f.history_ordinal, w.uuid AS write_id,
   fr.freeform_value AS intention_name, f.no_autolink
 FROM historical_intentions f
-LEFT JOIN historical_freeform fr ON fr.freeform_ordinal = f.intention_name_ordinal""",
+LEFT JOIN historical_freeform fr ON fr.freeform_ordinal = f.intention_name_ordinal
+JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal""",
     # the membership-event family table (Phase 2 visit 3, ruled
     # 2026-12-06; the detach visit + the attach hook): the chain
     # endpoint of every `intention / attach` and `intention / detach`
@@ -597,7 +599,7 @@ LEFT JOIN historical_freeform fr ON fr.freeform_ordinal = f.intention_name_ordin
     # table sits outside the full-bijection subject set.
     """CREATE TABLE IF NOT EXISTS historical_chain_intention_map (
     history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
-    write_id   TEXT(36) NOT NULL,
+    write_uuid_ordinal INTEGER NOT NULL,
     chain_id   TEXT(36) NOT NULL
 )""",
     # the intention-move family table (Phase 2 visit-3 extension, ruled
@@ -611,7 +613,7 @@ LEFT JOIN historical_freeform fr ON fr.freeform_ordinal = f.intention_name_ordin
     # claim); the table sits outside the full-bijection subject set.
     """CREATE TABLE IF NOT EXISTS historical_intention_moves (
     history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
-    write_id        TEXT(36) NOT NULL,
+    write_uuid_ordinal INTEGER NOT NULL,
     chain_id        TEXT(36) NOT NULL,
     to_intention_id TEXT(36) NOT NULL
 )""",
@@ -643,7 +645,7 @@ LEFT JOIN historical_freeform fr ON fr.freeform_ordinal = f.intention_name_ordin
     # view (vHistorical_chains) denormalizes the ordinal back to text.
     """CREATE TABLE IF NOT EXISTS historical_chains (
     history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
-    write_id   TEXT(36) NOT NULL,
+    write_uuid_ordinal INTEGER NOT NULL,
     chain_name_ordinal INTEGER NOT NULL
 )""",
     # The view convention (user ruling 2026-12-19): `v<Table>` -- the
@@ -651,10 +653,11 @@ LEFT JOIN historical_freeform fr ON fr.freeform_ordinal = f.intention_name_ordin
     # pre-normalization name (chain_name) -- the vHistorical_intentions
     # precedent; no stripping aliases.
     """CREATE VIEW IF NOT EXISTS vHistorical_chains AS
-SELECT f.history_ordinal, f.write_id,
+SELECT f.history_ordinal, w.uuid AS write_id,
   fr.freeform_value AS chain_name
 FROM historical_chains f
-LEFT JOIN historical_freeform fr ON fr.freeform_ordinal = f.chain_name_ordinal""",
+LEFT JOIN historical_freeform fr ON fr.freeform_ordinal = f.chain_name_ordinal
+JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal""",
     # the blade value-address family table (Phase 2 blade-family visit,
     # ruled 2026-12-07): mirrors the live `blades` row -- a VALUE
     # ADDRESS table "just like in the live db" (membership and the text
@@ -689,7 +692,7 @@ LEFT JOIN historical_freeform fr ON fr.freeform_ordinal = f.chain_name_ordinal""
     # denormalizes the ordinal back to text for the check surfaces.
     """CREATE TABLE IF NOT EXISTS historical_blades (
     history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
-    write_id   TEXT(36) NOT NULL,
+    write_uuid_ordinal INTEGER NOT NULL,
     chain_id   TEXT(36) NOT NULL,
     blade_id   TEXT(36) NOT NULL,
     blade_body_ordinal INTEGER NOT NULL,
@@ -701,10 +704,11 @@ LEFT JOIN historical_freeform fr ON fr.freeform_ordinal = f.chain_name_ordinal""
     # the rendering column keeps the pre-normalization name (blade_body)
     # -- the vHistorical_reblades precedent.
     """CREATE VIEW IF NOT EXISTS vHistorical_blades AS
-SELECT f.history_ordinal, f.write_id, f.chain_id, f.blade_id,
+SELECT f.history_ordinal, w.uuid AS write_id, f.chain_id, f.blade_id,
   fr.freeform_value AS blade_body, f.reordered
 FROM historical_blades f
-LEFT JOIN historical_freeform fr ON fr.freeform_ordinal = f.blade_body_ordinal""",
+LEFT JOIN historical_freeform fr ON fr.freeform_ordinal = f.blade_body_ordinal
+JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal""",
     # Phase 2 visit 6 (the reblade family, ruled 2026-12-09): the FLOOR
     # shape for ALL reblades -- the basic family first (rulings have
     # extra rules attached but are fundamentally reblades; their own
@@ -799,7 +803,7 @@ ON historical_freeform (typeof(freeform_value), freeform_value)""",
     # (the history-car rule -- verb-aware ordinals).
     """CREATE TABLE IF NOT EXISTS historical_reblades (
     history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
-    write_id   TEXT(36) NOT NULL,
+    write_uuid_ordinal INTEGER NOT NULL,
     reblade_kind_ordinal INTEGER NOT NULL REFERENCES historical_reblade_kinds(reblade_kind_ordinal),
     dst_uuid   TEXT(36) NOT NULL,
     note_ordinal INTEGER
@@ -817,13 +821,14 @@ ON historical_freeform (typeof(freeform_value), freeform_value)""",
     # row renders the freeform text from historical_freeform. A
     # CLEARED note (note_ordinal = 0) misses both joins -> NULL.
     """CREATE VIEW IF NOT EXISTS vHistorical_reblades AS
-SELECT f.history_ordinal, f.write_id, k.reblade_kind, f.dst_uuid,
+SELECT f.history_ordinal, w.uuid AS write_id, k.reblade_kind, f.dst_uuid,
   CASE WHEN k.reblade_kind = 'ruled-at' AND f.note_ordinal IS NOT NULL
        THEN u.uuid ELSE fr.freeform_value END AS note
 FROM historical_reblades f
 JOIN historical_reblade_kinds k ON k.reblade_kind_ordinal = f.reblade_kind_ordinal
 LEFT JOIN historical_freeform fr ON fr.freeform_ordinal = f.note_ordinal
-LEFT JOIN historical_uuids u ON u.uuid_ordinal = f.note_ordinal""",
+LEFT JOIN historical_uuids u ON u.uuid_ordinal = f.note_ordinal
+JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal""",
     # Phase 2 visit 7 (the ruling family, ruled 2026-12-18): the WIDE
     # SNAPSHOT (the open_item precedent) of a ruling's content surface
     # -- ruling_name / state / ruling_body, the COMPLETE POST-PUT image as it stands
@@ -860,7 +865,7 @@ LEFT JOIN historical_uuids u ON u.uuid_ordinal = f.note_ordinal""",
     # rule). The view (vHistorical_rulings) denormalizes both back.
     """CREATE TABLE IF NOT EXISTS historical_rulings (
     history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
-    write_id   TEXT(36) NOT NULL,
+    write_uuid_ordinal INTEGER NOT NULL,
     ruling_name_ordinal       INTEGER NOT NULL,
     ruling_state_ordinal INTEGER NOT NULL REFERENCES historical_ruling_states(ruling_state_ordinal),
     ruling_body_ordinal       INTEGER
@@ -870,12 +875,13 @@ LEFT JOIN historical_uuids u ON u.uuid_ordinal = f.note_ordinal""",
     # NO stripping aliases (the register's disambiguated column name is
     # exposed as-is).
     """CREATE VIEW IF NOT EXISTS vHistorical_rulings AS
-SELECT f.history_ordinal, f.write_id, f_n.freeform_value AS ruling_name,
+SELECT f.history_ordinal, w.uuid AS write_id, f_n.freeform_value AS ruling_name,
        k.ruling_state, f_b.freeform_value AS ruling_body
 FROM historical_rulings f
 JOIN historical_ruling_states k ON k.ruling_state_ordinal = f.ruling_state_ordinal
 LEFT JOIN historical_freeform f_n ON f_n.freeform_ordinal = f.ruling_name_ordinal
-LEFT JOIN historical_freeform f_b ON f_b.freeform_ordinal = f.ruling_body_ordinal""",
+LEFT JOIN historical_freeform f_b ON f_b.freeform_ordinal = f.ruling_body_ordinal
+JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal""",
     # The field sweep (2026-12-18, scratch/HISTORY_FIELD_SWEEP.md) found
     # the ONE fourth-bucket gap: `chain_merge.into` (the survivor's
     # uuid). The driver row's value slot carried it pre-stamp (the
@@ -894,7 +900,7 @@ LEFT JOIN historical_freeform f_b ON f_b.freeform_ordinal = f.ruling_body_ordina
     # rides the twin; noted, not changed).
     """CREATE TABLE IF NOT EXISTS historical_chain_merges (
     history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
-    write_id   TEXT(36) NOT NULL,
+    write_uuid_ordinal INTEGER NOT NULL,
     into_uuid  TEXT(36) NOT NULL
 )""",
 ]

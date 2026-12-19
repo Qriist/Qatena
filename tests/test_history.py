@@ -132,17 +132,28 @@ class Base(unittest.TestCase):
         (the append-only post-verb slot-list snapshots)."""
         conn = db.connect(self.sidecar_path(key))
         try:
-            sql = ("SELECT history_ordinal, write_id, chain_id, blade_id, blade_pos "
-                   "FROM historical_blade_order WHERE 1=1")
+            # walk-2 op 4: the twin stores write_uuid_ordinal --
+            # JOIN-RENDER the uuid string via the sidecar registry under
+            # the write_id slot (the consumers pin the responses'
+            # write_id strings -- value-shaped pins hold; the op 3
+            # precedent); the write_id filter accepts a uuid string.
+            sql = ("SELECT t.history_ordinal, u.uuid, t.chain_id, "
+                   "t.blade_id, t.blade_pos "
+                   "FROM historical_blade_order t "
+                   "JOIN historical_uuids u "
+                   "ON u.uuid_ordinal = t.write_uuid_ordinal WHERE 1=1")
             args = []
-            for col, val in (("history_ordinal", history_id),
-                             ("write_id", write_id),
-                             ("chain_id", chain_id)):
-                if val is not None:
-                    sql += f" AND {col}=?"
-                    args.append(val)
+            if history_id is not None:
+                sql += " AND t.history_ordinal=?"
+                args.append(history_id)
+            if write_id is not None:
+                sql += " AND u.uuid=?"
+                args.append(write_id)
+            if chain_id is not None:
+                sql += " AND t.chain_id=?"
+                args.append(chain_id)
             return [tuple(r) for r in
-                    conn.execute(sql + " ORDER BY rowid", args)]
+                    conn.execute(sql + " ORDER BY t.rowid", args)]
         finally:
             conn.close()
 
@@ -195,14 +206,18 @@ class Base(unittest.TestCase):
         NON-subject payload (the survivor's uuid) only."""
         conn = db.connect(self.sidecar_path(key))
         try:
-            sql = ("SELECT history_ordinal, write_id, into_uuid "
-                   "FROM historical_chain_merges WHERE 1=1")
+            # walk-2 op 4: ordinal storage + registry JOIN-RENDER of the
+            # uuid string under the write_id slot (the twin precedent).
+            sql = ("SELECT m.history_ordinal, u.uuid, m.into_uuid "
+                   "FROM historical_chain_merges m "
+                   "JOIN historical_uuids u "
+                   "ON u.uuid_ordinal = m.write_uuid_ordinal WHERE 1=1")
             args = []
             if history_id is not None:
                 sql += " AND history_ordinal=?"
                 args.append(history_id)
             return [tuple(r) for r in conn.execute(
-                sql + " ORDER BY rowid", args).fetchall()]
+                sql + " ORDER BY m.rowid", args).fetchall()]
         finally:
             conn.close()
 
@@ -211,14 +226,17 @@ class Base(unittest.TestCase):
         second half) in rowid (insertion) order."""
         conn = db.connect(self.sidecar_path(key))
         try:
-            sql = ("SELECT write_id FROM historical_chains "
-                   "WHERE 1=1")
+            # walk-2 op 4: ordinal storage + registry JOIN-RENDER of the
+            # uuid string (the twin precedent).
+            sql = ("SELECT u.uuid FROM historical_chains f "
+                   "JOIN historical_uuids u "
+                   "ON u.uuid_ordinal = f.write_uuid_ordinal WHERE 1=1")
             args = []
             if history_id is not None:
                 sql += " AND history_ordinal=?"
                 args.append(history_id)
             return [r[0] for r in conn.execute(
-                sql + " ORDER BY rowid", args).fetchall()]
+                sql + " ORDER BY f.rowid", args).fetchall()]
         finally:
             conn.close()
 
@@ -252,14 +270,17 @@ class Base(unittest.TestCase):
         second half) in rowid (insertion) order."""
         conn = db.connect(self.sidecar_path(key))
         try:
-            sql = ("SELECT write_id FROM historical_blades "
-                   "WHERE 1=1")
+            # walk-2 op 4: ordinal storage + registry JOIN-RENDER of the
+            # uuid string (the twin precedent).
+            sql = ("SELECT u.uuid FROM historical_blades f "
+                   "JOIN historical_uuids u "
+                   "ON u.uuid_ordinal = f.write_uuid_ordinal WHERE 1=1")
             args = []
             if history_id is not None:
                 sql += " AND history_ordinal=?"
                 args.append(history_id)
             return [r[0] for r in conn.execute(
-                sql + " ORDER BY rowid", args).fetchall()]
+                sql + " ORDER BY f.rowid", args).fetchall()]
         finally:
             conn.close()
 
@@ -293,14 +314,17 @@ class Base(unittest.TestCase):
         second half) in rowid (insertion) order."""
         conn = db.connect(self.sidecar_path(key))
         try:
-            sql = ("SELECT write_id FROM historical_reblades "
-                   "WHERE 1=1")
+            # walk-2 op 4: ordinal storage + registry JOIN-RENDER of the
+            # uuid string (the twin precedent).
+            sql = ("SELECT u.uuid FROM historical_reblades f "
+                   "JOIN historical_uuids u "
+                   "ON u.uuid_ordinal = f.write_uuid_ordinal WHERE 1=1")
             args = []
             if history_id is not None:
                 sql += " AND history_ordinal=?"
                 args.append(history_id)
             return [r[0] for r in conn.execute(
-                sql + " ORDER BY rowid", args).fetchall()]
+                sql + " ORDER BY f.rowid", args).fetchall()]
         finally:
             conn.close()
 
@@ -1152,9 +1176,13 @@ class IntentionMoveMinting(Base):
         (history_ordinal, write_id, chain_id, to_intention_id) in rowid order."""
         conn = db.connect(self.sidecar_path(key))
         try:
+            # walk-2 op 4: ordinal storage + registry JOIN-RENDER of the
+            # uuid string under the write_id slot (the twin precedent).
             return [tuple(r) for r in conn.execute(
-                "SELECT history_ordinal, write_id, chain_id, to_intention_id "
-                "FROM historical_intention_moves ORDER BY rowid")]
+                "SELECT m.history_ordinal, u.uuid, m.chain_id, m.to_intention_id "
+                "FROM historical_intention_moves m "
+                "JOIN historical_uuids u "
+                "ON u.uuid_ordinal = m.write_uuid_ordinal ORDER BY m.rowid")]
         finally:
             conn.close()
 

@@ -18,8 +18,13 @@ history_id / uuid -- via SQL aliases; only the column names changed.)
 Walk-2 op 3: the write axis is now write_uuid_ordinal (INTEGER, FK onto
 the per-db uuid registries -- `uuids` main / `historical_uuids`
 sidecar); the timeline helpers here JOIN-RENDER the uuid string so the
-pins stay value-shaped. The family / twin tables' write_id columns stay
-TEXT until op 4.
+pins stay value-shaped. Walk-2 op 4: the nine family tables + both order
+twins now store write_uuid_ordinal (INTEGER, NO FK -- the history-car
+rule); their helpers here JOIN-RENDER the uuid string via the sidecar
+registry (`historical_uuids`) under the write_id position, so the pins
+stay value-shaped (the op 3 precedent). The battery / stress double-anchor
+checks compare the ORDINAL columns directly (value equality against the
+timeline); the helpers' string shape is for the response-key pins.
 """
 import os
 import re
@@ -153,19 +158,26 @@ class QatenaTestCase(unittest.TestCase):
         history_ordinal, the request's write_id, or a chain_id."""
         if getattr(self, "_sidecar", None) is None:
             return []
-        sql = ("SELECT history_ordinal, write_id, chain_id, blade_id, blade_pos "
-               "FROM hist.historical_blade_order WHERE 1=1")
+        # walk-2 op 4: the twin stores write_uuid_ordinal -- JOIN-RENDER
+        # the uuid string via the sidecar registry under the write_id
+        # slot (consumers pin the responses' write_id strings; the
+        # value-shaped pins stay untouched -- the op 3 precedent); the
+        # write_id filter accepts a uuid string.
+        sql = ("SELECT t.history_ordinal, u.uuid, t.chain_id, t.blade_id, t.blade_pos "
+               "FROM hist.historical_blade_order t "
+               "JOIN hist.historical_uuids u "
+               "ON u.uuid_ordinal = t.write_uuid_ordinal WHERE 1=1")
         args = []
         if history_id is not None:
-            sql += " AND history_ordinal=?"
+            sql += " AND t.history_ordinal=?"
             args.append(history_id)
         if write_id is not None:
-            sql += " AND write_id=?"
+            sql += " AND u.uuid=?"
             args.append(write_id)
         if chain_id is not None:
             sql += " AND chain_id=?"
             args.append(chain_id)
-        sql += " ORDER BY rowid"
+        sql += " ORDER BY t.rowid"
         return [tuple(r) for r in
                 self.conn.execute(sql, args).fetchall()]
 
@@ -178,19 +190,24 @@ class QatenaTestCase(unittest.TestCase):
         was never called."""
         if getattr(self, "_sidecar", None) is None:
             return []
-        sql = ("SELECT history_ordinal, write_id, parent_id, ruling_id, ruling_pos "
-               "FROM hist.historical_ruling_order WHERE 1=1")
+        # walk-2 op 4: ordinal storage + registry JOIN-RENDER of the uuid
+        # string under the write_id slot (the blade-twin precedent);
+        # the write_id filter accepts a uuid string.
+        sql = ("SELECT t.history_ordinal, u.uuid, t.parent_id, t.ruling_id, t.ruling_pos "
+               "FROM hist.historical_ruling_order t "
+               "JOIN hist.historical_uuids u "
+               "ON u.uuid_ordinal = t.write_uuid_ordinal WHERE 1=1")
         args = []
         if history_id is not None:
-            sql += " AND history_ordinal=?"
+            sql += " AND t.history_ordinal=?"
             args.append(history_id)
         if write_id is not None:
-            sql += " AND write_id=?"
+            sql += " AND u.uuid=?"
             args.append(write_id)
         if parent_id is not None:
-            sql += " AND parent_id=?"
+            sql += " AND t.parent_id=?"
             args.append(parent_id)
-        sql += " ORDER BY rowid"
+        sql += " ORDER BY t.rowid"
         return [tuple(r) for r in
                 self.conn.execute(sql, args).fetchall()]
 
@@ -263,12 +280,18 @@ class QatenaTestCase(unittest.TestCase):
         equal the request that minted its anchor main row."""
         if getattr(self, "_sidecar", None) is None:
             return []
-        sql = ("SELECT write_id FROM hist.historical_open_items WHERE 1=1")
+        # walk-2 op 4: the family stores write_uuid_ordinal --
+        # JOIN-RENDER the uuid string via the sidecar registry (the
+        # pins compare the responses' write_id strings; the ordinal-side
+        # anchor equality lives in the battery / stress checks).
+        sql = ("SELECT u.uuid FROM hist.historical_open_items f "
+               "JOIN hist.historical_uuids u "
+               "ON u.uuid_ordinal = f.write_uuid_ordinal WHERE 1=1")
         args = []
         if history_id is not None:
             sql += " AND history_ordinal=?"
             args.append(history_id)
-        sql += " ORDER BY rowid"
+        sql += " ORDER BY f.rowid"
         return [r[0] for r in self.conn.execute(sql, args).fetchall()]
 
     def intention_family_rows(self, history_id=None):
@@ -308,13 +331,16 @@ class QatenaTestCase(unittest.TestCase):
         equal the request that minted its anchor main row."""
         if getattr(self, "_sidecar", None) is None:
             return []
-        sql = ("SELECT write_id FROM hist.historical_intentions "
-               "WHERE 1=1")
+        # walk-2 op 4: ordinal storage + registry JOIN-RENDER of the uuid
+        # string (the open_item-family precedent).
+        sql = ("SELECT u.uuid FROM hist.historical_intentions f "
+               "JOIN hist.historical_uuids u "
+               "ON u.uuid_ordinal = f.write_uuid_ordinal WHERE 1=1")
         args = []
         if history_id is not None:
             sql += " AND history_ordinal=?"
             args.append(history_id)
-        sql += " ORDER BY rowid"
+        sql += " ORDER BY f.rowid"
         return [r[0] for r in self.conn.execute(sql, args).fetchall()]
 
     def intention_map_rows(self, history_id=None):
@@ -345,13 +371,16 @@ class QatenaTestCase(unittest.TestCase):
         equal the request that minted its anchor main row."""
         if getattr(self, "_sidecar", None) is None:
             return []
-        sql = ("SELECT write_id FROM hist.historical_chain_intention_map "
-               "WHERE 1=1")
+        # walk-2 op 4: ordinal storage + registry JOIN-RENDER of the uuid
+        # string (the open_item-family precedent).
+        sql = ("SELECT u.uuid FROM hist.historical_chain_intention_map f "
+               "JOIN hist.historical_uuids u "
+               "ON u.uuid_ordinal = f.write_uuid_ordinal WHERE 1=1")
         args = []
         if history_id is not None:
             sql += " AND history_ordinal=?"
             args.append(history_id)
-        sql += " ORDER BY rowid"
+        sql += " ORDER BY f.rowid"
         return [r[0] for r in self.conn.execute(sql, args).fetchall()]
 
     def intention_moves_rows(self, history_id=None):
@@ -369,13 +398,18 @@ class QatenaTestCase(unittest.TestCase):
         called."""
         if getattr(self, "_sidecar", None) is None:
             return []
-        sql = ("SELECT history_ordinal, write_id, chain_id, to_intention_id "
-               "FROM hist.historical_intention_moves WHERE 1=1")
+        # walk-2 op 4: the table stores write_uuid_ordinal -- JOIN-RENDER
+        # the uuid string under the write_id slot (consumers pin the
+        # responses' write_id strings -- the op 3 precedent).
+        sql = ("SELECT m.history_ordinal, u.uuid, m.chain_id, m.to_intention_id "
+               "FROM hist.historical_intention_moves m "
+               "JOIN hist.historical_uuids u "
+               "ON u.uuid_ordinal = m.write_uuid_ordinal WHERE 1=1")
         args = []
         if history_id is not None:
-            sql += " AND history_ordinal=?"
+            sql += " AND m.history_ordinal=?"
             args.append(history_id)
-        sql += " ORDER BY rowid"
+        sql += " ORDER BY m.rowid"
         return [tuple(r) for r in
                 self.conn.execute(sql, args).fetchall()]
 
@@ -385,13 +419,16 @@ class QatenaTestCase(unittest.TestCase):
         equal the request that minted its anchor main row."""
         if getattr(self, "_sidecar", None) is None:
             return []
-        sql = ("SELECT write_id FROM hist.historical_intention_moves "
-               "WHERE 1=1")
+        # walk-2 op 4: ordinal storage + registry JOIN-RENDER of the uuid
+        # string (the open_item-family precedent).
+        sql = ("SELECT u.uuid FROM hist.historical_intention_moves f "
+               "JOIN hist.historical_uuids u "
+               "ON u.uuid_ordinal = f.write_uuid_ordinal WHERE 1=1")
         args = []
         if history_id is not None:
             sql += " AND history_ordinal=?"
             args.append(history_id)
-        sql += " ORDER BY rowid"
+        sql += " ORDER BY f.rowid"
         return [r[0] for r in self.conn.execute(sql, args).fetchall()]
 
     def chain_header_family_rows(self, history_id=None):
@@ -430,13 +467,16 @@ class QatenaTestCase(unittest.TestCase):
         equal the request that minted its anchor main row."""
         if getattr(self, "_sidecar", None) is None:
             return []
-        sql = ("SELECT write_id FROM hist.historical_chains "
-               "WHERE 1=1")
+        # walk-2 op 4: ordinal storage + registry JOIN-RENDER of the uuid
+        # string (the open_item-family precedent).
+        sql = ("SELECT u.uuid FROM hist.historical_chains f "
+               "JOIN hist.historical_uuids u "
+               "ON u.uuid_ordinal = f.write_uuid_ordinal WHERE 1=1")
         args = []
         if history_id is not None:
             sql += " AND history_ordinal=?"
             args.append(history_id)
-        sql += " ORDER BY rowid"
+        sql += " ORDER BY f.rowid"
         return [r[0] for r in self.conn.execute(sql, args).fetchall()]
 
     def blade_family_rows(self, history_id=None):
@@ -473,13 +513,16 @@ class QatenaTestCase(unittest.TestCase):
         equal the request that minted its anchor main row."""
         if getattr(self, "_sidecar", None) is None:
             return []
-        sql = ("SELECT write_id FROM hist.historical_blades "
-               "WHERE 1=1")
+        # walk-2 op 4: ordinal storage + registry JOIN-RENDER of the uuid
+        # string (the open_item-family precedent).
+        sql = ("SELECT u.uuid FROM hist.historical_blades f "
+               "JOIN hist.historical_uuids u "
+               "ON u.uuid_ordinal = f.write_uuid_ordinal WHERE 1=1")
         args = []
         if history_id is not None:
             sql += " AND history_ordinal=?"
             args.append(history_id)
-        sql += " ORDER BY rowid"
+        sql += " ORDER BY f.rowid"
         return [r[0] for r in self.conn.execute(sql, args).fetchall()]
 
     def reblade_family_rows(self, history_id=None):
@@ -518,13 +561,16 @@ class QatenaTestCase(unittest.TestCase):
         equal the request that minted its anchor main row."""
         if getattr(self, "_sidecar", None) is None:
             return []
-        sql = ("SELECT write_id FROM hist.historical_reblades "
-               "WHERE 1=1")
+        # walk-2 op 4: ordinal storage + registry JOIN-RENDER of the uuid
+        # string (the open_item-family precedent).
+        sql = ("SELECT u.uuid FROM hist.historical_reblades f "
+               "JOIN hist.historical_uuids u "
+               "ON u.uuid_ordinal = f.write_uuid_ordinal WHERE 1=1")
         args = []
         if history_id is not None:
             sql += " AND history_ordinal=?"
             args.append(history_id)
-        sql += " ORDER BY rowid"
+        sql += " ORDER BY f.rowid"
         return [r[0] for r in self.conn.execute(sql, args).fetchall()]
 
     def ruling_family_rows(self, history_id=None):
@@ -567,13 +613,16 @@ class QatenaTestCase(unittest.TestCase):
         equal the request that minted its anchor main row."""
         if getattr(self, "_sidecar", None) is None:
             return []
-        sql = ("SELECT write_id FROM hist.historical_rulings "
-               "WHERE 1=1")
+        # walk-2 op 4: ordinal storage + registry JOIN-RENDER of the uuid
+        # string (the open_item-family precedent).
+        sql = ("SELECT u.uuid FROM hist.historical_rulings f "
+               "JOIN hist.historical_uuids u "
+               "ON u.uuid_ordinal = f.write_uuid_ordinal WHERE 1=1")
         args = []
         if history_id is not None:
             sql += " AND history_ordinal=?"
             args.append(history_id)
-        sql += " ORDER BY rowid"
+        sql += " ORDER BY f.rowid"
         return [r[0] for r in self.conn.execute(sql, args).fetchall()]
 
     def reblades(self, **where):
