@@ -416,13 +416,19 @@ class QatenaTestCase(unittest.TestCase):
         (ruled 2026-12-05). Empty when attach_sidecar was never called."""
         if getattr(self, "_sidecar", None) is None:
             return []
+        # read through vHistorical_blades (the `v<Table>` view
+        # convention, user ruling 2026-12-19; the reblade-pass
+        # precedent): the sidecar view denormalizes the body ordinal
+        # back to the freeform register's TEXT value. Views carry no
+        # rowid; the family PK is a rowid alias, so ordering by
+        # history_ordinal reproduces insertion order.
         sql = ("SELECT history_ordinal, chain_id, blade_id, blade_body, "
-               "reordered FROM hist.historical_blades WHERE 1=1")
+               "reordered FROM hist.vHistorical_blades WHERE 1=1")
         args = []
         if history_id is not None:
             sql += " AND history_ordinal=?"
             args.append(history_id)
-        sql += " ORDER BY rowid"
+        sql += " ORDER BY history_ordinal"
         return [tuple(r) for r in
                 self.conn.execute(sql, args).fetchall()]
 

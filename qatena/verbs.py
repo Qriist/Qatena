@@ -398,8 +398,9 @@ def _mint_events(conn, write_id, tx):
         # the blade family (visit 5) -- `blade / insert`, `blade /
         # edit`, `blade / move`, `blade / delete` ->
         # historical_blades (the live-row mirror: chain_id +
-        # blade_id + blade_body + the reordered flag -- every claiming
-        # row gets exactly one family row, PK 1:1); the ruling family
+        # blade_id + blade_body_ordinal -- walk 1 pass 2: the body
+        # rides historical_freeform -- + the reordered flag; every
+        # claiming row gets exactly one family row, PK 1:1); the ruling family
         # (visit 7) -- `ruling / put` CONTENT rows (field 'name') ->
         # historical_rulings (ruling_name / state / ruling_body -- the wide
         # snapshot); `ruling / put` EDGE rows (field 'ruled-at' -- the
@@ -465,7 +466,7 @@ def _mint_events(conn, write_id, tx):
                 conn.execute(
                     "INSERT INTO hist.historical_blades "
                     "(history_ordinal, write_id, chain_id, blade_id, "
-                    "blade_body, reordered) VALUES (?, ?, ?, ?, ?, ?)",
+                    "blade_body_ordinal, reordered) VALUES (?, ?, ?, ?, ?, ?)",
                     (hid, write_id, *family))
             elif op in (_op_token("reblade_put"),
                         _op_token("reblade_delete")):
@@ -1577,7 +1578,9 @@ def _h_blade_insert(conn, args, tx):
     reordered = index < count
     idx = len(tx.revisions)
     _rev(tx, bid, "text", None, text)
-    tx.families[idx] = (cid, bid, text, int(reordered))
+    # walk 1 pass 2: the body rides historical_freeform as a verb-aware
+    # ordinal (the reblade pass's note_ordinal precedent)
+    tx.families[idx] = (cid, bid, _freeform_ordinal(conn, text), int(reordered))
     ids = [b["id"] for b in ordered]
     if reordered:
         ids.insert(index, bid)
@@ -1663,7 +1666,8 @@ def _h_blade_edit(conn, args, tx):
         # family row (visit 5, ruled 2026-12-07): edit ALWAYS mints a
         # history row + a family row -- "nothing changes except text
         # value". reordered is always 0 (no order axis in an edit).
-        tx.families[idx] = (cid, bid, text, 0)
+        # walk 1 pass 2: the body rides historical_freeform.
+        tx.families[idx] = (cid, bid, _freeform_ordinal(conn, text), 0)
         conn.execute(
             "UPDATE chains SET updated = ? WHERE chain_id = ?", (tx.now, cid))
     pos = conn.execute(
@@ -1753,7 +1757,8 @@ def _h_blade_move(conn, args, tx):
                 (dst_cid, bid, index),
             )
         conn.execute("UPDATE chains SET updated = ? WHERE chain_id = ?", (tx.now, dst_cid))
-        tx.families[idx] = (dst_cid, bid, row["blade_body"],
+        # walk 1 pass 2: the post-move body rides historical_freeform.
+        tx.families[idx] = (dst_cid, bid, _freeform_ordinal(conn, row["blade_body"]),
                             int(src_shift or dst_shift))
         if touched:
             tx.snapshot_order(conn, touched)
@@ -1768,7 +1773,8 @@ def _h_blade_move(conn, args, tx):
         # a post-J1 same-chain move ALWAYS shifts at least one existing
         # blade (index != the blade's current position) -- genuine
         # rebuild, reordered=1 (the shift gate's same-chain leg).
-        tx.families[idx] = (dst_cid, bid, row["blade_body"], 1)
+        # walk 1 pass 2: the post-move body rides historical_freeform.
+        tx.families[idx] = (dst_cid, bid, _freeform_ordinal(conn, row["blade_body"]), 1)
         dst_ids = [b for b in pre_src if b != bid]
         dst_ids.insert(index, bid)
         _rebuild_order(conn, dst_cid, dst_ids)
@@ -1824,8 +1830,10 @@ def _h_blade_delete(conn, args, tx):
     # family row (visit 5, ruled 2026-12-07): delete mints its family row
     # SPECIFICALLY for the reorder flag; the text slot carries the DYING
     # text (the lossless copy stands in the blade's own insert/edit rows
-    # -- a blade cannot be deleted without one).
-    tx.families[idx] = (cid, bid, row["blade_body"], int(reordered))
+    # -- a blade cannot be deleted without one). walk 1 pass 2: the
+    # dying text rides historical_freeform as a verb-aware ordinal.
+    tx.families[idx] = (cid, bid, _freeform_ordinal(conn, row["blade_body"]),
+                        int(reordered))
     remaining = [b["id"] for b in _ordered_blades(conn, cid)]
     if reordered:
         _rebuild_order(conn, cid, remaining)

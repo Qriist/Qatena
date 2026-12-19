@@ -615,24 +615,34 @@ class SidecarDdl(unittest.TestCase):
     def test_historical_blades_columns(self):
         # the blade family table (Phase 2 visit 5, ruled 2026-12-07):
         # the live blades value-address mirror -- the endpoints +
-        # the text + the reordered flag; every claiming blade history
-        # row gets exactly one family row
+        # the reordered flag; every claiming blade history row gets
+        # exactly one family row. The body moved to an ordinal
+        # (content normalization walk 1, pass 2, ruled 2026-12-19):
+        # blade_body -> blade_body_ordinal riding the existing
+        # historical_freeform register; NO FK -- the history-car rule
         cols = {r["name"]: r["type"] for r in self.conn.execute(
             "PRAGMA table_info(historical_blades)")}
         self.assertEqual(
             list(cols),
             ["history_ordinal", "write_id", "chain_id", "blade_id",
-             "blade_body", "reordered"])
+             "blade_body_ordinal", "reordered"])
         self.assertEqual(cols["write_id"], "TEXT(36)")
         self.assertEqual(cols["chain_id"], "TEXT(36)")
         self.assertEqual(cols["blade_id"], "TEXT(36)")
+        self.assertEqual(cols["blade_body_ordinal"], "INTEGER")
         notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
             "PRAGMA table_info(historical_blades)")}
         self.assertEqual(notnull["write_id"], 1)
         self.assertEqual(notnull["chain_id"], 1)
         self.assertEqual(notnull["blade_id"], 1)
-        self.assertEqual(notnull["blade_body"], 1)
+        self.assertEqual(notnull["blade_body_ordinal"], 1)
         self.assertEqual(notnull["reordered"], 1)
+        # blade_body_ordinal carries NO FK (verb-aware -- the
+        # history-car rule)
+        sql = self.conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' "
+            "AND name = 'historical_blades'").fetchone()["sql"]
+        self.assertNotIn("REFERENCES historical_freeform", sql)
 
     def test_historical_blades_pk_and_fk(self):
         # history_ordinal is the PK (1:1 with the claiming history row) and

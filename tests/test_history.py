@@ -217,14 +217,20 @@ class Base(unittest.TestCase):
         the anchor history_ordinal."""
         conn = db.connect(self.sidecar_path(key))
         try:
+            # read through vHistorical_blades (the `v<Table>` view
+            # convention, user ruling 2026-12-19; the reblade-pass
+            # precedent): the view denormalizes the body ordinal back
+            # to the freeform register's TEXT value. Views carry no
+            # rowid; the family PK is a rowid alias, so ordering by
+            # history_ordinal reproduces insertion order.
             sql = ("SELECT history_ordinal, chain_id, blade_id, blade_body, "
-                   "reordered FROM historical_blades WHERE 1=1")
+                   "reordered FROM vHistorical_blades WHERE 1=1")
             args = []
             if history_id is not None:
                 sql += " AND history_ordinal=?"
                 args.append(history_id)
             return [tuple(r) for r in conn.execute(
-                sql + " ORDER BY rowid", args).fetchall()]
+                sql + " ORDER BY history_ordinal", args).fetchall()]
         finally:
             conn.close()
 

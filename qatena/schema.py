@@ -591,14 +591,34 @@ FROM historical_open_items f JOIN historical_open_item_states k
     # merge = full automatic append -- deterministic from the verb).
     # No history_refs mirror (the family-table precedent); the table
     # sits outside the full-bijection subject set.
+    # blade_body_ordinal (content-normalization walk 1, pass 2, ruled
+    # 2026-12-19): the body text rides historical_freeform as a
+    # VERB-AWARE ordinal (the reblade pass's note_ordinal precedent).
+    # NOT NULL: every blade verb carries the text -- insert / edit (the
+    # post-image), move (the post-move body), delete (the dying text,
+    # preserved losslessly here per the visit-5 ruling). PK0 lives in
+    # the convention (a cleared value would mint ordinal 0) but blade
+    # text has no clear path, so the register always holds a real
+    # value. NO FK (the history-car rule). The view (vHistorical_blades)
+    # denormalizes the ordinal back to text for the check surfaces.
     """CREATE TABLE IF NOT EXISTS historical_blades (
     history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
     write_id   TEXT(36) NOT NULL,
     chain_id   TEXT(36) NOT NULL,
     blade_id   TEXT(36) NOT NULL,
-    blade_body TEXT NOT NULL,
+    blade_body_ordinal INTEGER NOT NULL,
     reordered  INTEGER NOT NULL DEFAULT 0
 )""",
+    # The view convention (user ruling 2026-12-19): `v<Table>` -- the
+    # denormalized CHECK/REVIEW surface (the battery's family checks
+    # read the view; the pins stay value-shaped). NO stripping aliases;
+    # the rendering column keeps the pre-normalization name (blade_body)
+    # -- the vHistorical_reblades precedent.
+    """CREATE VIEW IF NOT EXISTS vHistorical_blades AS
+SELECT f.history_ordinal, f.write_id, f.chain_id, f.blade_id,
+  fr.freeform_text AS blade_body, f.reordered
+FROM historical_blades f
+LEFT JOIN historical_freeform fr ON fr.freeform_ordinal = f.blade_body_ordinal""",
     # Phase 2 visit 6 (the reblade family, ruled 2026-12-09): the FLOOR
     # shape for ALL reblades -- the basic family first (rulings have
     # extra rules attached but are fundamentally reblades; their own

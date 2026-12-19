@@ -497,6 +497,8 @@ Convention home: §3.17 "Response keys vs storage columns."
 
 **Content normalization — the two-walk plan + walk 1 pass 1 (user rulings 2026-12-19): the reblade pass.** CONTENT NORMALIZATION runs as two walks, each type-driven, walking every family per family. Walk 1 = the FREEFORM type (sidecar-only; live content stays raw — user: "Qatena isn't about filling in structured forms; rather, the goal is freeform note taking"); walk 2 = the UUID type (both dbs). Freeform walk FIRST; uuid leg LAST ("Don't mix. We'll want to do the uuid leg last as that touches more integral stuff"). Walk 1 family order: reblade → blade → intention → chain → open_item → ruling. The VAMBRACE family is EXCLUDED — deliberate exception (user: "There's scant few rows that get recorded and it just complicates things"). History rows' value slots (`field` / `old_val` / `new_val`) are IGNORED: "ignore them. They carry nothing useful and will be dropped soon." The freeform leg: a SINGLE `historical_freeform` register ("the history db is append-only and mostly lax on constraints, it's sufficient to use a single historical_freeform register for everything"), values = "essentially ANYTHING the user passes" (names + bodies + notes + saga); PK0 semantics (the visit-2 record): cleared = 0, absent = NULL; it is a RAW table ("what pattern??? it's a raw table" — no standalone register pass; born with walk 1's first family). **WALK 1 PASS 1 (the reblade pass) BUILT** (§3.17 DDLs): (1) `historical_freeform (freeform_ordinal INTEGER PRIMARY KEY, freeform_text TEXT NOT NULL UNIQUE)` — no FK; (2) `historical_uuids (uuid_ordinal INTEGER PRIMARY KEY, uuid TEXT NOT NULL UNIQUE)` — no FK, born NOW for the move-note datum; walk 2 extends it (the live `uuids` register — user: "No need to make it complicated. the uuid table can be `uuids`, with `uuid_ordinal` and `uuid` columns" — per-db like the lookup tables; lockstep birth registration arrives in walk 2; on-demand INSERT OR IGNORE registration keeps assignments consistent meanwhile); (3) `historical_reblades.note TEXT` → `note_ordinal INTEGER` — NO FK (user: "There's zero reason to use FKs in the history car so zero reason to constraint a verb-aware ordinal"), POLYMORPHIC: reblade rows → the freeform register; moved ruled-at rows (`ruling / move` + the split's move dispositions) → the uuid registry (user: "The note_ordinal will point at historical_uuids for moved ruled-at reblades"); PK0: cleared = 0, absent = NULL; remove / clone / detach / rescue rows stay NULL; (4) `vHistorical_reblades` extended with op-aware CASE resolution; (5) verbs.py gained the verb-aware resolvers `_freeform_ordinal` / `_uuid_ordinal` (registration INSERT OR IGNORE + lookup; per-vambrace caches; the `_hist_attached` guard → None on bare conns). VERB-AWARE ORDINAL: the ordinal is assigned by the VERB at write time (vs seeded register values) — replay is verb-aware. Gate protocol: the full suite + stress seeds 999 / 862065475 + battery 88/88 + ref suite 81 (in flight at this entry's write time).
 
+**WALK 1 PASS 2 (the blade pass) BUILT** (§3.17 DDLs): the blade family's freeform content surface is EXACTLY ONE thing — the body text (chain_id / blade_id are entity references — walk 2's uuid leg; `reordered` is a 0/1 flag, not freeform; live content stays raw — walk 1 is sidecar-only; NO new registers — the body rides the EXISTING `historical_freeform`). (1) `historical_blades.blade_body TEXT NOT NULL` → `blade_body_ordinal INTEGER NOT NULL` — NO FK (the history-car rule), the verb-aware ordinal via `_freeform_ordinal` (the reblade pass's `note_ordinal` precedent); the PK0 convention is documented but blade text has no clear path, so the register always holds a real value. Capture sites: insert (the new text), edit (the post-image), move (both branches — the post-move body), delete (the dying text, preserved losslessly per the visit-5 ruling — the ruling's substance stands, its storage changed). (2) NEW view `vHistorical_blades` (sidecar) denormalizes the ordinal → `fr.freeform_text AS blade_body` — the rendering column keeps the pre-normalization name (the `vHistorical_reblades` precedent; NO stripping aliases). (3) The family-dispatch INSERT column list re-pointed `blade_body` → `blade_body_ordinal`. The API boundary is UNCHANGED — `blade_insert` / `blade_edit`'s `text` param stays a string VALUE. Gate protocol: the full suite + stress seeds 999 / 862065475 + battery 88/88 + ref suite 81 (in flight at this entry's write time).
+
 *The `terms` space is dropped (5 item 4, RESOLVED): entryless chains + stratum intentions replace it — see §5 item 4.*
 
 **Freeform tracking.** `open_items` carries seven NULL-defaulted
@@ -1322,14 +1324,39 @@ CREATE TABLE IF NOT EXISTS historical_chains (
 -- chain_merge bypass this table entirely (replay-side: split = full
 -- automatic rewrite, merge = full automatic append). No history_refs
 -- mirror; outside the full-bijection subject set.
+-- Content normalization (walk 1, pass 2; user rulings 2026-12-19):
+-- the body text rides historical_freeform as a VERB-AWARE ordinal --
+-- `blade_body_ordinal INTEGER NOT NULL`, NO FK (the history-car
+-- rule; the reblade pass's `note_ordinal` precedent). The blade
+-- family's freeform content surface is EXACTLY the body: chain_id /
+-- blade_id are entity references (walk 2's uuid leg), `reordered` is
+-- a 0/1 flag. PK0 lives in the convention (a cleared value would
+-- mint ordinal 0) but blade text has no clear path, so the register
+-- always holds a real value. Captures: insert / edit (the
+-- post-image) / move (both branches, the post-move body) / delete
+-- (the DYING text -- preserved losslessly per the visit-5 ruling;
+-- the ruling's substance stands, its storage changed).
 CREATE TABLE IF NOT EXISTS historical_blades (
   history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
   write_id   TEXT(36) NOT NULL,
   chain_id   TEXT(36) NOT NULL,
   blade_id   TEXT(36) NOT NULL,
-  blade_body TEXT NOT NULL,
+  blade_body_ordinal INTEGER NOT NULL,
   reordered  INTEGER NOT NULL DEFAULT 0
 );
+
+-- The view convention (user ruling 2026-12-19) extends to the blade
+-- family (walk 1, pass 2): vHistorical_blades denormalizes the body
+-- ordinal back to its register TEXT -- the rendering column keeps the
+-- pre-normalization name `blade_body` (the vHistorical_reblades
+-- precedent; NO stripping aliases -- `blade_body` IS the
+-- disambiguated name). The CHECK/REVIEW surfaces read the view;
+-- production rendering keeps the register JOIN shape.
+CREATE VIEW IF NOT EXISTS vHistorical_blades AS
+SELECT f.history_ordinal, f.write_id, f.chain_id, f.blade_id,
+  fr.freeform_text AS blade_body, f.reordered
+FROM historical_blades f
+LEFT JOIN historical_freeform fr ON fr.freeform_ordinal = f.blade_body_ordinal;
 
 -- Phase 2 visit 6 (the reblade family, ruled 2026-12-09): the FLOOR shape
 -- for ALL reblades -- the basic family first (rulings have extra rules
@@ -1574,7 +1601,10 @@ riding the row (the name derivable from the last snapshot)). Visit 5
 `blade / move`, `blade / delete` → `historical_blades` (the live
 blades value-address mirror + the `reordered` flag; EVERY claiming
 row gets exactly one family row — "the blade family uses the blade
-tables"). The twin (historical_blade_order) is SHIFT-GATED as of this
+tables"). The body slot is `blade_body_ordinal` since content
+normalization walk 1, pass 2 (user rulings 2026-12-19 -- the body rides
+`historical_freeform`, NO FK; the view `vHistorical_blades`
+denormalizes back to `blade_body`). The twin (historical_blade_order) is SHIFT-GATED as of this
 visit: it fires only on genuine rebuilds (an existing blade's slot
 position changed) — tail appends / tail deletes / tail landings write
 zero order rows (Option B's "a write that changes no order writes
@@ -1732,13 +1762,14 @@ modifies no in-scope row mints nothing — a true no-op is not an event.
   rows, outgoing reblades) mints nothing — incoming reblades are
   preserved + reported.
 - **`blade_insert`** — the blade row (STAMPED, visit 5) + its
-  `historical_blades` family row (chain_id, blade_id, the new text,
-  `reordered`); the autolink `name-ref` mints mint nothing — replay re-fires
+  `historical_blades` family row (chain_id, blade_id, the new text —
+  as its `blade_body_ordinal` since walk 1 pass 2, user rulings
+  2026-12-19 — `reordered`); the autolink `name-ref` mints mint nothing — replay re-fires
   the blade write and re-derives them. The twin fires ONLY for a mid-chain
   insert (an existing blade's slot shifts); a tail append writes ZERO order
   rows (the shift gate, ruled 2026-12-07).
 - **`blade_edit`** — the blade row (STAMPED) + the family row (the
-  post-text, `reordered` always 0 — "nothing changes except text value");
+  post-text — as its `blade_body_ordinal` —, `reordered` always 0 — "nothing changes except text value");
   a STATE-CHANGING identical-text edit (stale-ref reconciliation only)
   claims its row in the O1 shape AND its family row. The autolink mints +
   stale removals mint nothing. No order axis: the twin never fires.
@@ -1746,13 +1777,14 @@ modifies no in-scope row mints nothing — a true no-op is not an event.
   `blade / move`; a same-chain reposition = the same row in the O1 shape. A
   same-chain move to the blade's current position is a TRUE NO-OP: zero
   rows, zero snapshots, no `updated` bump. The family row carries the
-  DESTINATION chain + the text + `reordered`; the twin fires per side only
+  DESTINATION chain + the text (as its `blade_body_ordinal`) +
+  `reordered`; the twin fires per side only
   on a genuine shift (source departure not from the source's tail, or a
   landing that is not the destination's tail) — a tail→tail move writes
   ZERO order rows.
 - **`blade_delete`** — one forensic row (STAMPED — op + uuid only; the
   dying text no longer rides the row) + the family row (the DYING text —
-  minted specifically for the reorder flag; the lossless text copy stands
+  as its `blade_body_ordinal` since walk 1 pass 2 — minted specifically for the reorder flag; the lossless text copy stands
   in the blade's own insert/edit rows); `reordered` = 1 iff the blade was
   NOT at its chain's tail (mid-chain delete: the twin fires; tail delete:
   ZERO order rows). The cascade (outgoing reblades) mints nothing.
@@ -1994,7 +2026,7 @@ funnel); the views `vRulings` / `vHistorical_rulings` expose `ruling_state` AS-I
 NO-stripping rule travels); the API boundary is UNCHANGED (the response key `state`,
 the tool param `state=` on values, the mint default `active`, the plain-value/
 no-state-machine guards — value-level). THE NORMALIZATION SEQUENCE IS COMPLETE
-(all three legs: reblades pass 0, open_item pass 1, ruling pass 2). See §2. CONTENT NORMALIZATION walk 1, pass 1 (user rulings 2026-12-19): `historical_reblades.note` -> `note_ordinal` (polymorphic -- `historical_freeform` for reblade rows, `historical_uuids` for moved ruled-at rows; NO FK -- the history-car rule); the API boundary is UNCHANGED -- `reblade_put`'s `note` param stays a string VALUE and the `note` rendering is unaffected (the CHECK surface `vHistorical_reblades` resolves op-aware).
+(all three legs: reblades pass 0, open_item pass 1, ruling pass 2). See §2. CONTENT NORMALIZATION walk 1, pass 1 (user rulings 2026-12-19): `historical_reblades.note` -> `note_ordinal` (polymorphic -- `historical_freeform` for reblade rows, `historical_uuids` for moved ruled-at rows; NO FK -- the history-car rule); the API boundary is UNCHANGED -- `reblade_put`'s `note` param stays a string VALUE and the `note` rendering is unaffected (the CHECK surface `vHistorical_reblades` resolves op-aware). CONTENT NORMALIZATION walk 1, pass 2 (user rulings 2026-12-19): `historical_blades.blade_body` -> `blade_body_ordinal` (the body rides `historical_freeform` -- NO FK -- the history-car rule); the API boundary is UNCHANGED -- `blade_insert` / `blade_edit`'s `text` param stays a string VALUE, and the rendering column keeps the name `blade_body` via the `vHistorical_blades` view's alias.
 
 No live state in the response: current state is `get`'s single plane, and this
 shape carries no `include_live`.
