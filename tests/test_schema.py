@@ -542,16 +542,30 @@ class SidecarDdl(unittest.TestCase):
         # the intention-entity family table (Phase 2 visit 3, ruled
         # 2026-12-06): the wide snapshot -- intention_name + no_autolink are the
         # row's ENTIRE content surface; the subject uuid rides the
-        # anchor row ("derived on the JOIN walk"), so no intention_id
+        # anchor row ("derived on the JOIN walk"), so no intention_id.
+        # The name moved to an ordinal (content normalization walk 1,
+        # pass 3, ruled 2026-12-19): intention_name ->
+        # intention_name_ordinal riding the existing historical_freeform
+        # register; NO FK -- the history-car rule
         cols = {r["name"]: r["type"] for r in self.conn.execute(
             "PRAGMA table_info(historical_intentions)")}
         self.assertEqual(
-            list(cols), ["history_ordinal", "write_id", "intention_name", "no_autolink"])
+            list(cols),
+            ["history_ordinal", "write_id", "intention_name_ordinal",
+             "no_autolink"])
+        self.assertEqual(cols["write_id"], "TEXT(36)")
+        self.assertEqual(cols["intention_name_ordinal"], "INTEGER")
         notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
             "PRAGMA table_info(historical_intentions)")}
         self.assertEqual(notnull["write_id"], 1)
-        self.assertEqual(notnull["intention_name"], 1)
+        self.assertEqual(notnull["intention_name_ordinal"], 1)
         self.assertEqual(notnull["no_autolink"], 1)
+        # intention_name_ordinal carries NO FK (verb-aware -- the
+        # history-car rule)
+        sql = self.conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' "
+            "AND name = 'historical_intentions'").fetchone()["sql"]
+        self.assertNotIn("REFERENCES historical_freeform", sql)
 
     def test_historical_intentions_pk_and_fk(self):
         # history_ordinal is the PK (1:1 with the claiming history row) and

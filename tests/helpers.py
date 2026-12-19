@@ -250,11 +250,11 @@ class QatenaTestCase(unittest.TestCase):
 
     def intention_family_rows(self, history_id=None):
         """The sidecar's historical_intentions rows as
-        (history_ordinal, intention_name, no_autolink) in rowid (insertion) order --
-        the Phase 2 visit 3 family rows (ruled 2026-12-06, wide
-        snapshot): the COMPLETE POST-PUT image of the claimed
-        intentions row's ENTIRE content surface (intention_name +
-        no_autolink; the subject uuid rides the anchor row -- "derived
+        (history_ordinal, intention_name, no_autolink) in
+        (insertion) order -- the Phase 2 visit 3 family rows (ruled
+        2026-12-06, wide snapshot): the COMPLETE POST-PUT image of the
+        claimed intentions row's ENTIRE content surface (intention_name
+        + no_autolink; the subject uuid rides the anchor row -- "derived
         on the JOIN walk", so the table carries no intention_id), 1:1
         with the claiming main row via the history_ordinal PK. The double
         anchor's second half (the request's write_id) is a regular
@@ -263,13 +263,19 @@ class QatenaTestCase(unittest.TestCase):
         attach_sidecar was never called."""
         if getattr(self, "_sidecar", None) is None:
             return []
+        # read through vHistorical_intentions (the `v<Table>` view
+        # convention, user ruling 2026-12-19; the blade-pass precedent):
+        # the sidecar view denormalizes the name ordinal back to the
+        # freeform register's TEXT value. Views carry no rowid; the
+        # family PK is a rowid alias, so ordering by history_ordinal
+        # reproduces insertion order.
         sql = ("SELECT history_ordinal, intention_name, no_autolink "
-               "FROM hist.historical_intentions WHERE 1=1")
+               "FROM hist.vHistorical_intentions WHERE 1=1")
         args = []
         if history_id is not None:
             sql += " AND history_ordinal=?"
             args.append(history_id)
-        sql += " ORDER BY rowid"
+        sql += " ORDER BY history_ordinal"
         return [tuple(r) for r in
                 self.conn.execute(sql, args).fetchall()]
 

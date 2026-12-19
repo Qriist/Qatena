@@ -499,6 +499,8 @@ Convention home: §3.17 "Response keys vs storage columns."
 
 **WALK 1 PASS 2 (the blade pass) BUILT** (§3.17 DDLs): the blade family's freeform content surface is EXACTLY ONE thing — the body text (chain_id / blade_id are entity references — walk 2's uuid leg; `reordered` is a 0/1 flag, not freeform; live content stays raw — walk 1 is sidecar-only; NO new registers — the body rides the EXISTING `historical_freeform`). (1) `historical_blades.blade_body TEXT NOT NULL` → `blade_body_ordinal INTEGER NOT NULL` — NO FK (the history-car rule), the verb-aware ordinal via `_freeform_ordinal` (the reblade pass's `note_ordinal` precedent); the PK0 convention is documented but blade text has no clear path, so the register always holds a real value. Capture sites: insert (the new text), edit (the post-image), move (both branches — the post-move body), delete (the dying text, preserved losslessly per the visit-5 ruling — the ruling's substance stands, its storage changed). (2) NEW view `vHistorical_blades` (sidecar) denormalizes the ordinal → `fr.freeform_text AS blade_body` — the rendering column keeps the pre-normalization name (the `vHistorical_reblades` precedent; NO stripping aliases). (3) The family-dispatch INSERT column list re-pointed `blade_body` → `blade_body_ordinal`. The API boundary is UNCHANGED — `blade_insert` / `blade_edit`'s `text` param stays a string VALUE. Gate protocol: the full suite + stress seeds 999 / 862065475 + battery 88/88 + ref suite 81 (in flight at this entry's write time).
 
+**WALK 1 PASS 3 (the intention pass) BUILT** (§3.17 DDLs): the intention family's freeform content surface is EXACTLY ONE thing — the name (`intention_id` is an entity reference — walk 2's uuid leg; `no_autolink` is a 0/1 flag, not freeform; live content stays raw — walk 1 is sidecar-only; NO new registers — the name rides the EXISTING `historical_freeform`). (1) `historical_intentions.intention_name TEXT NOT NULL` -> `intention_name_ordinal INTEGER NOT NULL` — NO FK (the history-car rule), the verb-aware ordinal via `_freeform_ordinal` (the blade pass's `blade_body_ordinal` precedent). Seven capture sites: the verb's fresh + O1 rows, the chain_put / chain_split ride-along fresh + O1, the rename post-image, the move fresh-destination ride-along, and the pen birth (the constant ORPHAN_PEN registers like any other value). (2) NEW view `vHistorical_intentions` (sidecar) denormalizes the ordinal -> `fr.freeform_text AS intention_name` — the rendering column keeps the pre-normalization name (the `vHistorical_blades` precedent; NO stripping aliases); `no_autolink` renders as-is. (3) The family-dispatch INSERT column list re-pointed `intention_name` -> `intention_name_ordinal`. The API boundary is UNCHANGED — the intention verb's `name` param stays a string VALUE. Gate protocol: the full suite + stress seeds 999 / 862065475 + battery 88/88 + ref suite 81 (in flight at this entry's write time).
+
 *The `terms` space is dropped (5 item 4, RESOLVED): entryless chains + stratum intentions replace it — see §5 item 4.*
 
 **Freeform tracking.** `open_items` carries seven NULL-defaulted
@@ -1219,7 +1221,7 @@ FROM historical_open_items f JOIN historical_open_item_states k
 -- the intention-entity family table (Phase 2 visit 3, ruled 2026-12-06;
 -- put + delete first): the COMPLETE POST-PUT image of the
 -- intentions row an `intention / put` claims - the wide SNAPSHOT
--- shape (visit 2's precedent): intention_name + no_autolink are the row's ENTIRE
+-- shape (visit 2's precedent): the name + no_autolink are the row's ENTIRE
 -- content surface; id / created / updated excluded (the anchor row
 -- carries the uuid and created), and the subject uuid is excluded too
 -- ("derived on the JOIN walk" - the family tables never repeat the
@@ -1236,12 +1238,35 @@ FROM historical_open_items f JOIN historical_open_item_states k
 -- request's UUIDv7 as a regular column (the double anchor). No history
 -- rows and no history_refs mirror -- the anchor is a pointer, not a
 -- claim; the table sits outside the full-bijection subject set.
+-- Content normalization (walk 1, pass 3; user rulings 2026-12-19):
+-- the name rides historical_freeform as a VERB-AWARE ordinal --
+-- `intention_name_ordinal INTEGER NOT NULL`, NO FK (the history-car
+-- rule; the blade pass's `blade_body_ordinal` precedent). The family's
+-- freeform content surface is EXACTLY the name: intention_id is an
+-- entity reference (walk 2's uuid leg), no_autolink is a 0/1 flag,
+-- NOT freeform. NOT NULL: every mint site carries the name -- the verb's
+-- fresh + O1 rows, the chain_put / chain_split ride-along fresh + O1,
+-- the rename post-image, the move fresh-destination ride-along, and the
+-- pen birth (the constant ORPHAN_PEN registers like any other value).
 CREATE TABLE IF NOT EXISTS historical_intentions (
   history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
   write_id   TEXT(36) NOT NULL,
-  intention_name TEXT NOT NULL,
+  intention_name_ordinal INTEGER NOT NULL,
   no_autolink INTEGER NOT NULL DEFAULT 0
 );
+
+-- The view convention (user ruling 2026-12-19) extends to the intention
+-- family (walk 1, pass 3): vHistorical_intentions denormalizes the name
+-- ordinal back to its register TEXT -- the rendering column keeps the
+-- pre-normalization name `intention_name` (the vHistorical_blades
+-- precedent; NO stripping aliases); no_autolink renders as-is. The
+-- CHECK/REVIEW surfaces read the view; production rendering keeps the
+-- register JOIN shape.
+CREATE VIEW IF NOT EXISTS vHistorical_intentions AS
+SELECT f.history_ordinal, f.write_id,
+  fr.freeform_text AS intention_name, f.no_autolink
+FROM historical_intentions f
+LEFT JOIN historical_freeform fr ON fr.freeform_ordinal = f.intention_name_ordinal;
 -- the membership-event family table (Phase 2 visit 3, ruled 2026-12-06;
 -- the detach visit + the attach op): the chain endpoint of every
 -- `intention / detach` AND `intention / attach` history row - the
@@ -1570,12 +1595,14 @@ their own shape-establishing visit). Visit 3 (ruled 2026-12-06; BUILT
 visit-3 extension; CONFIRMED by the user 2026-12-06 — the stamp flip
 landed in the confirmation pass): `intention / put` AND
 `intention / rename` → `historical_intentions` (the wide SNAPSHOT
-of the entity's ENTIRE content surface - intention_name + no_autolink; the
+of the entity's ENTIRE content surface - the name + no_autolink; the
 subject uuid is derived from the anchor -- "derived on the JOIN walk"
 -- so the table carries no intention_id; the chain_put / chain_split
 ride-along mints land there too, the family op; the rename's
-post-image -- the new name + the traveling flag -- rides the SAME
-table); `intention / detach` AND `intention / attach` →
+post-image -- the new name + the traveling flag -- rides the SAME\1table); the name slot is `intention_name_ordinal` since
+content normalization walk 1, pass 3 (user rulings 2026-12-19 -- the name
+rides `historical_freeform`, NO FK; the view `vHistorical_intentions`
+denormalizes back to `intention_name`); `intention / detach` AND `intention / attach` →
 `historical_chain_intention_map` (the chain endpoint -- the
 NON-subject endpoint; the subject is the intention, ruling 2026-12-06);
 `intention / move` → `historical_intention_moves` (the move's TWO
@@ -2026,7 +2053,7 @@ funnel); the views `vRulings` / `vHistorical_rulings` expose `ruling_state` AS-I
 NO-stripping rule travels); the API boundary is UNCHANGED (the response key `state`,
 the tool param `state=` on values, the mint default `active`, the plain-value/
 no-state-machine guards — value-level). THE NORMALIZATION SEQUENCE IS COMPLETE
-(all three legs: reblades pass 0, open_item pass 1, ruling pass 2). See §2. CONTENT NORMALIZATION walk 1, pass 1 (user rulings 2026-12-19): `historical_reblades.note` -> `note_ordinal` (polymorphic -- `historical_freeform` for reblade rows, `historical_uuids` for moved ruled-at rows; NO FK -- the history-car rule); the API boundary is UNCHANGED -- `reblade_put`'s `note` param stays a string VALUE and the `note` rendering is unaffected (the CHECK surface `vHistorical_reblades` resolves op-aware). CONTENT NORMALIZATION walk 1, pass 2 (user rulings 2026-12-19): `historical_blades.blade_body` -> `blade_body_ordinal` (the body rides `historical_freeform` -- NO FK -- the history-car rule); the API boundary is UNCHANGED -- `blade_insert` / `blade_edit`'s `text` param stays a string VALUE, and the rendering column keeps the name `blade_body` via the `vHistorical_blades` view's alias.
+(all three legs: reblades pass 0, open_item pass 1, ruling pass 2). See §2. CONTENT NORMALIZATION walk 1, pass 1 (user rulings 2026-12-19): `historical_reblades.note` -> `note_ordinal` (polymorphic -- `historical_freeform` for reblade rows, `historical_uuids` for moved ruled-at rows; NO FK -- the history-car rule); the API boundary is UNCHANGED -- `reblade_put`'s `note` param stays a string VALUE and the `note` rendering is unaffected (the CHECK surface `vHistorical_reblades` resolves op-aware). CONTENT NORMALIZATION walk 1, pass 2 (user rulings 2026-12-19): `historical_blades.blade_body` -> `blade_body_ordinal` (the body rides `historical_freeform` -- NO FK -- the history-car rule); the API boundary is UNCHANGED -- `blade_insert` / `blade_edit`'s `text` param stays a string VALUE, and the rendering column keeps the name `blade_body` via the `vHistorical_blades` view's alias. CONTENT NORMALIZATION walk 1, pass 3 (user rulings 2026-12-19): `historical_intentions.intention_name` -> `intention_name_ordinal` (the name rides `historical_freeform` -- NO FK -- the history-car rule); the API boundary is UNCHANGED -- the intention verb's `name` param / response key stays a string VALUE, and the rendering column keeps the name `intention_name` via the `vHistorical_intentions` view's alias.
 
 No live state in the response: current state is `get`'s single plane, and this
 shape carries no `include_live`.
@@ -2556,8 +2583,9 @@ put/rename/detach/attach/move/delete rows carry the stamp in their value slots
 (now `[PHASE 2][COMPLETE]` — the family CONFIRMED by the user
 2026-12-06) — the
 put's AND the rename's payload ride 1:1 in `historical_intentions`
-(the wide snapshot: intention_name + no_autolink -- the entity's entire content
-surface; the subject is derived from the anchor, so the table carries no
+(the wide snapshot: the name + no_autolink -- the entity's entire content surface (the
+name slot is `intention_name_ordinal` since walk 1, pass 3, user rulings
+2026-12-19); the subject is derived from the anchor, so the table carries no
 intention_id; the chain_put / chain_split ride-along mints land there
 too; the rename's post-image -- the new name + the traveling flag --
 rides the SAME table), the detach's AND the attach's chain endpoints ride

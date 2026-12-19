@@ -381,7 +381,9 @@ def _mint_events(conn, write_id, tx):
         # visit 2 `open_item / put` -> historical_open_items (the ten
         # content columns); visit 3 `intention / put` AND
         # `intention / rename` -> historical_intentions (name +
-        # no_autolink -- the row's entire content surface; ride-along
+        # no_autolink -- the row's entire content surface; walk 1
+        # pass 3: the name slot is intention_name_ordinal, riding
+        # historical_freeform; ride-along
         # mints land here too; the rename's post-image -- the new name
         # + the traveling flag -- rides the SAME table); `intention /
         # detach` AND `intention / attach` ->
@@ -419,7 +421,7 @@ def _mint_events(conn, write_id, tx):
                       _op_token("intention", "rename")):
                 conn.execute(
                     "INSERT INTO hist.historical_intentions "
-                    "(history_ordinal, write_id, intention_name, no_autolink) "
+                    "(history_ordinal, write_id, intention_name_ordinal, no_autolink) "
                     "VALUES (?, ?, ?, ?)",
                     (hid, write_id, *family))
             elif op in (_op_token("intention", "detach"),
@@ -967,7 +969,8 @@ def _intention_entries(conn, tx, intentions):
             # historical_intentions, anchored at flush.
             idx = len(tx.revisions)
             _rev(tx, sid, "name", None, name, op=_op_token("intention", "put"))
-            tx.families[idx] = (name, no_autolink or 0)
+            # walk 1 pass 3: the name rides historical_freeform
+            tx.families[idx] = (_freeform_ordinal(conn, name), no_autolink or 0)
             changed = True
         else:
             sid = row["intention_id"]
@@ -987,7 +990,8 @@ def _intention_entries(conn, tx, intentions):
                 idx = len(tx.revisions)
                 tx.revisions.append(
                     (_op_token("intention", "put"), sid, "name", name, name))
-                tx.families[idx] = (name, no_autolink)
+                # walk 1 pass 3: the name rides historical_freeform
+                tx.families[idx] = (_freeform_ordinal(conn, name), no_autolink)
                 changed = True
         if row is None:
             eff_flag = no_autolink or 0
@@ -3508,7 +3512,8 @@ def _h_intention_put(conn, args, tx):
         # minted history_ordinal at flush.
         idx = len(tx.revisions)
         _rev(tx, sid, "name", None, name)
-        tx.families[idx] = (name, no_autolink or 0)
+        # walk 1 pass 3: the name rides historical_freeform
+        tx.families[idx] = (_freeform_ordinal(conn, name), no_autolink or 0)
         created = True
     else:
         sid = row["intention_id"]
@@ -3535,7 +3540,9 @@ def _h_intention_put(conn, args, tx):
             tx.revisions.append(
                 (_op_token("intention", "put"), sid, "name",
                  row["intention_name"], row["intention_name"]))
-            tx.families[idx] = (row["intention_name"], no_autolink)
+            # walk 1 pass 3: the name rides historical_freeform
+            tx.families[idx] = (_freeform_ordinal(conn, row["intention_name"]),
+                                no_autolink)
     fresh = conn.execute(
         "SELECT * FROM intentions WHERE intention_id = ?", (sid,)).fetchone()
     out = _intention_rec(fresh)
@@ -3576,7 +3583,8 @@ def _h_intention_rename(conn, args, tx):
         # re-fires rename(uuid, new_name) off the snapshot
         idx = len(tx.revisions)
         _rev(tx, sid, "name", old, new_name)  # the name row (SPEC 3.17)
-        tx.families[idx] = (new_name, row["no_autolink"])
+        # walk 1 pass 3: the rename's post-image name rides historical_freeform
+        tx.families[idx] = (_freeform_ordinal(conn, new_name), row["no_autolink"])
     fresh = conn.execute(
         "SELECT * FROM intentions WHERE intention_id = ?", (sid,)).fetchone()
     return _intention_rec(fresh)
@@ -3733,7 +3741,8 @@ def _h_intention_move(conn, args, tx):
         idx = len(tx.revisions)
         _rev(tx, dest_id, "name", None, to,
              op=_op_token("intention", "put"))
-        tx.families[idx] = (to, 0)
+        # walk 1 pass 3: the fresh destination's name rides historical_freeform
+        tx.families[idx] = (_freeform_ordinal(conn, to), 0)
     else:
         dest_id = dest["intention_id"]
     # each chain: detach from the source, attach to the destination
@@ -4385,7 +4394,9 @@ def _h_ruling_detach(conn, args, tx):
             idx = len(tx.revisions)
             _rev(tx, orphaned_id, "name", None, ORPHAN_PEN,
                  op=_op_token("intention", "put"))
-            tx.families[idx] = (ORPHAN_PEN, 1)  # uniform: the token IS the family
+            # uniform: the token IS the family; walk 1 pass 3: the
+            # constant pen name rides historical_freeform like any value
+            tx.families[idx] = (_freeform_ordinal(conn, ORPHAN_PEN), 1)
             rescue_row = True  # a fresh pen is by definition a parent-gain
         else:
             orphaned_id = o_row["intention_id"]  # a true no-op: zero rows

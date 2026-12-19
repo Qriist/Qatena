@@ -1186,9 +1186,13 @@ class IntentionMoveMinting(Base):
         # historical_intention_moves
         conn = db.connect(self.sidecar_path(key))
         try:
+            # read through vHistorical_intentions (the `v<Table>` view
+            # convention, user ruling 2026-12-19; the blade-pass
+            # precedent): the view denormalizes the name ordinal back
+            # to the freeform register's TEXT value
             fam = [tuple(r) for r in conn.execute(
                 "SELECT history_ordinal, intention_name, no_autolink FROM "
-                "historical_intentions WHERE history_ordinal = ?",
+                "vHistorical_intentions WHERE history_ordinal = ?",
                 (put[0][4],))]
         finally:
             conn.close()

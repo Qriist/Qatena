@@ -510,12 +510,31 @@ FROM historical_open_items f JOIN historical_open_item_states k
     # (user discretion 2026-12-06). Rows mint NO history rows and NO
     # history_refs mirror (the anchor is a pointer, not a claim); the
     # table sits outside the full-bijection subject set.
+    # intention_name_ordinal (content-normalization walk 1, pass 3,
+    # ruled 2026-12-19): the name rides historical_freeform as a
+    # VERB-AWARE ordinal (the blade pass's blade_body_ordinal
+    # precedent). NOT NULL: every mint site carries the name -- the
+    # verb's fresh + O1 rows, the chain_put / chain_split ride-along
+    # fresh + O1, the rename post-image, the move fresh-destination
+    # ride-along, and the pen birth (the constant ORPHAN_PEN
+    # registers like any other value). NO FK (the history-car rule).
+    # no_autolink is a 0/1 flag, NOT freeform -- it stays. The view
+    # (vHistorical_intentions) denormalizes the ordinal back to text.
     """CREATE TABLE IF NOT EXISTS historical_intentions (
     history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
     write_id   TEXT(36) NOT NULL,
-    intention_name TEXT NOT NULL,
+    intention_name_ordinal INTEGER NOT NULL,
     no_autolink INTEGER NOT NULL DEFAULT 0
 )""",
+    # The view convention (user ruling 2026-12-19): `v<Table>` -- the
+    # denormalized CHECK/REVIEW surface; the rendering column keeps the
+    # pre-normalization name (intention_name) -- the vHistorical_blades
+    # precedent; no_autolink renders as-is.
+    """CREATE VIEW IF NOT EXISTS vHistorical_intentions AS
+SELECT f.history_ordinal, f.write_id,
+  fr.freeform_text AS intention_name, f.no_autolink
+FROM historical_intentions f
+LEFT JOIN historical_freeform fr ON fr.freeform_ordinal = f.intention_name_ordinal""",
     # the membership-event family table (Phase 2 visit 3, ruled
     # 2026-12-06; the detach visit + the attach hook): the chain
     # endpoint of every `intention / attach` and `intention / detach`
