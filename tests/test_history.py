@@ -162,7 +162,7 @@ class Base(unittest.TestCase):
         history_ordinal."""
         conn = db.connect(self.sidecar_path(key))
         try:
-            sql = ("SELECT history_ordinal, name "
+            sql = ("SELECT history_ordinal, chain_name "
                    "FROM historical_chains WHERE 1=1")
             args = []
             if history_id is not None:

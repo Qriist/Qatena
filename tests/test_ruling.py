@@ -1667,7 +1667,7 @@ class ServerPath(QatenaTestCase):
         self.assertEqual(res["error"]["code"], "protected_kind")
         # the whole batch rolled back
         self.assertIsNone(self.conn.execute(
-            "SELECT 1 FROM chains WHERE name = 'Never Lands'"
+            "SELECT 1 FROM chains WHERE chain_name = 'Never Lands'"
         ).fetchone())
         # ALL ops parked under one group: the error on the failing op,
         # NULL on the sibling

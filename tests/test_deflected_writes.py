@@ -521,7 +521,7 @@ class BootstrapMigration(DeflectedTestCase):
             conn.execute(stmt)
         now = db.now_ns()
         conn.execute(
-            "INSERT INTO chains (chain_id, name, created, updated) "
+            "INSERT INTO chains (chain_id, chain_name, created, updated) "
             "VALUES (?,?,?,?)", (new_uuid7(), "pre-existing", now, now))
         conn.close()
         self.assertIsNone(db.connect(path).execute(

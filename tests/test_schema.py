@@ -553,11 +553,11 @@ class SidecarDdl(unittest.TestCase):
         # anchor row ("derived on the JOIN walk"), so no chain_id
         cols = {r["name"]: r["type"] for r in self.conn.execute(
             "PRAGMA table_info(historical_chains)")}
-        self.assertEqual(list(cols), ["history_ordinal", "write_id", "name"])
+        self.assertEqual(list(cols), ["history_ordinal", "write_id", "chain_name"])
         notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
             "PRAGMA table_info(historical_chains)")}
         self.assertEqual(notnull["write_id"], 1)
-        self.assertEqual(notnull["name"], 1)
+        self.assertEqual(notnull["chain_name"], 1)
 
     def test_historical_chains_pk_and_fk(self):
         # history_ordinal is the PK (1:1 with the claiming history row) and

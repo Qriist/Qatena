@@ -52,7 +52,7 @@ class VerbError(Exception):
 # Endpoint space (SPEC 1.7): the timeline (history_refs, sidecar history)
 # and state registers are NOT endpoints.
 _ENDPOINTS = (
-    ("chain", "chains", "name"),
+    ("chain", "chains", "chain_name"),
     ("intention", "intentions", "name"),
     ("blade", "blades", None),   # no name column; reported as its chain's name
     ("open_item", "open_items", "name"),
@@ -65,7 +65,7 @@ def _resolve_endpoint(conn, uuid):
     for space, table, name_col in _ENDPOINTS:
         if space == "blade":
             row = conn.execute(
-                "SELECT h.name AS name FROM blades b "
+                "SELECT h.chain_name AS name FROM blades b "
                 "JOIN chains h ON h.chain_id = b.chain_id WHERE b.blade_id = ?",
                 (uuid,),
             ).fetchone()
@@ -189,7 +189,7 @@ def _chain_composite(conn, chain_id):
     h = conn.execute("SELECT * FROM chains WHERE chain_id = ?", (chain_id,)).fetchone()
     return {
         "id": h["chain_id"],
-        "name": h["name"],
+        "name": h["chain_name"],
         "created": ns_to_iso(h["created"]),
         "updated": ns_to_iso(h["updated"]),
         "intentions": _intention_names(conn, chain_id),
@@ -206,7 +206,7 @@ def _resolve_chain_ref(conn, ref):
         raise VerbError("validation_failed", "chain reference must be a non-empty string")
     row = conn.execute("SELECT * FROM chains WHERE chain_id = ?", (ref,)).fetchone()
     if row is None:
-        row = conn.execute("SELECT * FROM chains WHERE name = ?", (ref,)).fetchone()
+        row = conn.execute("SELECT * FROM chains WHERE chain_name = ?", (ref,)).fetchone()
     if row is None:
         raise VerbError("not_found", f"chain {ref!r} not found")
     return row
@@ -224,15 +224,15 @@ def _find_chain(conn, args, id_key, name_key):
             raise VerbError("not_found", f"chain {i} not found")
         if n is not None:
             _need_str(n, name_key)
-            if row["name"].casefold() != n.casefold():
+            if row["chain_name"].casefold() != n.casefold():
                 raise VerbError(
                     "validation_failed",
-                    f"name {n!r} does not match chain {i} (current name {row['name']!r})",
+                    f"name {n!r} does not match chain {i} (current name {row['chain_name']!r})",
                 )
         return row
     if n is not None:
         _need_str(n, name_key)
-        return conn.execute("SELECT * FROM chains WHERE name = ?", (n,)).fetchone()
+        return conn.execute("SELECT * FROM chains WHERE chain_name = ?", (n,)).fetchone()
     return None
 
 
@@ -445,7 +445,7 @@ def _mint_events(conn, write_id, tx):
             elif op in (_op_token("chain_put"), _op_token("chain_split")):
                 conn.execute(
                     "INSERT INTO hist.historical_chains "
-                    "(history_ordinal, write_id, name) VALUES (?, ?, ?)",
+                    "(history_ordinal, write_id, chain_name) VALUES (?, ?, ?)",
                     (hid, write_id, *family))
             elif op == _op_token("chain_merge"):
                 # the field sweep's gap-fix (2026-12-18): the driver's
@@ -1067,7 +1067,7 @@ def _h_chain_put(conn, args, tx):
         # SPEC 3.1: renames are chain_put(id, new name) — a name that differs
         # from the resolved name is a rename, not a validation failure.
     elif name is not None:
-        row = conn.execute("SELECT * FROM chains WHERE name = ?", (name,)).fetchone()
+        row = conn.execute("SELECT * FROM chains WHERE chain_name = ?", (name,)).fetchone()
     if row is None and name is None:
         raise VerbError("validation_failed", "name is required to create a chain")
     # Ride-alongs lead (ruled 2026-12-02): the supplied intention entities
@@ -1088,7 +1088,7 @@ def _h_chain_put(conn, args, tx):
     if row is None:
         cid = new_uuid7()
         conn.execute(
-            "INSERT INTO chains (chain_id, name, created, updated) VALUES (?, ?, ?, ?)",
+            "INSERT INTO chains (chain_id, chain_name, created, updated) VALUES (?, ?, ?, ?)",
             (cid, name, tx.now, tx.now),
         )
         idx = len(tx.revisions)
@@ -1097,21 +1097,21 @@ def _h_chain_put(conn, args, tx):
         final_name = name
     else:
         cid = row["chain_id"]
-        renamed = name is not None and row["name"].casefold() != name.casefold()
+        renamed = name is not None and row["chain_name"].casefold() != name.casefold()
         if renamed:
             dup = conn.execute(
-                "SELECT chain_id FROM chains WHERE name = ? AND chain_id <> ?", (name, cid)
+                "SELECT chain_id FROM chains WHERE chain_name = ? AND chain_id <> ?", (name, cid)
             ).fetchone()
             if dup is not None:
                 raise VerbError("duplicate_name", f"chain name {name!r} is taken (id {dup['chain_id']})")
             conn.execute(
-                "UPDATE chains SET name = ?, updated = ? WHERE chain_id = ?",
+                "UPDATE chains SET chain_name = ?, updated = ? WHERE chain_id = ?",
                 (name, tx.now, cid),
             )
             idx = len(tx.revisions)
-            _rev(tx, cid, "name", row["name"], name)  # the primary (the rename)
+            _rev(tx, cid, "name", row["chain_name"], name)  # the primary (the rename)
             tx.families[idx] = (name,)  # the rename's post-image (the old name stays derivable)
-        final_name = name if renamed else row["name"]
+        final_name = name if renamed else row["chain_name"]
     if members is not None:
         # the map phase: each NEWLY inserted membership mints an
         # `intention / attach` ride-along row (user ruling 2026-12-06 --
@@ -1147,7 +1147,7 @@ def _h_chain_delete(conn, args, tx):
     row = _find_chain(conn, args, "id", "name")
     if row is None:
         raise VerbError("not_found", "chain not found (id or name required)")
-    cid, cname = row["chain_id"], row["name"]
+    cid, cname = row["chain_id"], row["chain_name"]
     incoming = conn.execute("SELECT * FROM reblades WHERE dst_uuid = ?", (cid,)).fetchall()
     # the cascade blades' ids: they feed tx.deleted, which is
     # functionally load-bearing -- _run_write executes the
@@ -1186,7 +1186,7 @@ def _h_chain_split(conn, args, tx):
         raise VerbError("validation_failed", "blades must be a non-empty array of uuids")
     name = args.get("name")
     _need_str(name, "name")
-    dup = conn.execute("SELECT chain_id FROM chains WHERE name = ?", (name,)).fetchone()
+    dup = conn.execute("SELECT chain_id FROM chains WHERE chain_name = ?", (name,)).fetchone()
     if dup is not None:
         raise VerbError("duplicate_name", f"chain name {name!r} is taken (id {dup['chain_id']})")
     by_id = {b["id"]: b for b in _ordered_blades(conn, sid)}
@@ -1278,7 +1278,7 @@ def _h_chain_split(conn, args, tx):
     # phase 1 are the write's other rows.
     nid = new_uuid7()
     conn.execute(
-        "INSERT INTO chains (chain_id, name, created, updated) VALUES (?, ?, ?, ?)",
+        "INSERT INTO chains (chain_id, chain_name, created, updated) VALUES (?, ?, ?, ?)",
         (nid, name, tx.now, tx.now),
     )
     _map_intentions(conn, tx, nid, inherited + members, name, mint_rows=False)
@@ -1534,7 +1534,7 @@ def _h_blade_insert(conn, args, tx):
     if index > count:
         raise VerbError(
             "invalid_index",
-            f"index {index} out of range: chain {chain['name']!r} has {count} blades (valid 0..{count})",
+            f"index {index} out of range: chain {chain['chain_name']!r} has {count} blades (valid 0..{count})",
         )
     bid = new_uuid7()
     conn.execute(
@@ -2373,7 +2373,7 @@ def _h_get(conn, args):
         size = len(rec["blades"])
     else:
         row = conn.execute(
-            "SELECT b.blade_id AS id, b.chain_id, b.text, b.created, b.updated, h.name AS chain_name "
+            "SELECT b.blade_id AS id, b.chain_id, b.text, b.created, b.updated, h.chain_name AS chain_name "
             "FROM blades b JOIN chains h ON h.chain_id = b.chain_id WHERE b.blade_id = ?",
             (uid,),
         ).fetchone()
@@ -2408,7 +2408,7 @@ def _h_get(conn, args):
 _SEARCH_SPACES = ("chain", "blade", "intention", "open_item", "ruling", "log")
 # space -> (table, value column, name column) probes
 _SEARCH_SOURCES = {
-    "chain": [("chains", "name", "name")],
+    "chain": [("chains", "chain_name", "chain_name")],
     "blade": [("blades", "text", "chain_name")],
     "intention": [("intentions", "name", "name")],
     "open_item": [("open_items", "name", "name"), ("open_items", "text", "name")],
@@ -2448,7 +2448,7 @@ def _search_rows(conn, space, probes):
                  "rulings": "ruling_id"}.get(table, "id")
         if space == "blade":
             base = (
-                f"SELECT b.blade_id AS id, b.{vcol} AS v, h.name AS n "
+                f"SELECT b.blade_id AS id, b.{vcol} AS v, h.chain_name AS n "
                 "FROM blades b JOIN chains h ON h.chain_id = b.chain_id"
             )
             where = f"lower(b.{vcol}) LIKE lower('%' || ? || '%') ESCAPE '\\'"
@@ -2563,7 +2563,8 @@ def _h_list(conn, args):
     where_parts = ["1=1"]
     params = []
     if space == "chain":
-        select = "SELECT h.* FROM chains h WHERE "
+        select = ("SELECT h.chain_id AS chain_id, h.chain_name AS name, "
+                  "h.created AS created, h.updated AS updated FROM chains h WHERE ")
         from_where = "FROM chains h WHERE "
         order = "ORDER BY h.created, h.chain_id"
         if "intention" in filt:
@@ -2573,7 +2574,7 @@ def _h_list(conn, args):
                 "WHERE m.chain_id = h.chain_id AND s.name = ?)")
             params.append(filt["intention"])
         if "name_prefix" in filt:
-            where_parts.append("lower(h.name) LIKE lower(?) ESCAPE '\\'")
+            where_parts.append("lower(h.chain_name) LIKE lower(?) ESCAPE '\\'")
             params.append(_like_escaped(str(filt["name_prefix"])) + "%")
 
         def render(r):
@@ -3325,7 +3326,7 @@ def _h_intention_detach(conn, args, tx):
         # non-subject endpoint rides the family table (chain_id --
         # the typed replay datum; the chain's name stays derivable)
         idx = len(tx.revisions)
-        _rev(tx, sid, "intention", crow["name"], None)
+        _rev(tx, sid, "intention", crow["chain_name"], None)
         tx.families[idx] = (cid,)
         detached = True
     else:
@@ -3367,7 +3368,7 @@ def _h_intention_attach(conn, args, tx):
         # the membership event's SUBJECT is the intention (ruling
         # 2026-12-06); the chain endpoint rides the family table
         idx = len(tx.revisions)
-        _rev(tx, sid, "intention", None, crow["name"])
+        _rev(tx, sid, "intention", None, crow["chain_name"])
         tx.families[idx] = (cid,)
         attached = True
     else:
@@ -3458,7 +3459,7 @@ def _h_intention_move(conn, args, tx):
             # #2 bad data: the chain is not under the source -> deflect
             raise VerbError(
                 "not_found",
-                f"chain {crow['name']!r} is not mapped to intention "
+                f"chain {crow['chain_name']!r} is not mapped to intention "
                 f"{src['name']!r} - nothing to move")
         conn.execute(
             "DELETE FROM chain_intention_map WHERE chain_id = ? "
@@ -3473,7 +3474,7 @@ def _h_intention_move(conn, args, tx):
         # non-subject endpoints (the mover + the destination) ride the
         # family table (the typed replay datum)
         idx = len(tx.revisions)
-        _rev(tx, sid, "intention", crow["name"], None)
+        _rev(tx, sid, "intention", crow["chain_name"], None)
         tx.families[idx] = (cid, dest_id)
     out = _intention_rec(src)
     out["moved"] = len(chains)
@@ -3489,10 +3490,10 @@ def _h_intention_delete(conn, args, tx):
     row = _find_intention(conn, args)
     sid, sname = row["intention_id"], row["name"]
     members = [
-        r["name"] for r in conn.execute(
-            "SELECT c.name FROM chain_intention_map m "
+        r["chain_name"] for r in conn.execute(
+            "SELECT c.chain_name FROM chain_intention_map m "
             "JOIN chains c ON c.chain_id = m.chain_id "
-            "WHERE m.intention_id = ? ORDER BY c.name COLLATE NOCASE",
+            "WHERE m.intention_id = ? ORDER BY c.chain_name COLLATE NOCASE",
             (sid,))
     ]
     if members:

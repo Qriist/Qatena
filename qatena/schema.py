@@ -11,7 +11,7 @@ the spec (modulo the idempotency keywords).
 STATEMENTS = [
     """CREATE TABLE IF NOT EXISTS chains (
   chain_id TEXT(36) NOT NULL PRIMARY KEY,          -- UUIDv7
-  name    TEXT    NOT NULL UNIQUE COLLATE NOCASE,  -- alias
+  chain_name TEXT NOT NULL UNIQUE COLLATE NOCASE,  -- alias
   created INTEGER NOT NULL,                        -- Unix ns
   updated INTEGER NOT NULL
 )""",
@@ -474,14 +474,15 @@ SIDECAR_STATEMENTS = [
     # `chain / delete` mints ZERO family rows
     # (the visit-2 precedent #5: the forensic row carries the stamp --
     # op + uuid only; the name no longer rides the row; replay re-fires
-    # the delete by uuid). `name` is NOT NULL -- a chain always has a
-    # name (birth requires it, rename always sets it, no clear path).
+    # the delete by uuid). `chain_name` is NOT NULL -- a chain
+    # always has a name (birth requires it, rename always sets it,
+    # no clear path).
     # No history_refs mirror (the order-twin + visit-1/2/3 precedent);
     # the table sits outside the full-bijection subject set.
     """CREATE TABLE IF NOT EXISTS historical_chains (
     history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
     write_id   TEXT(36) NOT NULL,
-    name       TEXT NOT NULL
+    chain_name TEXT NOT NULL
 )""",
     # the blade value-address family table (Phase 2 blade-family visit,
     # ruled 2026-12-07): mirrors the live `blades` row -- a VALUE

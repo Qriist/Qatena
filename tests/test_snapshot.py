@@ -77,7 +77,7 @@ class Base(unittest.TestCase):
         }
         conn = self.conn
         conn.execute(
-            "INSERT INTO chains (chain_id, name, created, updated) "
+            "INSERT INTO chains (chain_id, chain_name, created, updated) "
             "VALUES (?,?,?,?)", (f["chain"], "Alpha", now, now))
         conn.execute(
             "INSERT INTO intentions (intention_id, name, "

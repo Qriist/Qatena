@@ -234,7 +234,7 @@ class StressBijection(unittest.TestCase):
             cid = new_uuid7()
             name = f"{WORDS[(c * 3 + 1) % 40]} Node {c:03d}"
             conn.execute(
-                "INSERT INTO chains (chain_id, name, created, updated) "
+                "INSERT INTO chains (chain_id, chain_name, created, updated) "
                 "VALUES (?, ?, ?, ?)", (cid, name, now, now))
             self.chain_ids.append(cid)
             self.chain_names.append(name)
@@ -1183,7 +1183,7 @@ class StressBijection(unittest.TestCase):
                          {"name": "Stress Stratum Two", "no_autolink": 1}]},
                     {"touched": []})
         alpha = self._q(
-            "SELECT chain_id FROM chains WHERE name = 'Stress Alpha'")["chain_id"]
+            "SELECT chain_id FROM chains WHERE chain_name = 'Stress Alpha'")["chain_id"]
         self._write("S3 chain_put rename", "chain_put",
                     {"id": alpha, "name": "Stress Alpha Renamed"},
                     {"touched": []})
@@ -1256,15 +1256,15 @@ class StressBijection(unittest.TestCase):
                     "blade_insert", {"chain": c1, "text": txt()},
                     {"touched": [c1]})
         c2 = self._chain_with(0)
-        cname = self._q("SELECT name FROM chains WHERE chain_id = ?",
-                        (c2,))["name"]
+        cname = self._q("SELECT chain_name FROM chains WHERE chain_id = ?",
+                        (c2,))["chain_name"]
         self._write("S13 blade_insert (text = a chain name verbatim)",
                     "blade_insert",
                     {"chain": c2, "text": f"{cname} {self._next_nonce()}"},
                     {"touched": [c2]})
         b14 = self._first_blade()
-        target = self._q("SELECT name FROM chains WHERE chain_id = ?",
-                         (self._first_chain(),))["name"]
+        target = self._q("SELECT chain_name FROM chains WHERE chain_id = ?",
+                         (self._first_chain(),))["chain_name"]
         self._write("S14 blade_edit (new text: refs minted, stale died)",
                     "blade_edit",
                     {"id": b14,
@@ -1328,7 +1328,7 @@ class StressBijection(unittest.TestCase):
         self._write("S21a chain_put create (dedicated split source)",
                     "chain_put", {"name": "Stress Split Src"}, {})
         ssrc = self._q(
-            "SELECT chain_id FROM chains WHERE name = 'Stress Split Src'")["chain_id"]
+            "SELECT chain_id FROM chains WHERE chain_name = 'Stress Split Src'")["chain_id"]
         for i in (1, 2):
             self._write(f"S21a.{i} blade_insert (split source blade)",
                         "blade_insert",

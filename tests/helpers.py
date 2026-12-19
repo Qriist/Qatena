@@ -372,7 +372,7 @@ class QatenaTestCase(unittest.TestCase):
         called."""
         if getattr(self, "_sidecar", None) is None:
             return []
-        sql = ("SELECT history_ordinal, name "
+        sql = ("SELECT history_ordinal, chain_name "
                "FROM hist.historical_chains WHERE 1=1")
         args = []
         if history_id is not None:
@@ -529,7 +529,7 @@ class QatenaTestCase(unittest.TestCase):
     def chain_ids(self, name=None):
         sql, args = "SELECT chain_id FROM chains", ()
         if name is not None:
-            sql, args = sql + " WHERE name=?", (name,)
+            sql, args = sql + " WHERE chain_name=?", (name,)
         return [r["chain_id"] for r in self.conn.execute(sql, args)]
 
     def intention_ids(self, name=None):
