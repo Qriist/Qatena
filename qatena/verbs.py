@@ -4956,9 +4956,11 @@ def _h_ruling_delete(conn, args, tx):
         "AND reblade_kind_ordinal = ?",
         (sole, rid, _kind_ordinal(conn, RULED_AT)))
     conn.execute("DELETE FROM reblades WHERE src_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (rid,))
-    # the sole parent's slot drops FIRST: the ruling-side FK is a bare
-    # REFERENCES (NO ACTION, immediate under foreign_keys=ON), so the
-    # ruling row cannot die while a slot still points at it (walk 2
+    # the sole parent's slot drops FIRST: the rebuild renumbers the
+    # remaining slots gapless AND drops the ruling's slot row (the FK is
+    # now ON DELETE CASCADE -- user ruling 2026-12-20, item 16 -- but it
+    # never fires here: the rebuild already dropped the row before the
+    # death; the cascade is the declarative safety net). (walk 2
     # pass E; the sweep-first discipline the cascade already kept).
     _rebuild_ruling_order(
         conn, sole, [x for x in _parent_list(conn, sole) if x != rid])

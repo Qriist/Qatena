@@ -63,10 +63,11 @@ class Bootstrap(QatenaTestCase):
         # polymorphic (chain / blade / open_item / intention), so NO FK
         # on the parent side (the uuids registry is the shared
         # namespace)
-        # walk 2 pass E (2026-12-19): BOTH sides ordinalize -- the
-        # ruling side carries the rulings PK's FK (bare REFERENCES,
-        # NO ACTION -- the verbs sweep the slots before a ruling row
-        # dies); the parent side stays FK-less (polymorphic)
+        # walk 2 pass E (2026-12-19): BOTH sides ordinalize; item 16
+        # (2026-12-20): the ruling side's FK is ON DELETE CASCADE (the
+        # slot rows belong to the ruling -- declarative; the verbs still
+        # sweep the slots before a ruling row dies, so it never fires);
+        # the parent side stays FK-less (polymorphic)
         cols = {r["name"]: r["type"] for r in self.conn.execute(
             "PRAGMA table_info(ruling_order)")}
         self.assertEqual(list(cols), ["parent_uuid_ordinal",
@@ -81,7 +82,7 @@ class Bootstrap(QatenaTestCase):
         self.assertEqual(notnull["ruling_pos"], 1)
         # the PK is (parent_uuid_ordinal, ruling_pos); the
         # (parent_uuid_ordinal, ruling_uuid_ordinal) pair is unique; the
-        # ONLY FK is the ruling side's onto rulings (NO ACTION)
+        # ONLY FK is the ruling side's onto rulings (ON DELETE CASCADE)
         pk = [(r["name"], r["pk"]) for r in self.conn.execute(
             "PRAGMA table_info(ruling_order)") if r["pk"]]
         self.assertEqual(pk, [("parent_uuid_ordinal", 1), ("ruling_pos", 2)])
@@ -90,7 +91,7 @@ class Bootstrap(QatenaTestCase):
                for r in self.conn.execute(
                    "PRAGMA foreign_key_list(ruling_order)")]
         self.assertEqual(fks, [("rulings", "ruling_uuid_ordinal",
-                                "ruling_uuid_ordinal", "NO ACTION",
+                                "ruling_uuid_ordinal", "CASCADE",
                                 "NO ACTION")])
         # the PK and the UNIQUE constraint materialize as the two
         # auto-indexes; no user-defined indexes (PRAGMA takes no bound

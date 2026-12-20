@@ -81,7 +81,15 @@ STATEMENTS = [
     # user ruling 2026-12-18 -- so it never sweeps).
     """CREATE TABLE IF NOT EXISTS ruling_order (
   parent_uuid_ordinal INTEGER NOT NULL,  -- the ruling's parent entity (polymorphic)
-  ruling_uuid_ordinal INTEGER NOT NULL REFERENCES rulings(ruling_uuid_ordinal),
+  ruling_uuid_ordinal INTEGER NOT NULL REFERENCES rulings(ruling_uuid_ordinal)
+    ON DELETE CASCADE,
+    -- the slot rows BELONG to the ruling: when it dies they die with it
+    -- (user ruling 2026-12-20, item 16). ZERO runtime change: under the
+    -- prior bare NO ACTION every ruling death was ALREADY preceded by its
+    -- slot-row drop (the force1 rebuild, the cascade-kill sweeps), so the
+    -- cascade never fires -- it is purely declarative. The parent side
+    -- stays polymorphic / FK-less (the uuids registry is the shared
+    -- namespace).
   ruling_pos INTEGER NOT NULL,
   PRIMARY KEY (parent_uuid_ordinal, ruling_pos),
   UNIQUE (parent_uuid_ordinal, ruling_uuid_ordinal)
