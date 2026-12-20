@@ -542,8 +542,7 @@ class StressBijection(unittest.TestCase):
         return [dict(r) for r in self.hist.execute(
             "SELECT h.history_ordinal, h.write_rank_ordinal, "
             "o.op_class || ' / ' || o.op_action AS op, "
-            "s.uuid AS subject_uuid, "
-            "h.field, h.old_val, h.new_val "
+            "s.uuid AS subject_uuid "
             "FROM history h "
             "JOIN historical_uuids u "
             "ON u.uuid_ordinal = h.write_uuid_ordinal "
@@ -623,10 +622,8 @@ class StressBijection(unittest.TestCase):
                         "ruling_id" not in oa or r["subject_uuid"] == oa["ruling_id"]):
                     return r["history_ordinal"]
         for r in rows:  # emission order: the first match is the op's
-            # (visit 5: the blade tokens' value slots carry the stamp
-            # -- COMPLETE since the 2026-12-09 confirmation; the
-            # field/new_val identity matchers degenerated, the OP
-            # column + subject_uuid stand)
+            # (Phase 3 condensation: history is IDENTITY-ONLY -- the
+            # matchers are the OP column + subject_uuid)
             if ov == "blade_insert" and r["op"] == "blade / insert":
                 return r["history_ordinal"]
             if ov == "blade_move" and r["op"] == "blade / move" \
@@ -635,25 +632,18 @@ class StressBijection(unittest.TestCase):
             if ov == "blade_delete" and r["op"] == "blade / delete" \
                     and r["subject_uuid"] == oa["blade_id"]:
                 return r["history_ordinal"]
-            if ov == "chain_split" and r["op"] == "chain / split" \
-                    and r["field"] == "[PHASE 2][COMPLETE]":  # Phase 2: the split driver's value slots carry the COMPLETE stamp (confirmed by the user 2026-12-06; the placeholder field no longer rides the row)
+            if ov == "chain_split" and r["op"] == "chain / split":
                 return r["history_ordinal"]
-            if ov == "chain_merge" and r["op"] == "chain / merge" \
-                    and r["field"] == "[PHASE 2][COMPLETE]":  # Phase 2: the merge driver's value slots carry the COMPLETE stamp (confirmed by the user 2026-12-07; the placeholder field + the fold->survivor value no longer ride the row)
+            if ov == "chain_merge" and r["op"] == "chain / merge":
                 return r["history_ordinal"]
-            if ov == "chain_put" and r["op"] == "chain / put" \
-                    and r["field"] == "[PHASE 2][COMPLETE]":  # Phase 2 visit 4: the put's value slots carry the spin-out stamp (confirmed 2026-12-06)
+            if ov == "chain_put" and r["op"] == "chain / put":
                 return r["history_ordinal"]
             if ov == "open_item" and oa.get("action") == "put" \
-                    and r["op"] == "open_item / put" \
-                    and r["field"] == "[PHASE 2][COMPLETE]":  # Phase 2 visit 2: the put's value slots carry the spin-out stamp (confirmed)
+                    and r["op"] == "open_item / put":
                 return r["history_ordinal"]
         if ov in ("chain_put", "blade_insert", "open_item"):
             # a no-op host: the default anchor position is the first
-            # ruling ride-along the block mints (visit 7: the ruling
-            # tokens' value slots carry the stamp -- COMPLETE since
-            # the 2026-12-18 confirmation; the field=='name' identity
-            # matcher degenerated; the OP column stands)
+            # ruling ride-along the block mints (the OP column stands)
             for r in rows:
                 if r["op"] == "ruling / put":
                     return r["history_ordinal"]

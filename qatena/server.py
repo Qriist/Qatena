@@ -23,7 +23,6 @@ from .verbs import (
     _main_uuid_ordinal,
     _op_id,
     _op_token,
-    _phase2_stamp,
     _register_write_id,
     _resolve_endpoint,
     _vambrace_op_row,
@@ -1422,7 +1421,7 @@ TOOLS = [
     },
     {
         "name": "history",
-        "description": "Field-level old→new history for a UUID. Returns {genesis, history, trace}: genesis = the vambrace's sidecar birth-frame index as an ordered array (empty when no birth frame), each entry carrying kind, detail, history_id, created; history = limit-governed event rows (default 20), each self-describing (field, old, new, op, write_id, write_index, history_id, created) — no join, no body; trace = every request touching the UUID via history_refs, each deepened with that request's event rows (the field deltas across every uuid the request touched) — the write is the why, one truth, same time window as the history page when it exists, else default 20. Carries no live state (current state is get's job); no include_live. The read-surface keys (count / emit_path / emit_format) apply — the section after this one.",
+        "description": "Field-level old→new history for a UUID. Returns {genesis, history, trace}: genesis = the vambrace's sidecar birth-frame index as an ordered array (empty when no birth frame), each entry carrying kind, detail, history_id, created; history = limit-governed event rows (default 20), each self-describing (op, write_id, write_index, history_id, created) — identity-only since the Phase-3 condensation dropped the value slots — no join, no body; trace = every request touching the UUID via history_refs, each deepened with that request's event rows (the identity rows across every uuid the request touched) — the write is the why, one truth, same time window as the history page when it exists, else default 20. Carries no live state (current state is get's job); no include_live. The read-surface keys (count / emit_path / emit_format) apply — the section after this one.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -1699,10 +1698,10 @@ def _call_equip(armory_dir, arguments):
         # sidecar and mirror land in one spanning tx over both files, so
         # the two never fall out of sync. Order: event 1 = the birth
         # event under the vambrace's own key, event 2 = the supplied
-        # saga (each op's own history row); both are Phase 2 visit 1
-        # spin-out rows -- the value slots carry the spin-out stamp and
-        # the payload rides 1:1 in hist.historical_vambrace_ops (the
-        # genesis row points at the birth event's history_ordinal).
+        # saga (each op's own history row); the rows are IDENTITY-ONLY
+        # (Phase-3 condensation) and the payload rides 1:1 in
+        # hist.historical_vambrace_ops (the genesis row points at the
+        # birth event's history_ordinal).
         # No raw body exists anywhere -- the write IS the why.
         now = db.now_ns()
         write_id = uuid7.new_uuid7()
@@ -1711,29 +1710,25 @@ def _call_equip(armory_dir, arguments):
             # walk 2 op 2: lockstep birth registration (both registries)
             main_ord, hist_ord = _register_write_id(conn, write_id)
             first = next_history_id(conn)
-            events = [(_op_token("equip"), key, "birth", None, None)]
+            events = [_op_token("equip")]
             if saga:
-                events.append((_op_token("saga"), key, "saga", None, saga))
-            for i, (op, uuid, field, old, new) in enumerate(events, 1):
+                events.append(_op_token("saga"))
+            for i, op in enumerate(events, 1):
                 hid = first + i - 1
-                # Phase 2 visit 1: the vambrace ops are spun out into
-                # historical_vambrace_ops -- the value slots carry the
-                # spin-out stamp (the payload lives in the family row).
-                stamp = _phase2_stamp(op)
-                if stamp is not None:
-                    field, old, new = stamp, stamp, stamp
                 # (walk 2 pass G: the subject is the vambrace's own key --
-                # the resolvers register it on-demand, both registries.)
+                # the resolvers register it on-demand, both registries.
+                # Phase-3 condensation: the row is IDENTITY-ONLY -- the
+                # value slots are gone; the payload rides the family row.)
                 conn.execute(
                     "INSERT INTO hist.history (history_ordinal, write_uuid_ordinal, "
-                    "write_rank_ordinal, op_id, subject_uuid_ordinal, field, old_val, new_val, "
-                    "timestamp) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (hid, hist_ord, i, _op_id(conn, op), _history_uuid_ordinal(conn, uuid),
-                     field, old, new, now))
+                    "write_rank_ordinal, op_id, subject_uuid_ordinal, "
+                    "timestamp) VALUES (?, ?, ?, ?, ?, ?)",
+                    (hid, hist_ord, i, _op_id(conn, op), _history_uuid_ordinal(conn, key),
+                     now))
                 conn.execute(
                     "INSERT INTO history_refs (history_ordinal, write_uuid_ordinal, "
                     "write_rank_ordinal, subject_uuid_ordinal) VALUES (?, ?, ?, ?)",
-                    (hid, main_ord, i, _main_uuid_ordinal(conn, uuid)))
+                    (hid, main_ord, i, _main_uuid_ordinal(conn, key)))
                 # the family row (1:1 with the claiming history row):
                 # the equip birth is self-identifying (source_uuid =
                 # self); the saga ride-along carries the value only.
@@ -1899,7 +1894,7 @@ def _saga_tx(conn, key, saga):
     rejected by the caller -- a saga can never be cleared) + the timeline.
     One write_id (UUIDv7) per call. When the label CHANGES the stored
     saga, one event is minted under the VAMBRACE'S OWN KEY (op `vambrace / saga`;
-    Phase 2 visit 1: the value slots carry the spin-out stamp and the saga
+    the history row is IDENTITY-ONLY -- Phase-3 condensation -- and the saga
     value rides 1:1 in hist.historical_vambrace_ops -- new-value-only, so
     the old value is derivable under function replay) -- the sidecar history
     row + its 1:1 history_refs mirror (dense history_ordinal via next_history_id,
@@ -1922,17 +1917,16 @@ def _saga_tx(conn, key, saga):
         if current != saga:
             op = _OP_TOKENS["saga"]
             hid = next_history_id(conn)
-            # Phase 2 visit 1: the slot set is spun out to
-            # historical_vambrace_ops (the saga column) -- stamped.
-            stamp = _phase2_stamp(op)
+            # Phase-3 condensation: the row is IDENTITY-ONLY -- the
+            # saga value rides historical_vambrace_ops (the family row).
             # walk 2 pass G: the subject is the vambrace's own key --
             # the resolvers register it on-demand, both registries.
             conn.execute(
                 "INSERT INTO hist.history (history_ordinal, write_uuid_ordinal, "
-                "write_rank_ordinal, op_id, subject_uuid_ordinal, field, old_val, new_val, timestamp) "
-                "VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?)",
+                "write_rank_ordinal, op_id, subject_uuid_ordinal, timestamp) "
+                "VALUES (?, ?, 1, ?, ?, ?)",
                 (hid, hist_ord, _op_id(conn, op), _history_uuid_ordinal(conn, key),
-                 stamp, stamp, stamp, db.now_ns()))
+                 db.now_ns()))
             conn.execute(
                 "INSERT INTO history_refs (history_ordinal, write_uuid_ordinal, "
                 "write_rank_ordinal, subject_uuid_ordinal) VALUES (?, ?, 1, ?)",

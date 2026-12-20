@@ -214,8 +214,7 @@ class ImportBirth(Base):
                 "SELECT h.history_ordinal, u.uuid AS write_id, "
                 "h.write_rank_ordinal, "
                 "o.op_class || ' / ' || o.op_action AS op, "
-                "sb.uuid AS subject_uuid, h.field, "
-                "h.old_val, h.new_val FROM history h "
+                "sb.uuid AS subject_uuid FROM history h "
                 "JOIN historical_uuids u "
                 "ON u.uuid_ordinal = h.write_uuid_ordinal "
                 "JOIN historical_ops o "
@@ -226,10 +225,8 @@ class ImportBirth(Base):
             ).fetchall()
             self.assertEqual(
                 [(r["history_ordinal"], r["write_rank_ordinal"], r["op"],
-                  r["subject_uuid"],
-                  r["field"], r["old_val"], r["new_val"]) for r in rev],
-                [(1, 1, "vambrace / acquire", new_key, "[PHASE 2][COMPLETE]",
-                  "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]")])
+                  r["subject_uuid"]) for r in rev],
+                [(1, 1, "vambrace / acquire", new_key)])
             self.assertEqual(rev[0]["write_id"], result["write_id"])
             gen2 = sconn.execute(
                 "SELECT kind, detail, history_ordinal FROM genesis").fetchall()

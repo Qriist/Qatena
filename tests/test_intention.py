@@ -54,8 +54,7 @@ class Put(QatenaTestCase):
         # surface) lives in historical_intentions
         self.assertEqual(
             self.sidecar_rev_rows(res["intention_id"]),
-            [("intention / put", res["intention_id"], "[PHASE 2][COMPLETE]",
-              "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]")])
+            [("intention / put", res["intention_id"])])
         # the family row: the post-mint image, anchored on the main
         # row's history_ordinal, double-anchored on the request's write_id
         self.assertEqual(self.intention_family_rows(1),
@@ -99,8 +98,7 @@ class Put(QatenaTestCase):
             [(1, res["write_id"], 1, sid)])
         self.assertEqual(
             self.sidecar_rev_rows(sid)[-1],
-            ("intention / put", sid, "[PHASE 2][COMPLETE]",
-             "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]"))
+            ("intention / put", sid))
         self.assertEqual(self.intention_family_rows(1),
                          [(1, "Vault", 1)])
 
@@ -172,8 +170,7 @@ class Rename(QatenaTestCase):
         # name + the traveling flag) rides the family table
         self.assertEqual(
             self.sidecar_rev_rows(sid)[-1],
-            ("intention / rename", sid, "[PHASE 2][COMPLETE]",
-             "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]"))
+            ("intention / rename", sid))
         self.assertEqual(self.intention_family_rows(),
                          [(1, "Vault", 0), (4, "Vault", 1),
                           (5, "Depot", 1)])
@@ -247,8 +244,7 @@ class Detach(QatenaTestCase):
         # rides the map table; the intention's entity row is untouched
         self.assertEqual(
             self.sidecar_rev_rows(sid)[-1],
-            ("intention / detach", sid, "[PHASE 2][COMPLETE]",
-             "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]"))
+            ("intention / detach", sid))
         self.assertEqual(self.intention_map_rows(4), [(4, cid)])
         self.assertEqual(self.intention_map_write_ids(4),
                          [res["write_id"]])
@@ -313,8 +309,7 @@ class Attach(QatenaTestCase):
         # entity row is untouched
         self.assertEqual(
             self.sidecar_rev_rows(sid)[-1],
-            ("intention / attach", sid, "[PHASE 2][COMPLETE]",
-             "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]"))
+            ("intention / attach", sid))
         self.assertEqual(self.intention_map_rows(2), [(2, cid)])
         self.assertEqual(self.intention_map_write_ids(2),
                          [res["write_id"]])
@@ -396,8 +391,7 @@ class Move(QatenaTestCase):
         # endpoints ride historical_intention_moves
         self.assertEqual(
             self.sidecar_rev_rows(sid)[-1],
-            ("intention / move", sid, "[PHASE 2][COMPLETE]",
-             "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]"))
+            ("intention / move", sid))
         hid = pre + 1
         self.assertEqual(self.intention_moves_rows(hid),
                          [(hid, res["write_id"], cid, mid)])
@@ -555,8 +549,7 @@ class Move(QatenaTestCase):
         hid = pre + 1
         self.assertEqual(
             self.sidecar_rev_rows(sid)[-1],
-            ("intention / move", sid, "[PHASE 2][COMPLETE]",
-             "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]"))
+            ("intention / move", sid))
         self.assertEqual(self.intention_moves_rows(hid),
                          [(hid, res["write_id"], cid, mid)])
 
@@ -634,8 +627,7 @@ class Delete(QatenaTestCase):
             [(1, res["write_id"], 1, sid)])
         self.assertEqual(
             self.sidecar_rev_rows(sid),
-            [("intention / delete", sid, "[PHASE 2][COMPLETE]",
-              "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]")])
+            [("intention / delete", sid)])
         self.assertEqual(self.intention_family_rows(), [])
         self.assertEqual(self.log_count(), before + 1)
         self.assertIsNone(self.section_no_autolink("Vault"))
@@ -793,16 +785,14 @@ class EntityRows(QatenaTestCase):
         self.verb("intention", action="put", name="Vault")
         sid = self._sid("Vault")
         self.assertEqual(self.sidecar_rev_rows(sid),
-                         [("intention / put", sid, "[PHASE 2][COMPLETE]",
-                           "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]")])
+                         [("intention / put", sid)])
         # supplied no_autolink stands as state; the fresh mint is still
         # the single row event -- the flag rides the family snapshot
         res = self.verb("intention", action="put", name="Depot",
                         no_autolink=1)
         self.assertEqual(res["no_autolink"], 1)
         self.assertEqual(self.sidecar_rev_rows(res["intention_id"]),
-                         [("intention / put", res["intention_id"], "[PHASE 2][COMPLETE]",
-                           "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]")])
+                         [("intention / put", res["intention_id"])])
         # the family snapshots: the post-mint images (the 0 default /
         # the supplied 1), in mint order
         self.assertEqual(self.intention_family_rows(),
@@ -824,9 +814,7 @@ class EntityRows(QatenaTestCase):
         self.verb("intention", action="put", intention_id=sid, no_autolink=1)
         self.assertEqual(self.section_no_autolink("Vault"), 1)
         self.assertEqual(self.sidecar_rev_rows(sid),
-                         before + [("intention / put", sid,
-                                    "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]",
-                                    "[PHASE 2][COMPLETE]")])
+                         before + [("intention / put", sid)])
         self.assertEqual(self.intention_family_rows(),
                          [(1, "Vault", 0), (2, "Vault", 1)])
 
@@ -835,10 +823,8 @@ class EntityRows(QatenaTestCase):
         sid = self._sid("Vault")
         self.verb("intention", action="rename", intention_id=sid, new_name="Coffer")
         self.assertEqual(self.sidecar_rev_rows(sid),
-                         [("intention / put", sid, "[PHASE 2][COMPLETE]",
-                           "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]"),
-                          ("intention / rename", sid, "[PHASE 2][COMPLETE]",
-                           "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]")])
+                         [("intention / put", sid),
+                          ("intention / rename", sid)])
         # the family snapshots: the mint + the rename's post-image
         # (the new name; the flag travels unchanged)
         self.assertEqual(self.intention_family_rows(),
@@ -860,26 +846,21 @@ class EntityRows(QatenaTestCase):
             {"name": "depot", "no_autolink": 1}])
         cid, vsid, dsid = res["chain_id"], self._sid("vault"), self._sid("depot")
         self.assertEqual(self.sidecar_rev_rows(vsid),
-                         [("intention / put", vsid, "[PHASE 2][COMPLETE]",
-                           "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]"),
-                          ("intention / attach", vsid, "[PHASE 2][COMPLETE]",
-                           "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]")])
+                         [("intention / put", vsid),
+                          ("intention / attach", vsid)])
         # the supplied refining variable stands as state; the mint's
         # row events carry the stamp (the flag rides the family
         # snapshot)
         self.assertEqual(self.section_no_autolink("depot"), 1)
         self.assertEqual(self.sidecar_rev_rows(dsid),
-                         [("intention / put", dsid, "[PHASE 2][COMPLETE]",
-                           "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]"),
-                          ("intention / attach", dsid, "[PHASE 2][COMPLETE]",
-                           "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]")])
+                         [("intention / put", dsid),
+                          ("intention / attach", dsid)])
         # the chain claims only the primary header row (the attach
         # ride-alongs are above, under the intentions' own uuids) --
         # stamped by the visit-4 chain spin-out (the name rides
         # historical_chains)
         self.assertEqual(self.sidecar_rev_rows(cid),
-                         [("chain / put", cid, "[PHASE 2][COMPLETE]",
-                           "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]")])
+                         [("chain / put", cid)])
         self.assertEqual([r[1] for r in self.chain_header_family_rows()],
                          ["Alpha"])
         # an existing upsert that changes only no_autolink: the CHAIN
@@ -892,9 +873,7 @@ class EntityRows(QatenaTestCase):
                   intentions=[{"name": "vault", "no_autolink": 1}])
         self.assertEqual(self.section_no_autolink("vault"), 1)
         self.assertEqual(self.sidecar_rev_rows(),
-                         before + [("intention / put", vsid,
-                                    "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]",
-                                    "[PHASE 2][COMPLETE]")])
+                         before + [("intention / put", vsid)])
         # the family snapshots: the two mints (the ride-alongs lead --
         # history_ordinal 1, 2; the first write's header row is 3; the
         # two attach rows are 4, 5) + the O1 post-image (6)
@@ -914,8 +893,7 @@ class EntityRows(QatenaTestCase):
         # claims its membership-event row under the INTENTION's uuid (the
         # subject, ruling 2026-12-06)
         self.assertEqual(self.sidecar_rev_rows(cid),
-                         [("chain / put", cid, "[PHASE 2][COMPLETE]",
-                           "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]")])
+                         [("chain / put", cid)])
         # under the intention: the entity's name row (the FAMILY op
         # `intention / put`, from chain_put's ride-along) + the attach
         # ride-along (the map insert, user ruling 2026-12-06) + the
@@ -923,12 +901,9 @@ class EntityRows(QatenaTestCase):
         # ride the family tables; the chain endpoint rides the map
         # table)
         self.assertEqual(self.sidecar_rev_rows(vsid),
-                         [("intention / put", vsid, "[PHASE 2][COMPLETE]",
-                           "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]"),
-                          ("intention / attach", vsid, "[PHASE 2][COMPLETE]",
-                           "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]"),
-                          ("intention / detach", vsid, "[PHASE 2][COMPLETE]",
-                           "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]")])
+                         [("intention / put", vsid),
+                          ("intention / attach", vsid),
+                          ("intention / detach", vsid)])
         self.assertEqual(self.intention_map_rows(3), [(3, cid)])
 
 

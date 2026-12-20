@@ -250,10 +250,9 @@ class ListLogs(QatenaTestCase):
         self.assertRegex(item["write_id"], UUID7_RE)
         self.assertEqual(item["ops"], ["chain / put"])
         self.assertRegex(item["created"], ISO_RE)
-        # the chain_put row is stamped (visit 4): op + uuid only
+        # the events are identity rows ({uuid, op, created})
         self.assertEqual(item["events"], [
-            {"uuid": cid, "field": "[PHASE 2][COMPLETE]", "op": "chain / put",
-             "old": "[PHASE 2][COMPLETE]", "new": "[PHASE 2][COMPLETE]",
+            {"uuid": cid, "op": "chain / put",
              "created": item["created"]}])
         # since/until are ISO ranges over the request's created
         res = self.verb("list", space="log",
@@ -419,9 +418,9 @@ class History(QatenaTestCase):
         res = self.verb("history", id=cid)
         self.assertEqual(sorted(res), ["genesis", "history", "trace"])
         self.assertEqual(res["genesis"], [])  # no birth frame on a test sidecar
-        # the page is newest first, self-describing rows -- the rows are
-        # stamped (visit 4) and read identically, so the ordering pin
-        # moves to the emission history_id (newest first) + the op
+        # the page is newest first, self-describing identity rows --
+        # the ordering pin is the emission history_id (newest first)
+        # + the op
         self.assertEqual(
             [(r["history_id"], r["op"]) for r in res["history"]],
             [(2, "chain / put"), (1, "chain / put")])
@@ -431,11 +430,12 @@ class History(QatenaTestCase):
         e0, e1 = res["trace"]  # newest request first
         self.assertEqual(e0["ops"], ["chain / put"])
         self.assertRegex(e0["created"], ISO_RE)
-        # the trace rows carry the stamp too (visit 4): op + uuid only
-        self.assertEqual((e0["rows"][0]["old"], e0["rows"][0]["new"]),
-                         ("[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]"))
-        self.assertEqual((e1["rows"][0]["old"], e1["rows"][0]["new"]),
-                         ("[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]"))
+        # the trace rows are identity rows: {uuid, op, created}
+        for e in (e0, e1):
+            self.assertEqual(sorted(e["rows"][0]),
+                             ["created", "op", "uuid"])
+            self.assertEqual(e["rows"][0]["uuid"], cid)
+            self.assertEqual(e["rows"][0]["op"], "chain / put")
 
     def test_limit_governs_the_page_and_unknown_uuid_empty(self):
         cid = self.verb("chain_put", name="Alpha")["chain_id"]

@@ -412,11 +412,12 @@ class SidecarDdl(unittest.TestCase):
     def test_history_columns(self):
         cols = {r["name"]: r["type"] for r in self.conn.execute(
             "PRAGMA table_info(history)")}
+        # Phase 3 condensation: IDENTITY-ONLY -- the field / old_val /
+        # new_val value slots are DROPPED
         self.assertEqual(
             list(cols),
             ["history_ordinal", "write_uuid_ordinal", "write_rank_ordinal",
-             "op_id", "subject_uuid_ordinal",
-             "field", "old_val", "new_val", "timestamp"])
+             "op_id", "subject_uuid_ordinal", "timestamp"])
         self.assertEqual(cols["write_uuid_ordinal"], "INTEGER")
         self.assertEqual(cols["write_rank_ordinal"], "INTEGER")
         # walk-2 pass G: the subject is a registry ordinal (FK
@@ -437,7 +438,9 @@ class SidecarDdl(unittest.TestCase):
         self.assertEqual(notnull["write_rank_ordinal"], 1)
         self.assertEqual(notnull["op_id"], 1)
         self.assertEqual(notnull["subject_uuid_ordinal"], 1)
-        self.assertEqual(notnull["field"], 1)
+        self.assertNotIn("field", cols)
+        self.assertNotIn("old_val", cols)
+        self.assertNotIn("new_val", cols)
         self.assertEqual(notnull["timestamp"], 1)
 
     def test_history_indexes_kept(self):

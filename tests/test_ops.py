@@ -4,11 +4,9 @@ from qatena.uuid7 import new_uuid7
 
 from helpers import QatenaTestCase, ISO_RE, UUID_RE, UUID7_RE
 
-# Phase 2 visit 5 (the blade family): the blade op rows carry the
-# IN_DISCUSSION stamp in the value slots; the payload rides
-# historical_blades.
-BLADE_STAMP = "[PHASE 2][COMPLETE]"
-REBLADE_STAMP = "[PHASE 2][COMPLETE]"  # flipped at the user confirmation 2026-12-10
+# Phase 3 condensation: the history rows are IDENTITY-ONLY (op +
+# subject); the payloads ride the family tables (the blade payload
+# rides historical_blades, the reblade payload historical_reblades).
 
 
 def insert(case, chain, text, index=None):
@@ -62,8 +60,8 @@ class Split(QatenaTestCase):
         wrows = [r for r in self.sidecar_history_rows()
                  if r[1] == res["write_id"]]
         self.assertEqual(
-            [(r[4], r[5], r[3]) for r in wrows],
-            [(sid, "[PHASE 2][COMPLETE]", "chain / split")])
+            [(r[4], r[3]) for r in wrows],
+            [(sid, "chain / split")])
         anchor = rows[0][0]  # the driver row
         self.assertEqual(
             self.order_snapshot_rows(history_id=anchor),
@@ -199,10 +197,9 @@ class Merge(QatenaTestCase):
         # retarget pair, and the cascade map deaths are disk-only
         # consequences
         self.assertEqual(
-            [(r[4], r[5], r[6], r[7], r[3]) for r in
+            [(r[4], r[3]) for r in
              self.sidecar_history_rows() if r[1] == res["write_id"]],
-            [(did, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]",
-              "chain / merge")])
+            [(did, "chain / merge")])
         self.assertEqual(
             [(r[2], r[3]) for r in self.history_ref_rows(res["write_id"])],
             [(1, did)])
@@ -247,10 +244,9 @@ class Merge(QatenaTestCase):
         self.assertEqual([b["blade_id"] for b in res["survivor"]["blades"]], [])
         # the write's ENTIRE row set: exactly the driver
         self.assertEqual(
-            [(r[4], r[5], r[6], r[7], r[3]) for r in
+            [(r[4], r[3]) for r in
              self.sidecar_history_rows() if r[1] == res["write_id"]],
-            [(did, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]",
-              "chain / merge")])
+            [(did, "chain / merge")])
         # the 1:1 mirror carries the single subject row (the write
         # appears in the timeline)
         self.assertEqual(
@@ -316,17 +312,15 @@ class ChainDelete(QatenaTestCase):
         self.assertEqual(res["incoming"][0]["src"], tid)
         # the deleted entity is recorded by its own forensic event --
         # the SUBJECT ROW ONLY (ruling 2026-12-01 18:11, "cascades ride
-        # on the verb"), carrying the delete token's stamp (flipped to
-        # [PHASE 2][COMPLETE] at the user confirmation 2026-12-06): op +
+        # on the verb"): op +
         # uuid only (the name no longer rides the row; ZERO family rows --
         # the visit-2 precedent). The cascade blade's text row and the
         # cascade OUTGOING reblade (cid's `see` to tid) are
         # modified-but-unclaimed. Incoming (tid -> cid) is preserved.
         self.assertEqual(
-            [(r[4], r[5], r[6], r[7], r[3]) for r in
+            [(r[4], r[3]) for r in
              self.sidecar_history_rows() if r[1] == res["write_id"]],
-            [(cid, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]",
-              "[PHASE 2][COMPLETE]", "chain / delete")])
+            [(cid, "chain / delete")])
         self.assertEqual(
             [(r[2], r[3]) for r in self.history_ref_rows(res["write_id"])],
             [(1, cid)])
@@ -405,11 +399,10 @@ class Batch(QatenaTestCase):
         # zero rows -- so the index runs 1..2)
         for o in res["ops"]:
             self.assertEqual(o["write_id"], res["write_id"])
-        # the edit row is stamped (visit 5): the post-text rides
-        # historical_blades (double anchor)
+        # the post-text rides historical_blades (double anchor)
         self.assertEqual(
             self.sidecar_rev_rows(bid)[-1],
-            ("blade / edit", bid, BLADE_STAMP, BLADE_STAMP, BLADE_STAMP))
+            ("blade / edit", bid))
         edit_row = [r for r in self.sidecar_history_rows()
                     if r[1] == res["write_id"]
                     and r[3] == "blade / edit"][0]
@@ -419,12 +412,10 @@ class Batch(QatenaTestCase):
         self.assertEqual(
             self.blade_family_write_ids(history_id=edit_row[0]),
             [res["write_id"]])
-        # the remove row is stamped (visit 6): the kind + dst + the
-        # (NULL) note ride historical_reblades
+        # the kind + dst + the (NULL) note ride historical_reblades
         self.assertEqual(
             self.sidecar_rev_rows(cid)[-1],
-            ("reblade / delete", cid, REBLADE_STAMP, REBLADE_STAMP,
-             REBLADE_STAMP))
+            ("reblade / delete", cid))
         remove_row = [r for r in self.sidecar_history_rows()
                       if r[1] == res["write_id"]
                       and r[3] == "reblade / delete"][0]
@@ -529,24 +520,20 @@ class SystemLogs(QatenaTestCase):
         self.verb("blade_edit", blade_id=bid, text="second line")
         per_write, first = {}, {}
         for r in self.sidecar_history_rows():
-            per_write.setdefault(r[1], []).append((r[4], r[5], r[6], r[7]))
+            per_write.setdefault(r[1], []).append((r[4], r[3]))
             first[r[1]] = min(first.get(r[1], r[0]), r[0])
         w1, w2, w3, w4 = sorted(per_write, key=first.get)
-        # the chain_put row is stamped (visit 4): op + uuid only
+        # the chain_put row: op + uuid only
         self.assertEqual(per_write[w1],
-                         [(cid, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]",
-                           "[PHASE 2][COMPLETE]")])
-        # the reblade row stamped (visit 6): the kind + dst ride
-        # historical_reblades
+                         [(cid, "chain / put")])
+        # the reblade row: the kind + dst ride historical_reblades
         self.assertEqual(per_write[w2],
-                         [(cid, REBLADE_STAMP, REBLADE_STAMP,
-                           REBLADE_STAMP)])
-        # the blade rows stamped (visit 5): the texts ride
-        # historical_blades
+                         [(cid, "reblade / put")])
+        # the blade rows: the texts ride historical_blades
         self.assertEqual(per_write[w3],
-                         [(bid, BLADE_STAMP, BLADE_STAMP, BLADE_STAMP)])
+                         [(bid, "blade / insert")])
         self.assertEqual(per_write[w4],
-                         [(bid, BLADE_STAMP, BLADE_STAMP, BLADE_STAMP)])
+                         [(bid, "blade / edit")])
 
     def test_write_ids_are_distinct_and_recorded(self):
         # write_id is a UUIDv7, not a dense integer: the total-order
@@ -594,9 +581,8 @@ class SystemLogs(QatenaTestCase):
         self.assertRegex(item["write_id"], UUID7_RE)
         self.assertEqual(item["ops"], ["chain / put"])
         self.assertRegex(item["created"], ISO_RE)
-        # the chain_put row is stamped (visit 4): the name no longer
-        # rides the row (it rides historical_chains)
+        # the events are identity rows ({uuid, op, created}; the name
+        # rides historical_chains)
         self.assertEqual(item["events"], [
-            {"uuid": cid, "field": "[PHASE 2][COMPLETE]", "op": "chain / put",
-             "old": "[PHASE 2][COMPLETE]", "new": "[PHASE 2][COMPLETE]",
+            {"uuid": cid, "op": "chain / put",
              "created": item["created"]}])

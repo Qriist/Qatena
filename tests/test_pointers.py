@@ -4,7 +4,7 @@ from qatena.uuid7 import new_uuid7
 
 from helpers import QatenaTestCase, ISO_RE
 
-REBLADE_STAMP = "[PHASE 2][COMPLETE]"  # flipped at the user confirmation 2026-12-10
+
 
 
 def entities(case):
@@ -67,8 +67,7 @@ class Add(QatenaTestCase):
         self.assertEqual(
             [r for r in self.sidecar_rev_rows(uuid=cid)
              if r[0] == "reblade / put"],
-            [("reblade / put", cid, REBLADE_STAMP, REBLADE_STAMP,
-              REBLADE_STAMP)] * 3)
+            [("reblade / put", cid)] * 3)
         # the family rows: the post-images (kind, dst, note)
         hids = [r[0] for r in self.sidecar_history_rows(uuid=cid)
                 if r[3] == "reblade / put"]
@@ -171,9 +170,8 @@ class TimelineMinting(QatenaTestCase):
         res = self.verb("reblade_put", src=cid, dst=tid, kind="see")
         self.assertEqual(
             self.sidecar_rev_rows(),
-            [("chain / put", cid, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]",
-              "[PHASE 2][COMPLETE]"),
-             ("reblade / put", cid, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]")])
+            [("chain / put", cid),
+             ("reblade / put", cid)])
         # the 1:1 mirror: the same history_ordinals in the main db,
         # subject uuid only (the dst rides the family table, not the main db)
         self.assertEqual(
@@ -196,11 +194,9 @@ class TimelineMinting(QatenaTestCase):
         # table), each write carrying its own event with write_rank_ordinal 1
         self.assertEqual(
             self.sidecar_rev_rows(),
-            [("chain / put", cid, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]",
-              "[PHASE 2][COMPLETE]"),
-             ("reblade / put", cid, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]"),
-             ("reblade / delete", cid, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]",
-              "[PHASE 2][COMPLETE]")])
+            [("chain / put", cid),
+             ("reblade / put", cid),
+             ("reblade / delete", cid)])
         self.assertEqual(
             self.history_ref_rows(),
             [(1, put["write_id"], 1, cid),

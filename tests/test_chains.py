@@ -136,11 +136,9 @@ class Delete(QatenaTestCase):
         # preserved: no row.
         self.assertEqual(
             self.sidecar_rev_rows(uuid=cid),
-            [("chain / put", cid, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]",
-              "[PHASE 2][COMPLETE]"),
-             ("reblade / put", cid, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]"),
-             ("chain / delete", cid, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]",
-              "[PHASE 2][COMPLETE]")])
+            [("chain / put", cid),
+             ("reblade / put", cid),
+             ("chain / delete", cid)])
         # the births' names ride the family table; the delete adds none
         # (a delete family row would surface as an extra, NULL-less row)
         self.assertEqual(
@@ -150,13 +148,11 @@ class Delete(QatenaTestCase):
         # historical_blades, not the row's value slots
         self.assertEqual(
             self.sidecar_rev_rows(uuid=a),
-            [("blade / insert", a, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]",
-              "[PHASE 2][COMPLETE]"),
-             ("reblade / put", a, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]")])
+            [("blade / insert", a),
+             ("reblade / put", a)])
         self.assertEqual(
             self.sidecar_rev_rows(uuid=b),
-            [("blade / insert", b, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]",
-              "[PHASE 2][COMPLETE]")])
+            [("blade / insert", b)])
         # exactly one mirror row: the subject header, write_rank_ordinal 1
         refs = self.history_ref_rows(res["write_id"])
         self.assertEqual([(r[2], r[3]) for r in refs], [(1, cid)])

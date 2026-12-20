@@ -1169,6 +1169,16 @@ the timeline. Content writes mint **event rows** into a per-vambrace
 db's `history_refs`; `history` returns them with the entity's full write trace,
 so one response carries both layers.
 
+**Identity-only since the Phase-3 condensation (built 2026-12-20).** The
+`history` table carries no value slots: the `field` / `old_val` / `new_val`
+columns dropped and the Phase-2 stamp machinery was removed with them. The
+timeline records which verb (`op`) touched which subject in which request,
+when; the payload lives in the family tables. Response rows are
+`{op, write_id, write_index, history_id, created}`; the `search` timeline
+probe matches the op token only. Dated mentions of value-slot contents or
+`[PHASE 2]` stamps later in this section are historical records of the
+lifecycle as it then stood.
+
 **Storage — the sidecar owns the timeline.** The sidecar is `ATTACH`ed to the same
 connection at every routed open: the attached main db and the sidecar participate in
 ONE spanning `BEGIN IMMEDIATE`..`COMMIT` (§1.4), so a request's `history` rows,
@@ -1225,6 +1235,11 @@ INSERT OR IGNORE INTO historical_ops (op_id, op_class, op_action) VALUES
   (22, 'ruling', 'put'), (23, 'vambrace', 'acquire'),
   (24, 'vambrace', 'equip'), (25, 'vambrace', 'saga');
 
+-- IDENTITY-ONLY since the Phase-3 condensation (built 2026-12-20): the
+-- field / old_val / new_val value-slot columns dropped and the Phase-2 stamp
+-- machinery removed -- the row records WHICH verb (op_id) touched WHICH
+-- subject (subject_uuid_ordinal) in WHICH request (write_uuid_ordinal /
+-- write_rank_ordinal) WHEN (timestamp).
 CREATE TABLE IF NOT EXISTS history (
   history_ordinal INTEGER PRIMARY KEY, -- dense per-event ordinal, append-only, global emission order
   write_uuid_ordinal INTEGER NOT NULL REFERENCES historical_uuids(uuid_ordinal),
@@ -1247,15 +1262,25 @@ CREATE TABLE IF NOT EXISTS history (
                                       -- the SUBJECT entity as a registry ordinal
                                       -- (walk 2 pass G); the uuid string lives in
                                       -- the sidecar's `historical_uuids` register
-  field       TEXT NOT NULL,        -- the content field name ('intention' for membership, kind for reblades)
-  old_val     TEXT,                 -- NULL = absent before
-  new_val     TEXT,                 -- NULL = absent after
   timestamp   INTEGER NOT NULL      -- Unix ns (renamed from `created`,
                                      -- user ruling 2026-12-06: `created`
                                      -- is not unique to this table)
 );
 CREATE INDEX IF NOT EXISTS idx_history_write_uuid_ordinal ON history (write_uuid_ordinal);
-CREATE INDEX IF NOT EXISTS idx_history_subject_uuid ON history (subject_uuid_ordinal, field, timestamp);
+CREATE INDEX IF NOT EXISTS idx_history_subject_uuid ON history (subject_uuid_ordinal, timestamp);
+
+-- the denormalized CHECK/REVIEW surface of the identity-only timeline
+-- (the v<Table> view convention; renders the registry ordinals back to
+-- their strings + the op token)
+CREATE VIEW IF NOT EXISTS vHistory AS
+SELECT h.history_ordinal, w.uuid AS write_id, h.write_rank_ordinal,
+       o.op_class || ' / ' || o.op_action AS op,
+       s.uuid AS subject_uuid,
+       h.timestamp
+FROM history h
+JOIN historical_uuids w ON w.uuid_ordinal = h.write_uuid_ordinal
+JOIN historical_ops o ON o.op_id = h.op_id
+JOIN historical_uuids s ON s.uuid_ordinal = h.subject_uuid_ordinal;
 
 -- the blade-order snapshot log: a strictly append-only copy of the post-verb slot
 -- lists of every chain whose order a successful verb changes, tagged with the
@@ -1875,7 +1900,13 @@ All-scalar, no JSON. No `reason` column: the write IS the why — `op` on the ro
 the subject in `history_refs` (main db), joined by `write_id`. One truth, and no
 body to drown in.
 
-**The Phase 2 spin-out stamps.** As each op family is spun out into its own
+**The Phase 2 spin-out stamps — REMOVED (historical record).** The Phase-3
+condensation (built 2026-12-20) dropped the `field` / `old_val` / `new_val`
+value-slot columns and removed the stamp machinery (`_PHASE2_STAMPS` /
+`_phase2_stamp` / the stamping block) entirely: every family reached
+`[PHASE 2][COMPLETE]` and the slots that carried the stamps are gone, so no
+`history` row carries a stamp anymore. The lifecycle below is preserved as a
+dated historical record. As each op family was spun out into its own
 sidecar family table (Phase 2, ruled 2026-12-05), that op's `history` rows stop
 carrying the payload in the value slots: while the op's family table is spun
 out but not yet user-confirmed, the rows carry the literal `--->[PHASE 2]` IN
@@ -2030,7 +2061,10 @@ that independently describe a discrete, unrelated action (`saga` on `equip`,
 bijection closes: the unclaimed set IS the re-derived set). A request that
 modifies no in-scope row mints nothing — a true no-op is not an event.
 
-**The per-verb row sets** (all test-pinned):
+**The per-verb row sets** (all test-pinned; the row identity / subject /
+count claims below are the live shape — mentions of value-slot contents or
+`[PHASE 2]` stamps are dated lifecycle records, removed by the 2026-12-20
+condensation):
 
 - **`chain_put`** — the primary header row: birth `name` NULL→name on a fresh
   chain, `name` old→new on a rename — plus the RIDE-ALONG intention-entity mints
@@ -2362,7 +2396,7 @@ stands on this.
 ```json
 {
   "name": "history",
-     "description": "Field-level old→new history for a UUID. Returns {genesis, history, trace}: genesis = the vambrace's sidecar birth-frame index as an ordered array (empty when no birth frame), each entry carrying kind, detail, history_id, created; history = limit-governed event rows (default 20), each self-describing (field, old, new, op, write_id, write_index, history_id, created) — no join, no body; trace = every request touching the UUID via history_refs, each deepened with that request's event rows (the field deltas across every uuid the request touched) — the write is the why, one truth, same time window as the history page when it exists, else default 20. Carries no live state (current state is get's job); no include_live. The read-surface keys (count / emit_path / emit_format) apply — the section after this one.",
+     "description": "Field-level old→new history for a UUID. Returns {genesis, history, trace}: genesis = the vambrace's sidecar birth-frame index as an ordered array (empty when no birth frame), each entry carrying kind, detail, history_id, created; history = limit-governed event rows (default 20), each self-describing (op, write_id, write_index, history_id, created) — identity-only since the Phase-3 condensation dropped the value slots — no join, no body; trace = every request touching the UUID via history_refs, each deepened with that request's event rows (the identity rows across every uuid the request touched) — the write is the why, one truth, same time window as the history page when it exists, else default 20. Carries no live state (current state is get's job); no include_live. The read-surface keys (count / emit_path / emit_format) apply — the section after this one.",
   "inputSchema": {
     "type": "object",
     "properties": {
@@ -2385,11 +2419,12 @@ stands on this.
   Present even for dissolved entities; frames are never counted by `count` /
   `total`.
 - `history` — the limit-governed page of event rows (default 20; `limit` as in
-  the schema): `field`, `old`, `new`, `op`, `write_id`, `write_index`,
-  `history_id`, `created`. The row is the record — no join, no body duplication.
+  the schema): `op`, `write_id`, `write_index`, `history_id`, `created` —
+  IDENTITY-ONLY since the Phase-3 condensation (2026-12-20) dropped the value
+  slots. The row is the record — no join, no body duplication.
 - `trace` — the full trace: every REQUEST touching the UUID via
   `history_refs` — `write_id`, `ops`, `created` — each deepened with that
-  request's `history` rows (the field deltas across every uuid the request
+  request's `history` rows (the identity rows across every uuid the request
   touched). Same time window as the history page when history rows exist; else
   default 20, as before.
 
@@ -2424,8 +2459,9 @@ for the write timeline) stays the vault-wide view: one entry per REQUEST, keyed
 by the request's `write_id` (a UUIDv7; entries carry `write_id` · `ops` ·
 `created` · `events`), filters `uuid` (the request touched that entity, via
 `history_refs`) / `since` / `until` (a zero-event request occupies no entry —
-nothing recorded, nothing to show); `search` probes the timeline (event `op`,
-`field`, values) alongside the entity spaces. There is NO `get` for requests —
+nothing recorded, nothing to show); `search` probes the timeline (the event `op`
+token only — the value slots dropped at the 2026-12-20 condensation)
+alongside the entity spaces. There is NO `get` for requests —
 `write_id` stays a join key, not an address. No new verbs: the tool surface
 stays 22.
 

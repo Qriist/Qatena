@@ -3,11 +3,9 @@ from qatena.uuid7 import new_uuid7
 
 from helpers import QatenaTestCase, UUID_RE
 
-# Phase 2 visit 5 (the blade family): the four blade tokens carry the
-# IN_DISCUSSION stamp in the history row's value slots; the payload
-# (chain_id + blade_id + blade_body + reordered) rides
-# historical_blades, 1:1 with the claiming row.
-BLADE_STAMP = "[PHASE 2][COMPLETE]"
+# Phase 3 condensation: the history rows are IDENTITY-ONLY (op +
+# subject); the payload (chain_id + blade_id + blade_body +
+# reordered) rides historical_blades, 1:1 with the claiming row.
 
 
 def insert(case, chain, text, index=None):
@@ -132,7 +130,7 @@ class Move(QatenaTestCase):
         self.assertEqual([(r[2], r[3]) for r in rows], [(1, c)])
         self.assertEqual(
             self.sidecar_rev_rows(c)[-1],
-            ("blade / move", c, BLADE_STAMP, BLADE_STAMP, BLADE_STAMP))
+            ("blade / move", c))
         self.assertEqual(self.log_count(), n + 1)
         anchor = rows[0][0]
         self.assertEqual(
@@ -213,7 +211,7 @@ class Delete(QatenaTestCase):
         # subject + state. Incoming (tid -> a) is preserved, no row.
         self.assertEqual(
             self.sidecar_rev_rows(uuid=a)[-1:],
-            [("blade / delete", a, BLADE_STAMP, BLADE_STAMP, BLADE_STAMP)])
+            [("blade / delete", a)])
         self.assertEqual(
             [(r[2], r[3]) for r in self.history_ref_rows(res["write_id"])],
             [(1, a)])
@@ -285,7 +283,7 @@ class AutoLink(QatenaTestCase):
         # the first-class path)
         self.assertEqual(
             self.sidecar_rev_rows(uuid=bid),
-            [("blade / insert", bid, BLADE_STAMP, BLADE_STAMP, BLADE_STAMP)])
+            [("blade / insert", bid)])
         anchor = self.sidecar_history_rows(uuid=bid)[0][0]
         self.assertEqual(
             self.blade_family_rows(history_id=anchor),
@@ -300,7 +298,7 @@ class AutoLink(QatenaTestCase):
         self.assertEqual(self.pkeys(), set())
         self.assertEqual(
             self.sidecar_rev_rows(uuid=bid)[-1:],
-            [("blade / edit", bid, BLADE_STAMP, BLADE_STAMP, BLADE_STAMP)])
+            [("blade / edit", bid)])
         anchor = self.sidecar_history_rows(uuid=bid)[-1][0]
         self.assertEqual(
             self.blade_family_rows(history_id=anchor),
@@ -312,7 +310,7 @@ class AutoLink(QatenaTestCase):
         self.assertEqual(self.pkeys(), {(bid, tid, "name-ref")})
         self.assertEqual(
             self.sidecar_rev_rows(uuid=bid)[-1:],
-            [("blade / edit", bid, BLADE_STAMP, BLADE_STAMP, BLADE_STAMP)])
+            [("blade / edit", bid)])
         anchor = self.sidecar_history_rows(uuid=bid)[-1][0]
         self.assertEqual(
             self.blade_family_rows(history_id=anchor),

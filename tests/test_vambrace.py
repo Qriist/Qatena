@@ -133,8 +133,7 @@ class Equip(VambraceTestCase):
                 "SELECT h.history_ordinal, u.uuid AS write_id, "
                 "h.write_rank_ordinal, "
                 "o.op_class || ' / ' || o.op_action AS op, "
-                "sb.uuid AS subject_uuid, h.field, "
-                "h.old_val, h.new_val FROM history h "
+                "sb.uuid AS subject_uuid FROM history h "
                 "JOIN historical_uuids u "
                 "ON u.uuid_ordinal = h.write_uuid_ordinal "
                 "JOIN historical_ops o "
@@ -149,11 +148,8 @@ class Equip(VambraceTestCase):
             self.assertEqual(rev[0]["write_rank_ordinal"], 1)
             self.assertEqual(rev[0]["op"], "vambrace / equip")
             self.assertEqual(rev[0]["subject_uuid"], key)
-            # Phase 2 visit 1: the spun-out op's value slots carry the
-            # stamp (the payload rides in historical_vambrace_ops)
-            self.assertEqual(rev[0]["field"], "[PHASE 2][COMPLETE]")
-            self.assertEqual(rev[0]["old_val"], "[PHASE 2][COMPLETE]")
-            self.assertEqual(rev[0]["new_val"], "[PHASE 2][COMPLETE]")
+            # identity-only row: the payload rides in
+            # historical_vambrace_ops
             gen = sconn.execute(
                 "SELECT kind, detail, history_ordinal FROM genesis").fetchall()
             self.assertEqual(len(gen), 1)

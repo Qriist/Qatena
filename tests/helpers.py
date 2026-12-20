@@ -8,9 +8,10 @@ behavior under test.
 
 Timeline helpers (SPEC 3.17, three-id model): the main db carries the
 1:1 event mirror `history_refs(history_ordinal, write_id, write_rank_ordinal,
-subject_uuid)` (subject uuid only, no op/created); the event detail
-(op, field, old/new) lives in the sidecar `<key>.history.db` table
-`history`. write_id is a UUIDv7 minted once per write request;
+subject_uuid)` (subject uuid only, no op/created); the event identity
+(op + subject; Phase 3 condensation dropped the value slots) lives in
+the sidecar `<key>.history.db` table `history`. write_id is a UUIDv7
+minted once per write request;
 write_rank_ordinal is the event's 1-based ordinal within the request;
 history_ordinal is the dense per-event PK shared 1:1 by both files.
 (Tool RESPONSE keys keep the pre-rename names -- write_index /
@@ -112,17 +113,20 @@ class QatenaTestCase(unittest.TestCase):
         self._sidecar = sidecar
 
     def sidecar_rev_rows(self, uuid=None):
-        """The sidecar's event rows as (op, subject, field, old, new) in
-        history_ordinal (emission) order -- empty when attach_sidecar
-        was never called (the bare-conn degradation)."""
+        """The sidecar's event rows as (op, subject) in history_ordinal
+        (emission) order -- empty when attach_sidecar was never called
+        (the bare-conn degradation). Phase 3 condensation: history is
+        IDENTITY-ONLY -- the value slots (field/old/new) are gone, so the
+        revision tuple is the (op, uuid) pair the mint side records."""
         rows = self.sidecar_history_rows(uuid)
-        return [(r[3], r[4], r[5], r[6], r[7]) for r in rows]
+        return [(r[3], r[4]) for r in rows]
 
     def sidecar_history_rows(self, uuid=None):
         """The sidecar's event rows as full tuples
         (history_ordinal, write_id, write_rank_ordinal, op, subject_uuid,
-        field, old_val, new_val, timestamp) in history_ordinal
-        (emission) order -- empty when attach_sidecar was never called.
+        timestamp) in history_ordinal (emission) order -- empty when
+        attach_sidecar was never called. Phase 3 condensation: history is
+        IDENTITY-ONLY (no field/old_val/new_val columns).
         Tuple POSITIONS are stable across the stage-1 column rename.
         Walk-2 op 3: history stores write_uuid_ordinal (INTEGER, FK onto
         historical_uuids); this helper JOIN-RENDERS the uuid string under
@@ -140,8 +144,7 @@ class QatenaTestCase(unittest.TestCase):
         # under the op position -- the pins stay VALUE-shaped.
         sql = ("SELECT h.history_ordinal, u.uuid, h.write_rank_ordinal, "
                "o.op_class || ' / ' || o.op_action, "
-               "s.uuid, h.field, "
-               "h.old_val, h.new_val, h.timestamp "
+               "s.uuid, h.timestamp "
                "FROM hist.history h "
                "JOIN hist.historical_uuids u "
                "ON u.uuid_ordinal = h.write_uuid_ordinal "

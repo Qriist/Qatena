@@ -542,28 +542,32 @@ SIDECAR_STATEMENTS = [
                                       -- the SUBJECT entity as a registry ordinal
                                       -- (walk 2 pass G); the uuid string lives in
                                       -- the sidecar's `historical_uuids` register
-  field       TEXT NOT NULL,        -- the content field name ('intention' for membership, kind for reblades)
-  old_val     TEXT,                 -- NULL = absent before
-  new_val     TEXT,                 -- NULL = absent after
   timestamp   INTEGER NOT NULL      -- Unix ns (renamed from `created`,
                                      -- user ruling 2026-12-06: `created`
                                      -- is not unique to this table)
 )""",
+    # Phase-3 condensation (user directive 2026-12-20): the history table
+    # is IDENTITY-ONLY -- the field / old_val / new_val value slots are
+    # DROPPED (no migration machinery; re-emit policy). They carried only
+    # Phase-2 stamp literals or vestigial values; every family's payload
+    # lives in its family table and every op token is stamped COMPLETE --
+    # the slots were dead scaffolding. The row's meaning is fully carried
+    # by (op, subject) + its write coordinates; replay re-fires the verb.
     "CREATE INDEX IF NOT EXISTS idx_history_write_uuid_ordinal ON history (write_uuid_ordinal)",
-    "CREATE INDEX IF NOT EXISTS idx_history_subject_uuid ON history (subject_uuid_ordinal, field, timestamp)",
+    "CREATE INDEX IF NOT EXISTS idx_history_subject_uuid ON history (subject_uuid_ordinal, timestamp)",
     # The timeline's denormalized CHECK/REVIEW surface (user request
     # 2026-12-19): the view convention applied to the history table --
     # every registry reference renders back to its value: write_uuid_ordinal
     # -> the uuid under the EXISTING external key write_id (the x_id
     # ruling), op_id -> the `class / action` token string (the rendered
     # vocabulary), subject_uuid_ordinal -> the uuid under subject_uuid.
-    # The dense integers render as-is (they ARE the values); the field /
-    # value slots pass through (the stamps or the real values, per the
-    # family's stamp state).
+    # The dense integers render as-is (they ARE the values). The
+    # Phase-3 condensation dropped the field / old_val / new_val value
+    # slots from the table -- the view renders identity only.
     """CREATE VIEW IF NOT EXISTS vHistory AS
 SELECT h.history_ordinal, w.uuid AS write_id, h.write_rank_ordinal,
        o.op_class || ' / ' || o.op_action AS op,
-       s.uuid AS subject_uuid, h.field, h.old_val, h.new_val,
+       s.uuid AS subject_uuid,
        h.timestamp
 FROM history h
 JOIN historical_uuids w ON w.uuid_ordinal = h.write_uuid_ordinal

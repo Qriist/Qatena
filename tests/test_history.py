@@ -23,29 +23,12 @@ from qatena.uuid7 import new_uuid7
 
 from helpers import ISO_RE, UUID_RE
 
-# Phase 2 visit 4 (the chain family): the chain_put / chain_delete rows
-# carry the COMPLETE stamp (put CONFIRMED by the user 2026-12-06 -- the
-# deferred pen-birth ruling is recorded, mint-map rows 56/66); the
-# post-put name rides historical_chains instead. The chain /
-# split driver row is STAMPED COMPLETE (CONFIRMED by the user
-# 2026-12-06 after the on-disk verification of the attach-is-intrinsic
-# build, mint-map rows 7/8/9 OK; the placeholder field + the new
-# chain's uuid still do not ride the row's value slots).
-CHAIN_STAMP = "[PHASE 2][COMPLETE]"
-CHAIN_DELETE_STAMP = "[PHASE 2][COMPLETE]"  # flipped at the user confirmation
-# 2026-12-06 (rows 5/6 OK; cascade verified 15/15)
-SPLIT_STAMP = "[PHASE 2][COMPLETE]"  # flipped at the user confirmation
-# 2026-12-06 (on-disk verification; rows 7/8/9 OK)
-MERGE_STAMP = "[PHASE 2][COMPLETE]"  # flipped at the user confirmation
-# 2026-12-07 (the visit's intent pass settled; rows 10/11 OK)
-# Phase 2 visit 5 (the blade family): the blade_insert / edit / move /
-# delete rows carry the IN_DISCUSSION stamp in the value slots; the
-# payload (chain_id + blade_id + blade_body + reordered) rides
-# historical_blades, 1:1 with the claiming row (the twin,
+# Phase 3 condensation: the sidecar history is IDENTITY-ONLY (op +
+# subject per row) -- the value-slot stamps are gone. The payloads
+# ride the family tables: names ride historical_chains /
+# historical_blades etc., 1:1 with the claiming row (the twin,
 # historical_blade_order, fires ONLY for genuine rebuilds -- tail
 # appends / deletes / landings write zero twin rows).
-BLADE_STAMP = "[PHASE 2][COMPLETE]"
-REBLADE_STAMP = "[PHASE 2][COMPLETE]"  # flipped at the user confirmation 2026-12-10
 
 
 class Base(unittest.TestCase):
@@ -104,10 +87,10 @@ class Base(unittest.TestCase):
 
     def rev_rows(self, path):
         """All event rows of a sidecar's `history` table, as
-        (subject_uuid, field, old_val, new_val, history_ordinal,
-        write_id, write_rank_ordinal, op, timestamp) in history_ordinal
-        (emission) order. Tuple POSITIONS are stable across the
-        stage-1 column rename."""
+        (subject_uuid, history_ordinal, write_id, write_rank_ordinal,
+        op, timestamp) in history_ordinal (emission) order. Phase 3
+        condensation: history is IDENTITY-ONLY -- the value slots
+        (field/old/new) are gone; the payloads ride the family tables."""
         conn = db.connect(path)
         try:
             # walk-2 op 3: history stores write_uuid_ordinal (INTEGER);
@@ -121,8 +104,7 @@ class Base(unittest.TestCase):
             # register) -- JOIN-RENDER the token string under the op
             # position (value-shaped pins hold).
             return [tuple(r) for r in conn.execute(
-                "SELECT s.uuid, h.field, h.old_val, h.new_val, "
-                "h.history_ordinal, "
+                "SELECT s.uuid, h.history_ordinal, "
                 "u.uuid, h.write_rank_ordinal, "
                 "o.op_class || ' / ' || o.op_action, h.timestamp "
                 "FROM history h "
@@ -384,9 +366,8 @@ class Birth(Base):
         self.assertIsInstance(created, int)
         self.assertGreater(created, 0)
         # the birth write: the self-key mirror row (history_ordinal 1)
-        # + the birth event row (op 'vambrace / equip'; Phase 2 visit 1:
-        # the value slots carry the spin-out stamp, the payload rides in
-        # historical_vambrace_ops)
+        # + the birth event row (op 'vambrace / equip'; the payload
+        # rides in historical_vambrace_ops -- history is identity-only)
         conn = db.connect(self.live_path(key))
         try:
             # walk-2 op 3: JOIN-RENDER the uuid string under write_id
@@ -404,14 +385,9 @@ class Birth(Base):
             conn.close()
         birth = self.rev_rows(self.sidecar_path(key))
         self.assertEqual(len(birth), 1)
-        (uuid, field, old, new, row_history_id, row_write_id,
+        (uuid, row_history_id, row_write_id,
          row_write_index, op, row_created) = birth[0]
         self.assertEqual(uuid, key)
-        # Phase 2 visit 1: the spun-out op's value slots carry the
-        # stamp (the payload rides in historical_vambrace_ops)
-        self.assertEqual(field, "[PHASE 2][COMPLETE]")
-        self.assertEqual(old, "[PHASE 2][COMPLETE]")
-        self.assertEqual(new, "[PHASE 2][COMPLETE]")
         self.assertEqual(row_history_id, 1)
         # the 1:1 mirror: the same write_id as the main db's ref
         self.assertEqual(row_write_id, ref["write_id"])
@@ -450,13 +426,13 @@ class Birth(Base):
         # row is 2
         rows = self.rev_rows(self.sidecar_path(key))
         self.assertEqual(
-            [r[:4] for r in rows],
-            [(payload["chain_id"], CHAIN_STAMP, CHAIN_STAMP, CHAIN_STAMP)])
+            [(r[0], r[4]) for r in rows],
+            [(payload["chain_id"], "chain / put")])
         # the post-put name rides the family table (visit 4)
         self.assertEqual(
             [r[1] for r in self.chain_header_family_rows(key)], ["A"])
-        self.assertEqual([r[4] for r in rows], [2])
-        self.assertEqual([r[6] for r in rows], [1])  # write_rank_ordinal 1
+        self.assertEqual([r[1] for r in rows], [2])
+        self.assertEqual([r[3] for r in rows], [1])  # write_rank_ordinal 1
         # the write itself still landed
         conn = db.connect(self.live_path(key))
         try:
@@ -519,10 +495,10 @@ class Span(Base):
         conn.execute(
             "INSERT INTO hist.history (history_ordinal, write_uuid_ordinal, "
             "write_rank_ordinal, "
-            "op_id, subject_uuid_ordinal, field, old_val, new_val, timestamp) "
+            "op_id, subject_uuid_ordinal, timestamp) "
             "VALUES (2, ?, 1, "
             "(SELECT op_id FROM hist.historical_ops WHERE op_class='chain' "
-            "AND op_action='put'), ?, 'text', NULL, 'x', ?)",
+            "AND op_action='put'), ?, ?)",
             (woid_hist, soid_hist, db.now_ns()))
         return conn
 
@@ -676,51 +652,50 @@ class Lifecycle(Base):
 
 class BladeMinting(Base):
     """SPEC 3.17 blade rows (visit 5, ruled 2026-12-07): each of the
-    four blade ops claims ONE STAMPED history row; the payload (chain,
-    blade, text, reordered) rides historical_blades, 1:1 with the
-    claiming row. A no-op edit mints nothing; the twin
+    four blade ops claims ONE identity history row (op + subject); the
+    payload (chain, blade, text, reordered) rides historical_blades,
+    1:1 with the claiming row. A no-op edit mints nothing; the twin
     (historical_blade_order) fires ONLY for genuine rebuilds."""
 
-    def test_insert_mints_one_stamped_row_and_the_family_row(self):
+    def test_insert_mints_one_row_and_the_family_row(self):
         key = self.make()
         chain = self.w(key, "chain_put", name="A")["chain_id"]
         bid = self.w(key, "blade_insert", chain=chain, text="one")["blade"]["blade_id"]
         self.assertEqual(
-            [r[:4] for r in self.rows_for(key, bid)],
-            [(bid, BLADE_STAMP, BLADE_STAMP, BLADE_STAMP)])
+            [(r[0], r[4]) for r in self.rows_for(key, bid)],
+            [(bid, "blade / insert")])
         # the payload rides the family table (double anchor); the tail
         # append leaves reordered=0
-        hid = self.rows_for(key, bid)[0][4]
+        hid = self.rows_for(key, bid)[0][1]
         self.assertEqual(
             self.blade_family_rows(key, history_id=hid),
             [(hid, chain, bid, "one", 0)])
         self.assertEqual(self.blade_family_write_ids(key, history_id=hid),
-                         [self.rows_for(key, bid)[0][5]])
+                         [self.rows_for(key, bid)[0][2]])
         # the twin gates on genuine rebuilds: a tail append changes no
         # order -> ZERO twin rows
         self.assertEqual(self.order_snapshots(key), [])
 
-    def test_edit_mints_stamped_rows_and_noop_mints_nothing(self):
+    def test_edit_mints_identity_rows_and_noop_mints_nothing(self):
         key = self.make()
         chain = self.w(key, "chain_put", name="A")["chain_id"]
         bid = self.w(key, "blade_insert", chain=chain, text="one")["blade"]["blade_id"]
         self.w(key, "blade_edit", blade_id=bid, text="two")
-        # both rows stamped (visit 5): insert + the real text change;
-        # the post-texts ride the family table (both reordered=0 --
-        # neither edit touches the order)
+        # insert + the real text change; the post-texts ride the family
+        # table (both reordered=0 -- neither edit touches the order)
         self.assertEqual(
-            [r[:4] for r in self.rows_for(key, bid)],
-            [(bid, BLADE_STAMP, BLADE_STAMP, BLADE_STAMP),
-             (bid, BLADE_STAMP, BLADE_STAMP, BLADE_STAMP)])
+            [(r[0], r[4]) for r in self.rows_for(key, bid)],
+            [(bid, "blade / insert"),
+             (bid, "blade / edit")])
         self.assertEqual(
             self.blade_family_rows(key),
-            [(self.rows_for(key, bid)[0][4], chain, bid, "one", 0),
-             (self.rows_for(key, bid)[1][4], chain, bid, "two", 0)])
+            [(self.rows_for(key, bid)[0][1], chain, bid, "one", 0),
+             (self.rows_for(key, bid)[1][1], chain, bid, "two", 0)])
         before = self.rev_rows(self.sidecar_path(key))
         self.w(key, "blade_edit", blade_id=bid, text="two")  # no-op write
         self.assertEqual(self.rev_rows(self.sidecar_path(key)), before)
 
-    def test_delete_mints_one_stamped_row_and_row_survives(self):
+    def test_delete_mints_one_row_and_row_survives(self):
         key = self.make()
         chain = self.w(key, "chain_put", name="A")["chain_id"]
         bid = self.w(key, "blade_insert", chain=chain, text="one")["blade"]["blade_id"]
@@ -731,16 +706,16 @@ class BladeMinting(Base):
                 "SELECT 1 FROM vBlades WHERE blade_id = ?", (bid,)).fetchone())
         finally:
             conn.close()
-        # both rows stamped (visit 5): the forensic text no longer
-        # rides the delete row -- the DYING text rides the family table
+        # the forensic text no longer rides the delete row -- the DYING
+        # text rides the family table
         self.assertEqual(
-            [r[:4] for r in self.rows_for(key, bid)],
-            [(bid, BLADE_STAMP, BLADE_STAMP, BLADE_STAMP),
-             (bid, BLADE_STAMP, BLADE_STAMP, BLADE_STAMP)])
+            [(r[0], r[4]) for r in self.rows_for(key, bid)],
+            [(bid, "blade / insert"),
+             (bid, "blade / delete")])
         self.assertEqual(
             self.blade_family_rows(key),
-            [(self.rows_for(key, bid)[0][4], chain, bid, "one", 0),
-             (self.rows_for(key, bid)[1][4], chain, bid, "one", 0)])
+            [(self.rows_for(key, bid)[0][1], chain, bid, "one", 0),
+             (self.rows_for(key, bid)[1][1], chain, bid, "one", 0)])
         # the blade WAS at its chain's tail -> tail delete changes no
         # order -> ZERO twin rows
         self.assertEqual(self.order_snapshots(key), [])
@@ -751,18 +726,18 @@ class BladeMinting(Base):
         b = self.w(key, "chain_put", name="B")["chain_id"]
         bid = self.w(key, "blade_insert", chain=a, text="one")["blade"]["blade_id"]
         res = self.w(key, "blade_move", blade_id=bid, to_chain=b, index=0)
-        # both rows stamped (visit 5): the travel's payload (DESTINATION
-        # chain, blade, text, reordered) rides the family table. The
-        # blade departed from its SOURCE TAIL and landed at index 0 of
-        # the EMPTY destination -- tail->tail: no existing blade's slot
-        # shifted, so ZERO twin rows (the source ends the verb EMPTY;
-        # the emptying is visible in the main history)
+        # the travel's payload (DESTINATION chain, blade, text,
+        # reordered) rides the family table. The blade departed from its
+        # SOURCE TAIL and landed at index 0 of the EMPTY destination --
+        # tail->tail: no existing blade's slot shifted, so ZERO twin rows
+        # (the source ends the verb EMPTY; the emptying is visible in
+        # the main history)
         self.assertEqual(
-            [r[:4] for r in self.rows_for(key, bid)],
-            [(bid, BLADE_STAMP, BLADE_STAMP, BLADE_STAMP),
-             (bid, BLADE_STAMP, BLADE_STAMP, BLADE_STAMP)])
+            [(r[0], r[4]) for r in self.rows_for(key, bid)],
+            [(bid, "blade / insert"),
+             (bid, "blade / move")])
         rows = self.rows_for(key, bid)
-        anchor = rows[1][4]
+        anchor = rows[1][1]
         self.assertEqual(
             self.blade_family_rows(key, history_id=anchor),
             [(anchor, b, bid, "one", 0)])
@@ -776,15 +751,14 @@ class BladeMinting(Base):
         b = self.w(key, "blade_insert", chain=a, text="one")["blade"]["blade_id"]
         c = self.w(key, "blade_insert", chain=a, text="two")["blade"]["blade_id"]
         res = self.w(key, "blade_move", blade_id=c, index=0)
-        # same-chain reposition: ONE stamped row (the O1 shape's value
-        # slots no longer ride the row; the family payload carries
-        # reordered=1 -- every same-chain move is post-J1 a genuine
-        # rebuild), the anchor for the touched chain's snapshot
+        # same-chain reposition: the family payload carries reordered=1
+        # -- every same-chain move is post-J1 a genuine rebuild -- and
+        # is the anchor for the touched chain's snapshot
         self.assertEqual(
-            [r[:4] for r in self.rows_for(key, c)],
-            [(c, BLADE_STAMP, BLADE_STAMP, BLADE_STAMP),
-             (c, BLADE_STAMP, BLADE_STAMP, BLADE_STAMP)])
-        anchor = self.rows_for(key, c)[1][4]
+            [(r[0], r[4]) for r in self.rows_for(key, c)],
+            [(c, "blade / insert"),
+             (c, "blade / move")])
+        anchor = self.rows_for(key, c)[1][1]
         self.assertEqual(
             self.blade_family_rows(key, history_id=anchor),
             [(anchor, a, c, "two", 1)])
@@ -883,8 +857,8 @@ class ChainMinting(Base):
         # inserts, the hook, ruled 2026-12-06) live under the INTENTIONS'
         # uuids, so the chain's own rows are just the primary header row
         self.assertEqual(
-            [r[:4] for r in self.rows_for(key, res["chain_id"])],
-            [(res["chain_id"], CHAIN_STAMP, CHAIN_STAMP, CHAIN_STAMP)])
+            [(r[0], r[4]) for r in self.rows_for(key, res["chain_id"])],
+            [(res["chain_id"], "chain / put")])
         # the post-put name rides the family table (double anchor)
         self.assertEqual(
             [r[1] for r in self.chain_header_family_rows(key)], ["A"])
@@ -895,12 +869,12 @@ class ChainMinting(Base):
         key = self.make()
         cid = self.w(key, "chain_put", name="A")["chain_id"]
         self.w(key, "chain_put", chain_id=cid, name="B")
-        # both rows stamped (visit 4): the birth AND the rename's
-        # post-image; the names ride the family table
+        # the birth AND the rename's post-image; the names ride the
+        # family table
         self.assertEqual(
-            [r[:4] for r in self.rows_for(key, cid)],
-            [(cid, CHAIN_STAMP, CHAIN_STAMP, CHAIN_STAMP),
-             (cid, CHAIN_STAMP, CHAIN_STAMP, CHAIN_STAMP)])
+            [(r[0], r[4]) for r in self.rows_for(key, cid)],
+            [(cid, "chain / put"),
+             (cid, "chain / put")])
         self.assertEqual(
             [r[1] for r in self.chain_header_family_rows(key)],
             ["A", "B"])
@@ -915,9 +889,8 @@ class ChainMinting(Base):
         # claims an `intention / attach` row UNDER THE INTENTION (the
         # hook, 2026-12-06); the header birth claims a row under the
         # CHAIN; the detach claims its membership-event row UNDER THE
-        # INTENTION (the subject, ruling 2026-12-06) -- the intention
-        # rows stamped by the visit-3 spin-out (the chain endpoint
-        # rides the map table); the CHAIN row stamped by visit 4
+        # INTENTION (the subject, ruling 2026-12-06) -- the chain
+        # endpoint rides the map table
         conn = db.connect(self.live_path(key))
         try:
             sid = conn.execute(
@@ -926,23 +899,21 @@ class ChainMinting(Base):
         finally:
             conn.close()
         self.assertEqual(
-            [r[:4] for r in self.rows_for(key, cid)],
-            [(cid, CHAIN_STAMP, CHAIN_STAMP, CHAIN_STAMP)])
+            [(r[0], r[4]) for r in self.rows_for(key, cid)],
+            [(cid, "chain / put")])
         self.assertEqual(
-            [r[:4] for r in self.rows_for(key, sid)],
-            [(sid, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]"),
-             (sid, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]"),
-             (sid, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]",
-              "[PHASE 2][COMPLETE]")])   # the attach ride-along + the detach; beta unchanged
+            [(r[0], r[4]) for r in self.rows_for(key, sid)],
+            [(sid, "intention / put"),
+             (sid, "intention / attach"),
+             (sid, "intention / detach")])   # entity put + the attach ride-along + the detach; beta unchanged
 
     def test_no_autolink_change_mints_the_entity_o1_row(self):
         # a no_autolink-only change adds no membership (add-only): the
         # CHAIN mints nothing AND the re-issued attach is a no-op (the
         # map already exists -- the same guard as everywhere), but the
         # modified entity row (refining-variable-only) claims exactly
-        # ONE event, O1 shape (identity field, old == new) with the
-        # family op `intention / put` -- all three rows under sid carry
-        # the visit-3 stamp (the payloads ride historical_intentions)
+        # ONE event with the family op `intention / put` -- the
+        # payloads ride historical_intentions
         key = self.make()
         cid = self.w(key, "chain_put", name="A",
                      intentions=[{"name": "alpha"}])["chain_id"]
@@ -958,10 +929,10 @@ class ChainMinting(Base):
                intentions=[{"name": "alpha", "no_autolink": 1}])
         self.assertEqual(self.rows_for(key, cid), before)
         self.assertEqual(
-            [r[:4] for r in self.rows_for(key, sid)],
-            [(sid, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]"),
-             (sid, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]"),
-             (sid, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]")])
+            [(r[0], r[4]) for r in self.rows_for(key, sid)],
+            [(sid, "intention / put"),
+             (sid, "intention / attach"),
+             (sid, "intention / put")])
         conn = db.connect(self.live_path(key))
         try:
             self.assertEqual(conn.execute(
@@ -997,52 +968,49 @@ class ChainMinting(Base):
         # traveler autolinks are disk-only consequences (ruled
         # 2026-12-02: one verb = one history_id; everything inherent to
         # the split mints no row).
-        self.assertEqual([r[:4] for r in self.rows_for(key, sid)],
-                         [(sid, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]",
-                           "[PHASE 2][COMPLETE]")])
-        self.assertEqual([r[:4] for r in self.rows_for(key, nid)], [])
-        self.assertEqual([r[:4] for r in self.rows_for(key, cid)],
-                         [(cid, CHAIN_STAMP, CHAIN_STAMP, CHAIN_STAMP),
-                          (cid, SPLIT_STAMP, SPLIT_STAMP, SPLIT_STAMP)])
+        self.assertEqual([(r[0], r[4]) for r in self.rows_for(key, sid)],
+                         [(sid, "intention / put")])
+        self.assertEqual([(r[0], r[4]) for r in self.rows_for(key, nid)], [])
+        self.assertEqual([(r[0], r[4]) for r in self.rows_for(key, cid)],
+                         [(cid, "chain / put"),
+                          (cid, "chain / split")])
         # the split's blade travels are disk-only (bypass the blade
         # family table -- the split twin stays as-is); the blades'
-        # earlier insert rows stand stamped (visit 5)
-        self.assertEqual([r[:4] for r in self.rows_for(key, b1)],
-                         [(b1, BLADE_STAMP, BLADE_STAMP, BLADE_STAMP)])
-        self.assertEqual([r[:4] for r in self.rows_for(key, b2)],
-                         [(b2, BLADE_STAMP, BLADE_STAMP, BLADE_STAMP)])
+        # earlier insert rows stand
+        self.assertEqual([(r[0], r[4]) for r in self.rows_for(key, b1)],
+                         [(b1, "blade / insert")])
+        self.assertEqual([(r[0], r[4]) for r in self.rows_for(key, b2)],
+                         [(b2, "blade / insert")])
         # the write's ops: the ride-along `intention / put` and the
         # `chain / split` driver (the family-op rows are gone, ruled
         # 2026-12-02; the split's map phase is intrinsic -- NO attach
         # rows, ruled 2026-12-06)
-        self.assertEqual([r[:4] for r in self.rows_for(key, nid)], [])
+        self.assertEqual([(r[0], r[4]) for r in self.rows_for(key, nid)], [])
         # the traveler claims NO blade / move row (the travel is
-        # disk-only; the filter is op-based -- the visit-5 stamp
-        # degenerated the value slots)
+        # disk-only; the filter is op-based)
         self.assertEqual(
-            [(r[0], r[7]) for r in self.rows_for(key, b1)
-             if r[7] == "blade / move"],
+            [(r[0], r[4]) for r in self.rows_for(key, b1)
+             if r[4] == "blade / move"],
             [])
         # the snapshot: anchored on the DRIVER row, both touched chains'
         # complete post-verb slot lists (the source lost b1, the new
         # chain holds it)
-        # the driver is identified by its OP: the stamp degenerated the
-        # value slots, so field no longer distinguishes it from the birth
+        # the driver is identified by its OP token
         driver = [r for r in self.rows_for(key, cid)
-                  if r[7] == "chain / split"][0]
+                  if r[4] == "chain / split"][0]
         self.assertEqual(
-            self.order_snapshots(key, history_id=driver[4]),
-            [(driver[4], res["write_id"], cid, b2, 0),
-             (driver[4], res["write_id"], nid, b1, 0)])
+            self.order_snapshots(key, history_id=driver[1]),
+            [(driver[1], res["write_id"], cid, b2, 0),
+             (driver[1], res["write_id"], nid, b1, 0)])
         # the family payload (user ruling 2026-12-07): the new chain's
         # name rides historical_chains on the DRIVER's
         # history_ordinal (the double anchor's write_id included) -- a
         # standard header birth, no specialized table
         self.assertEqual(
-            self.chain_header_family_rows(key, history_id=driver[4]),
-            [(driver[4], "B")])
+            self.chain_header_family_rows(key, history_id=driver[1]),
+            [(driver[1], "B")])
         self.assertEqual(
-            self.chain_header_family_write_ids(key, history_id=driver[4]),
+            self.chain_header_family_write_ids(key, history_id=driver[1]),
             [res["write_id"]])
 
     def test_split_mints_no_rows_for_inherited_memberships(self):
@@ -1061,18 +1029,17 @@ class ChainMinting(Base):
         nid = res["new"]["chain_id"]
         sid = self.w(key, "intention", action="put", name="alpha")["intention_id"]
         # the new chain claims nothing of its own
-        self.assertEqual([r[:4] for r in self.rows_for(key, nid)], [])
+        self.assertEqual([(r[0], r[4]) for r in self.rows_for(key, nid)], [])
         # the ride-alongs live under the intention's own uuid -- the
         # entity put ONLY (the map inserts mint nothing)
-        self.assertEqual([r[:4] for r in self.rows_for(key, sid)],
-                         [(sid, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]",
-                           "[PHASE 2][COMPLETE]")])
+        self.assertEqual([(r[0], r[4]) for r in self.rows_for(key, sid)],
+                         [(sid, "intention / put")])
         # the source keeps its membership untouched: its own rows are the
         # header birth plus the split's driver row (the map inserts are
         # disk-only -- intrinsic, ruled 2026-12-06)
-        self.assertEqual([r[:4] for r in self.rows_for(key, cid)],
-                         [(cid, CHAIN_STAMP, CHAIN_STAMP, CHAIN_STAMP),
-                          (cid, SPLIT_STAMP, SPLIT_STAMP, SPLIT_STAMP)])
+        self.assertEqual([(r[0], r[4]) for r in self.rows_for(key, cid)],
+                         [(cid, "chain / put"),
+                          (cid, "chain / split")])
 
     def test_split_mints_own_intention_name_refs(self):
         key = self.make()
@@ -1094,15 +1061,14 @@ class ChainMinting(Base):
         # intention (word-boundary exact; no_autolink excluded; only the
         # split's OWN intentions) gets the name-ref on DISK -- but NO
         # history rows (the autolink consequence, ruled 2026-12-02):
-        # each blade's row set is exactly its ONE stamped insert row
-        # (the field-based name-ref filter degenerated with the visit-5
-        # stamp -- the exact row-set pin carries the intent)
+        # each blade's row set is exactly its ONE insert row -- the
+        # exact row-set pin carries the intent
         self.assertEqual(
-            [r[:4] for r in self.rows_for(key, b1)],
-            [(b1, BLADE_STAMP, BLADE_STAMP, BLADE_STAMP)])
+            [(r[0], r[4]) for r in self.rows_for(key, b1)],
+            [(b1, "blade / insert")])
         self.assertEqual(
-            [r[:4] for r in self.rows_for(key, b2)],
-            [(b2, BLADE_STAMP, BLADE_STAMP, BLADE_STAMP)])
+            [(r[0], r[4]) for r in self.rows_for(key, b2)],
+            [(b2, "blade / insert")])
         conn = db.connect(self.live_path(key))
         try:
             self.assertEqual(
@@ -1124,47 +1090,44 @@ class ChainMinting(Base):
         # replay unit is the verb, so the record carries the verb's
         # identity + both parameters). Everything else in the merge --
         # blade travels, map union, reblade retargets -- is disk-only,
-        # re-derived on replay (ruled 2026-12-02). The value slots carry
-        # the in-process stamp (the visit opened 2026-12-06: the
-        # placeholder field + the fold->survivor value no longer ride
-        # the row); the driver is identified by its OP.
-        self.assertEqual([r[:4] for r in self.rows_for(key, vb)],
-                         [(vb, CHAIN_STAMP, CHAIN_STAMP, CHAIN_STAMP),
-                          (vb, MERGE_STAMP, MERGE_STAMP, MERGE_STAMP)])
-        self.assertEqual([r[7] for r in self.rows_for(key, vb)
-                          if r[7] == "chain / merge"], ["chain / merge"])
-        self.assertEqual([r[:4] for r in self.rows_for(key, va)],
-                         [(va, CHAIN_STAMP, CHAIN_STAMP, CHAIN_STAMP)])
+        # re-derived on replay (ruled 2026-12-02). The driver is
+        # identified by its OP token.
+        self.assertEqual([(r[0], r[4]) for r in self.rows_for(key, vb)],
+                         [(vb, "chain / put"),
+                          (vb, "chain / merge")])
+        self.assertEqual([r[4] for r in self.rows_for(key, vb)
+                          if r[4] == "chain / merge"], ["chain / merge"])
+        self.assertEqual([(r[0], r[4]) for r in self.rows_for(key, va)],
+                         [(va, "chain / put")])
         # the fold's blade claims no merge row (the travels are
-        # disk-only); its earlier insert row stands stamped (visit 5)
-        self.assertEqual([r[:4] for r in self.rows_for(key, b)],
-                         [(b, BLADE_STAMP, BLADE_STAMP, BLADE_STAMP)])
+        # disk-only); its earlier insert row stands
+        self.assertEqual([(r[0], r[4]) for r in self.rows_for(key, b)],
+                         [(b, "blade / insert")])
         # MERGE TWIN-EXEMPT (user ruling 2026-12-07): the append is
         # intrinsic -- the replay unit is the verb itself (a full
         # automatic append deterministic from into/fold), so the merge
         # writes NO historical_blade_order rows under its driver (this
         # supersedes the as-is did_ids-conditional survivor snapshot)
         driver = [r for r in self.rows_for(key, vb)
-                  if r[7] == "chain / merge"][0]
+                  if r[4] == "chain / merge"][0]
         self.assertEqual(
-            self.order_snapshots(key, history_id=driver[4]), [])
+            self.order_snapshots(key, history_id=driver[1]), [])
         # FAMILY PAYLOAD (field-sweep gap-fix, user ruling 2026-12-18,
         # option A): the driver remains the merge's ONLY history row,
-        # but the `into` parameter (the survivor's uuid -- the
-        # pre-stamp value-slot carrier died with the COMPLETE flip;
-        # the merge is twin-exempt; the ruling-order twin fires only
-        # on a relink change) rides historical_chain_merges, keyed on
-        # the driver's history_ordinal and double-anchored on the request's
+        # but the `into` parameter (the survivor's uuid -- the merge is
+        # twin-exempt; the ruling-order twin fires only on a relink
+        # change) rides historical_chain_merges, keyed on the driver's
+        # history_ordinal and double-anchored on the request's
         # write_id. The subject (the fold) rides the anchor row's uuid
         # -- never repeated. No history_refs mirror (family-table
         # precedent: outside the full-bijection subject set).
         self.assertEqual(
-            self.merge_family_rows(key, history_id=driver[4]),
-            [(driver[4], res["write_id"], va)])
+            self.merge_family_rows(key, history_id=driver[1]),
+            [(driver[1], res["write_id"], va)])
         # exactly ONE family row for the whole vambrace's single merge
         self.assertEqual(len(self.merge_family_rows(key)), 1)
 
-    def test_delete_mints_one_stamped_event(self):
+    def test_delete_mints_one_event(self):
         key = self.make()
         cid = self.w(key, "chain_put", name="A")["chain_id"]
         b1 = self.w(key, "blade_insert", chain=cid, text="one")["blade"]["blade_id"]
@@ -1175,23 +1138,21 @@ class ChainMinting(Base):
         # (ruling 2026-12-01 18:11, "cascades ride on the verb"): the
         # deleted blades claim no rows -- modified-but-unclaimed,
         # re-derived on replay from verb + subject + state. The chain's
-        # two rows: the birth and the delete, BOTH stamped COMPLETE
-        # (visit 4, rows 5/6 confirmed); delete mints ZERO family
+        # two rows: the birth and the delete; delete mints ZERO family
         # rows (the visit-2 precedent #5 -- replay re-fires the delete
         # by uuid).
-        self.assertEqual([r[:4] for r in self.rows_for(key, cid)],
-                         [(cid, CHAIN_STAMP, CHAIN_STAMP, CHAIN_STAMP),
-                          (cid, CHAIN_DELETE_STAMP, CHAIN_DELETE_STAMP,
-                           CHAIN_DELETE_STAMP)])
+        self.assertEqual([(r[0], r[4]) for r in self.rows_for(key, cid)],
+                         [(cid, "chain / put"),
+                          (cid, "chain / delete")])
         self.assertEqual(
             [r[1] for r in self.chain_header_family_rows(key)],
             ["A"])  # the birth's row only; delete adds none
         # the cascade-deleted blades claim NO rows (cascades ride on
-        # the verb); their earlier insert rows stand stamped (visit 5)
-        self.assertEqual([r[:4] for r in self.rows_for(key, b1)],
-                         [(b1, BLADE_STAMP, BLADE_STAMP, BLADE_STAMP)])
-        self.assertEqual([r[:4] for r in self.rows_for(key, b2)],
-                         [(b2, BLADE_STAMP, BLADE_STAMP, BLADE_STAMP)])
+        # the verb); their earlier insert rows stand
+        self.assertEqual([(r[0], r[4]) for r in self.rows_for(key, b1)],
+                         [(b1, "blade / insert")])
+        self.assertEqual([(r[0], r[4]) for r in self.rows_for(key, b2)],
+                         [(b2, "blade / insert")])
         conn = db.connect(self.live_path(key))
         try:
             self.assertIsNone(conn.execute(
@@ -1203,7 +1164,7 @@ class ChainMinting(Base):
 
 
 class IntentionMoveMinting(Base):
-    """intention / move rows (ruled 2026-12-06): ONE stamped
+    """intention / move rows (ruled 2026-12-06): ONE
     `intention / move` row per moved chain, SUBJECT = the SOURCE
     intention (the two non-subject endpoints -- the mover chain_id + the
     destination to_intention_id -- ride historical_intention_moves; the
@@ -1250,19 +1211,18 @@ class IntentionMoveMinting(Base):
         res = self.w(key, "intention", action="move", name="alpha",
                      chain=cid, to_intention="mint")
         self.assertEqual(res["moved"], 1)
-        # the move row: subject = the SOURCE intention, stamped (the
-        # visit-3 family carries the stamp in the value slots)
+        # the move row: subject = the SOURCE intention
         self.assertEqual(
-            [r[:4] for r in self.rows_for(key, sid)
-             if r[7] == "intention / move"],
-            [(sid, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]")])
+            [(r[0], r[4]) for r in self.rows_for(key, sid)
+             if r[4] == "intention / move"],
+            [(sid, "intention / move")])
         # the family row: the mover + the destination, double-anchored
         # on the claiming row's history_ordinal + the request's write_id
         move_row = [r for r in self.rows_for(key, sid)
-                    if r[7] == "intention / move"][0]
+                    if r[4] == "intention / move"][0]
         self.assertEqual(
             self.moves(key),
-            [(move_row[4], res["write_id"], cid, mid)])
+            [(move_row[1], res["write_id"], cid, mid)])
 
     def test_fresh_destination_put_ride_along_precedes_move(self):
         key = self.make()
@@ -1281,15 +1241,15 @@ class IntentionMoveMinting(Base):
         rows = self.rev_rows(self.sidecar_path(key))
         put = [r for r in rows if r[0] == fid]
         move = [r for r in rows if r[0] == sid
-                and r[7] == "intention / move"]
+                and r[4] == "intention / move"]
         self.assertEqual(len(put), 1)
         self.assertEqual(len(move), 1)
         # emission order: the put ride-along (LOWER history_ordinal)
         # precedes the move row; the write spans both (write_rank_ordinal 1, 2)
-        self.assertEqual(put[0][7], "intention / put")
-        self.assertLess(put[0][4], move[0][4])
-        refs = [r for r in rows if r[5] == res["write_id"]]
-        self.assertEqual([r[6] for r in refs], [1, 2])
+        self.assertEqual(put[0][4], "intention / put")
+        self.assertLess(put[0][1], move[0][1])
+        refs = [r for r in rows if r[2] == res["write_id"]]
+        self.assertEqual([r[3] for r in refs], [1, 2])
         # the family split: the put's payload rides
         # historical_intentions, the move's endpoints ride
         # historical_intention_moves
@@ -1302,13 +1262,13 @@ class IntentionMoveMinting(Base):
             fam = [tuple(r) for r in conn.execute(
                 "SELECT history_ordinal, intention_name, no_autolink FROM "
                 "vHistorical_intentions WHERE history_ordinal = ?",
-                (put[0][4],))]
+                (put[0][1],))]
         finally:
             conn.close()
-        self.assertEqual(fam, [(put[0][4], "fresh", 0)])
+        self.assertEqual(fam, [(put[0][1], "fresh", 0)])
         self.assertEqual(
             self.moves(key),
-            [(move[0][4], res["write_id"], cid, fid)])
+            [(move[0][1], res["write_id"], cid, fid)])
 
     def test_batch_move_spans_write_index_under_one_write_id(self):
         key = self.make()
@@ -1332,8 +1292,8 @@ class IntentionMoveMinting(Base):
         self.assertTrue(all(r[3] == mid for r in rows))
         self.assertEqual({r[1] for r in rows}, {res["write_id"]})
         refs = [r for r in self.rev_rows(self.sidecar_path(key))
-                if r[5] == res["write_id"]]
-        self.assertEqual(sorted(r[6] for r in refs), [1, 2])
+                if r[2] == res["write_id"]]
+        self.assertEqual(sorted(r[3] for r in refs), [1, 2])
         self.assertEqual({r[0] for r in refs}, {sid})
 
     def test_to_eq_from_mints_nothing(self):
@@ -1352,14 +1312,10 @@ class IntentionMoveMinting(Base):
 class OpenItemMinting(Base):
     """SPEC 3.17 open_item rows (per-row grain): a modified open_items
     row mints exactly ONE event, whatever the optional fields carry.
-    Phase 2 visit 2 (ruled 2026-12-05): the put's value slots carry
-    the spin-out stamp -- the payload lives in the sidecar's
-    historical_open_items, one row per claiming put (the complete
-    post-put image of the row's ten content columns, 1:1 with the
-    main row's history_ordinal); a no-op put: nothing; a
-    delete: one STAMPED row (the delete token joins the
-    family's stamping lifecycle, ruled 2026-12-05; no family
-    rows). The full 2^10 optional-field
+    The payload lives in the sidecar's historical_open_items, one row
+    per claiming put (the complete post-put image of the row's ten
+    content columns, 1:1 with the main row's history_ordinal); a
+    no-op put: nothing; a delete: one identity row (no family rows). The full 2^10 optional-field
     permutation (incl. the family-row counts) is covered in
     tests/test_open_item.py::RowGrainPermutation."""
 
@@ -1372,41 +1328,30 @@ class OpenItemMinting(Base):
             "priority": "low"})
         oid = res["open_item_id"]
         # row grain: a mint is ONE modified row -> exactly ONE event,
-        # whatever the optional fields carry -- Phase 2 visit 2: the
-        # value slots carry the spin-out stamp (the wide-snapshot
+        # whatever the optional fields carry (the wide-snapshot
         # payload lives in historical_open_items)
         self.assertEqual(
-            [r[:4] for r in self.rows_for(key, oid)],
-            [(oid, "[PHASE 2][COMPLETE]",
-              "[PHASE 2][COMPLETE]",
-              "[PHASE 2][COMPLETE]")])
+            [(r[0], r[4]) for r in self.rows_for(key, oid)],
+            [(oid, "open_item / put")])
 
     def test_creation_with_default_state_mints_only_the_name_row(self):
         key = self.make()
         oid = self.w(key, "open_item", action="put", name="A")["open_item_id"]
-        # the state default applies on the row; the put's value slots
-        # carry the Phase 2 spin-out stamp
+        # the state default applies on the row
         self.assertEqual(
-            [r[:4] for r in self.rows_for(key, oid)],
-            [(oid, "[PHASE 2][COMPLETE]",
-              "[PHASE 2][COMPLETE]",
-              "[PHASE 2][COMPLETE]")])
+            [(r[0], r[4]) for r in self.rows_for(key, oid)],
+            [(oid, "open_item / put")])
 
     def test_rename_state_and_text_changes(self):
         key = self.make()
         oid = self.w(key, "open_item", action="put", name="A")["open_item_id"]
         self.w(key, "open_item", action="put", open_item_id=oid, name="B",
                state="shelved", text="t")
-        # the rename + field changes are ONE row event -- the value
-        # slots carry the Phase 2 spin-out stamp
+        # the rename + field changes are ONE row event
         self.assertEqual(
-            [r[:4] for r in self.rows_for(key, oid)],
-            [(oid, "[PHASE 2][COMPLETE]",
-              "[PHASE 2][COMPLETE]",
-              "[PHASE 2][COMPLETE]"),
-             (oid, "[PHASE 2][COMPLETE]",
-              "[PHASE 2][COMPLETE]",
-              "[PHASE 2][COMPLETE]")])
+            [(r[0], r[4]) for r in self.rows_for(key, oid)],
+            [(oid, "open_item / put"),
+             (oid, "open_item / put")])
 
     def test_update_mints_one_row_event_whatever_the_columns(self):
         key = self.make()
@@ -1414,17 +1359,12 @@ class OpenItemMinting(Base):
                      current=1, total=2)["open_item_id"]
         self.w_args(key, "open_item",
                     {"action": "put", "open_item_id": oid, "current": 2, "next": "x"})
-        # a non-rename update is ONE row event -- the value slots
-        # carry the Phase 2 spin-out stamp (the wide-snapshot
+        # a non-rename update is ONE row event (the wide-snapshot
         # payload lives in historical_open_items)
         self.assertEqual(
-            [r[:4] for r in self.rows_for(key, oid)],
-            [(oid, "[PHASE 2][COMPLETE]",
-              "[PHASE 2][COMPLETE]",
-              "[PHASE 2][COMPLETE]"),
-             (oid, "[PHASE 2][COMPLETE]",
-              "[PHASE 2][COMPLETE]",
-              "[PHASE 2][COMPLETE]")])
+            [(r[0], r[4]) for r in self.rows_for(key, oid)],
+            [(oid, "open_item / put"),
+             (oid, "open_item / put")])
 
     def test_clearing_fields_mints_the_row_event(self):
         key = self.make()
@@ -1432,45 +1372,34 @@ class OpenItemMinting(Base):
                      text="t", current=1)["open_item_id"]
         self.w(key, "open_item", action="put", open_item_id=oid,
                text=None, current=None)
-        # clearing is a row modification: ONE row event -- the value
-        # slots carry the Phase 2 spin-out stamp (the wide-snapshot
-        # payload, NULLs as stored, lives in
+        # clearing is a row modification: ONE row event (the
+        # wide-snapshot payload, NULLs as stored, lives in
         # historical_open_items)
         self.assertEqual(
-            [r[:4] for r in self.rows_for(key, oid)],
-            [(oid, "[PHASE 2][COMPLETE]",
-              "[PHASE 2][COMPLETE]",
-              "[PHASE 2][COMPLETE]"),
-             (oid, "[PHASE 2][COMPLETE]",
-              "[PHASE 2][COMPLETE]",
-              "[PHASE 2][COMPLETE]")])
+            [(r[0], r[4]) for r in self.rows_for(key, oid)],
+            [(oid, "open_item / put"),
+             (oid, "open_item / put")])
 
-    def test_delete_mints_one_stamped_event(self):
+    def test_delete_mints_one_event(self):
         key = self.make()
         oid = self.w(key, "open_item", action="put", name="A",
                      state="shelved", text="t", current=5)["open_item_id"]
         self.w(key, "open_item", action="delete", open_item_id=oid)
-        # the deleted row is ONE event -- STAMPED like the mint's put
-        # (the delete token joins the family's stamping lifecycle,
-        # ruled 2026-12-05; no family rows)
+        # the deleted row is ONE event (no family rows)
         self.assertEqual(
-            [r[:4] for r in self.rows_for(key, oid)],
-            [(oid, "[PHASE 2][COMPLETE]",
-              "[PHASE 2][COMPLETE]",
-              "[PHASE 2][COMPLETE]"),
-             (oid, "[PHASE 2][COMPLETE]",
-              "[PHASE 2][COMPLETE]",
-              "[PHASE 2][COMPLETE]")])
+            [(r[0], r[4]) for r in self.rows_for(key, oid)],
+            [(oid, "open_item / put"),
+             (oid, "open_item / delete")])
 
 
 class NeverMints(Base):
     """SPEC 3.17: failed writes mint nothing (history records what
     LANDED — the rolled-back rows never appear), and the deflected_write
     clear verb is machine bookkeeping (no timeline rows). Reblades are
-    FIRST-CLASS events (kind IS the field; visit 6 spun the payload out):
-    add mints ONE stamped row under the src + ONE historical_reblades
-    family row (kind, dst, the note); remove mints the stamped row +
-    the family row (kind, dst, note NULL -- ruled 2026-12-09)."""
+    FIRST-CLASS events (visit 6 spun the payload out): put mints ONE
+    identity row under the src + ONE historical_reblades family row
+    (kind, dst, the note); delete mints the identity row + the family
+    row (kind, dst, note NULL -- ruled 2026-12-09)."""
 
     def test_reblade_put_and_remove_mint_the_src_kind_rows(self):
         key = self.make()
@@ -1479,22 +1408,20 @@ class NeverMints(Base):
         self.w(key, "reblade_put", src=a, dst=b, kind="see", note="n")
         self.w(key, "reblade_delete", src=a, dst=b, kind="see")
         after = self.rev_rows(self.sidecar_path(key))
-        # the birth frame + the two stamped chain rows (visit 4) +
-        # the reblade pair,
-        # in emission order (the kind + dst + note ride the family
-        # table; the row carries op + uuid only)
+        # the birth frame + the two chain rows + the reblade pair, in
+        # emission order (the kind + dst + note ride the family table;
+        # the row carries op + uuid only)
         self.assertEqual(
-            [r[:4] for r in after],
-            [(key, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]",
-              "[PHASE 2][COMPLETE]"),
-             (a, CHAIN_STAMP, CHAIN_STAMP, CHAIN_STAMP),
-             (b, CHAIN_STAMP, CHAIN_STAMP, CHAIN_STAMP),
-             (a, REBLADE_STAMP, REBLADE_STAMP, REBLADE_STAMP),
-             (a, REBLADE_STAMP, REBLADE_STAMP, REBLADE_STAMP)])
+            [(r[0], r[4]) for r in after],
+            [(key, "vambrace / equip"),
+             (a, "chain / put"),
+             (b, "chain / put"),
+             (a, "reblade / put"),
+             (a, "reblade / delete")])
         # the family rows (visit 6): the kind + dst + the note ride
         # historical_reblades; remove's note is NULL (ruled
         # 2026-12-09 -- replay doesn't care)
-        add_hid, rem_hid = after[3][4], after[4][4]
+        add_hid, rem_hid = after[3][1], after[4][1]
         self.assertEqual(
             self.reblade_family_rows(key, history_id=add_hid),
             [(add_hid, "see", b, "n")])
@@ -1550,7 +1477,7 @@ class BatchMinting(Base):
         created."""
         by_write = {}
         for r in rows:
-            by_write.setdefault(r[5], set()).add(r[8])
+            by_write.setdefault(r[2], set()).add(r[5])
         for write_id, createds in by_write.items():
             self.assertEqual(len(createds), 1, (write_id, createds))
 
@@ -1575,20 +1502,19 @@ class BatchMinting(Base):
         self.assertTrue(all(o["write_id"] == write_id for o in res["ops"]))
         b2 = res["ops"][0]["blade"]["blade_id"]
         rows = [r for r in self.rev_rows(self.sidecar_path(key))
-                if r[5] == write_id]
-        # the blade rows stamped (visit 5: the payloads ride
-        # historical_blades); the chain row stamped (visit 4)
-        self.assertEqual(sorted(r[:4] for r in rows), sorted([
-            (b2, BLADE_STAMP, BLADE_STAMP, BLADE_STAMP),
-            (bid, BLADE_STAMP, BLADE_STAMP, BLADE_STAMP),
-            (cid, CHAIN_STAMP, CHAIN_STAMP, CHAIN_STAMP),
+                if r[2] == write_id]
+        # the payloads ride the family tables; each row is identity
+        self.assertEqual(sorted((r[0], r[4]) for r in rows), sorted([
+            (b2, "blade / insert"),
+            (bid, "blade / edit"),
+            (cid, "chain / put"),
         ]))
         # every row of the batch carries the batch's one write_id, with
         # write_rank_ordinal 1..3 in dispatch order, and each op's own recorded
         # token as the event's op (not the literal "batch")
-        self.assertTrue(all(r[5] == write_id for r in rows))
-        self.assertEqual(sorted(r[6] for r in rows), [1, 2, 3])
-        self.assertEqual(sorted(r[7] for r in rows),
+        self.assertTrue(all(r[2] == write_id for r in rows))
+        self.assertEqual(sorted(r[3] for r in rows), [1, 2, 3])
+        self.assertEqual(sorted(r[4] for r in rows),
                          sorted(["blade / insert", "blade / edit", "chain / put"]))
         self._assert_rows_share_the_write_created(key, rows)
 
@@ -1625,24 +1551,22 @@ class HistoryResponse(Base):
         rows = payload["history"]
         self.assertEqual(len(rows), 2)
         for row in rows:
+            # Phase 3 condensation: identity-only rows -- the field /
+            # old / new keys are GONE, not null placeholders
             self.assertEqual(sorted(row),
-                             ["created", "field", "history_id", "new",
-                              "old", "op", "write_id", "write_index"])
+                             ["created", "history_id", "op", "write_id",
+                              "write_index"])
             self.assertRegex(row["created"], ISO_RE)
         newest, oldest = rows
         # op = the write's op carried on the row; no join, no body
         self.assertEqual(
-            (newest["field"], newest["old"], newest["new"],
-             newest["op"], newest["write_id"], newest["write_index"],
+            (newest["op"], newest["write_id"], newest["write_index"],
              newest["history_id"]),
-            (CHAIN_STAMP, CHAIN_STAMP, CHAIN_STAMP,
-             "chain / put", second["write_id"], 1, 3))
+            ("chain / put", second["write_id"], 1, 3))
         self.assertEqual(
-            (oldest["field"], oldest["old"], oldest["new"],
-             oldest["op"], oldest["write_id"], oldest["write_index"],
+            (oldest["op"], oldest["write_id"], oldest["write_index"],
              oldest["history_id"]),
-            (CHAIN_STAMP, CHAIN_STAMP, CHAIN_STAMP,
-             "chain / put", first["write_id"], 1, 2))
+            ("chain / put", first["write_id"], 1, 2))
 
     def test_history_newest_first_and_limit_governs_the_page_only(self):
         key = self.make()
@@ -1651,8 +1575,7 @@ class HistoryResponse(Base):
         self.w(key, "chain_put", chain_id=cid, name="C")
         payload, is_error = self.r(key, "history", id=cid)
         self.assertFalse(is_error, repr(payload))
-        # the rows are stamped (visit 4) and read identically -- the
-        # ordering pin moves to the emission history_id (newest first)
+        # the ordering pin is the emission history_id (newest first)
         self.assertEqual(
             [r["history_id"] for r in payload["history"]], [4, 3, 2])
         payload, is_error = self.r(key, "history", id=cid, limit=2)
@@ -1669,7 +1592,7 @@ class HistoryResponse(Base):
         b = self.w(key, "chain_put", name="B")["chain_id"]
         a = self.w(key, "chain_put", name="A")["chain_id"]
         # reblades are first-class events: the pointer write mints its
-        # own stamped row under the SRC uuid (the kind + dst ride
+        # own identity row under the SRC uuid (the kind + dst ride
         # historical_reblades), so it sits in the window and joins the
         # trace with its rows
         self.w(key, "reblade_put", src=a, dst=b, kind="see")
@@ -1677,10 +1600,8 @@ class HistoryResponse(Base):
         payload, is_error = self.r(key, "history", id=a)
         self.assertFalse(is_error, repr(payload))
         self.assertEqual(
-            [(r["field"], r["old"], r["new"]) for r in payload["history"]],
-            [(CHAIN_STAMP, CHAIN_STAMP, CHAIN_STAMP),
-             (REBLADE_STAMP, REBLADE_STAMP, REBLADE_STAMP),
-             (CHAIN_STAMP, CHAIN_STAMP, CHAIN_STAMP)])
+            [r["op"] for r in payload["history"]],
+            ["chain / put", "reblade / put", "chain / put"])
         # a non-empty page -> the trace window is the page's created
         # range: every touching write inside it, newest first
         self.assertEqual(
@@ -1692,17 +1613,17 @@ class HistoryResponse(Base):
             self.assertRegex(row["created"], ISO_RE)
             self.assertRegex(row["write_id"], UUID_RE)
             for r in row["rows"]:
+                # trace deepening = identity rows ({uuid, op, created})
                 self.assertEqual(sorted(r),
-                                 ["created", "field", "new", "old",
-                                  "op", "uuid"])
+                                 ["created", "op", "uuid"])
         # seen from b: no row of the reblade write belongs to b (the
         # event is keyed to the src) -> the page is the chain's own name
         # row and the trace is that one write
         payload, is_error = self.r(key, "history", id=b)
         self.assertFalse(is_error, repr(payload))
         self.assertEqual(
-            [(r["old"], r["new"]) for r in payload["history"]],
-            [(CHAIN_STAMP, CHAIN_STAMP)])
+            [r["op"] for r in payload["history"]],
+            ["chain / put"])
         self.assertEqual([t["ops"] for t in payload["trace"]],
                          [["chain / put"]])
         # a gap entry (a refs row with no sidecar rows): the default-20
@@ -1784,8 +1705,7 @@ class HistoryResponse(Base):
         # exactly that one write
         payload, is_error = self.r(key, "history", id=cid, limit=1)
         self.assertFalse(is_error, repr(payload))
-        # stamped rows (visit 4) read identically -- pin the emission
-        # history_id instead (the newest row)
+        # pin the emission history_id (the newest row)
         self.assertEqual(
             [r["history_id"] for r in payload["history"]], [4])
         self.assertEqual(
@@ -1840,20 +1760,17 @@ class HistoryResponse(Base):
             conn.execute(
                 "INSERT INTO history (history_ordinal, write_uuid_ordinal, "
                 "write_rank_ordinal, "
-                "op_id, subject_uuid_ordinal, field, old_val, new_val, "
-                "timestamp) "
+                "op_id, subject_uuid_ordinal, timestamp) "
                 "VALUES (999999, ?, 1, "
                 "(SELECT op_id FROM historical_ops WHERE op_class='chain' "
-                "AND op_action='put'), ?, 'name', 'B', "
-                "'ORPHAN', ?)",
+                "AND op_action='put'), ?, ?)",
                 (woid, soid, db.now_ns()))
         finally:
             conn.close()
         payload, is_error = self.r(key, "history", id=cid)
         self.assertFalse(is_error, repr(payload))
-        # the two real rows are stamped (visit 4) and read identically
-        # -- pin the emission history_ids instead (birth 2, rename 3,
-        # the hand-inserted orphan 999999)
+        # pin the emission history_ids (birth 2, rename 3, the
+        # hand-inserted orphan 999999)
         self.assertEqual(
             {r["history_id"] for r in payload["history"]},
             {2, 3, 999999})
@@ -1911,11 +1828,7 @@ class HistoryResponse(Base):
         rows = payload["history"]
         self.assertEqual(len(rows), 1)
         row = rows[0]
-        # Phase 2 visit 1: the spun-out op's value slots carry the
-        # stamp (the payload rides in historical_vambrace_ops)
-        self.assertEqual(row["field"], "[PHASE 2][COMPLETE]")
-        self.assertEqual(row["old"], "[PHASE 2][COMPLETE]")
-        self.assertEqual(row["new"], "[PHASE 2][COMPLETE]")
+        # identity-only row: the payload rides in historical_vambrace_ops
         self.assertEqual(row["op"], "vambrace / equip")
         self.assertRegex(row["created"], ISO_RE)
         # the genesis array carries the birth frame at history_id 1
@@ -2124,8 +2037,7 @@ class FamilyDispatch(Base):
             # payload recorded for it is unroutable)
             tx = verbs._Tx(db.now_ns(), "ruling / delete")
             tx.revisions.append(
-                ("ruling / delete", "00000000-0000-7000-8000-000000000001",
-                 "name", "X", None))
+                ("ruling / delete", "00000000-0000-7000-8000-000000000001"))
             tx.families[0] = ("fake",)
             verbs._begin(conn)
             try:

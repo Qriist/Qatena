@@ -283,10 +283,12 @@ class _Tx:
     not persisted -- history_refs is a 1:1 event mirror carrying only the
     subject uuid, never a role).
 
-    ``revisions`` holds (op, uuid, field, old, new) tuples in emission
-    order; ``op`` is the per-event recorded token (the `class / action`
-    placeholder, _OP_TOKENS) -- for a batch, the specific op's token (set
-    by _h_batch around each dispatch), else the write's token.
+    ``revisions`` holds (op, uuid) tuples in emission order -- the
+    Phase-3 condensation made events IDENTITY-ONLY (the field /
+    old_val / new_val value slots are gone); ``op`` is the per-event
+    recorded token (the `class / action` placeholder, _OP_TOKENS) -- for
+    a batch, the specific op's token (set by _h_batch around each
+    dispatch), else the write's token.
 
     ``blocks`` partitions the request's revisions into per-verb-instance
     runs (one block per batch op; one block for a standalone write). A
@@ -447,22 +449,14 @@ def _mint_events(conn, write_id, tx):
     # keep the token STRING; the row stores its historical_ops
     # ordinal (seeded register -- _op_id fails closed on a miss).
     first = next_history_id(conn)
-    for i, (op, uuid, field, old, new) in enumerate(tx.revisions, 1):
+    for i, (op, uuid) in enumerate(tx.revisions, 1):
         hid = first + i - 1
-        # Phase 2 spin-out stamps (visit 2 on): the stamped ops' value
-        # slots carry the stamp INSTEAD of the payload (the payload
-        # lives in the op's family table). Visit 1's ops (equip /
-        # acquire / saga) stamp inline on their own server / snapshot
-        # paths; every routed verb stamps here.
-        stamp = _phase2_stamp(op)
-        if stamp is not None:
-            field, old, new = stamp, stamp, stamp
         conn.execute(
             "INSERT INTO hist.history (history_ordinal, write_uuid_ordinal, write_rank_ordinal, "
-            "op_id, subject_uuid_ordinal, field, old_val, new_val, timestamp) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "op_id, subject_uuid_ordinal, timestamp) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
             (hid, hist_ord, i, _op_id(conn, op), _history_uuid_ordinal(conn, uuid),
-             field, old, new, tx.now))
+             tx.now))
         conn.execute(
             "INSERT INTO history_refs (history_ordinal, write_uuid_ordinal, write_rank_ordinal, "
             "subject_uuid_ordinal) VALUES (?, ?, ?, ?)",
@@ -749,157 +743,6 @@ _OP_CLASSES = {  # action verbs: class + " / " + the request's action
     "ruling": "ruling",
 }
 
-# Phase 2 spin-out stamps (ruled 2026-12-05): while an op's family table
-# is spun out but not yet user-confirmed, the op's history rows carry
-# the IN_DISCUSSION stamp in the field/old_val/new_val columns INSTEAD
-# of the payload (the payload lives in the op's family table -- visit 1:
-# the vambrace ops -> historical_vambrace_ops). The history columns are
-# NOT dropped as the spin-outs land; the stamp flips to COMPLETE when
-# the user confirms the family table (a later pass). Ops not yet
-# visited keep their real field/old/new (no stamp) -- the slots are
-# current there.
-PHASE2_STAMP_IN_DISCUSSION = "--->[PHASE 2]"
-PHASE2_STAMP_COMPLETE = "[PHASE 2][COMPLETE]"
-_PHASE2_STAMPS = {
-    # visit 1 (the vambrace ops) -- CONFIRMED by the user 2026-12-05:
-    _OP_TOKENS["equip"]: PHASE2_STAMP_COMPLETE,
-    _OP_TOKENS["acquire"]: PHASE2_STAMP_COMPLETE,
-    _OP_TOKENS["saga"]: PHASE2_STAMP_COMPLETE,
-    # visit 2 (the open_item family) -- CONFIRMED by the user 2026-12-05
-    # (the put's payload lives in historical_open_items; the delete token
-    # joins the family's stamping lifecycle, ruled 2026-12-05):
-    "open_item / put": PHASE2_STAMP_COMPLETE,
-    "open_item / delete": PHASE2_STAMP_COMPLETE,
-    # visit 3 (the intention family) -- put + delete + rename + detach
-    # + attach + move -- CONFIRMED by the user 2026-12-06 ("good to
-    # flip the intention family to COMPLETE"; the stamp flip landed
-    # the same day): the put's AND the rename's
-    # payload live in historical_intentions (the wide snapshot:
-    # intention_name + no_autolink -- the row's entire content surface; ride-along
-    # mints land there too, the family op; the rename's post-image -- the
-    # new name + the traveling flag -- rides the SAME table); the
-    # detach's AND the attach's chain endpoints ride
-    # historical_chain_intention_map (the non-subject endpoint -- the
-    # subject is the intention, ruling 2026-12-06); the move's two
-    # non-subject endpoints (the mover + the destination) ride
-    # historical_intention_moves; delete mints ZERO family rows (the
-    # visit-2 precedent -- replay re-fires delete by uuid off the
-    # anchor).
-    "intention / put": PHASE2_STAMP_COMPLETE,
-    "intention / rename": PHASE2_STAMP_COMPLETE,
-    "intention / detach": PHASE2_STAMP_COMPLETE,
-    "intention / attach": PHASE2_STAMP_COMPLETE,
-    "intention / move": PHASE2_STAMP_COMPLETE,
-    "intention / delete": PHASE2_STAMP_COMPLETE,
-    # the chain family (visit 4) -- put + delete (user 2026-12-06; the
-    # three judgment calls approved): the put's payload rides
-    # historical_chains (the WIDE SNAPSHOT: the post-put name --
-    # the fresh birth, the rename's post-image (the old name stays
-    # derivable -- the visit-1 new-value-only ruling), and the
-    # orphan-rescue pen birth (minted under ruling detach but op
-    # `chain / put` per the family-op ruling; uniform treatment -- the
-    # token IS the family)); delete mints ZERO family rows (the
-    # visit-2 precedent #5 -- replay re-fires the delete by uuid; the
-    # forensic name no longer rides the row).
-    # chain / put -- CONFIRMED by the user 2026-12-06 ("flip put's
-    # token. We've already noted the ruling behavior AND have #66 to
-    # remind us"): the earlier hold (the stamp is per-TOKEN and the
-    # DEFERRED pen-birth site rides the same token) is resolved -- the
-    # pen birth's ruling behavior is recorded (mint-map rows 56/66) and
-    # row 66 stands as the reminder; the DEFERRED state lives on row 59,
-    # not in the stamp.
-    _OP_TOKENS["chain_put"]: PHASE2_STAMP_COMPLETE,
-    # chain / delete CONFIRMED by the user 2026-12-06 (rows 5/6 OK; the
-    # cascade functionally verified 15/15 the same day).
-    _OP_TOKENS["chain_delete"]: PHASE2_STAMP_COMPLETE,
-    # chain / split CONFIRMED by the user 2026-12-06 (the on-disk
-    # verification of the attach-is-intrinsic build; mint-map rows 7/8/9
-    # set OK the same pass). The driver rows stamp COMPLETE; the
-    # driver's placeholder field + the new chain's uuid remain off the
-    # row's value slots. The driver's table shape revisit RESOLVED
-    # 2026-12-07: no specialized table -- the new chain is a standard
-    # header, its name rides historical_chains on the driver's
-    # history_ordinal (user ruling).
-    _OP_TOKENS["chain_split"]: PHASE2_STAMP_COMPLETE,
-    # chain / merge CONFIRMED by the user 2026-12-07 ("Good to flip
-    # `chain_merge`'s op token and the PENDING to OK" -- the visit's
-    # intent pass settled the row set + the outgoing re-source ruling;
-    # mint-map rows 10/11 OK the same pass). The driver rows stamp
-    # COMPLETE; the placeholder field + the fold->survivor value remain
-    # off the row's value slots. The driver's table shape revisit
-    # RESOLVED 2026-12-07 with split's: no specialized table -- merge's
-    # row set (fold = the subject, into = the value) is the complete
-    # parameter record, and no chain is born (no header-family payload).
-    _OP_TOKENS["chain_merge"]: PHASE2_STAMP_COMPLETE,
-    # the blade family (visit 5, ruled 2026-12-07): insert / edit / move
-    # / delete each claim ONE history row + ONE historical_blades
-    # family row (the live blades value-address mirror + the
-    # reordered flag). The twin (historical_blade_order) fires ONLY on
-    # genuine rebuilds -- the shift gate: an existing blade's slot
-    # position changed. Tail appends / tail deletes / tail landings
-    # change no order and write zero order rows (Option B honored as
-    # written; the complete-post-list-per-verb reading fanned
-    # quadratically). delete's family row carries the DYING text and
-    # exists for the reorder flag (the lossless text copy stands in
-    # the blade's own insert/edit rows). split / merge bypass the
-    # blade table entirely; split's twins stay as-is (the only record
-    # of which blades traveled), merge is TWIN-EXEMPT (user ruling
-    # 2026-12-07: the append is intrinsic -- replay re-fires the verb).
-    # CONFIRMED by the user 2026-12-09 ("we're good to stamp it
-    # complete" -- the family reviewed, nothing further outstanding):
-    # the rows stamp COMPLETE; the payload lives in the family table.
-    _OP_TOKENS["blade_insert"]: PHASE2_STAMP_COMPLETE,
-    _OP_TOKENS["blade_edit"]: PHASE2_STAMP_COMPLETE,
-    _OP_TOKENS["blade_move"]: PHASE2_STAMP_COMPLETE,
-    _OP_TOKENS["blade_delete"]: PHASE2_STAMP_COMPLETE,
-    # the reblade family (visit 6, ruled 2026-12-09): the FLOOR shape
-    # for ALL reblades -- the basic family first; rulings IGNORED this
-    # pass (fundamentally reblades with extra rules attached; their own
-    # shape is the ruling visit's business). add / remove each claim
-    # ONE history row + ONE historical_reblades family row (the kind --
-    # the field, moved off the row -- + dst_uuid + the reclaimed note
-    # (walk 1 pass 1: the note text rides historical_freeform as a
-    # verb-aware ordinal); remove's note is NULL, ruled 2026-12-09 --
-    # replay doesn't care,
-    # and caching the live note onto an otherwise straightforward
-    # delete would make it care). dst_uuid serves both verbs (born /
-    # dead endpoint -- the edge has no single-uuid identity, so the
-    # family row completes the triple for replay's re-fire; the
-    # anchor's op token tells birth-vs-death). Idempotent duplicate
-    # add claims nothing. ruled-at is protected (the closure) -- it
-    # never reaches this table via the public surface. CONFIRMED by the
-    # user 2026-12-10 ("you can flip the reblade stamp to complete" --
-    # the on-disk review + the rename to put/delete landed first); the
-    # rows stamp COMPLETE; the payload lives in the family table.
-    _OP_TOKENS["reblade_put"]: PHASE2_STAMP_COMPLETE,
-    _OP_TOKENS["reblade_delete"]: PHASE2_STAMP_COMPLETE,
-    # the ruling family (visit 7, ruled 2026-12-18): the LAST family.
-    # Stamps stay COMPLETE verbatim (the stamp machinery is untouched
-    # by the 2026-12-20 recording redesign -- scratch/RULING_RECORDING_SPEC.md).
-    # The recording shape that comment-era described (ruled-at edge
-    # payloads riding historical_reblades under F5 UNIFIED) is
-    # SUPERSEDED: put's content payload rides historical_rulings (the
-    # WIDE SNAPSHOT); the parentage transfers record into
-    # historical_ruling_admin + the twin placement / reorder rows; the
-    # family mints ZERO historical_reblades rows. delete mints ZERO
-    # family rows (the visit-2 precedent #5). The pen birth rides the
-    # intention family (op `intention / put`). CONFIRMED by the user
-    # 2026-12-18 ("that looks good to me. You can stamp them" -- the
-    # on-disk review of the emitted stable pair); the rows stamp
-    # COMPLETE. THE FAMILY WALK IS COMPLETE -- every family visited.
-    "ruling / put": PHASE2_STAMP_COMPLETE,
-    "ruling / move": PHASE2_STAMP_COMPLETE,
-    "ruling / detach": PHASE2_STAMP_COMPLETE,
-    "ruling / delete": PHASE2_STAMP_COMPLETE,
-}
-
-
-def _phase2_stamp(op):
-    """The spin-out stamp for an op's history-row value slots (the
-    field/old_val/new_val columns), or None when the op is not spun out
-    (the row keeps its real field/old/new)."""
-    return _PHASE2_STAMPS.get(op)
-
 
 def _vambrace_op_row(conn, hid, op, source_uuid=None, saga=None):
     """historical_vambrace_ops (Phase 2 visit 1, ruled 2026-12-05): one
@@ -947,22 +790,23 @@ def _op_token(verb, action=None):
     return verb
 
 
-def _rev(tx, uuid, field, old, new, op=None):
-    """Mint one event (SPEC 3.17, three-id model); a no-op change
-    (old == new, incl. None == None) mints nothing. One user-requestable
-    verb = one history_id (ruled 2026-12-02): each write's rows are its
-    PRIMARY (the requested verb's own row) plus RIDE-ALONGS -- parameters
-    that independently describe a discrete action (the saga on equip, the
-    intention mints on chain_put / chain_split), each in its own family op.
-    Everything inherent to the verb itself (the split's header / maps /
-    travels / autolinks, the merge's travels / map union / retargets /
-    cascade deaths, the chain_put's map rows, the blade writes' autolink
-    refs) mints NO row: re-derived on replay when the recorded verb is
-    re-fired. op=None defaults to tx.op (the verb's recorded token -- for a
-    batch, the op's token, set by _h_batch around each dispatch)."""
-    if old != new:
-        tx.revisions.append((op if op is not None else tx.op,
-                             uuid, field, old, new))
+def _rev(tx, uuid, op=None):
+    """Mint one event (SPEC 3.17, three-id model; Phase-3 condensation --
+    the event is IDENTITY-ONLY: op + subject, the value slots dropped).
+    One user-requestable verb = one history_id (ruled 2026-12-02): each
+    write's rows are its PRIMARY (the requested verb's own row) plus
+    RIDE-ALONGS -- parameters that independently describe a discrete
+    action (the saga on equip, the intention mints on chain_put /
+    chain_split), each in its own family op. Everything inherent to the
+    verb itself (the split's header / maps / travels / autolinks, the
+    merge's travels / map union / retargets / cascade deaths, the
+    chain_put's map rows, the blade writes' autolink refs) mints NO row:
+    re-derived on replay when the recorded verb is re-fired. op=None
+    defaults to tx.op (the verb's recorded token -- for a batch, the op's
+    token, set by _h_batch around each dispatch). The no-op dedupe
+    (old == new) is GONE with the value slots -- every call site already
+    guards its own change check before calling."""
+    tx.revisions.append((op if op is not None else tx.op, uuid))
 
 
 def _hist_attached(conn):
@@ -1110,7 +954,7 @@ def _intention_entries(conn, tx, intentions):
             # the POST-MINT snapshot (intention_name + no_autolink) in
             # historical_intentions, anchored at flush.
             idx = len(tx.revisions)
-            _rev(tx, sid, "name", None, name, op=_op_token("intention", "put"))
+            _rev(tx, sid, op=_op_token("intention", "put"))
             # walk 1 pass 3: the name rides historical_freeform
             tx.families[idx] = (_freeform_ordinal(conn, name), no_autolink or 0)
             changed = True
@@ -1130,8 +974,7 @@ def _intention_entries(conn, tx, intentions):
                 # The visit-3 spin-out records the POST-image (the
                 # unchanged name + the new no_autolink).
                 idx = len(tx.revisions)
-                tx.revisions.append(
-                    (_op_token("intention", "put"), sid, "name", name, name))
+                tx.revisions.append((_op_token("intention", "put"), sid))
                 # walk 1 pass 3: the name rides historical_freeform
                 tx.families[idx] = (_freeform_ordinal(conn, name), no_autolink)
                 changed = True
@@ -1183,8 +1026,7 @@ def _map_intentions(conn, tx, chain_id, members, chain_name, mint_rows=True):
                 # membership-event row mints (the detach mirror); an
                 # already-mapped membership (rowcount 0) mints nothing
                 idx = len(tx.revisions)
-                _rev(tx, sid, "intention", None, chain_name,
-                     op=_op_token("intention", "attach"))
+                _rev(tx, sid, op=_op_token("intention", "attach"))
                 tx.families[idx] = (chain_id,)
     return changed
 
@@ -1252,7 +1094,7 @@ def _h_chain_put(conn, args, tx):
             (cid_ord, name, tx.now, tx.now),
         )
         idx = len(tx.revisions)
-        _rev(tx, cid, "name", None, name)  # the primary: a first appearance is a change
+        _rev(tx, cid)  # the primary: a first appearance is a change
         # walk 1 pass 4: the name rides historical_freeform
         tx.families[idx] = (_freeform_ordinal(conn, name),)  # the chain-header family (visit 4): the post-put name
         final_name = name
@@ -1271,7 +1113,7 @@ def _h_chain_put(conn, args, tx):
                 (name, tx.now, cid),
             )
             idx = len(tx.revisions)
-            _rev(tx, cid, "name", row["chain_name"], name)  # the primary (the rename)
+            _rev(tx, cid)  # the primary (the rename)
             # walk 1 pass 4: the rename's post-image name rides historical_freeform
             tx.families[idx] = (_freeform_ordinal(conn, name),)  # (the old name stays derivable)
         final_name = name if renamed else row["chain_name"]
@@ -1342,7 +1184,7 @@ def _h_chain_delete(conn, args, tx):
     )
     conn.execute("DELETE FROM chains WHERE chain_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (cid,))   # blades + map cascade
     tx.deleted.add(cid)
-    _rev(tx, cid, "name", cname, None)  # survives the entity (the forensic surface)
+    _rev(tx, cid)  # survives the entity (the forensic surface)
     for bid in blade_ids:  # cascade blades: the delete set only, no rows
         tx.deleted.add(bid)
     return {"incoming": [_reblade_dict(r) for r in incoming],
@@ -1461,16 +1303,17 @@ def _h_chain_split(conn, args, tx):
     _map_intentions(conn, tx, nid, inherited + members, name, mint_rows=False)
     # Phase 3: the split proper.
     # 3a: the driver row -- THIS IS THE BIRTH of phase 2's chain: the
-    # subject is the source ("it is being split from"), new_val = the
-    # uuid of the new chain (the birth recorded), field = the
-    # placeholder 'chain_split' (the verb repeated). This row is the
+    # subject is the source ("it is being split from") and the row is
+    # IDENTITY-ONLY (the Phase-3 condensation dropped the value slots;
+    # the new chain's uuid is re-derived on replay -- the verb is
+    # deterministic from its recorded parameters). This row is the
     # historical_blade_order anchor AND carries the new chain's name as
     # its family payload (historical_chains, on this row's
     # history_ordinal -- user ruling 2026-12-07: a standard header, no
     # specialized table).
     tx.set_anchor()
     idx = len(tx.revisions)
-    _rev(tx, sid, "chain_split", None, nid, op=_op_token("chain_split"))
+    _rev(tx, sid, op=_op_token("chain_split"))
     # walk 1 pass 4: the new chain's name rides historical_freeform
     tx.families[idx] = (_freeform_ordinal(conn, name),)
     # 3a2: the ruling disposition rows -- the clone rows (deterministic
@@ -1490,7 +1333,7 @@ def _h_chain_split(conn, args, tx):
     ruled_ord = _kind_ordinal(conn, RULED_AT)
     for r in clones:
         idx = len(tx.revisions)
-        _rev(tx, r, RULED_AT, None, nid, op=_op_token("ruling", "put"))
+        _rev(tx, r, op=_op_token("ruling", "put"))
         _ruled_at_edge(conn, nid, r, tx.now)
         _rebuild_ruling_order(conn, nid, _parent_list(conn, nid) + [r])
         tx.record_ruling_placement(conn, nid, r, anchor_idx=idx)
@@ -1500,7 +1343,7 @@ def _h_chain_split(conn, args, tx):
         reordered = pre.index(r) < len(pre) - 1
         source_reordered = source_reordered or reordered
         idx = len(tx.revisions)
-        _rev(tx, r, RULED_AT, sid, nid, op=_op_token("ruling", "move"))
+        _rev(tx, r, op=_op_token("ruling", "move"))
         # the admin row (2026-12-20): the OLD parent rides `parent` (the
         # departing side), the new chain `extra` -- replacing the retired
         # note-on-historical_reblades datum (the transfer's lossless
@@ -1586,7 +1429,7 @@ def _h_chain_merge(conn, args, tx):
     # the chain_merge).
     tx.set_anchor()
     idx = len(tx.revisions)
-    _rev(tx, did, "chain_merge", None, vid, op=_op_token("chain_merge"))
+    _rev(tx, did, op=_op_token("chain_merge"))
     # The field sweep's gap-fix (user ruling 2026-12-18, option A): the
     # driver's family row carries the survivor's uuid -- the merge's
     # `into` parameter, whose pre-stamp value-slot carrier died with
@@ -1774,7 +1617,7 @@ def _h_blade_insert(conn, args, tx):
     # ZERO twin rows ("a write that changes no order writes nothing").
     reordered = index < count
     idx = len(tx.revisions)
-    _rev(tx, bid, "text", None, text)
+    _rev(tx, bid)
     # walk 1 pass 2: the body rides historical_freeform as a verb-aware
     # ordinal (the reblade pass's note_ordinal precedent)
     tx.families[idx] = (cid, bid, _freeform_ordinal(conn, text), int(reordered))
@@ -1855,14 +1698,14 @@ def _h_blade_edit(conn, args, tx):
             (text, tx.now, bid))
         idx = len(tx.revisions)
         if text_changed:
-            _rev(tx, bid, "text", row["blade_body"], text)   # the primary
+            _rev(tx, bid)   # the primary
         else:
             # a state-changing edit with identical text (stale-ref
             # reconciliation only): the row was modified -> the verb still
             # claims its ONE history_id, O1 shape on the identity field,
             # old == new (ruled 2026-12-02; appended directly -- _rev
             # dedups those)
-            tx.revisions.append((tx.op, bid, "text", text, text))
+            tx.revisions.append((tx.op, bid))
         # family row (visit 5, ruled 2026-12-07): edit ALWAYS mints a
         # history row + a family row -- "nothing changes except text
         # value". reordered is always 0 (no order axis in an edit).
@@ -1927,7 +1770,7 @@ def _h_blade_move(conn, args, tx):
         )
         # the travel: the blade row's `chain` field claims the move
         idx = len(tx.revisions)
-        _rev(tx, bid, "chain", src_cid, dst_cid, op=_op_token("blade_move"))
+        _rev(tx, bid, op=_op_token("blade_move"))
         src_ids = [b["blade_id"] for b in _ordered_blades(conn, src_cid)]
         dst_ids = [b["blade_id"] for b in _ordered_blades(conn, dst_cid)]
         conn.execute("UPDATE chains SET updated = ? WHERE chain_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (tx.now, src_cid))
@@ -1972,7 +1815,7 @@ def _h_blade_move(conn, args, tx):
         # that changes a chain's order always mints >=1 row, so the
         # snapshot's anchor always exists
         idx = len(tx.revisions)
-        tx.revisions.append((_op_token("blade_move"), bid, "chain", src_cid, dst_cid))
+        tx.revisions.append((_op_token("blade_move"), bid))
         # a post-J1 same-chain move ALWAYS shifts at least one existing
         # blade (index != the blade's current position) -- genuine
         # rebuild, reordered=1 (the shift gate's same-chain leg).
@@ -2034,7 +1877,7 @@ def _h_blade_delete(conn, args, tx):
     conn.execute("DELETE FROM reblades WHERE src_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (bid,))  # outgoing
     conn.execute("DELETE FROM blades WHERE blade_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (bid,))
     idx = len(tx.revisions)
-    _rev(tx, bid, "text", row["blade_body"], None)
+    _rev(tx, bid)
     # family row (visit 5, ruled 2026-12-07): delete mints its family row
     # SPECIFICALLY for the reorder flag; the text slot carries the DYING
     # text (the lossless copy stands in the blade's own insert/edit rows
@@ -2345,7 +2188,7 @@ def _h_reblade_put(conn, args, tx):
                     "AND reblade_kind_ordinal = ?",
                     (new_note, src, dst, ord_kind))
                 idx = len(tx.revisions)
-                tx.revisions.append((tx.op, src, kind, kind, kind))
+                tx.revisions.append((tx.op, src))
                 # walk 1 pass 1: the POST-IMAGE note rides the freeform
                 # register -- PK0 (a clear mints ordinal 0; the register
                 # holds only real values >= 1).
@@ -2369,7 +2212,7 @@ def _h_reblade_put(conn, args, tx):
         ord_kind, note, tx.now),
     )
     idx = len(tx.revisions)
-    _rev(tx, src, kind, None, dst)
+    _rev(tx, src)
     # the family row (visit 6): the kind ORDINAL (normalization step 2)
     # + dst + the note (the reclaimed loss); the subject (src) rides the
     # anchor, never repeated. Walk 1 pass 1: the note text rides
@@ -2411,7 +2254,7 @@ def _h_reblade_delete(conn, args, tx):
         (src, dst, ord_kind),
     )
     idx = len(tx.revisions)
-    _rev(tx, src, kind, dst, None)
+    _rev(tx, src)
     # the family row (visit 6): the dead edge's kind ORDINAL (the
     # normalization step 2) + dst complete the triple for replay's
     # re-fire; the note is NULL (ruled 2026-12-09 -- replay doesn't
@@ -2653,7 +2496,7 @@ def _h_open_item_put(conn, args, tx):
         # anchored on the primary row (a mint's post-state is the
         # supplied columns over the NOT NULL defaults).
         idx = len(tx.revisions)
-        _rev(tx, oid, "name", None, name)
+        _rev(tx, oid)
         fresh = conn.execute(
             "SELECT o.*, u.uuid AS open_item_id FROM open_items o JOIN uuids u ON u.uuid_ordinal = o.open_item_uuid_ordinal WHERE o.open_item_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (oid,)).fetchone()
         tx.families[idx] = _oi_family_row(conn, fresh)
@@ -2685,17 +2528,14 @@ def _h_open_item_put(conn, args, tx):
                 [v for _, v in changed] + [tx.now, oid],
             )
             # Row-grain event: the modified row mints exactly ONE
-            # history_id, stamped with the identity field (name old ->
-            # new; unchanged on a non-rename update -- old == new, so
-            # appended directly rather than through the deduping _rev).
+            # history_id (identity-only since the Phase-3 condensation --
+            # op + subject; appended directly).
             # Phase 2 visit 2 family row (ruled 2026-12-05, wide
             # snapshot): the complete post-put image of the ten content
             # columns (untouched columns carry their pre-put values; a
             # clear records NULL), anchored on the primary row.
             idx = len(tx.revisions)
-            tx.revisions.append(
-                (tx.op, oid, "name", row["open_item_name"],
-                 name if renamed else row["open_item_name"]))
+            tx.revisions.append((tx.op, oid))
             fresh = conn.execute(
                 "SELECT o.*, u.uuid AS open_item_id FROM open_items o JOIN uuids u ON u.uuid_ordinal = o.open_item_uuid_ordinal WHERE o.open_item_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (oid,)).fetchone()
             tx.families[idx] = _oi_family_row(conn, fresh)
@@ -2770,16 +2610,14 @@ def _h_open_item_delete(conn, args, tx):
     conn.execute("DELETE FROM open_items WHERE open_item_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (oid,))
     tx.deleted.add(oid)
     # SUBJECT ROW ONLY (ruling 2026-12-01 18:11, "cascades ride on the
-    # verb"): the deleted row mints exactly ONE history_id -- the family
-    # row's stamp goes in the value slots (the delete token joins the
-    # family's stamping lifecycle, ruled 2026-12-05: the row keeps the
-    # op + uuid; replay re-fires the delete by uuid, so the forensic
-    # name value no longer rides the row). ZERO family rows (replay
-    # walks the main history as the source of truth; the stamped row is
-    # the record). The cascade-deleted OUTGOING reblades are
+    # verb"): the deleted row mints exactly ONE history_id (identity-only
+    # since the Phase-3 condensation: the row keeps the op + uuid; replay
+    # re-fires the delete by uuid, so the forensic name value no longer
+    # rides the row). ZERO family rows (replay walks the main history as
+    # the source of truth; the row is the record). The cascade-deleted OUTGOING reblades are
     # modified-but-unclaimed (re-derived on replay from verb + subject +
     # state).
-    _rev(tx, oid, "name", oname, None)
+    _rev(tx, oid)
     return (
         {"open_item_id": oid, "name": oname, "incoming": [_reblade_dict(r) for r in incoming],
          "killed_rulings": killed_rulings}
@@ -2996,12 +2834,12 @@ _SEARCH_SOURCES = {
     "open_item": [("open_items", "open_item_name", "open_item_name"), ("open_items", "open_item_body", "open_item_name")],
     "ruling": [("rulings", "ruling_name", "ruling_name"), ("rulings", "ruling_body", "ruling_name")],
 }
-# the timeline probe (SPEC 3.17): the sidecar's event rows -- the
-# request's op, the field name, and the old/new values. A hit's id is
-# the request's write_id, its name the event's op. A bare conn has no
-# sidecar, so the log probe yields nothing (like the other
-# sidecar-backed reads).
-_LOG_PROBE_COLUMNS = ("op", "field", "old_val", "new_val")
+# the timeline probe (SPEC 3.17): the sidecar's event rows -- matched
+# on the op TOKEN only (the Phase-3 condensation dropped the
+# field / old_val / new_val value slots; a timeline entry carries no
+# value payload). A hit's id is the request's write_id, its name the
+# event's op. A bare conn has no sidecar, so the log probe yields
+# nothing (like the other sidecar-backed reads).
 
 
 def _search_rows(conn, space, probes):
@@ -3014,20 +2852,18 @@ def _search_rows(conn, space, probes):
         # the probe hits the `class / action` TOKEN STRING (the
         # pre-normalization probe semantics), never the ordinal.
         op_expr = "o.op_class || ' / ' || o.op_action"
-        for vcol in _LOG_PROBE_COLUMNS:
-            src = op_expr if vcol == "op" else "r." + vcol
-            for probe in probes:
-                for r in conn.execute(
-                    "SELECT u.uuid AS id, (" + src + ") AS v, (" + op_expr + ") AS n "
-                    "FROM hist.history r "
-                    "JOIN hist.historical_ops o ON o.op_id = r.op_id "
-                    "JOIN hist.historical_uuids u ON u.uuid_ordinal = r.write_uuid_ordinal "
-                    "WHERE lower((" + src + ")) LIKE lower('%' || ? || '%') ESCAPE '\\'",
-                    (_like_escaped(probe),),
-                ):
-                    v = r["v"]
-                    out.setdefault(r["id"], {"v": str(v) if v is not None else "",
-                                             "n": r["n"]})
+        for probe in probes:
+            for r in conn.execute(
+                "SELECT u.uuid AS id, (" + op_expr + ") AS v, (" + op_expr + ") AS n "
+                "FROM hist.history r "
+                "JOIN hist.historical_ops o ON o.op_id = r.op_id "
+                "JOIN hist.historical_uuids u ON u.uuid_ordinal = r.write_uuid_ordinal "
+                "WHERE lower((" + op_expr + ")) LIKE lower('%' || ? || '%') ESCAPE '\\'",
+                (_like_escaped(probe),),
+            ):
+                v = r["v"]
+                out.setdefault(r["id"], {"v": str(v) if v is not None else "",
+                                         "n": r["n"]})
         return out
     out = {}
     for table, vcol, ncol in _SEARCH_SOURCES[space]:
@@ -3334,16 +3170,12 @@ def _h_list(conn, args):
                 events = [
                     {
                         "uuid": e["uuid"],
-                        "field": e["field"],
                         "op": e["op"],
-                        "old": e["old_val"],
-                        "new": e["new_val"],
                         "created": ns_to_iso(e["created"]),
                     }
                     for e in conn.execute(
-                        "SELECT s.uuid AS uuid, r.field AS field, "
+                        "SELECT s.uuid AS uuid, "
                         "o.op_class || ' / ' || o.op_action AS op, "
-                        "r.old_val AS old_val, r.new_val AS new_val, "
                         "r.timestamp AS created "
                         "FROM hist.history r "
                         "JOIN hist.historical_ops o ON o.op_id = r.op_id "
@@ -3550,12 +3382,14 @@ def _h_history(conn, args):
     open without a birth, or is not attached) -- present even for
     dissolved entities, and never counted by count / total. history =
     the limit-governed page of event rows (default 20), newest first;
-    each row is self-describing (field, old, new, op, write_id,
-    write_index, history_id, created) -- a plain WHERE on the subject ordinal
+    each row is self-describing (op, write_id, write_index, history_id,
+    created) -- IDENTITY-ONLY since the Phase-3 condensation dropped
+    the field / old_val / new_val value slots (the payload lives in
+    each op's family tables) -- a plain WHERE on the subject ordinal
     (the id resolves through the sidecar's uuid registry): no join on the
     page itself, no body. trace = every request touching the UUID via
     history_refs, each deepened with that request's event rows (the
-    field deltas across every uuid the request touched) -- the write is
+    identity rows across every uuid the request touched) -- the write is
     the why, one truth. Window: the same time window as the history page
     when the page is non-empty (a range over the request's created;
     entries with NULL created are excluded from a range window); else
@@ -3590,8 +3424,7 @@ def _h_history(conn, args):
         if not attached:
             return []
         sql = (
-            "SELECT r.field AS field, r.old_val AS old, r.new_val AS new, "
-            "o.op_class || ' / ' || o.op_action AS op, "
+            "SELECT o.op_class || ' / ' || o.op_action AS op, "
             "u.uuid AS write_id, r.write_rank_ordinal AS write_index, "
             "r.history_ordinal AS history_id, r.timestamp AS created "
             "FROM hist.history r "
@@ -3639,16 +3472,12 @@ def _h_history(conn, args):
         return [
             {
                 "uuid": r["uuid"],
-                "field": r["field"],
                 "op": r["op"],
-                "old": r["old_val"],
-                "new": r["new_val"],
                 "created": ns_to_iso(r["created"]),
             }
             for r in conn.execute(
-                "SELECT s.uuid AS uuid, r.field AS field, "
+                "SELECT s.uuid AS uuid, "
                 "o.op_class || ' / ' || o.op_action AS op, "
-                "r.old_val AS old_val, r.new_val AS new_val, "
                 "r.timestamp AS created "
                 "FROM hist.history r "
                 "JOIN hist.historical_ops o ON o.op_id = r.op_id "
@@ -3723,9 +3552,6 @@ def _h_history(conn, args):
             "genesis": genesis,
             "history": [
                 {
-                    "field": r["field"],
-                    "old": r["old"],
-                    "new": r["new"],
                     "op": r["op"],
                     "write_id": r["write_id"],
                     "write_index": r["write_index"],
@@ -3944,7 +3770,7 @@ def _h_intention_put(conn, args, tx):
         # historical_intentions, anchored on this revision's
         # minted history_ordinal at flush.
         idx = len(tx.revisions)
-        _rev(tx, sid, "name", None, name)
+        _rev(tx, sid)
         # walk 1 pass 3: the name rides historical_freeform
         tx.families[idx] = (_freeform_ordinal(conn, name), no_autolink or 0)
         created = True
@@ -3970,9 +3796,7 @@ def _h_intention_put(conn, args, tx):
                 [v for _, v in changed] + [tx.now, sid],
             )
             idx = len(tx.revisions)
-            tx.revisions.append(
-                (_op_token("intention", "put"), sid, "name",
-                 row["intention_name"], row["intention_name"]))
+            tx.revisions.append((_op_token("intention", "put"), sid))
             # walk 1 pass 3: the name rides historical_freeform
             tx.families[idx] = (_freeform_ordinal(conn, row["intention_name"]),
                                 no_autolink)
@@ -4015,7 +3839,7 @@ def _h_intention_rename(conn, args, tx):
         # rename touches only the name); the row is stamped, replay
         # re-fires rename(uuid, new_name) off the snapshot
         idx = len(tx.revisions)
-        _rev(tx, sid, "name", old, new_name)  # the name row (SPEC 3.17)
+        _rev(tx, sid)  # the name row (SPEC 3.17)
         # walk 1 pass 3: the rename's post-image name rides historical_freeform
         tx.families[idx] = (_freeform_ordinal(conn, new_name), row["no_autolink"])
     fresh = conn.execute(
@@ -4056,7 +3880,7 @@ def _h_intention_detach(conn, args, tx):
         # non-subject endpoint rides the family table (chain_uuid_ordinal --
         # the typed replay datum; the chain's name stays derivable)
         idx = len(tx.revisions)
-        _rev(tx, sid, "intention", crow["chain_name"], None)
+        _rev(tx, sid)
         tx.families[idx] = (cid,)
         detached = True
     else:
@@ -4099,7 +3923,7 @@ def _h_intention_attach(conn, args, tx):
         # the membership event's SUBJECT is the intention (ruling
         # 2026-12-06); the chain endpoint rides the family table
         idx = len(tx.revisions)
-        _rev(tx, sid, "intention", None, crow["chain_name"])
+        _rev(tx, sid)
         tx.families[idx] = (cid,)
         attached = True
     else:
@@ -4178,8 +4002,7 @@ def _h_intention_move(conn, args, tx):
             "created, updated) VALUES (?, ?, ?, ?, ?)",
             (dest_ord, to, 0, tx.now, tx.now))
         idx = len(tx.revisions)
-        _rev(tx, dest_id, "name", None, to,
-             op=_op_token("intention", "put"))
+        _rev(tx, dest_id, op=_op_token("intention", "put"))
         # walk 1 pass 3: the fresh destination's name rides historical_freeform
         tx.families[idx] = (_freeform_ordinal(conn, to), 0)
     else:
@@ -4211,7 +4034,7 @@ def _h_intention_move(conn, args, tx):
         # non-subject endpoints (the mover + the destination) ride the
         # family table (the typed replay datum)
         idx = len(tx.revisions)
-        _rev(tx, sid, "intention", crow["chain_name"], None)
+        _rev(tx, sid)
         tx.families[idx] = (cid, dest_id)
     out = _intention_rec(src)
     out["moved"] = len(chains)
@@ -4272,7 +4095,7 @@ def _h_intention_delete(conn, args, tx):
     # the deleted row claims ONE forensic event (the J6 precedent: the
     # row's identity field -> NULL; the 2026-12-01 full-bijection ruling
     # closes the step-27 violator in this shape)
-    _rev(tx, sid, "name", sname, None, op=_op_token("intention", "delete"))
+    _rev(tx, sid, op=_op_token("intention", "delete"))
     return rec
 
 
@@ -4546,7 +4369,7 @@ def _host_rulings(conn, tx, host_id, entries):
                  body, tx.now, tx.now))
             # the ride-along: a first appearance is a change (array order)
             idx = len(tx.revisions)
-            _rev(tx, rid, "name", None, name, op=_op_token("ruling", "put"))
+            _rev(tx, rid, op=_op_token("ruling", "put"))
             tx.families[idx] = _ruling_family_row(conn, conn.execute(
                 "SELECT * FROM rulings WHERE ruling_uuid_ordinal = ?",
                 (rid_ord,)).fetchone())
@@ -4571,9 +4394,7 @@ def _host_rulings(conn, tx, host_id, entries):
                 # the modified row claims its ONE O1 row (the identity
                 # field, old == new -- the refining values mint no rows)
                 entry_idx = len(tx.revisions)
-                tx.revisions.append(
-                    (_op_token("ruling", "put"), rid, "name",
-                     row["ruling_name"], row["ruling_name"]))
+                tx.revisions.append((_op_token("ruling", "put"), rid))
                 tx.families[entry_idx] = _ruling_family_row(conn, conn.execute(
                     "SELECT * FROM rulings WHERE ruling_uuid_ordinal = "
                     "(SELECT uuid_ordinal FROM uuids WHERE uuid = ?)",
@@ -4746,7 +4567,7 @@ def _h_ruling_put(conn, args, tx):
             "VALUES (?, ?, ?, ?, ?, ?)",
             (rid_ord, name, _ruling_state_ordinal(conn, final_state), body, tx.now, tx.now))
         fresh_idx = len(tx.revisions)
-        _rev(tx, rid, "name", None, name)
+        _rev(tx, rid)
         created, row_changed = True, False
     else:
         rid = row["ruling_id"]
@@ -4779,8 +4600,7 @@ def _h_ruling_put(conn, args, tx):
     o1_idx = None
     if not created and (row_changed or fresh_parents):
         o1_idx = len(tx.revisions)
-        tx.revisions.append(
-            (tx.op, rid, "name", row["ruling_name"], row["ruling_name"]))
+        tx.revisions.append((tx.op, rid))
 
     fresh = conn.execute(
         "SELECT r.*, g.uuid AS ruling_id FROM rulings r "
@@ -4877,7 +4697,7 @@ def _h_ruling_move(conn, args, tx):
         conn, old_parent, [x for x in _parent_list(conn, old_parent) if x != rid])
     _rebuild_ruling_order(
         conn, to_parent, _parent_list(conn, to_parent) + [rid])
-    _rev(tx, rid, RULED_AT, old_parent, to_parent)
+    _rev(tx, rid)
     # the admin row (the recording redesign replaces the retired
     # note-on-historical_reblades move datum): the moved-from parent
     # rides `parent`, the moved-to `extra`; anchored on the move row
@@ -4961,8 +4781,7 @@ def _h_ruling_detach(conn, args, tx):
                 "created, updated) VALUES (?, ?, 1, ?, ?)",
                 (orphaned_ord, ORPHAN_PEN, tx.now, tx.now))
             idx = len(tx.revisions)
-            _rev(tx, orphaned_id, "name", None, ORPHAN_PEN,
-                 op=_op_token("intention", "put"))
+            _rev(tx, orphaned_id, op=_op_token("intention", "put"))
             # uniform: the token IS the family; walk 1 pass 3: the
             # constant pen name rides historical_freeform like any value
             tx.families[idx] = (_freeform_ordinal(conn, ORPHAN_PEN), 1)
@@ -4980,8 +4799,7 @@ def _h_ruling_detach(conn, args, tx):
             # slot stand, and re-minting them would be a false claim
             # (and a UNIQUE violation in ruling_order).
             idx = len(tx.revisions)
-            _rev(tx, rid, RULED_AT, None, orphaned_id,
-                 op=_op_token("ruling", "put"))
+            _rev(tx, rid, op=_op_token("ruling", "put"))
             _ruled_at_edge(conn, orphaned_id, rid, tx.now)
             _rebuild_ruling_order(
                 conn, orphaned_id, _parent_list(conn, orphaned_id) + [rid])
@@ -4999,8 +4817,7 @@ def _h_ruling_detach(conn, args, tx):
         # and into the admin rows below -- the verb fired once, the row
         # records the fire). The anchor = this row.
         tx.set_anchor()
-        tx.revisions.append(
-            (_op_token("ruling", "detach"), rid, RULED_AT, None, None))
+        tx.revisions.append((_op_token("ruling", "detach"), rid))
         # the reorder gate (2026-12-20), per popped parent: the ruling
         # sat mid-list in the departing parent iff it is NOT at the tail
         # (its departure shifts the remaining slots); a tail departure
@@ -5086,7 +4903,7 @@ def _h_ruling_delete(conn, args, tx):
     # visit 7: ZERO family rows (the visit-2 precedent #5) -- the
     # stamped forensic row carries op + uuid only; replay re-fires the
     # delete by uuid off the anchor.
-    _rev(tx, rid, "name", rname, None)
+    _rev(tx, rid)
     tx.snapshot_ruling_order(conn, [sole])
     out = {}
     for k, v in _bare(row).items():
