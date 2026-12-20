@@ -121,8 +121,10 @@ class AutoexportTests(QatenaTestCase):
             (root,)).fetchone()["c"]
 
     def _register_row(self, root, emit_path):
+        # walk-2 scope miss (2026-12-19): root_uuid_ordinal INTEGER --
+        # vAutoexport_registers renders the uuid under the existing key.
         return self.conn.execute(
-            "SELECT * FROM autoexport_registers WHERE root_uuid = ? AND emit_path = ?",
+            "SELECT * FROM vAutoexport_registers WHERE root_uuid = ? AND emit_path = ?",
             (root, emit_path)).fetchone()
 
     def _read(self, path):
@@ -646,15 +648,21 @@ class AutoexportTests(QatenaTestCase):
         p = os.path.join(self._tmp, "legacy.db")
         conn = sqlite3.connect(p)
         conn.row_factory = sqlite3.Row
+        # walk-2 scope miss (2026-12-19): the fixture carries the CURRENT
+        # live shape minus the migrated column (root_uuid_ordinal INTEGER
+        # PK) -- the registers have NO migration machinery (no installed
+        # base; the LEGACY-fixture precedent: fixtures match the live
+        # shape where migrations scaffold).
         conn.execute(
             "CREATE TABLE autoexport_registers ("
-            "root_uuid TEXT(36) NOT NULL, emit_path TEXT NOT NULL, "
+            "root_uuid_ordinal INTEGER NOT NULL, emit_path TEXT NOT NULL, "
             "emit_format TEXT NOT NULL, last_sig TEXT, last_emitted INTEGER, "
-            "created INTEGER NOT NULL, PRIMARY KEY (root_uuid, emit_path))")
+            "created INTEGER NOT NULL, "
+            "PRIMARY KEY (root_uuid_ordinal, emit_path))")
         conn.execute(
-            "INSERT INTO autoexport_registers (root_uuid, emit_path, "
+            "INSERT INTO autoexport_registers (root_uuid_ordinal, emit_path, "
             "emit_format, created) VALUES (?, ?, ?, ?)",
-            ("0192f6a0-0000-7000-8000-000000000000", "/x/y.md", "md", 1))
+            (1, "/x/y.md", "md", 1))
         conn.commit()
         schema.bootstrap(conn)  # migrates in place, idempotently
         cols = {r["name"] for r in conn.execute(

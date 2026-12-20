@@ -2108,17 +2108,20 @@ def _register_tx(conn, now, root, space, emit_path, emit_format, reblade_fidelit
     try:
         existing = conn.execute(
             "SELECT emit_format, reblade_fidelity FROM autoexport_registers "
-            "WHERE root_uuid = ? AND emit_path = ?",
+            "WHERE root_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) AND emit_path = ?",
             (root, emit_path),
         ).fetchone()
         if existing is None:
             replaced = False
             fidelity = reblade_fidelity if reblade_fidelity is not None else "out"
+            # walk 2 root_uuid normalization: the lockstep registration
+            # seats the root's uuid before the row references it
             conn.execute(
                 "INSERT INTO autoexport_registers "
-                "(root_uuid, emit_path, emit_format, reblade_fidelity, created) "
+                "(root_uuid_ordinal, emit_path, emit_format, reblade_fidelity, created) "
                 "VALUES (?, ?, ?, ?, ?)",
-                (root, emit_path, emit_format, fidelity, now),
+                (_main_uuid_ordinal(conn, root), emit_path, emit_format,
+                 fidelity, now),
             )
         else:
             fidelity = (reblade_fidelity if reblade_fidelity is not None
@@ -2129,7 +2132,7 @@ def _register_tx(conn, now, root, space, emit_path, emit_format, reblade_fidelit
             if replaced:
                 conn.execute(
                     "UPDATE autoexport_registers SET emit_format = ?, reblade_fidelity = ? "
-                    "WHERE root_uuid = ? AND emit_path = ?",
+                    "WHERE root_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) AND emit_path = ?",
                     (emit_format, fidelity, root, emit_path),
                 )
         conn.execute("COMMIT")
@@ -2156,7 +2159,7 @@ def _deregister_tx(conn, root, emit_path):
     conn.execute("BEGIN IMMEDIATE")
     try:
         conn.execute(
-            "DELETE FROM autoexport_registers WHERE root_uuid = ? AND emit_path = ?",
+            "DELETE FROM autoexport_registers WHERE root_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) AND emit_path = ?",
             (root, emit_path),
         )
         conn.execute("COMMIT")
@@ -2269,7 +2272,7 @@ def _call_deregister_autoexport(armory_dir, arguments):
     try:
         schema.bootstrap(conn)
         row = conn.execute(
-            "SELECT 1 FROM autoexport_registers WHERE root_uuid = ? AND emit_path = ?",
+            "SELECT 1 FROM autoexport_registers WHERE root_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) AND emit_path = ?",
             (root, emit_path),
         ).fetchone()
         if row is None:
@@ -2771,8 +2774,9 @@ def _autoexport_check(conn, vault_path):
     """
     try:
         regs = conn.execute(
-            "SELECT root_uuid, emit_path, emit_format, last_sig, reblade_fidelity "
-            "FROM autoexport_registers"
+            "SELECT u.uuid AS root_uuid, r.emit_path, r.emit_format, r.last_sig, r.reblade_fidelity "
+            "FROM autoexport_registers r "
+            "JOIN uuids u ON u.uuid_ordinal = r.root_uuid_ordinal"
         ).fetchall()
     except sqlite3.Error as e:
         print(f"qatena: autoexport check failed to list registers: {e!r}", file=sys.stderr)

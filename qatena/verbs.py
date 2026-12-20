@@ -959,8 +959,9 @@ def _run_write(handler, conn, args, name):
         # transaction (tx.deleted is the internal delete set)
         if tx.deleted:
             conn.execute(
-                "DELETE FROM autoexport_registers WHERE root_uuid IN ("
-                + ",".join("?" * len(tx.deleted)) + ")",
+                "DELETE FROM autoexport_registers WHERE root_uuid_ordinal IN "
+                "(SELECT uuid_ordinal FROM uuids WHERE uuid IN ("
+                + ",".join("?" * len(tx.deleted)) + "))",
                 list(tx.deleted),
             )
         # deflected-writes auto-clear: a later IDENTICAL successful write pays

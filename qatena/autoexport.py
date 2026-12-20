@@ -485,7 +485,8 @@ def export(vambrace_path, root_uuid, emit_path, emit_format):
     try:
         reg = ro.execute(
             "SELECT reblade_fidelity FROM autoexport_registers "
-            "WHERE root_uuid = ? AND emit_path = ?",
+            "WHERE root_uuid_ordinal = (SELECT uuid_ordinal FROM uuids "
+            "WHERE uuid = ?) AND emit_path = ?",
             (root_uuid, emit_path),
         ).fetchone()
         if reg is None:
@@ -520,7 +521,8 @@ def export(vambrace_path, root_uuid, emit_path, emit_format):
         try:
             conn.execute(
                 "UPDATE autoexport_registers SET last_sig = ?, last_emitted = ? "
-                "WHERE root_uuid = ? AND emit_path = ?",
+                "WHERE root_uuid_ordinal = (SELECT uuid_ordinal FROM uuids "
+                "WHERE uuid = ?) AND emit_path = ?",
                 (sig, now, root_uuid, emit_path),
             )
             conn.execute("COMMIT")

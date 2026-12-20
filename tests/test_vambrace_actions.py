@@ -164,14 +164,20 @@ class Base(unittest.TestCase):
 
     def plant_register(self, key):
         """One autoexport register row (no write verb covers it): the
-        waylay/recover suspended-register paths."""
+        waylay/recover suspended-register paths. Walk-2 scope miss
+        (2026-12-19): root_uuid_ordinal INTEGER -- the vambrace's own key
+        registers into `uuids` first (lockstep; the server's own paths
+        register it on-demand too)."""
         conn = db.connect(self._dbpath(key))
         try:
             conn.execute("BEGIN IMMEDIATE")
             conn.execute(
+                "INSERT OR IGNORE INTO uuids (uuid) VALUES (?)", (key,))
+            conn.execute(
                 "INSERT INTO autoexport_registers "
-                "(root_uuid, emit_path, emit_format, created) "
-                "VALUES (?, ?, ?, ?)",
+                "(root_uuid_ordinal, emit_path, emit_format, created) "
+                "VALUES "
+                "((SELECT uuid_ordinal FROM uuids WHERE uuid = ?), ?, ?, ?)",
                 (key, os.path.join(self.armory, "x.md"), "md", db.now_ns()))
             conn.execute("COMMIT")
         finally:
@@ -606,7 +612,7 @@ class AutoexportMinting(Base):
         conn = db.connect(self.live_path(key))
         try:
             row = conn.execute(
-                "SELECT 1 FROM autoexport_registers WHERE root_uuid = ? "
+                "SELECT 1 FROM vAutoexport_registers WHERE root_uuid = ? "
                 "AND emit_path = ?", (cid, out)).fetchone()
         finally:
             conn.close()
@@ -650,7 +656,7 @@ class AutoexportMinting(Base):
         conn = db.connect(self.live_path(key))
         try:
             rows = conn.execute(
-                "SELECT emit_path FROM autoexport_registers "
+                "SELECT emit_path FROM vAutoexport_registers "
                 "WHERE root_uuid = ? ORDER BY emit_path", (cid,)).fetchall()
         finally:
             conn.close()
@@ -676,7 +682,7 @@ class AutoexportMinting(Base):
         conn = db.connect(self.live_path(key))
         try:
             row = conn.execute(
-                "SELECT 1 FROM autoexport_registers WHERE root_uuid = ? "
+                "SELECT 1 FROM vAutoexport_registers WHERE root_uuid = ? "
                 "AND emit_path = ?", (cid, out)).fetchone()
         finally:
             conn.close()

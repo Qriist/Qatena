@@ -292,15 +292,28 @@ FROM rulings r JOIN ruling_states k
 JOIN uuids g ON g.uuid_ordinal = r.ruling_uuid_ordinal""",
 
     """CREATE TABLE IF NOT EXISTS autoexport_registers (
-  root_uuid        TEXT(36) NOT NULL,
+  root_uuid_ordinal INTEGER NOT NULL REFERENCES uuids(uuid_ordinal),
+                                             -- walk 2 scope miss fixed
+                                             -- (user-approved 2026-12-19):
+                                             -- the register root is a LIVE
+                                             -- entity (intention/chain/blade,
+                                             -- all ordinalized) -- the uuid
+                                             -- registry is the FK target.
   emit_path        TEXT     NOT NULL,
   emit_format      TEXT     NOT NULL,
   reblade_fidelity TEXT     NOT NULL DEFAULT 'out',  -- none | in | out | both
   last_sig         TEXT,                -- NULL until first successful export
   last_emitted     INTEGER,             -- Unix ns of last successful export
   created          INTEGER NOT NULL,
-  PRIMARY KEY (root_uuid, emit_path)
+  PRIMARY KEY (root_uuid_ordinal, emit_path)
 )""",
+    # the register's denormalized CHECK/REVIEW surface (view convention):
+    # root_uuid renders as the uuid string under the existing key.
+    """CREATE VIEW IF NOT EXISTS vAutoexport_registers AS
+SELECT u.uuid AS root_uuid, r.emit_path, r.emit_format, r.reblade_fidelity,
+       r.last_sig, r.last_emitted, r.created
+FROM autoexport_registers r
+JOIN uuids u ON u.uuid_ordinal = r.root_uuid_ordinal""",
     """CREATE TABLE IF NOT EXISTS deflected_writes (
   deflected_write_ordinal INTEGER PRIMARY KEY AUTOINCREMENT,  -- dense ordinal (digit-based, per the 2026-12-18 naming convention: <thing>_ordinal); NOT a UUID; never a reblade endpoint
   created     INTEGER NOT NULL,                   -- Unix ns

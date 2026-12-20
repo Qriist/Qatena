@@ -340,10 +340,11 @@ class Exclusions(Base):
             "VALUES (?,?,?,?)",
             (now, "chain_put", '{"marker": "DEFLECTED-MARKER"}', "pending"))
         self.conn.execute(
-            "INSERT INTO autoexport_registers (root_uuid, emit_path, "
+            "INSERT INTO autoexport_registers (root_uuid_ordinal, emit_path, "
             "emit_format, reblade_fidelity, created) "
             "VALUES (?,?,?,?,?)",
-            (f["chain"], "REGISTERED-EMIT-MARKER.md", "json", "out", now))
+            (register_uuid(self.conn, f["chain"]),
+             "REGISTERED-EMIT-MARKER.md", "json", "out", now))
         self.conn.commit()
         text = snapshot.render_mythos(
             snapshot.compute_mythos(self.conn, self.key), "json")
@@ -432,10 +433,11 @@ class WriteMythos(Base):
         f = self.plant()
         now = db.now_ns()
         self.conn.execute(
-            "INSERT INTO autoexport_registers (root_uuid, emit_path, "
+            "INSERT INTO autoexport_registers (root_uuid_ordinal, emit_path, "
             "emit_format, reblade_fidelity, last_sig, last_emitted, "
             "created) VALUES (?,?,?,?,?,?,?)",
-            (f["chain"], "reg.md", "json", "out", "sig-abc", now, now))
+            (register_uuid(self.conn, f["chain"]),
+             "reg.md", "json", "out", "sig-abc", now, now))
         self.conn.commit()
         counts_before = self._counts()
         file_before = self._read_bytes(self.db_path)

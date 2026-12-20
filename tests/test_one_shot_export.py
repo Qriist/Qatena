@@ -108,8 +108,10 @@ class OneShotExportTests(QatenaTestCase):
             (root,)).fetchone()["c"]
 
     def _register_row(self, root, emit_path):
+        # walk-2 scope miss (2026-12-19): root_uuid_ordinal INTEGER --
+        # vAutoexport_registers renders the uuid under the existing key.
         return self.conn.execute(
-            "SELECT * FROM autoexport_registers WHERE root_uuid = ? AND emit_path = ?",
+            "SELECT * FROM vAutoexport_registers WHERE root_uuid = ? AND emit_path = ?",
             (root, emit_path)).fetchone()
 
     def _read(self, path):
