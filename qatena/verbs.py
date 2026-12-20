@@ -4500,7 +4500,7 @@ def _h_ruling_put(conn, args, tx):
     row (name -> name); a no-op = ZERO rows. Parent edges are DISK-ONLY
     ruled-at reblades (unclaimed; replay re-fires the put); a gained
     parent appends a ruling_order slot. The recording redesign
-    (2026-12-20): the put's twin face is ONE placement row per supplied
+    (2026-12-20): the put's twin face is ONE placement row per GAINED
     parent (the ruling's placement under it -- parent + ruling + pos,
     NOT the parent's full list), anchored on the put's own history row;
     the historical_rulings family payload is set ONLY when the body is
@@ -4616,10 +4616,12 @@ def _h_ruling_put(conn, args, tx):
         tx.families[fresh_idx] = _ruling_family_row(conn, fresh)
     elif o1_idx is not None and row_changed:
         tx.families[o1_idx] = _ruling_family_row(conn, fresh)
-    # the twin face: ONE placement row per SUPPLIED parent (the verb's
-    # parentage + positioning face), anchored on the put's own history
-    # row. A no-op put (no row) records nothing -- never-neither holds:
-    # history=1 implies the content row or the placement rows carry.
+    # the twin face: ONE placement row per GAINED parent (user ruling
+    # 2026-12-20 -- a placement row marks a parentage EVENT, so supplying
+    # a parent the ruling already sits under records nothing), anchored
+    # on the put's own history row. A no-op put (no row) records nothing
+    # -- never-neither holds: history=1 implies the content row or the
+    # placement rows carry.
     if created:
         placement_anchor = fresh_idx
     elif o1_idx is not None:
@@ -4627,7 +4629,7 @@ def _h_ruling_put(conn, args, tx):
     else:
         placement_anchor = None
     if placement_anchor is not None:
-        for p in parents:
+        for p in fresh_parents:
             tx.record_ruling_placement(conn, p, rid, anchor_idx=placement_anchor)
     out = {}
     for k, v in _bare(fresh).items():
@@ -4857,11 +4859,13 @@ def _h_ruling_delete(conn, args, tx):
     removal is verb-inherent (disk-only, unclaimed). NO state-machine
     logic: force1 is the sole death gate (detach structurally cannot
     reach zero parents -- the rescue inserts first). The sole slot
-    drops; the parent ending empty contributes zero snapshot rows (the
-    emptying reads off the forensic row -- the blade-side rule), a
-    parent retaining other rulings snapshots its post list. A
-    zero-live-parents ruling death is inherent / unclaimed /
-    re-derived (the cascade-killed reporting at the delete verbs)."""
+    drops; the parent's twin reorder set fires ONLY when the death
+    gapped (the ruling sat mid-list -- its departure shifts the
+    remaining slots), verbatim from the move/detach shift gate: a tail
+    death changes no positions, and a parent ending empty contributes
+    zero rows. A zero-live-parents ruling death is inherent /
+    unclaimed / re-derived (the cascade-killed reporting at the
+    delete verbs)."""
     row = _find_ruling(conn, args)
     rid, rname = row["ruling_id"], row["ruling_name"]
     live = _ruling_parents(conn, rid)
@@ -4889,14 +4893,21 @@ def _h_ruling_delete(conn, args, tx):
         "AND reblade_kind_ordinal = ?",
         (sole, rid, _kind_ordinal(conn, RULED_AT)))
     conn.execute("DELETE FROM reblades WHERE src_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (rid,))
+    # reorder gate (user ruling 2026-12-20): the death reorders the sole
+    # parent's list iff the ruling sat MID-list -- its departure shifts
+    # the remaining slots, so the parent re-records its new gapless list
+    # (the reorder set). A TAIL death changes no remaining positions ->
+    # no reorder set (the shift gate verbatim from move/detach).
+    # Computed against the PRE-death list.
+    pre_list = _parent_list(conn, sole)
+    reordered = pre_list.index(rid) < len(pre_list) - 1
     # the sole parent's slot drops FIRST: the rebuild renumbers the
     # remaining slots gapless AND drops the ruling's slot row (the FK is
     # now ON DELETE CASCADE -- user ruling 2026-12-20, item 16 -- but it
     # never fires here: the rebuild already dropped the row before the
     # death; the cascade is the declarative safety net). (walk 2
     # pass E; the sweep-first discipline the cascade already kept).
-    _rebuild_ruling_order(
-        conn, sole, [x for x in _parent_list(conn, sole) if x != rid])
+    _rebuild_ruling_order(conn, sole, [x for x in pre_list if x != rid])
     conn.execute("DELETE FROM rulings WHERE ruling_uuid_ordinal = "
                  "(SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (rid,))
     tx.deleted.add(rid)
@@ -4904,7 +4915,11 @@ def _h_ruling_delete(conn, args, tx):
     # stamped forensic row carries op + uuid only; replay re-fires the
     # delete by uuid off the anchor.
     _rev(tx, rid)
-    tx.snapshot_ruling_order(conn, [sole])
+    # the reorder set ONLY when the death gapped (mid-list); a tail
+    # death writes no twin rows, and an emptied parent contributes
+    # nothing either way (the snapshot's empty-list parity rule).
+    if reordered:
+        tx.snapshot_ruling_order(conn, [sole])
     out = {}
     for k, v in _bare(row).items():
         if k == "ruling_uuid_ordinal":

@@ -220,7 +220,7 @@ class RulingPut(QatenaTestCase):
         # The redesign (2026-12-20): a parents-only O1 sets NO
         # historical_rulings row (the body is untouched) -- the
         # parentage face rides the twin PLACEMENT rows instead: ONE
-        # per SUPPLIED parent (c1 included -- not just the gained one)
+        # per GAINED parent (c2 only -- c1 already held)
         self.assertEqual(self.log_count(), before + 1)
         self.assertEqual(
             self.sidecar_rev_rows(rid)[-1],
@@ -232,8 +232,7 @@ class RulingPut(QatenaTestCase):
         self.assertEqual(self.ruling_family_write_ids(anchor), [])
         self.assertEqual(
             self.ruling_order_snapshot_rows(write_id=res["write_id"]),
-            [(anchor, res["write_id"], c1, rid, 0),
-             (anchor, res["write_id"], c2, rid, 0)])
+            [(anchor, res["write_id"], c2, rid, 0)])
         # no admin rows: a put never uses the admin log
         self.assertEqual(self.ruling_admin_rows(write_id=res["write_id"]), [])
 
@@ -668,22 +667,45 @@ class RulingDelete(QatenaTestCase):
         self.assertIn("2 live parent(s)", e.message)
         self.assertEqual(self.log_count(), before)
 
-    def test_force1_retaining_parent_snapshots_post_list(self):
+    def test_force1_mid_list_death_snapshots_reorder_set(self):
+        # the shift gate (user ruling 2026-12-20, delete verbatim from
+        # move/detach): the sole parent's twin reorder set fires ONLY
+        # when the dead ruling sat MID-list -- a mid-list death shifts
+        # the remaining slots, so the parent re-records its new gapless
+        # list
+        c1 = self._chain("A")
+        r1 = self.verb("ruling", action="put", name="One",
+                       parents=[c1])["ruling_id"]
+        r2 = self.verb("ruling", action="put", name="Two",
+                       parents=[c1])["ruling_id"]
+        r3 = self.verb("ruling", action="put", name="Three",
+                       parents=[c1])["ruling_id"]
+        before = self.log_count()
+        pre = self.max_history_id()
+        res = self.verb("ruling", action="delete", ruling_id=r2, force1=True)
+        self.assertEqual(self.log_count(), before + 1)
+        # the parent retains r1 + r3: the post list is snapshotted
+        # (gapless renumber), anchored by the forensic row
+        anchor = _anchor(self, pre, r2, "ruling / delete")
+        self.assertEqual(
+            self.ruling_order_snapshot_rows(write_id=res["write_id"]),
+            [(anchor, res["write_id"], c1, r1, 0),
+             (anchor, res["write_id"], c1, r3, 1)])
+        self.assertEqual(self.ruling_slots(c1), [r1, r3])
+
+    def test_force1_tail_death_writes_no_reorder_set(self):
+        # the companion: a TAIL death changes no remaining positions
+        # -> the shift gate holds, ZERO twin rows for the write
         c1 = self._chain("A")
         r1 = self.verb("ruling", action="put", name="One",
                        parents=[c1])["ruling_id"]
         r2 = self.verb("ruling", action="put", name="Two",
                        parents=[c1])["ruling_id"]
         before = self.log_count()
-        pre = self.max_history_id()
         res = self.verb("ruling", action="delete", ruling_id=r2, force1=True)
         self.assertEqual(self.log_count(), before + 1)
-        # the parent retains r1: the post list is snapshotted, anchored
-        # by the forensic row (stamped, visit 7)
-        anchor = _anchor(self, pre, r2, "ruling / delete")
-        self.assertEqual(
-            self.ruling_order_snapshot_rows(write_id=res["write_id"]),
-            [(anchor, res["write_id"], c1, r1, 0)])
+        self.assertFalse(
+            self.ruling_order_snapshot_rows(write_id=res["write_id"]))
         self.assertEqual(self.ruling_slots(c1), [r1])
 
     def test_delete_unresolvable_not_found(self):
@@ -751,7 +773,7 @@ class IntentionParent(QatenaTestCase):
         # parentage IS a row change: the O1 row (stamped, visit 7);
         # the redesign (2026-12-20): a parents-only O1 sets NO family
         # row -- the face rides the twin placement rows (ONE per
-        # SUPPLIED parent)
+        # GAINED parent -- i1 only; c1 already held)
         self.assertEqual(self.log_count(), before + 1)
         self.assertEqual(
             self.sidecar_rev_rows(rid)[-1],
@@ -762,8 +784,7 @@ class IntentionParent(QatenaTestCase):
         self.assertEqual(self.ruling_family_rows(anchor), [])
         self.assertEqual(
             self.ruling_order_snapshot_rows(write_id=res["write_id"]),
-            [(anchor, res["write_id"], c1, rid, 0),
-             (anchor, res["write_id"], i1, rid, 0)])
+            [(anchor, res["write_id"], i1, rid, 0)])
 
     def test_move_to_intention_parent(self):
         c1 = self._chain("Alpha")
