@@ -560,7 +560,7 @@ class VambraceOpFamilyRows(Base):
 
     def test_non_vambrace_ops_mint_no_family_row(self):
         key = self.make()
-        cid = self.routed_write(key, "chain_put", name="Alpha")["id"]
+        cid = self.routed_write(key, "chain_put", name="Alpha")["chain_id"]
         # the table holds only the birth row; the chain_put's history
         # row is stamped (visit 4) -- its name rides
         # historical_chains, NOT historical_vambrace_ops
@@ -595,7 +595,7 @@ class AutoexportMinting(Base):
 
     def test_register_mints_no_event(self):
         key = self.make()
-        cid = self.routed_write(key, "chain_put", name="A")["id"]
+        cid = self.routed_write(key, "chain_put", name="A")["chain_id"]
         out = self.emit_path("reg.md")
         payload, is_error = self._register(key, cid, out)
         self.assertFalse(is_error, repr(payload))
@@ -620,7 +620,7 @@ class AutoexportMinting(Base):
 
     def test_replace_same_path_mints_no_row(self):
         key = self.make()
-        cid = self.routed_write(key, "chain_put", name="A")["id"]
+        cid = self.routed_write(key, "chain_put", name="A")["chain_id"]
         out = self.emit_path("reg.md")
         p1, e1 = self._register(key, cid, out)
         self.assertFalse(e1, repr(p1))
@@ -639,7 +639,7 @@ class AutoexportMinting(Base):
 
     def test_second_path_keeps_both_register_rows(self):
         key = self.make()
-        cid = self.routed_write(key, "chain_put", name="A")["id"]
+        cid = self.routed_write(key, "chain_put", name="A")["chain_id"]
         out1 = self.emit_path("one.md")
         out2 = self.emit_path("two.md")
         p1, e1 = self._register(key, cid, out1)
@@ -664,7 +664,7 @@ class AutoexportMinting(Base):
 
     def test_deregister_mints_no_event(self):
         key = self.make()
-        cid = self.routed_write(key, "chain_put", name="A")["id"]
+        cid = self.routed_write(key, "chain_put", name="A")["chain_id"]
         out = self.emit_path("reg.md")
         p1, e1 = self._register(key, cid, out)
         self.assertFalse(e1, repr(p1))
@@ -1377,7 +1377,7 @@ class Acquire(Base):
         """All seven spaces via routed verbs + the ruling seed;
         returns the chain uuid (a stack root)."""
         chain = self.routed(key, "chain_put", name="A",
-                            intentions=[{"name": "I1"}])[0]["id"]
+                            intentions=[{"name": "I1"}])[0]["chain_id"]
         self.routed(key, "blade_insert", chain=chain, text="b1")
         self.routed(key, "reblade_put", src=chain, dst=chain, kind="see",
                     note="n")

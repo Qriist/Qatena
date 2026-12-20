@@ -8,8 +8,8 @@ REBLADE_STAMP = "[PHASE 2][COMPLETE]"  # flipped at the user confirmation 2026-1
 
 
 def entities(case):
-    cid = case.verb("chain_put", name="The Forge")["id"]
-    bid = case.verb("blade_insert", chain=cid, text="plain line")["blade"]["id"]
+    cid = case.verb("chain_put", name="The Forge")["chain_id"]
+    bid = case.verb("blade_insert", chain=cid, text="plain line")["blade"]["blade_id"]
     tid = case.insert_open_item("anvil")
     return cid, bid, tid
 
@@ -166,7 +166,7 @@ class TimelineMinting(QatenaTestCase):
     def test_add_mints_the_src_event_with_dst_as_new_val(self):
         self.attach_sidecar()
         put = self.verb("chain_put", name="The Forge")
-        cid = put["id"]
+        cid = put["chain_id"]
         tid = self.insert_open_item("anvil")
         res = self.verb("reblade_put", src=cid, dst=tid, kind="see")
         self.assertEqual(
@@ -187,7 +187,7 @@ class TimelineMinting(QatenaTestCase):
     def test_remove_mints_dst_to_null(self):
         self.attach_sidecar()
         put = self.verb("chain_put", name="The Forge")
-        cid = put["id"]
+        cid = put["chain_id"]
         tid = self.insert_open_item("anvil")
         add = self.verb("reblade_put", src=cid, dst=tid, kind="see")
         res = self.verb("reblade_delete", src=cid, dst=tid, kind="see")

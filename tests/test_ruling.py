@@ -139,7 +139,7 @@ class RulingPut(QatenaTestCase):
         self.attach_sidecar()
 
     def _chain(self, name):
-        return self.verb("chain_put", name=name)["id"]
+        return self.verb("chain_put", name=name)["chain_id"]
 
     def test_mint_fresh_two_parents(self):
         c1, c2 = self._chain("Alpha"), self._chain("Beta")
@@ -148,7 +148,7 @@ class RulingPut(QatenaTestCase):
         res = self.verb("ruling", action="put", name="First Rule",
                         state="retracted", body="the body",
                         parents=[c1, c2])
-        rid = res["id"]
+        rid = res["ruling_id"]
         self.assertTrue(UUID7_RE.match(rid))
         self.assertIs(res["created"], True)  # name-addressed marker
         self.assertEqual(res["state"], "retracted")
@@ -193,10 +193,10 @@ class RulingPut(QatenaTestCase):
     def test_id_addressed_update_no_created_marker(self):
         c1 = self._chain("Alpha")
         rid = self.verb("ruling", action="put", name="Rule",
-                        parents=[c1])["id"]
+                        parents=[c1])["ruling_id"]
         # parents is REQUIRED on every put (a free-floating ruling cannot
         # exist) -- re-list the unchanged parentage
-        res = self.verb("ruling", action="put", id=rid, body="x",
+        res = self.verb("ruling", action="put", ruling_id=rid, body="x",
                         parents=[c1])
         # no `created` MARKER on the id path: the record's created column
         # renders as an ISO timestamp (the bool marker is name-path only)
@@ -207,14 +207,14 @@ class RulingPut(QatenaTestCase):
     def test_id_name_mismatch_rejected(self):
         c1 = self._chain("Alpha")
         rid = self.verb("ruling", action="put", name="Rule",
-                        parents=[c1])["id"]
+                        parents=[c1])["ruling_id"]
         self.expect_error("validation_failed", "ruling", action="put",
-                          id=rid, name="Different", parents=[c1])
+                          ruling_id=rid, name="Different", parents=[c1])
 
     def test_update_state_mints_one_o1_row(self):
         c1 = self._chain("Alpha")
         rid = self.verb("ruling", action="put", name="Rule",
-                        parents=[c1])["id"]
+                        parents=[c1])["ruling_id"]
         before = self.log_count()
         self.verb("ruling", action="put", name="Rule", state="final",
                   parents=[c1])
@@ -233,7 +233,7 @@ class RulingPut(QatenaTestCase):
     def test_noop_put_zero_rows(self):
         c1 = self._chain("Alpha")
         rid = self.verb("ruling", action="put", name="Rule",
-                        parents=[c1])["id"]
+                        parents=[c1])["ruling_id"]
         before = self.log_count()
         res = self.verb("ruling", action="put", name="Rule",
                         state="active", parents=[c1])
@@ -245,7 +245,7 @@ class RulingPut(QatenaTestCase):
     def test_gained_parent_mints_one_o1_row(self):
         c1, c2 = self._chain("Alpha"), self._chain("Beta")
         rid = self.verb("ruling", action="put", name="Rule",
-                        parents=[c1])["id"]
+                        parents=[c1])["ruling_id"]
         before = self.log_count()
         pre = self.max_history_id()
         res = self.verb("ruling", action="put", name="Rule",
@@ -280,15 +280,15 @@ class RulingPut(QatenaTestCase):
         # ruling already has at least one parent established
         c1 = self._chain("Alpha")
         rid = self.verb("ruling", action="put", name="Rule",
-                        parents=[c1])["id"]
+                        parents=[c1])["ruling_id"]
         before = self.log_count()
-        res = self.verb("ruling", action="put", id=rid, state="final")
+        res = self.verb("ruling", action="put", ruling_id=rid, state="final")
         # content-only update: one O1 row, parentage untouched
         self.assertEqual(self.log_count(), before + 1)
         self.assertEqual(res["parents"], [c1])
         # unchanged, no parents: a pure no-op (zero rows)
         before = self.log_count()
-        res = self.verb("ruling", action="put", id=rid, state="final")
+        res = self.verb("ruling", action="put", ruling_id=rid, state="final")
         self.assertEqual(self.log_count(), before)
         self.assertEqual(res["parents"], [c1])
 
@@ -303,7 +303,7 @@ class RulingPut(QatenaTestCase):
     def test_ruling_is_not_a_valid_parent(self):
         c1 = self._chain("Alpha")
         rid = self.verb("ruling", action="put", name="Rule",
-                        parents=[c1])["id"]
+                        parents=[c1])["ruling_id"]
         self.expect_error("not_found", "ruling", action="put",
                           name="Nested", parents=[rid])
 
@@ -329,18 +329,18 @@ class RulingMove(QatenaTestCase):
         self.attach_sidecar()
 
     def _chain(self, name):
-        return self.verb("chain_put", name=name)["id"]
+        return self.verb("chain_put", name=name)["chain_id"]
 
     def test_move_1to1(self):
         c1, c2 = self._chain("Alpha"), self._chain("Beta")
         rid = self.verb("ruling", action="put", name="Rule",
-                        parents=[c1])["id"]
+                        parents=[c1])["ruling_id"]
         pre_updated = self.conn.execute(
             "SELECT updated FROM rulings WHERE ruling_uuid_ordinal = "
             "(SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (rid,)).fetchone()["updated"]
         before = self.log_count()
         pre = self.max_history_id()
-        res = self.verb("ruling", action="move", id=rid, to_parent=c2)
+        res = self.verb("ruling", action="move", ruling_id=rid, to_parent=c2)
         self.assertEqual(self.log_count(), before + 1)
         # stamped (visit 7); the edge payload rides historical_reblades
         # (F5 UNIFIED): dst = the NEW parent, note = the OLD parent
@@ -378,18 +378,18 @@ class RulingMove(QatenaTestCase):
     def test_move_multi_parent_refused(self):
         c1, c2, c3 = (self._chain(n) for n in ("A", "B", "C"))
         rid = self.verb("ruling", action="put", name="Rule",
-                        parents=[c1, c2])["id"]
+                        parents=[c1, c2])["ruling_id"]
         e = self.expect_error("validation_failed", "ruling",
-                              action="move", id=rid, to_parent=c3)
+                              action="move", ruling_id=rid, to_parent=c3)
         self.assertIn("exactly one", e.message)
         self.assertEqual(self.ruling_parents(rid), [c1, c2])
 
     def test_move_same_parent_true_noop(self):
         c1 = self._chain("Alpha")
         rid = self.verb("ruling", action="put", name="Rule",
-                        parents=[c1])["id"]
+                        parents=[c1])["ruling_id"]
         before = self.log_count()
-        res = self.verb("ruling", action="move", id=rid, to_parent=c1)
+        res = self.verb("ruling", action="move", ruling_id=rid, to_parent=c1)
         self.assertEqual(self.log_count(), before)  # zero rows
         self.assertEqual(res["parents"], [c1])
         self.assertFalse(self.ruling_order_snapshot_rows(
@@ -398,16 +398,16 @@ class RulingMove(QatenaTestCase):
     def test_move_unresolvable_to_parent_not_found(self):
         c1 = self._chain("Alpha")
         rid = self.verb("ruling", action="put", name="Rule",
-                        parents=[c1])["id"]
+                        parents=[c1])["ruling_id"]
         self.expect_error("not_found", "ruling", action="move",
-                          id=rid, to_parent=new_uuid7())
+                          ruling_id=rid, to_parent=new_uuid7())
 
     def test_missing_to_parent_rejected(self):
         c1 = self._chain("Alpha")
         rid = self.verb("ruling", action="put", name="Rule",
-                        parents=[c1])["id"]
+                        parents=[c1])["ruling_id"]
         self.expect_error("validation_failed", "ruling",
-                          action="move", id=rid)
+                          action="move", ruling_id=rid)
 
 
 class RulingDetach(QatenaTestCase):
@@ -416,14 +416,14 @@ class RulingDetach(QatenaTestCase):
         self.attach_sidecar()
 
     def _chain(self, name):
-        return self.verb("chain_put", name=name)["id"]
+        return self.verb("chain_put", name=name)["chain_id"]
 
     def test_bulk_param_order(self):
         c1, c2, c3, c5 = (self._chain(n) for n in ("A", "B", "C", "D"))
         rid = self.verb("ruling", action="put", name="Rule",
-                        parents=[c1, c2, c3])["id"]
+                        parents=[c1, c2, c3])["ruling_id"]
         # c5 is listed but not a live parent: a no-op pop (no row)
-        res = self.verb("ruling", action="detach", id=rid,
+        res = self.verb("ruling", action="detach", ruling_id=rid,
                         parents=[c1, c5, c2])
         # exactly the two live parents' rows, PARAM order: c1 precedes c2
         self.assertEqual(len(_rows_for_wid(self, res["write_id"])), 2)
@@ -451,9 +451,9 @@ class RulingDetach(QatenaTestCase):
     def test_noop_all_nonlive(self):
         c1, c5 = self._chain("A"), self._chain("D")
         rid = self.verb("ruling", action="put", name="Rule",
-                        parents=[c1])["id"]
+                        parents=[c1])["ruling_id"]
         before = self.log_count()
-        res = self.verb("ruling", action="detach", id=rid, parents=[c5])
+        res = self.verb("ruling", action="detach", ruling_id=rid, parents=[c5])
         self.assertEqual(self.log_count(), before)  # true no-op
         self.assertEqual(res["parents"], [c1])
         self.assertNotIn("orphaned", res)
@@ -461,9 +461,9 @@ class RulingDetach(QatenaTestCase):
     def test_detach_leaving_parents_no_rescue(self):
         c1, c2 = self._chain("A"), self._chain("B")
         rid = self.verb("ruling", action="put", name="Rule",
-                        parents=[c1, c2])["id"]
+                        parents=[c1, c2])["ruling_id"]
         before = self.log_count()
-        res = self.verb("ruling", action="detach", id=rid, parents=[c1])
+        res = self.verb("ruling", action="detach", ruling_id=rid, parents=[c1])
         self.assertEqual(self.log_count(), before + 1)
         self.assertEqual(res["parents"], [c2])
         self.assertNotIn("orphaned", res)
@@ -473,9 +473,9 @@ class RulingDetach(QatenaTestCase):
     def test_orphan_rescue_fresh_pen(self):
         c1 = self._chain("A")
         rid = self.verb("ruling", action="put", name="Rule",
-                        parents=[c1])["id"]
+                        parents=[c1])["ruling_id"]
         pre = self.max_history_id()
-        res = self.verb("ruling", action="detach", id=rid, parents=[c1])
+        res = self.verb("ruling", action="detach", ruling_id=rid, parents=[c1])
         # THREE rows: the pen's birth (first-ever orphanage), the rescue
         # row (the clone row's exact shape), the detach row
         wid = res["write_id"]
@@ -535,13 +535,13 @@ class RulingDetach(QatenaTestCase):
     def test_orphan_rescue_existing_pen(self):
         c1, c2 = self._chain("A"), self._chain("B")
         r1 = self.verb("ruling", action="put", name="One",
-                       parents=[c1])["id"]
-        self.verb("ruling", action="detach", id=r1, parents=[c1])
+                       parents=[c1])["ruling_id"]
+        self.verb("ruling", action="detach", ruling_id=r1, parents=[c1])
         pen = self.intention_ids(ORPHAN_PEN)[0]
         r2 = self.verb("ruling", action="put", name="Two",
-                       parents=[c2])["id"]
+                       parents=[c2])["ruling_id"]
         pre = self.max_history_id()
-        res = self.verb("ruling", action="detach", id=r2, parents=[c2])
+        res = self.verb("ruling", action="detach", ruling_id=r2, parents=[c2])
         # TWO rows: the rescue row + the detach row (the pen is NOT
         # reborn: a true no-op on the pen's intention row; r2's live
         # parentage was [c2] only, so the pen gains r2 -> the row mints)
@@ -574,12 +574,12 @@ class RulingDetach(QatenaTestCase):
     def test_sole_pen_refusal(self):
         c1 = self._chain("A")
         rid = self.verb("ruling", action="put", name="Rule",
-                        parents=[c1])["id"]
-        self.verb("ruling", action="detach", id=rid, parents=[c1])
+                        parents=[c1])["ruling_id"]
+        self.verb("ruling", action="detach", ruling_id=rid, parents=[c1])
         pen = self.intention_ids(ORPHAN_PEN)[0]
         before = self.log_count()
         e = self.expect_error("not_empty", "ruling", action="detach",
-                              id=rid, parents=[pen])
+                              ruling_id=rid, parents=[pen])
         self.assertIn(ORPHAN_PEN, e.message)
         self.assertIn("force1", e.message)
         self.assertEqual(self.log_count(), before)  # refusal mints nothing
@@ -588,13 +588,13 @@ class RulingDetach(QatenaTestCase):
     def test_detach_pen_with_other_parents(self):
         c1, c2 = self._chain("A"), self._chain("B")
         rid = self.verb("ruling", action="put", name="Rule",
-                        parents=[c1])["id"]
-        self.verb("ruling", action="detach", id=rid, parents=[c1])
+                        parents=[c1])["ruling_id"]
+        self.verb("ruling", action="detach", ruling_id=rid, parents=[c1])
         pen = self.intention_ids(ORPHAN_PEN)[0]
         # the pen + a live parent: popping the pen is a plain detach
         self.verb("ruling", action="put", name="Rule", parents=[c2])
         before = self.log_count()
-        res = self.verb("ruling", action="detach", id=rid, parents=[pen])
+        res = self.verb("ruling", action="detach", ruling_id=rid, parents=[pen])
         self.assertEqual(self.log_count(), before + 1)
         self.assertEqual(res["parents"], [c2])
         self.assertNotIn("orphaned", res)
@@ -608,12 +608,12 @@ class RulingDetach(QatenaTestCase):
         # minted (its edge + slot stand) -- ONE row only.
         c1, c2 = self._chain("A"), self._chain("B")
         rid = self.verb("ruling", action="put", name="Rule",
-                        parents=[c1])["id"]
-        self.verb("ruling", action="detach", id=rid, parents=[c1])
+                        parents=[c1])["ruling_id"]
+        self.verb("ruling", action="detach", ruling_id=rid, parents=[c1])
         pen = self.intention_ids(ORPHAN_PEN)[0]
         self.verb("ruling", action="put", name="Rule", parents=[c2])
         # live parents: [pen, c2]
-        res = self.verb("ruling", action="detach", id=rid,
+        res = self.verb("ruling", action="detach", ruling_id=rid,
                         parents=[pen, c2])
         # ONE row: c2's detach row (the pen mints nothing)
         rows = _rows_for_wid(self, res["write_id"])
@@ -628,9 +628,9 @@ class RulingDetach(QatenaTestCase):
     def test_missing_parents_rejected(self):
         c1 = self._chain("A")
         rid = self.verb("ruling", action="put", name="Rule",
-                        parents=[c1])["id"]
+                        parents=[c1])["ruling_id"]
         self.expect_error("validation_failed", "ruling",
-                          action="detach", id=rid)
+                          action="detach", ruling_id=rid)
 
 
 class RulingDelete(QatenaTestCase):
@@ -639,15 +639,15 @@ class RulingDelete(QatenaTestCase):
         self.attach_sidecar()
 
     def _chain(self, name):
-        return self.verb("chain_put", name=name)["id"]
+        return self.verb("chain_put", name=name)["chain_id"]
 
     def test_default_reject_lists_all_live_parents(self):
         c1, c2 = self._chain("A"), self._chain("B")
         rid = self.verb("ruling", action="put", name="Rule",
-                        parents=[c1, c2])["id"]
+                        parents=[c1, c2])["ruling_id"]
         before = self.log_count()
         e = self.expect_error("not_empty", "ruling",
-                              action="delete", id=rid)
+                              action="delete", ruling_id=rid)
         self.assertIn(c1, e.message)
         self.assertIn(c2, e.message)
         self.assertEqual(self.log_count(), before)  # refusal mints nothing
@@ -656,14 +656,14 @@ class RulingDelete(QatenaTestCase):
     def test_force1_success(self):
         c1 = self._chain("A")
         rid = self.verb("ruling", action="put", name="Rule",
-                        parents=[c1])["id"]
+                        parents=[c1])["ruling_id"]
         # an incoming non-ruled-at edge (preserved + reported) and an
         # outgoing one (dies with the ruling)
         kept = self.verb("reblade_put", src=c1, dst=rid, kind="see",
                          note="n")["reblade"]
         self.verb("reblade_put", src=rid, dst=c1, kind="source")
         before = self.log_count()
-        res = self.verb("ruling", action="delete", id=rid, force1=True)
+        res = self.verb("ruling", action="delete", ruling_id=rid, force1=True)
         self.assertEqual(self.log_count(), before + 1)
         # stamped forensic row (visit 7): op + uuid only -- the name no
         # longer rides the value slots; ZERO family rows (the visit-2
@@ -691,22 +691,22 @@ class RulingDelete(QatenaTestCase):
     def test_force1_multi_parent_refused(self):
         c1, c2 = self._chain("A"), self._chain("B")
         rid = self.verb("ruling", action="put", name="Rule",
-                        parents=[c1, c2])["id"]
+                        parents=[c1, c2])["ruling_id"]
         before = self.log_count()
         e = self.expect_error("not_empty", "ruling",
-                              action="delete", id=rid, force1=True)
+                              action="delete", ruling_id=rid, force1=True)
         self.assertIn("2 live parent(s)", e.message)
         self.assertEqual(self.log_count(), before)
 
     def test_force1_retaining_parent_snapshots_post_list(self):
         c1 = self._chain("A")
         r1 = self.verb("ruling", action="put", name="One",
-                       parents=[c1])["id"]
+                       parents=[c1])["ruling_id"]
         r2 = self.verb("ruling", action="put", name="Two",
-                       parents=[c1])["id"]
+                       parents=[c1])["ruling_id"]
         before = self.log_count()
         pre = self.max_history_id()
-        res = self.verb("ruling", action="delete", id=r2, force1=True)
+        res = self.verb("ruling", action="delete", ruling_id=r2, force1=True)
         self.assertEqual(self.log_count(), before + 1)
         # the parent retains r1: the post list is snapshotted, anchored
         # by the forensic row (stamped, visit 7)
@@ -719,7 +719,7 @@ class RulingDelete(QatenaTestCase):
 
     def test_delete_unresolvable_not_found(self):
         self.expect_error("not_found", "ruling", action="delete",
-                          id=new_uuid7())
+                          ruling_id=new_uuid7())
 
     def test_unsupported_action(self):
         self.expect_error("unsupported_action", "ruling", action="wibble")
@@ -736,10 +736,10 @@ class IntentionParent(QatenaTestCase):
         self.attach_sidecar()
 
     def _chain(self, name):
-        return self.verb("chain_put", name=name)["id"]
+        return self.verb("chain_put", name=name)["chain_id"]
 
     def _intention(self, name):
-        return self.verb("intention", action="put", name=name)["id"]
+        return self.verb("intention", action="put", name=name)["intention_id"]
 
     def test_mint_with_intention_parent(self):
         i1 = self._intention("Alpha")
@@ -747,7 +747,7 @@ class IntentionParent(QatenaTestCase):
         pre = self.max_history_id()
         res = self.verb("ruling", action="put", name="Rule",
                         parents=[i1])
-        rid = res["id"]
+        rid = res["ruling_id"]
         # ONE primary row -- exactly like a chain-parented mint
         # (stamped, visit 7; the content payload rides
         # historical_rulings)
@@ -775,7 +775,7 @@ class IntentionParent(QatenaTestCase):
         c1 = self._chain("Alpha")
         i1 = self._intention("Beta")
         rid = self.verb("ruling", action="put", name="Rule",
-                        parents=[c1])["id"]
+                        parents=[c1])["ruling_id"]
         before = self.log_count()
         pre = self.max_history_id()
         res = self.verb("ruling", action="put", name="Rule",
@@ -798,9 +798,9 @@ class IntentionParent(QatenaTestCase):
         c1 = self._chain("Alpha")
         i1 = self._intention("Beta")
         rid = self.verb("ruling", action="put", name="Rule",
-                        parents=[c1])["id"]
+                        parents=[c1])["ruling_id"]
         pre = self.max_history_id()
-        res = self.verb("ruling", action="move", id=rid, to_parent=i1)
+        res = self.verb("ruling", action="move", ruling_id=rid, to_parent=i1)
         # stamped (visit 7); the edge payload rides historical_reblades
         # (F5 UNIFIED): dst = the new parent, note = the old parent
         self.assertEqual(
@@ -827,9 +827,9 @@ class IntentionParent(QatenaTestCase):
         i1 = self._intention("Beta")
         c2 = self._chain("Gamma")
         rid = self.verb("ruling", action="put", name="Rule",
-                        parents=[c1, i1])["id"]
+                        parents=[c1, i1])["ruling_id"]
         e = self.expect_error("validation_failed", "ruling",
-                              action="move", id=rid, to_parent=c2)
+                              action="move", ruling_id=rid, to_parent=c2)
         self.assertIn("exactly one", e.message)
         self.assertEqual(sorted(self.ruling_parents(rid)),
                          sorted([c1, i1]))
@@ -838,9 +838,9 @@ class IntentionParent(QatenaTestCase):
         i1 = self._intention("Alpha")
         c1 = self._chain("Beta")
         rid = self.verb("ruling", action="put", name="Rule",
-                        parents=[i1, c1])["id"]
+                        parents=[i1, c1])["ruling_id"]
         before = self.log_count()
-        res = self.verb("ruling", action="detach", id=rid, parents=[i1])
+        res = self.verb("ruling", action="detach", ruling_id=rid, parents=[i1])
         # the parent survives via c1: ONE detach row, no rescue
         self.assertEqual(self.log_count(), before + 1)
         self.assertEqual(res["parents"], [c1])
@@ -855,8 +855,8 @@ class IntentionParent(QatenaTestCase):
         # last parent lands the ruling in the pen like any other
         i1 = self._intention("Alpha")
         rid = self.verb("ruling", action="put", name="Rule",
-                        parents=[i1])["id"]
-        res = self.verb("ruling", action="detach", id=rid, parents=[i1])
+                        parents=[i1])["ruling_id"]
+        res = self.verb("ruling", action="detach", ruling_id=rid, parents=[i1])
         # THREE rows: the pen's birth, the rescue row, the detach row
         rows = _rows_for_wid(self, res["write_id"])
         self.assertEqual(len(rows), 3)
@@ -889,10 +889,10 @@ class IntentionParent(QatenaTestCase):
         # slots and snapshots exactly like a chain parent
         i1 = self._intention("Alpha")
         r1 = self.verb("ruling", action="put", name="R1",
-                       parents=[i1])["id"]
+                       parents=[i1])["ruling_id"]
         pre = self.max_history_id()
         res = self.verb("ruling", action="put", name="R2", parents=[i1])
-        r2 = res["id"]
+        r2 = res["ruling_id"]
         self.assertEqual(self.ruling_slots(i1), [r1, r2])
         pos = [r["ruling_pos"] for r in self.conn.execute(
             "SELECT ruling_pos FROM ruling_order WHERE parent_uuid_ordinal = "
@@ -919,25 +919,25 @@ class MixedParentage(QatenaTestCase):
         self.attach_sidecar()
 
     def _src(self, name="Mix Src", n=2):
-        sid = self.verb("chain_put", name=name)["id"]
+        sid = self.verb("chain_put", name=name)["chain_id"]
         blades = [
             self.verb("blade_insert", chain=sid,
-                      text=f"blade {i} of {name}")["blade"]["id"]
+                      text=f"blade {i} of {name}")["blade"]["blade_id"]
             for i in range(n)]
         return sid, blades
 
     def _intention(self, name):
-        return self.verb("intention", action="put", name=name)["id"]
+        return self.verb("intention", action="put", name=name)["intention_id"]
 
     def test_split_clone_leaves_the_intention_parent_untouched(self):
         sid, blades = self._src()
         i1 = self._intention("Keeper")
         rid = self.verb("ruling", action="put", name="Rule",
-                        parents=[sid, i1])["id"]
+                        parents=[sid, i1])["ruling_id"]
         pre_slots = self.ruling_slots(i1)
         res = self.verb("chain_split", source=sid, blades=[blades[0]],
                         name="Split New")
-        nid = res["new"]["id"]
+        nid = res["new"]["chain_id"]
         self.assertEqual(res["cloned"], [rid])
         # the clone adds the N-parent edge; S keeps its slot, I untouched
         self.assertEqual(sorted(self.ruling_parents(rid)),
@@ -949,11 +949,11 @@ class MixedParentage(QatenaTestCase):
         sid, blades = self._src()
         i1 = self._intention("Keeper")
         rid = self.verb("ruling", action="put", name="Rule",
-                        parents=[sid, i1])["id"]
+                        parents=[sid, i1])["ruling_id"]
         pre_slots = self.ruling_slots(i1)
         res = self.verb("chain_split", source=sid, blades=[blades[0]],
                         name="Split New", move_rulings=[rid])
-        nid = res["new"]["id"]
+        nid = res["new"]["chain_id"]
         self.assertEqual(res["moved"], [rid])
         # the move transfers S -> N; I untouched
         self.assertEqual(sorted(self.ruling_parents(rid)),
@@ -963,11 +963,11 @@ class MixedParentage(QatenaTestCase):
         self.assertEqual(self.ruling_slots(nid), [rid])
 
     def test_chain_merge_relinks_only_the_fold_edge(self):
-        fold = self.verb("chain_put", name="Fold")["id"]
-        into = self.verb("chain_put", name="Into")["id"]
+        fold = self.verb("chain_put", name="Fold")["chain_id"]
+        into = self.verb("chain_put", name="Into")["chain_id"]
         i1 = self._intention("Keeper")
         rid = self.verb("ruling", action="put", name="Rule",
-                        parents=[fold, i1])["id"]
+                        parents=[fold, i1])["ruling_id"]
         pre_slots = self.ruling_slots(i1)
         self.verb("chain_merge", into=into, fold=fold)
         # the fold's edge relinks onto the survivor; I untouched
@@ -977,11 +977,11 @@ class MixedParentage(QatenaTestCase):
         self.assertEqual(self.ruling_slots(into), [rid])
 
     def test_chain_delete_spares_a_mixed_ruling(self):
-        doomed = self.verb("chain_put", name="Doomed")["id"]
+        doomed = self.verb("chain_put", name="Doomed")["chain_id"]
         i1 = self._intention("Keeper")
         rid = self.verb("ruling", action="put", name="Rule",
-                        parents=[doomed, i1])["id"]
-        res = self.verb("chain_delete", id=doomed)
+                        parents=[doomed, i1])["ruling_id"]
+        res = self.verb("chain_delete", chain_id=doomed)
         # the cascade trigger fires on the chain parent's death, but the
         # ruling lives on via its intention parent: NO kill
         self.assertEqual(res["killed_rulings"], [])
@@ -1000,15 +1000,15 @@ class OrphanPenIntention(QatenaTestCase):
         self.attach_sidecar()
 
     def _chain(self, name):
-        return self.verb("chain_put", name=name)["id"]
+        return self.verb("chain_put", name=name)["chain_id"]
 
     def test_pen_excluded_from_the_alias_registry(self):
         from qatena.autolink import load_aliases
         # orphan a ruling: the pen is born
         c1 = self._chain("Host")
         rid = self.verb("ruling", action="put", name="Rule",
-                        parents=[c1])["id"]
-        self.verb("ruling", action="detach", id=rid, parents=[c1])
+                        parents=[c1])["ruling_id"]
+        self.verb("ruling", action="detach", ruling_id=rid, parents=[c1])
         pen = self.intention_ids(ORPHAN_PEN)[0]
         # the seed flag: the backbone pattern (no_autolink=1)
         self.assertEqual(self.section_no_autolink(ORPHAN_PEN), 1)
@@ -1018,30 +1018,30 @@ class OrphanPenIntention(QatenaTestCase):
         # a blade bearing the pen's name mints NO name-ref to it
         cid = self._chain("Bearing")
         bid = self.verb("blade_insert", chain=cid, text=(
-            "the " + ORPHAN_PEN + " shelf"))["blade"]["id"]
+            "the " + ORPHAN_PEN + " shelf"))["blade"]["blade_id"]
         self.assertEqual(
             self.pkeys(src_uuid=bid, dst_uuid=pen, kind="name-ref"), set())
 
     def test_empty_pen_deletable_and_rebirth_self_heal(self):
         c1, c2 = self._chain("A"), self._chain("B")
         r1 = self.verb("ruling", action="put", name="One",
-                       parents=[c1])["id"]
-        self.verb("ruling", action="detach", id=r1, parents=[c1])
+                       parents=[c1])["ruling_id"]
+        self.verb("ruling", action="detach", ruling_id=r1, parents=[c1])
         pen = self.intention_ids(ORPHAN_PEN)[0]
         # move r1 off the pen (the sole-parent transfer): the pen ends
         # EMPTY -- no member chains, no ruling parents
-        self.verb("ruling", action="move", id=r1, to_parent=c2)
+        self.verb("ruling", action="move", ruling_id=r1, to_parent=c2)
         # an empty pen stays deletable (the gate sees nothing)
-        res = self.verb("intention", action="delete", id=pen)
-        self.assertEqual(res["id"], pen)
+        res = self.verb("intention", action="delete", intention_id=pen)
+        self.assertEqual(res["intention_id"], pen)
         self.assertIsNone(self.conn.execute(
             "SELECT 1 FROM vIntentions WHERE intention_id = ?",
             (pen,)).fetchone())
         # the next orphanage re-mints the pen (lookup-then-birth): a
         # NEW uuid stands under the same name
         r2 = self.verb("ruling", action="put", name="Two",
-                       parents=[c2])["id"]
-        self.verb("ruling", action="detach", id=r2, parents=[c2])
+                       parents=[c2])["ruling_id"]
+        self.verb("ruling", action="detach", ruling_id=r2, parents=[c2])
         pen2 = self.intention_ids(ORPHAN_PEN)
         self.assertEqual(len(pen2), 1)
         self.assertNotEqual(pen2[0], pen)
@@ -1060,12 +1060,12 @@ class RulingOrder(QatenaTestCase):
         self.attach_sidecar()
 
     def test_put_snapshot_is_complete_post_list(self):
-        c1 = self.verb("chain_put", name="A")["id"]
+        c1 = self.verb("chain_put", name="A")["chain_id"]
         r1 = self.verb("ruling", action="put", name="R1",
-                       parents=[c1])["id"]
+                       parents=[c1])["ruling_id"]
         pre = self.max_history_id()
         res = self.verb("ruling", action="put", name="R2", parents=[c1])
-        r2 = res["id"]
+        r2 = res["ruling_id"]
         # the second put's snapshot carries BOTH rulings (a complete list,
         # not a diff) under its own primary anchor (stamped, visit 7)
         anchor = _anchor(self, pre, r2, RULING_STAMP,
@@ -1082,14 +1082,14 @@ class RulingOrder(QatenaTestCase):
         self.assertEqual(pos, [0, 1])
 
     def test_move_both_parents_anchored_by_move_row(self):
-        c1, c2, c3 = (self.verb("chain_put", name=n)["id"]
+        c1, c2, c3 = (self.verb("chain_put", name=n)["chain_id"]
                       for n in ("A", "B", "C"))
         r1 = self.verb("ruling", action="put", name="R1",
-                       parents=[c1])["id"]
+                       parents=[c1])["ruling_id"]
         rid = self.verb("ruling", action="put", name="R2",
-                        parents=[c1])["id"]
+                        parents=[c1])["ruling_id"]
         pre = self.max_history_id()
-        res = self.verb("ruling", action="move", id=rid, to_parent=c2)
+        res = self.verb("ruling", action="move", ruling_id=rid, to_parent=c2)
         anchor = _anchor(self, pre, rid, RULING_STAMP,
                          "ruling / move")
         wid = res["write_id"]
@@ -1103,11 +1103,11 @@ class RulingOrder(QatenaTestCase):
     def test_snapshot_rows_mint_no_history_refs(self):
         # the parity invariant: historical_ruling_order rows carry an
         # anchor pointer, never a history_refs mirror row
-        c1 = self.verb("chain_put", name="A")["id"]
+        c1 = self.verb("chain_put", name="A")["chain_id"]
         rid = self.verb("ruling", action="put", name="R",
-                        parents=[c1])["id"]
-        res = self.verb("ruling", action="move", id=rid,
-                        to_parent=self.verb("chain_put", name="B")["id"])
+                        parents=[c1])["ruling_id"]
+        res = self.verb("ruling", action="move", ruling_id=rid,
+                        to_parent=self.verb("chain_put", name="B")["chain_id"])
         snaps = self.ruling_order_snapshot_rows(write_id=res["write_id"])
         self.assertTrue(snaps)
         # the write's history rows == the one claimed row (the move)
@@ -1120,20 +1120,20 @@ class CascadeKilled(QatenaTestCase):
     sites; a split never cascade-kills."""
 
     def _chain(self, name):
-        return self.verb("chain_put", name=name)["id"]
+        return self.verb("chain_put", name=name)["chain_id"]
 
     def test_chain_delete_kills_ruling(self):
         c1 = self._chain("Doomed")
         c2 = self._chain("Survivor")
         rid = self.verb("ruling", action="put", name="Doomed Rule",
-                        parents=[c1])["id"]
+                        parents=[c1])["ruling_id"]
         self.verb("reblade_put", src=rid, dst=c1, kind="see")        # outgoing: dies
         # the incoming edge comes from a NON-DYING entity (a blade of the
         # dying chain would die with it, and its outgoing edges too)
         self.verb("reblade_put", src=c2, dst=rid, kind="conflict")   # incoming: preserved
-        res = self.verb("chain_delete", id=c1)
+        res = self.verb("chain_delete", chain_id=c1)
         self.assertEqual(res["killed_rulings"],
-                         [{"id": rid, "name": "Doomed Rule"}])
+                         [{"ruling_id": rid, "name": "Doomed Rule"}])
         self.assertIsNone(self.conn.execute(
             "SELECT 1 FROM rulings WHERE ruling_uuid_ordinal = "
             "(SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (rid,)).fetchone())
@@ -1145,19 +1145,19 @@ class CascadeKilled(QatenaTestCase):
         c1 = self._chain("Doomed")
         o1 = self.insert_open_item("Task")
         rid = self.verb("ruling", action="put", name="Split Parentage",
-                         parents=[c1, o1])["id"]
-        res = self.verb("chain_delete", id=c1)
+                         parents=[c1, o1])["ruling_id"]
+        res = self.verb("chain_delete", chain_id=c1)
         self.assertEqual(res["killed_rulings"], [])
         self.assertEqual(self.ruling_parents(rid), [o1])
 
     def test_blade_delete_kills_ruling(self):
         c1 = self._chain("Holder")
-        b1 = self.verb("blade_insert", chain=c1, text="a blade")["blade"]["id"]
+        b1 = self.verb("blade_insert", chain=c1, text="a blade")["blade"]["blade_id"]
         rid = self.verb("ruling", action="put", name="Blade Ruling",
-                        parents=[b1])["id"]
-        res = self.verb("blade_delete", id=b1)
+                        parents=[b1])["ruling_id"]
+        res = self.verb("blade_delete", blade_id=b1)
         self.assertEqual(res["killed_rulings"],
-                         [{"id": rid, "name": "Blade Ruling"}])
+                         [{"ruling_id": rid, "name": "Blade Ruling"}])
         self.assertIsNone(self.conn.execute(
             "SELECT 1 FROM rulings WHERE ruling_uuid_ordinal = "
             "(SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (rid,)).fetchone())
@@ -1165,30 +1165,30 @@ class CascadeKilled(QatenaTestCase):
     def test_open_item_delete_kills_ruling(self):
         o1 = self.insert_open_item("Doomed Task")
         rid = self.verb("ruling", action="put", name="Item Ruling",
-                        parents=[o1])["id"]
-        res = self.verb("open_item", action="delete", id=o1)
+                        parents=[o1])["ruling_id"]
+        res = self.verb("open_item", action="delete", open_item_id=o1)
         self.assertEqual(res["killed_rulings"],
-                         [{"id": rid, "name": "Item Ruling"}])
+                         [{"ruling_id": rid, "name": "Item Ruling"}])
 
     def test_delete_verb_without_ruling_parents_reports_empty(self):
         c1 = self._chain("Plain")
-        res = self.verb("chain_delete", id=c1)
+        res = self.verb("chain_delete", chain_id=c1)
         self.assertEqual(res["killed_rulings"], [])
 
     def test_split_never_cascade_kills(self):
         c1 = self._chain("Src")
-        b1 = self.verb("blade_insert", chain=c1, text="one")["blade"]["id"]
-        b2 = self.verb("blade_insert", chain=c1, text="two")["blade"]["id"]
+        b1 = self.verb("blade_insert", chain=c1, text="one")["blade"]["blade_id"]
+        b2 = self.verb("blade_insert", chain=c1, text="two")["blade"]["blade_id"]
         # a ruling parented on the source AND a surviving outside parent
         c2 = self._chain("Outside")
         rid = self.verb("ruling", action="put", name="Keeper",
-                        parents=[c1, c2])["id"]
+                        parents=[c1, c2])["ruling_id"]
         res = self.verb("chain_split", source=c1, blades=[b1], name="Carved")
         # the split never cascade-kills: the ruling survives and clones
         self.assertNotIn("killed_rulings", res)
         self.assertEqual(res["cloned"], [rid])
         self.assertEqual(sorted(self.ruling_parents(rid)),
-                         sorted([c1, c2, res["new"]["id"]]))
+                         sorted([c1, c2, res["new"]["chain_id"]]))
 
 
 class RebladeClosure(QatenaTestCase):
@@ -1197,12 +1197,12 @@ class RebladeClosure(QatenaTestCase):
     verbs); the ruling handlers' internal edge path is unaffected."""
 
     def _chain(self, name):
-        return self.verb("chain_put", name=name)["id"]
+        return self.verb("chain_put", name=name)["chain_id"]
 
     def test_reblade_put_ruled_at_rejected(self):
         c1, c2 = self._chain("A"), self._chain("B")
         rid = self.verb("ruling", action="put", name="Rule",
-                        parents=[c1])["id"]
+                        parents=[c1])["ruling_id"]
         e = self.expect_error("protected_kind", "reblade_put",
                               src=c2, dst=rid, kind="ruled-at")
         self.assertIn("protected", e.message)
@@ -1212,7 +1212,7 @@ class RebladeClosure(QatenaTestCase):
     def test_reblade_delete_ruled_at_rejected(self):
         c1 = self._chain("A")
         rid = self.verb("ruling", action="put", name="Rule",
-                        parents=[c1])["id"]
+                        parents=[c1])["ruling_id"]
         # the ruling verb minted the edge -- the public surface still
         # cannot touch it
         self.assertEqual(
@@ -1225,7 +1225,7 @@ class RebladeClosure(QatenaTestCase):
     def test_valid_kind_still_works(self):
         c1 = self._chain("A")
         rid = self.verb("ruling", action="put", name="Rule",
-                        parents=[c1])["id"]
+                        parents=[c1])["ruling_id"]
         res = self.verb("reblade_put", src=c1, dst=rid, kind="see",
                         note="n")
         self.assertEqual(res["reblade"]["kind"], "see")
@@ -1250,23 +1250,23 @@ class SplitRulings(QatenaTestCase):
         self.attach_sidecar()
 
     def _src(self, name="Split Src", n=3):
-        sid = self.verb("chain_put", name=name)["id"]
+        sid = self.verb("chain_put", name=name)["chain_id"]
         blades = []
         for i in range(n):
             blades.append(
                 self.verb("blade_insert", chain=sid,
-                          text=f"blade {i} of {name}")["blade"]["id"])
+                          text=f"blade {i} of {name}")["blade"]["blade_id"])
         return sid, blades
 
     def test_clone_default(self):
         sid, blades = self._src()
-        c1 = self.verb("chain_put", name="P1")["id"]
+        c1 = self.verb("chain_put", name="P1")["chain_id"]
         rid = self.verb("ruling", action="put", name="Rule",
-                        parents=[c1, sid])["id"]
+                        parents=[c1, sid])["ruling_id"]
         pre = self.max_history_id()
         res = self.verb("chain_split", source=sid, blades=[blades[0]],
                         name="Split New")
-        nid = res["new"]["id"]
+        nid = res["new"]["chain_id"]
         self.assertEqual(res["cloned"], [rid])
         self.assertEqual(res["moved"], [])
         # driver + the clone row (the clone's parent-gain is CLAIMED)
@@ -1303,11 +1303,11 @@ class SplitRulings(QatenaTestCase):
     def test_move(self):
         sid, blades = self._src()
         rid = self.verb("ruling", action="put", name="Rule",
-                        parents=[sid])["id"]
+                        parents=[sid])["ruling_id"]
         pre = self.max_history_id()
         res = self.verb("chain_split", source=sid, blades=[blades[0]],
                         name="Split New", move_rulings=[rid])
-        nid = res["new"]["id"]
+        nid = res["new"]["chain_id"]
         self.assertEqual(res["moved"], [rid])
         self.assertEqual(res["cloned"], [])
         rows = _rows_for_wid(self, res["write_id"])
@@ -1340,7 +1340,7 @@ class SplitRulings(QatenaTestCase):
     def test_stay_zero_rows(self):
         sid, blades = self._src()
         rid = self.verb("ruling", action="put", name="Rule",
-                        parents=[sid])["id"]
+                        parents=[sid])["ruling_id"]
         res = self.verb("chain_split", source=sid, blades=[blades[0]],
                         name="Split New", stay_rulings=[rid])
         # the driver row ONLY: no ruling rows, no ruling-order snapshot
@@ -1358,16 +1358,16 @@ class SplitRulings(QatenaTestCase):
     def test_disjoint_rejected(self):
         sid, blades = self._src()
         rid = self.verb("ruling", action="put", name="Rule",
-                        parents=[sid])["id"]
+                        parents=[sid])["ruling_id"]
         self.expect_error("validation_failed", "chain_split",
                           source=sid, blades=[blades[0]], name="N",
                           move_rulings=[rid], stay_rulings=[rid])
 
     def test_not_a_live_parent_rejected_naming_offender(self):
         sid, blades = self._src()
-        other = self.verb("chain_put", name="Elsewhere")["id"]
+        other = self.verb("chain_put", name="Elsewhere")["chain_id"]
         rid = self.verb("ruling", action="put", name="Rule",
-                        parents=[other])["id"]
+                        parents=[other])["ruling_id"]
         e = self.expect_error("validation_failed", "chain_split",
                               source=sid, blades=[blades[0]], name="N",
                               move_rulings=[rid])
@@ -1382,23 +1382,23 @@ class SplitRulings(QatenaTestCase):
     def test_duplicate_listed_rejected(self):
         sid, blades = self._src()
         rid = self.verb("ruling", action="put", name="Rule",
-                        parents=[sid])["id"]
+                        parents=[sid])["ruling_id"]
         self.expect_error("validation_failed", "chain_split",
                           source=sid, blades=[blades[0]], name="N",
                           move_rulings=[rid, rid])
 
     def test_emission_order_intention_then_driver_then_clones_then_moves(self):
         sid, blades = self._src()
-        c1 = self.verb("chain_put", name="P1")["id"]
+        c1 = self.verb("chain_put", name="P1")["chain_id"]
         r_clone = self.verb("ruling", action="put", name="Clone Me",
-                            parents=[sid])["id"]
+                            parents=[sid])["ruling_id"]
         r_move = self.verb("ruling", action="put", name="Move Me",
-                           parents=[c1, sid])["id"]
+                           parents=[c1, sid])["ruling_id"]
         res = self.verb("chain_split", source=sid, blades=[blades[0]],
                         name="Split New",
                         intentions=[{"name": "Fresh Stratum"}],
                         move_rulings=[r_move])
-        nid = res["new"]["id"]
+        nid = res["new"]["chain_id"]
         # the intention ride-along row carries the NEW intention's uuid
         # (the entity mint, family op `intention`)
         iid = self.conn.execute(
@@ -1438,9 +1438,9 @@ class SplitRulings(QatenaTestCase):
 
     def test_other_parents_untouched(self):
         sid, blades = self._src()
-        c1 = self.verb("chain_put", name="P1")["id"]
+        c1 = self.verb("chain_put", name="P1")["chain_id"]
         rid = self.verb("ruling", action="put", name="Rule",
-                        parents=[c1, sid])["id"]
+                        parents=[c1, sid])["ruling_id"]
         pre = self.ruling_slots(c1)
         self.verb("chain_split", source=sid, blades=[blades[0]],
                   name="Split New")
@@ -1465,7 +1465,7 @@ class HostSideRulings(QatenaTestCase):
                         rulings=[{"name": "Rule A"},
                                  {"name": "Rule B", "state": "final",
                                   "body": "b"}])
-        cid = res["id"]
+        cid = res["chain_id"]
         a, b = res["rulings"]
         self.assertEqual([r["name"] for r in res["rulings"]],
                          ["Rule A", "Rule B"])
@@ -1477,9 +1477,9 @@ class HostSideRulings(QatenaTestCase):
         self.assertEqual(rows, [
             ("chain / put", cid, "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]",
              "[PHASE 2][COMPLETE]"),
-            ("ruling / put", a["id"], RULING_STAMP, RULING_STAMP,
+            ("ruling / put", a["ruling_id"], RULING_STAMP, RULING_STAMP,
              RULING_STAMP),
-            ("ruling / put", b["id"], RULING_STAMP, RULING_STAMP,
+            ("ruling / put", b["ruling_id"], RULING_STAMP, RULING_STAMP,
              RULING_STAMP)])
         # the ride-alongs' wide snapshots in array order (Rule B's
         # state change lands as the post-image)
@@ -1493,27 +1493,27 @@ class HostSideRulings(QatenaTestCase):
         self.assertEqual(self.ruling_family_write_ids(hids[1]),
                          [res["write_id"]])
         # the ride-along's state change is recorded on the ruling row
-        # (the response entries are {id, name} only)
+        # (the response entries are {ruling_id, name} only)
         # read through vRulings (the `v<Table>` view convention, user
         # ruling 2026-12-19; normalization pass 2): the state slot stays
         # value-shaped (the view denormalizes the ordinal to the
         # register's TEXT under `ruling_state`)
         self.assertEqual(self.conn.execute(
             "SELECT ruling_state FROM vRulings WHERE ruling_id = ?",
-            (b["id"],)).fetchone()["ruling_state"], "final")
+            (b["ruling_id"],)).fetchone()["ruling_state"], "final")
         # the host's slot list + the disk-only edges
-        self.assertEqual(self.ruling_slots(cid), [a["id"], b["id"]])
+        self.assertEqual(self.ruling_slots(cid), [a["ruling_id"], b["ruling_id"]])
         self.assertEqual(
             self.pkeys(src_uuid=cid, kind="ruled-at"),
-            {(cid, a["id"], "ruled-at"), (cid, b["id"], "ruled-at")})
+            {(cid, a["ruling_id"], "ruled-at"), (cid, b["ruling_id"], "ruled-at")})
         # the 'rulings' key is ABSENT when the param is not supplied
         self.assertNotIn("rulings", self.verb("chain_put", name="Bare"))
 
     def test_blade_insert_rulings(self):
-        cid = self.verb("chain_put", name="Host")["id"]
+        cid = self.verb("chain_put", name="Host")["chain_id"]
         res = self.verb("blade_insert", chain=cid, text="t",
                         rulings=[{"name": "Rule B"}])
-        bid, rid = res["blade"]["id"], res["rulings"][0]["id"]
+        bid, rid = res["blade"]["blade_id"], res["rulings"][0]["ruling_id"]
         # the host primary is stamped (visit 5 -- the payload rides
         # historical_blades), then the ride-along in array order
         rows = _rows_for_wid(self, res["write_id"])
@@ -1541,7 +1541,7 @@ class HostSideRulings(QatenaTestCase):
     def test_open_item_put_rulings(self):
         res = self.verb("open_item", action="put", name="Task",
                         rulings=[{"name": "Rule C"}])
-        oid, rid = res["id"], res["rulings"][0]["id"]
+        oid, rid = res["open_item_id"], res["rulings"][0]["ruling_id"]
         rows = _rows_for_wid(self, res["write_id"])
         self.assertEqual(rows, [
             ("open_item / put", oid, "[PHASE 2][COMPLETE]",
@@ -1559,20 +1559,20 @@ class HostSideRulings(QatenaTestCase):
     def test_host_rulings_idempotent_upsert(self):
         res1 = self.verb("chain_put", name="Host",
                          rulings=[{"name": "Rule A"}])
-        cid, rid = res1["id"], res1["rulings"][0]["id"]
+        cid, rid = res1["chain_id"], res1["rulings"][0]["ruling_id"]
         before = self.log_count()
-        res2 = self.verb("chain_put", id=cid, rulings=[{"name": "Rule A"}])
+        res2 = self.verb("chain_put", chain_id=cid, rulings=[{"name": "Rule A"}])
         # a no-op host + a deduped entry: ZERO rows
         self.assertEqual(self.log_count(), before)
-        self.assertEqual(res2["rulings"][0]["id"], rid)
+        self.assertEqual(res2["rulings"][0]["ruling_id"], rid)
         self.assertEqual(self.ruling_slots(cid), [rid])  # no duplicate slot
 
     def test_host_rulings_existing_state_change_claims_o1(self):
         res1 = self.verb("chain_put", name="Host",
                          rulings=[{"name": "Rule A"}])
-        cid, rid = res1["id"], res1["rulings"][0]["id"]
+        cid, rid = res1["chain_id"], res1["rulings"][0]["ruling_id"]
         before = self.log_count()
-        res2 = self.verb("chain_put", id=cid,
+        res2 = self.verb("chain_put", chain_id=cid,
                          rulings=[{"name": "Rule A", "state": "final"}])
         self.assertEqual(self.log_count(), before + 1)
         rows = _rows_for_wid(self, res2["write_id"])
@@ -1592,12 +1592,12 @@ class HostSideRulings(QatenaTestCase):
             "final")
 
     def test_host_rulings_entry_validation(self):
-        cid = self.verb("chain_put", name="Host")["id"]
-        self.expect_error("validation_failed", "chain_put", id=cid,
+        cid = self.verb("chain_put", name="Host")["chain_id"]
+        self.expect_error("validation_failed", "chain_put", chain_id=cid,
                           rulings=[{"name": "Rule", "state": "proposed"}])
-        self.expect_error("validation_failed", "chain_put", id=cid,
+        self.expect_error("validation_failed", "chain_put", chain_id=cid,
                           rulings=[{}])
-        self.expect_error("validation_failed", "chain_put", id=cid,
+        self.expect_error("validation_failed", "chain_put", chain_id=cid,
                           rulings="not-an-array")
 
 
@@ -1624,7 +1624,7 @@ class ServerPath(QatenaTestCase):
     def _mk_chain(self, name):
         payload, is_err = self.route("chain_put", name=name)
         self.assertFalse(is_err, payload)
-        return payload["id"]
+        return payload["chain_id"]
 
     def _mk_ruling(self, name, parents):
         payload, is_err = self.route(
@@ -1644,12 +1644,12 @@ class ServerPath(QatenaTestCase):
 
     def test_sole_pen_refusal_deflected(self):
         c1 = self._mk_chain("Alpha")
-        rid = self._mk_ruling("Rule", [c1])["id"]
-        res, is_err = self.route("ruling", action="detach", id=rid,
+        rid = self._mk_ruling("Rule", [c1])["ruling_id"]
+        res, is_err = self.route("ruling", action="detach", ruling_id=rid,
                                  parents=[c1])
         self.assertFalse(is_err, res)
         pen = res["parents"][0]
-        res, is_err = self.route("ruling", action="detach", id=rid,
+        res, is_err = self.route("ruling", action="detach", ruling_id=rid,
                                  parents=[pen])
         self.assertTrue(is_err, res)
         self.assertEqual(res["error"]["code"], "not_empty")
@@ -1662,15 +1662,15 @@ class ServerPath(QatenaTestCase):
 
     def test_delete_default_refusal_deflected(self):
         c1 = self._mk_chain("Alpha")
-        rid = self._mk_ruling("Rule", [c1])["id"]
-        res, is_err = self.route("ruling", action="delete", id=rid)
+        rid = self._mk_ruling("Rule", [c1])["ruling_id"]
+        res, is_err = self.route("ruling", action="delete", ruling_id=rid)
         self.assertTrue(is_err, res)
         self.assertEqual(res["error"]["code"], "not_empty")
         self.assertEqual(len(self._deflected_rows(group_id=None)), 1)
 
     def test_batch_ruled_at_reblade_rolls_back_and_deflects(self):
         c1, c2 = self._mk_chain("Alpha"), self._mk_chain("Beta")
-        rid = self._mk_ruling("Rule", [c1])["id"]
+        rid = self._mk_ruling("Rule", [c1])["ruling_id"]
         res, is_err = self.route("batch", ops=[
             {"op": "reblade_put",
              "args": {"src": c2, "dst": rid, "kind": "ruled-at"}},

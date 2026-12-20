@@ -224,7 +224,7 @@ class ServerSmoke(unittest.TestCase):
             body1 = json.loads(r1["content"][0]["text"])
             self.assertEqual(body1["name"], "The Forge")
             self.assertIn("write_id", body1)
-            r2 = self._call_tool("get", {"vambrace": key, "id": body1["id"]})
+            r2 = self._call_tool("get", {"vambrace": key, "id": body1["chain_id"]})
             self.assertFalse(r2["isError"])
             self.assertEqual(json.loads(r2["content"][0]["text"])["name"],
                              "The Forge")
@@ -318,7 +318,7 @@ class ServerSmoke(unittest.TestCase):
         self.assertEqual(sorted(op["name"] for op in body["ops"]),
                          ["Batch A", "Batch B"])
         # round-trip one of the batched chains through the same key
-        cid = body["ops"][0]["id"]
+        cid = body["ops"][0]["chain_id"]
         r2 = self._call_tool("get", {"vambrace": key, "id": cid})
         self.assertFalse(r2["isError"])
         self.assertEqual(json.loads(r2["content"][0]["text"])["name"], "Batch A")
@@ -333,7 +333,7 @@ class ServerSmoke(unittest.TestCase):
         r = self._call_tool("chain_put",
                             {"vambrace": key, "name": "Across Restart"})
         self.assertFalse(r["isError"])
-        cid = json.loads(r["content"][0]["text"])["id"]
+        cid = json.loads(r["content"][0]["text"])["chain_id"]
 
         # kill the first server; routing state is the vambrace files themselves,
         # so a respawned server with the same QATENA_ARMORY routes the same key

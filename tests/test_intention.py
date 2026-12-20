@@ -53,8 +53,8 @@ class Put(QatenaTestCase):
         # payload (name + no_autolink: the row's entire content
         # surface) lives in historical_intentions
         self.assertEqual(
-            self.sidecar_rev_rows(res["id"]),
-            [("intention / put", res["id"], "[PHASE 2][COMPLETE]",
+            self.sidecar_rev_rows(res["intention_id"]),
+            [("intention / put", res["intention_id"], "[PHASE 2][COMPLETE]",
               "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]")])
         # the family row: the post-mint image, anchored on the main
         # row's history_ordinal, double-anchored on the request's write_id
@@ -75,7 +75,7 @@ class Put(QatenaTestCase):
         before = self.log_count()
         res = self.verb("intention", action="put", name="Vault")
         self.assertFalse(res["created"])  # the marker is ALWAYS on name-addressed
-        self.assertEqual(res["id"], sid)
+        self.assertEqual(res["intention_id"], sid)
         self.assertEqual(res["no_autolink"], 1)  # not supplied: untouched
         # a no-op put still carries its minted write_id, but stores no
         # event rows: the stored-write count stays flat
@@ -113,9 +113,9 @@ class Put(QatenaTestCase):
 
     def test_id_takes_precedence_and_must_agree_with_name(self):
         sid = self.insert_section("Vault")
-        res = self.verb("intention", action="put", id=sid, name="Vault",
+        res = self.verb("intention", action="put", intention_id=sid, name="Vault",
                         no_autolink=1)
-        self.assertEqual(res["id"], sid)
+        self.assertEqual(res["intention_id"], sid)
         self.assertEqual(res["no_autolink"], 1)
         # the created marker rides the name-addressed response ONLY: an
         # id-addressed put carries the ISO created timestamp, not the bool
@@ -125,12 +125,12 @@ class Put(QatenaTestCase):
     def test_id_with_differing_name_validation_failed(self):
         sid = self.insert_section("Vault")
         self.expect_error("validation_failed", "intention",
-                          action="put", id=sid, name="Other", no_autolink=1)
+                          action="put", intention_id=sid, name="Other", no_autolink=1)
         self.assertEqual(self.section_no_autolink("Vault"), 0)  # untouched
 
     def test_nameless_put_unknown_id_not_found_never_mints(self):
         self.expect_error("not_found", "intention",
-                          action="put", id=new_uuid7())
+                          action="put", intention_id=new_uuid7())
         self.assertEqual(self.conn.execute(
             "SELECT COUNT(*) c FROM intentions").fetchone()["c"], 0)
 
@@ -155,12 +155,12 @@ class Rename(QatenaTestCase):
     def test_success_membership_and_flags_travel(self):
         self.attach_sidecar()
         cid = self.verb("chain_put", name="Alpha",
-                        intentions=[{"name": "Vault"}])["id"]
+                        intentions=[{"name": "Vault"}])["chain_id"]
         self.verb("intention", action="put", name="Vault", no_autolink=1)
         sid = sid_of(self, "Vault")
         before = self.log_count()
-        res = self.verb("intention", action="rename", id=sid, new_name="Depot")
-        self.assertEqual(res["id"], sid)
+        res = self.verb("intention", action="rename", intention_id=sid, new_name="Depot")
+        self.assertEqual(res["intention_id"], sid)
         self.assertEqual(res["name"], "Depot")
         self.assertEqual(res["no_autolink"], 1)  # the flag travels
         self.assertEqual(self.section_names(cid), ["Depot"])  # membership travels
@@ -221,7 +221,7 @@ class Rename(QatenaTestCase):
         self.expect_error("not_found", "intention",
                           action="rename", name="Nobody", new_name="X")
         self.expect_error("not_found", "intention",
-                          action="rename", id=new_uuid7(), new_name="X")
+                          action="rename", intention_id=new_uuid7(), new_name="X")
 
     def test_no_address_not_found(self):
         self.expect_error("not_found", "intention",
@@ -232,13 +232,13 @@ class Detach(QatenaTestCase):
     def test_member_detaches_and_moves_chain_updated(self):
         self.attach_sidecar()
         cid = self.verb("chain_put", name="Alpha",
-                        intentions=[{"name": "Vault"}])["id"]
+                        intentions=[{"name": "Vault"}])["chain_id"]
         sid = sid_of(self, "Vault")
         before = self.log_count()
         res = self.verb("intention", action="detach", name="Vault",
                         chain="Alpha")
         self.assertTrue(res["detached"])
-        self.assertEqual(res["id"], sid)
+        self.assertEqual(res["intention_id"], sid)
         self.assertEqual(self.section_names(cid), [])  # membership gone
         self.assertEqual(self.log_count(), before + 1)
         # an actual detach mints the membership-event row UNDER THE
@@ -253,12 +253,12 @@ class Detach(QatenaTestCase):
         self.assertEqual(self.intention_map_write_ids(4),
                          [res["write_id"]])
         # the tool never touches chain content
-        self.assertEqual(self.verb("chain_put", name="Alpha")["id"], cid)
+        self.assertEqual(self.verb("chain_put", name="Alpha")["chain_id"], cid)
 
     def test_by_ids(self):
         cid = self.verb("chain_put", name="Alpha",
-                        intentions=[{"name": "Vault"}])["id"]
-        res = self.verb("intention", action="detach", id=sid_of(self, "Vault"),
+                        intentions=[{"name": "Vault"}])["chain_id"]
+        res = self.verb("intention", action="detach", intention_id=sid_of(self, "Vault"),
                         chain=cid)
         self.assertTrue(res["detached"])
         self.assertEqual(self.section_names(cid), [])
@@ -266,7 +266,7 @@ class Detach(QatenaTestCase):
     def test_nonmember_is_idempotent_noop(self):
         self.attach_sidecar()
         self.insert_section("Vault")
-        cid = self.verb("chain_put", name="Alpha")["id"]
+        cid = self.verb("chain_put", name="Alpha")["chain_id"]
         before = self.log_count()
         res = self.verb("intention", action="detach", name="Vault",
                         chain="Alpha")
@@ -297,13 +297,13 @@ class Attach(QatenaTestCase):
     def test_nonmember_attaches_and_moves_chain_updated(self):
         self.attach_sidecar()
         self.insert_section("Vault")
-        cid = self.verb("chain_put", name="Alpha")["id"]
+        cid = self.verb("chain_put", name="Alpha")["chain_id"]
         sid = sid_of(self, "Vault")
         before = self.log_count()
         res = self.verb("intention", action="attach", name="Vault",
                         chain="Alpha")
         self.assertTrue(res["attached"])
-        self.assertEqual(res["id"], sid)
+        self.assertEqual(res["intention_id"], sid)
         self.assertEqual(self.section_names(cid), ["Vault"])  # membership added
         self.assertEqual(self.log_count(), before + 1)
         # an actual attach mints the membership-event row UNDER THE
@@ -319,12 +319,12 @@ class Attach(QatenaTestCase):
         self.assertEqual(self.intention_map_write_ids(2),
                          [res["write_id"]])
         # the tool never touches chain content
-        self.assertEqual(self.verb("chain_put", name="Alpha")["id"], cid)
+        self.assertEqual(self.verb("chain_put", name="Alpha")["chain_id"], cid)
 
     def test_by_ids(self):
         self.insert_section("Vault")
-        cid = self.verb("chain_put", name="Alpha")["id"]
-        res = self.verb("intention", action="attach", id=sid_of(self, "Vault"),
+        cid = self.verb("chain_put", name="Alpha")["chain_id"]
+        res = self.verb("intention", action="attach", intention_id=sid_of(self, "Vault"),
                         chain=cid)
         self.assertTrue(res["attached"])
         self.assertEqual(self.section_names(cid), ["Vault"])
@@ -333,7 +333,7 @@ class Attach(QatenaTestCase):
         self.attach_sidecar()
         self.insert_section("Vault")
         cid = self.verb("chain_put", name="Alpha",
-                        intentions=[{"name": "Vault"}])["id"]
+                        intentions=[{"name": "Vault"}])["chain_id"]
         before = self.log_count()
         res = self.verb("intention", action="attach", name="Vault",
                         chain="Alpha")
@@ -378,9 +378,9 @@ class Move(QatenaTestCase):
     def test_single_move_existing_destination(self):
         self.attach_sidecar()
         cid = self.verb("chain_put", name="Alpha",
-                        intentions=[{"name": "Vault"}])["id"]
+                        intentions=[{"name": "Vault"}])["chain_id"]
         sid = sid_of(self, "Vault")
-        mid = self.verb("intention", action="put", name="Mint")["id"]
+        mid = self.verb("intention", action="put", name="Mint")["intention_id"]
         # hids so far: 1 put Vault, 2 header Alpha, 3 attach, 4 put Mint
         pre = self.max_history_id()
         self.assertEqual(pre, 4)
@@ -388,7 +388,7 @@ class Move(QatenaTestCase):
         res = self.verb("intention", action="move", name="Vault",
                         chain="Alpha", to_intention="Mint")
         self.assertEqual(res["moved"], 1)
-        self.assertEqual(res["id"], sid)
+        self.assertEqual(res["intention_id"], sid)
         self.assertEqual(self.section_names(cid), ["Mint"])
         self.assertEqual(self.log_count(), before + 1)
         # the stamped move row lands UNDER THE SOURCE (the subject); the
@@ -408,16 +408,16 @@ class Move(QatenaTestCase):
         self.assertEqual([r[2] for r in refs], [1])
         self.assertEqual([r[3] for r in refs], [sid])
         # the tool never touches chain content
-        self.assertEqual(self.verb("chain_put", name="Alpha")["id"], cid)
+        self.assertEqual(self.verb("chain_put", name="Alpha")["chain_id"], cid)
 
     def test_batch_move_spans_write_index(self):
         self.attach_sidecar()
         a = self.verb("chain_put", name="Alpha",
-                      intentions=[{"name": "Vault"}])["id"]
+                      intentions=[{"name": "Vault"}])["chain_id"]
         b = self.verb("chain_put", name="Beta",
-                      intentions=[{"name": "Vault"}])["id"]
+                      intentions=[{"name": "Vault"}])["chain_id"]
         c = self.verb("chain_put", name="Gamma",
-                      intentions=[{"name": "Vault"}])["id"]
+                      intentions=[{"name": "Vault"}])["chain_id"]
         self.insert_section("Mint")
         sid = sid_of(self, "Vault")
         mid = sid_of(self, "Mint")
@@ -446,7 +446,7 @@ class Move(QatenaTestCase):
     def test_fresh_destination_mints_put_ride_along_first(self):
         self.attach_sidecar()
         cid = self.verb("chain_put", name="Alpha",
-                        intentions=[{"name": "Vault"}])["id"]
+                        intentions=[{"name": "Vault"}])["chain_id"]
         sid = sid_of(self, "Vault")
         pre = self.max_history_id()
         res = self.verb("intention", action="move", name="Vault",
@@ -476,7 +476,7 @@ class Move(QatenaTestCase):
     def test_to_eq_from_is_a_true_noop(self):
         self.attach_sidecar()
         cid = self.verb("chain_put", name="Alpha",
-                        intentions=[{"name": "Vault"}])["id"]
+                        intentions=[{"name": "Vault"}])["chain_id"]
         before = self.log_count()
         pre = self.max_history_id()
         bumped = self.conn.execute(
@@ -495,7 +495,7 @@ class Move(QatenaTestCase):
             (cid,)).fetchone()["updated"], bumped)
         # the id form addresses the same edge
         res = self.verb("intention", action="move",
-                        id=sid_of(self, "Vault"), chain=cid,
+                        intention_id=sid_of(self, "Vault"), chain=cid,
                         to_intention=sid_of(self, "Vault"))
         self.assertEqual(res["moved"], 0)
         self.assertEqual(self.max_history_id(), pre)
@@ -503,8 +503,8 @@ class Move(QatenaTestCase):
     def test_chain_not_under_source_deflects_atomically(self):
         self.attach_sidecar()
         a = self.verb("chain_put", name="Alpha",
-                      intentions=[{"name": "Vault"}])["id"]
-        b = self.verb("chain_put", name="Beta")["id"]  # NOT under Vault
+                      intentions=[{"name": "Vault"}])["chain_id"]
+        b = self.verb("chain_put", name="Beta")["chain_id"]  # NOT under Vault
         self.insert_section("Mint")
         pre = self.max_history_id()
         before = self.log_count()
@@ -522,7 +522,7 @@ class Move(QatenaTestCase):
     def test_duplicate_chain_trips_on_the_second_hit(self):
         self.attach_sidecar()
         cid = self.verb("chain_put", name="Alpha",
-                        intentions=[{"name": "Vault"}])["id"]
+                        intentions=[{"name": "Vault"}])["chain_id"]
         pre = self.max_history_id()
         # the duplicate trips #2 on the second hit: the chain is no
         # longer under the source once the first hit moved it -- and the
@@ -541,7 +541,7 @@ class Move(QatenaTestCase):
         self.attach_sidecar()
         cid = self.verb("chain_put", name="Alpha",
                         intentions=[{"name": "Vault"},
-                                    {"name": "Mint"}])["id"]
+                                    {"name": "Mint"}])["chain_id"]
         sid = sid_of(self, "Vault")
         mid = sid_of(self, "Mint")
         pre = self.max_history_id()
@@ -565,7 +565,7 @@ class Move(QatenaTestCase):
         # that does not resolve stays not_found
         self.insert_section("Vault")
         cid = self.verb("chain_put", name="Alpha",
-                        intentions=[{"name": "Vault"}])["id"]
+                        intentions=[{"name": "Vault"}])["chain_id"]
         self.expect_error("not_found", "intention", action="move",
                           name="Vault", chain="Alpha",
                           to_intention=new_uuid7())
@@ -573,10 +573,10 @@ class Move(QatenaTestCase):
     def test_addressed_by_ids(self):
         self.attach_sidecar()
         cid = self.verb("chain_put", name="Alpha",
-                        intentions=[{"name": "Vault"}])["id"]
+                        intentions=[{"name": "Vault"}])["chain_id"]
         sid = sid_of(self, "Vault")
-        mid = self.verb("intention", action="put", name="Mint")["id"]
-        res = self.verb("intention", action="move", id=sid, chain=cid,
+        mid = self.verb("intention", action="put", name="Mint")["intention_id"]
+        res = self.verb("intention", action="move", intention_id=sid, chain=cid,
                         to_intention=mid)
         self.assertEqual(res["moved"], 1)
         self.assertEqual(self.section_names(cid), ["Mint"])
@@ -593,7 +593,7 @@ class Move(QatenaTestCase):
     def test_missing_to_intention_validation_failed(self):
         self.insert_section("Vault")
         cid = self.verb("chain_put", name="Alpha",
-                        intentions=[{"name": "Vault"}])["id"]
+                        intentions=[{"name": "Vault"}])["chain_id"]
         self.expect_error("validation_failed", "intention",
                           action="move", name="Vault", chain=cid)
         self.expect_error("validation_failed", "intention",
@@ -619,7 +619,7 @@ class Delete(QatenaTestCase):
         sid = self.insert_section("Vault")
         before = self.log_count()
         res = self.verb("intention", action="delete", name="Vault")
-        self.assertEqual(res["id"], sid)
+        self.assertEqual(res["intention_id"], sid)
         self.assertEqual(res["name"], "Vault")
         self.assertIn("write_id", res)
         # the entity is gone, and the deleted row claims ONE forensic
@@ -642,13 +642,13 @@ class Delete(QatenaTestCase):
 
     def test_by_id(self):
         sid = self.insert_section("Vault")
-        res = self.verb("intention", action="delete", id=sid)
-        self.assertEqual(res["id"], sid)
+        res = self.verb("intention", action="delete", intention_id=sid)
+        self.assertEqual(res["intention_id"], sid)
         self.assertIsNone(self.section_no_autolink("Vault"))
 
     def test_not_empty_rejected_chains_intact(self):
         cid1 = self.verb("chain_put", name="Alpha",
-                         intentions=[{"name": "Vault"}])["id"]
+                         intentions=[{"name": "Vault"}])["chain_id"]
         self.verb("chain_put", name="Beta", intentions=[{"name": "Vault"}])
         err = self.expect_error("not_empty", "intention",
                                 action="delete", name="Vault")
@@ -683,7 +683,7 @@ class Delete(QatenaTestCase):
     def test_not_empty_ruling_parent_rejected(self):
         sid = self.insert_section("Vault")
         rid = self.verb("ruling", action="put", name="Vault Rule",
-                        parents=[sid])["id"]
+                        parents=[sid])["ruling_id"]
         err = self.expect_error("not_empty", "intention",
                                 action="delete", name="Vault")
         self.assertIn("1 ruling parent(s)", err.message)
@@ -716,14 +716,14 @@ class Delete(QatenaTestCase):
 
     def test_deletable_after_the_ruling_detaches(self):
         sid = self.insert_section("Vault")
-        other = self.verb("chain_put", name="Beta")["id"]
+        other = self.verb("chain_put", name="Beta")["chain_id"]
         rid = self.verb("ruling", action="put", name="Vault Rule",
-                        parents=[sid, other])["id"]
+                        parents=[sid, other])["ruling_id"]
         # detach the intention parent (the ruling survives via `other`:
         # no rescue, the gate empties)
-        self.verb("ruling", action="detach", id=rid, parents=[sid])
+        self.verb("ruling", action="detach", ruling_id=rid, parents=[sid])
         res = self.verb("intention", action="delete", name="Vault")
-        self.assertEqual(res["id"], sid)
+        self.assertEqual(res["intention_id"], sid)
         self.assertIsNone(self.section_no_autolink("Vault"))
 
 
@@ -800,8 +800,8 @@ class EntityRows(QatenaTestCase):
         res = self.verb("intention", action="put", name="Depot",
                         no_autolink=1)
         self.assertEqual(res["no_autolink"], 1)
-        self.assertEqual(self.sidecar_rev_rows(res["id"]),
-                         [("intention / put", res["id"], "[PHASE 2][COMPLETE]",
+        self.assertEqual(self.sidecar_rev_rows(res["intention_id"]),
+                         [("intention / put", res["intention_id"], "[PHASE 2][COMPLETE]",
                            "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]")])
         # the family snapshots: the post-mint images (the 0 default /
         # the supplied 1), in mint order
@@ -813,7 +813,7 @@ class EntityRows(QatenaTestCase):
         sid = self._sid("Vault")
         before = self.sidecar_rev_rows(sid)
         # a no-op put (no column differs) mints nothing
-        self.verb("intention", action="put", id=sid, name="Vault",
+        self.verb("intention", action="put", intention_id=sid, name="Vault",
                   no_autolink=0)
         self.assertEqual(self.sidecar_rev_rows(sid), before)
         # the changed refining variable (no_autolink) stands as state AND
@@ -821,7 +821,7 @@ class EntityRows(QatenaTestCase):
         # field, old == new); the visit-3 spin-out stamps both rows --
         # the post-images (name + the new no_autolink) ride the family
         # table
-        self.verb("intention", action="put", id=sid, no_autolink=1)
+        self.verb("intention", action="put", intention_id=sid, no_autolink=1)
         self.assertEqual(self.section_no_autolink("Vault"), 1)
         self.assertEqual(self.sidecar_rev_rows(sid),
                          before + [("intention / put", sid,
@@ -833,7 +833,7 @@ class EntityRows(QatenaTestCase):
     def test_rename_mints_the_name_row(self):
         self.verb("intention", action="put", name="Vault")
         sid = self._sid("Vault")
-        self.verb("intention", action="rename", id=sid, new_name="Coffer")
+        self.verb("intention", action="rename", intention_id=sid, new_name="Coffer")
         self.assertEqual(self.sidecar_rev_rows(sid),
                          [("intention / put", sid, "[PHASE 2][COMPLETE]",
                            "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]"),
@@ -845,7 +845,7 @@ class EntityRows(QatenaTestCase):
                          [(1, "Vault", 0), (2, "Coffer", 0)])
         # onto the own name (Coffer, post-rename): a no-op write, no row
         before = self.sidecar_rev_rows(sid)
-        self.verb("intention", action="rename", id=sid, new_name="Coffer")
+        self.verb("intention", action="rename", intention_id=sid, new_name="Coffer")
         self.assertEqual(self.sidecar_rev_rows(sid), before)
 
     def test_chain_put_upsert_mints_the_name_rows(self):
@@ -858,7 +858,7 @@ class EntityRows(QatenaTestCase):
         res = self.verb("chain_put", name="Alpha", intentions=[
             {"name": "vault"},
             {"name": "depot", "no_autolink": 1}])
-        cid, vsid, dsid = res["id"], self._sid("vault"), self._sid("depot")
+        cid, vsid, dsid = res["chain_id"], self._sid("vault"), self._sid("depot")
         self.assertEqual(self.sidecar_rev_rows(vsid),
                          [("intention / put", vsid, "[PHASE 2][COMPLETE]",
                            "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]"),
@@ -888,7 +888,7 @@ class EntityRows(QatenaTestCase):
         # NOTHING) -- but the modified entity row claims its ONE O1
         # event (identity field, old == new)
         before = self.sidecar_rev_rows()
-        self.verb("chain_put", id=cid,
+        self.verb("chain_put", chain_id=cid,
                   intentions=[{"name": "vault", "no_autolink": 1}])
         self.assertEqual(self.section_no_autolink("vault"), 1)
         self.assertEqual(self.sidecar_rev_rows(),
@@ -906,7 +906,7 @@ class EntityRows(QatenaTestCase):
         self.verb("chain_put", name="Alpha", intentions=[{"name": "vault"}])
         cid = self.chain_ids("Alpha")[0]
         vsid = self._sid("vault")
-        res = self.verb("intention", action="detach", id=vsid, chain=cid)
+        res = self.verb("intention", action="detach", intention_id=vsid, chain=cid)
         self.assertTrue(res["detached"])
         # the header birth (the chain_put primary, stamped -- visit 4) is
         # the ONLY row under the chain's uuid (the map-add claims its

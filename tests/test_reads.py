@@ -15,23 +15,25 @@ def insert(case, chain, text, index=None):
 class Get(QatenaTestCase):
     def test_chain_composite_shape(self):
         cid = self.verb("chain_put", name="The Forge",
-                        intentions=[{"name": "Work"}])["id"]
-        b1 = insert(self, cid, "alpha line")["blade"]["id"]
-        b2 = insert(self, cid, "beta line")["blade"]["id"]
+                        intentions=[{"name": "Work"}])["chain_id"]
+        b1 = insert(self, cid, "alpha line")["blade"]["blade_id"]
+        b2 = insert(self, cid, "beta line")["blade"]["blade_id"]
         g = self.verb("get", id=cid)
         self.assertEqual(g["id"], cid)
+        self.assertEqual(g["space"], "chain")
         self.assertEqual(g["name"], "The Forge")
         self.assertRegex(g["created"], ISO_RE)
         self.assertRegex(g["updated"], ISO_RE)
         self.assertEqual(g["intentions"], ["Work"])
-        self.assertEqual([(x["id"], x["pos"], x["text"]) for x in g["blades"]],
+        self.assertEqual([(x["blade_id"], x["pos"], x["text"]) for x in g["blades"]],
                          [(b1, 0, "alpha line"), (b2, 1, "beta line")])
 
     def test_blade_record_includes_chain_name(self):
-        cid = self.verb("chain_put", name="The Forge")["id"]
-        bid = insert(self, cid, "alpha line")["blade"]["id"]
+        cid = self.verb("chain_put", name="The Forge")["chain_id"]
+        bid = insert(self, cid, "alpha line")["blade"]["blade_id"]
         g = self.verb("get", id=bid)
         self.assertEqual(g["id"], bid)
+        self.assertEqual(g["space"], "blade")
         self.assertEqual(g["chain_id"], cid)
         self.assertEqual(g["chain_name"], "The Forge")
         self.assertEqual(g["text"], "alpha line")
@@ -41,19 +43,23 @@ class Get(QatenaTestCase):
     def test_bare_records_for_other_spaces(self):
         aid = self.insert_open_item("anvil", "open", "a heavy anvil")
         g = self.verb("get", id=aid)
+        self.assertEqual(g["space"], "open_item")
         self.assertEqual(g["name"], "anvil")
         self.assertEqual(g["text"], "a heavy anvil")
         self.assertRegex(g["created"], ISO_RE)
         oid = self.insert_open_item("Task One", "open")
         g = self.verb("get", id=oid)
+        self.assertEqual(g["space"], "open_item")
         self.assertEqual(g["name"], "Task One")
         self.assertEqual(g["state"], "open")
         sid = self.insert_section("Work")
         g = self.verb("get", id=sid)
+        self.assertEqual(g["space"], "intention")
         self.assertEqual(g["name"], "Work")
         self.assertEqual(g["no_autolink"], 0)
         rid = self.insert_ruling("First Ruling")
         g = self.verb("get", id=rid)
+        self.assertEqual(g["space"], "ruling")
         self.assertEqual(g["name"], "First Ruling")
         self.assertEqual(g["state"], "active")
 
@@ -65,8 +71,8 @@ class Get(QatenaTestCase):
 
 class Search(QatenaTestCase):
     def test_multi_probe_or_across_spaces(self):
-        cid = self.verb("chain_put", name="The Forge")["id"]
-        bid = insert(self, cid, "hammer strikes")["blade"]["id"]
+        cid = self.verb("chain_put", name="The Forge")["chain_id"]
+        bid = insert(self, cid, "hammer strikes")["blade"]["blade_id"]
         self.insert_open_item("anvil", text="a heavy anvil")
         res = self.verb("search", probes=["forge", "hammer"],
                         spaces=["chain", "blade"])
@@ -110,7 +116,7 @@ class Search(QatenaTestCase):
             "search", probes=["orge"], spaces=["chain"])["hits"]), 1)  # substring
 
     def test_context_window_bounds(self):
-        cid = self.verb("chain_put", name="Alpha")["id"]
+        cid = self.verb("chain_put", name="Alpha")["chain_id"]
         insert(self, cid, "X" * 100 + "needle" + "Y" * 100)
         res = self.verb("search", probes=["needle"], spaces=["blade"], context=10)
         self.assertEqual(len(res["hits"]), 1)
@@ -119,7 +125,7 @@ class Search(QatenaTestCase):
         self.assertEqual(res["hits"][0]["context"], "needle")
 
     def test_limit_caps_hits_and_order_is_pinned(self):
-        ids = {self.verb("chain_put", name="Dup %d" % i)["id"] for i in range(3)}
+        ids = {self.verb("chain_put", name="Dup %d" % i)["chain_id"] for i in range(3)}
         res = self.verb("search", probes=["dup"], spaces=["chain"])
         self.assertEqual(len(res["hits"]), 3)
         res = self.verb("search", probes=["dup"], spaces=["chain"], limit=2)
@@ -150,8 +156,8 @@ class Search(QatenaTestCase):
 class List(QatenaTestCase):
     def test_chain_space_shape_and_include_blades(self):
         c1 = self.verb("chain_put", name="Alpha",
-                       intentions=[{"name": "S1"}])["id"]
-        c2 = self.verb("chain_put", name="Beta")["id"]
+                       intentions=[{"name": "S1"}])["chain_id"]
+        c2 = self.verb("chain_put", name="Beta")["chain_id"]
         insert(self, c1, "first line")
         res = self.verb("list", space="chain")
         self.assertEqual(res["count"], 2)
@@ -237,7 +243,7 @@ class ListLogs(QatenaTestCase):
         self.attach_sidecar()
 
     def test_log_space_by_uuid_since_until(self):
-        cid = self.verb("chain_put", name="Zephyr")["id"]
+        cid = self.verb("chain_put", name="Zephyr")["chain_id"]
         res = self.verb("list", space="log", filter={"uuid": cid})
         self.assertEqual(res["count"], 1)
         item = res["items"][0]
@@ -270,7 +276,7 @@ class ListLogs(QatenaTestCase):
         # so the space is empty (the 1:1 mirror must stay 1:1)
         self.conn.execute("DETACH DATABASE hist")
         del self._sidecar
-        cid = self.verb("chain_put", name="Zephyr")["id"]
+        cid = self.verb("chain_put", name="Zephyr")["chain_id"]
         self.assertEqual(self.verb("list", space="log")["items"], [])
         self.assertEqual(
             self.verb("list", space="log", filter={"uuid": cid})["count"], 0)
@@ -278,7 +284,7 @@ class ListLogs(QatenaTestCase):
 
 class RebladesOf(QatenaTestCase):
     def test_in_out_both_with_resolved_endpoint_names(self):
-        cid = self.verb("chain_put", name="The Forge")["id"]
+        cid = self.verb("chain_put", name="The Forge")["chain_id"]
         tid = self.insert_open_item("anvil")
         self.verb("reblade_put", src=cid, dst=tid, kind="source", note="prov")
         self.verb("reblade_put", src=tid, dst=cid, kind="see")
@@ -297,7 +303,7 @@ class RebladesOf(QatenaTestCase):
         self.assertEqual(len(both), 2)
 
     def test_kind_filter(self):
-        cid = self.verb("chain_put", name="The Forge")["id"]
+        cid = self.verb("chain_put", name="The Forge")["chain_id"]
         tid = self.insert_open_item("anvil")
         self.verb("reblade_put", src=cid, dst=tid, kind="source")
         self.verb("reblade_put", src=cid, dst=tid, kind="see")
@@ -306,15 +312,15 @@ class RebladesOf(QatenaTestCase):
         self.assertEqual(edges[0]["kind"], "see")
 
     def test_blade_endpoint_named_by_its_chain(self):
-        cid = self.verb("chain_put", name="The Forge")["id"]
-        bid = insert(self, cid, "first line")["blade"]["id"]
+        cid = self.verb("chain_put", name="The Forge")["chain_id"]
+        bid = insert(self, cid, "first line")["blade"]["blade_id"]
         tid = self.insert_open_item("anvil")
         self.verb("reblade_put", src=tid, dst=bid, kind="source")
         e = self.verb("reblades_of", id=bid, direction="in")["edges"][0]
         self.assertEqual((e["dst_space"], e["dst_name"]), ("blade", "The Forge"))
 
     def test_unknown_kind_validation_failed(self):
-        cid = self.verb("chain_put", name="Alpha")["id"]
+        cid = self.verb("chain_put", name="Alpha")["chain_id"]
         self.expect_error("validation_failed", "reblades_of", id=cid, kind="loves")
 
     def test_unresolved_id_returns_empty(self):
@@ -323,9 +329,9 @@ class RebladesOf(QatenaTestCase):
 
 class Follow(QatenaTestCase):
     def _graph(self):
-        a = self.verb("chain_put", name="A1")["id"]
-        b = self.verb("chain_put", name="B2")["id"]
-        c = self.verb("chain_put", name="C3")["id"]
+        a = self.verb("chain_put", name="A1")["chain_id"]
+        b = self.verb("chain_put", name="B2")["chain_id"]
+        c = self.verb("chain_put", name="C3")["chain_id"]
         self.verb("reblade_put", src=a, dst=b, kind="see")
         self.verb("reblade_put", src=b, dst=c, kind="source")
         return a, b, c
@@ -356,24 +362,24 @@ class Follow(QatenaTestCase):
         self.assertEqual(kinds, {b: None, a: "see", c: "source"})
 
     def test_cycle_pruned(self):
-        a = self.verb("chain_put", name="Loop A")["id"]
-        b = self.verb("chain_put", name="Loop B")["id"]
+        a = self.verb("chain_put", name="Loop A")["chain_id"]
+        b = self.verb("chain_put", name="Loop B")["chain_id"]
         self.verb("reblade_put", src=a, dst=b, kind="see")
         self.verb("reblade_put", src=b, dst=a, kind="see")
         res = self.verb("follow", **{"from": a, "direction": "out", "max_hops": 5})
         self.assertEqual([n["uuid"] for n in res["nodes"]], [a, b])  # a not revisited
 
     def test_kinds_filter(self):
-        a = self.verb("chain_put", name="A1")["id"]
-        b = self.verb("chain_put", name="B2")["id"]
-        c = self.verb("chain_put", name="C3")["id"]
+        a = self.verb("chain_put", name="A1")["chain_id"]
+        b = self.verb("chain_put", name="B2")["chain_id"]
+        c = self.verb("chain_put", name="C3")["chain_id"]
         self.verb("reblade_put", src=a, dst=b, kind="source")
         self.verb("reblade_put", src=a, dst=c, kind="see")
         res = self.verb("follow", **{"from": a, "kinds": ["see"], "max_hops": 2})
         self.assertEqual({n["uuid"] for n in res["nodes"]}, {a, c})
 
     def test_max_hops_and_direction_validation(self):
-        a = self.verb("chain_put", name="A1")["id"]
+        a = self.verb("chain_put", name="A1")["chain_id"]
         self.expect_error("validation_failed", "follow", **{"from": a, "max_hops": 6})
         self.expect_error("validation_failed", "follow", **{"from": a, "max_hops": 0})
         self.expect_error("validation_failed", "follow", **{"from": a, "direction": "sideways"})
@@ -382,10 +388,10 @@ class Follow(QatenaTestCase):
         self.expect_error("not_found", "follow", **{"from": new_uuid7()})
 
     def test_expand_chains(self):
-        a = self.verb("chain_put", name="A1")["id"]
-        b1 = insert(self, a, "first line")["blade"]["id"]
-        b2 = insert(self, a, "second line")["blade"]["id"]
-        d = self.verb("chain_put", name="D4")["id"]
+        a = self.verb("chain_put", name="A1")["chain_id"]
+        b1 = insert(self, a, "first line")["blade"]["blade_id"]
+        b2 = insert(self, a, "second line")["blade"]["blade_id"]
+        d = self.verb("chain_put", name="D4")["chain_id"]
         self.verb("reblade_put", src=d, dst=a, kind="part-of")
         res = self.verb("follow", **{"from": d, "expand_chains": True, "max_hops": 1})
         node_a = [n for n in res["nodes"] if n["uuid"] == a][0]
@@ -408,8 +414,8 @@ class History(QatenaTestCase):
         self.attach_sidecar()
 
     def test_full_rows_newest_first(self):
-        cid = self.verb("chain_put", name="Alpha")["id"]
-        self.verb("chain_put", id=cid, name="Beta")  # rename
+        cid = self.verb("chain_put", name="Alpha")["chain_id"]
+        self.verb("chain_put", chain_id=cid, name="Beta")  # rename
         res = self.verb("history", id=cid)
         self.assertEqual(sorted(res), ["genesis", "history", "trace"])
         self.assertEqual(res["genesis"], [])  # no birth frame on a test sidecar
@@ -432,9 +438,9 @@ class History(QatenaTestCase):
                          ("[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]"))
 
     def test_limit_governs_the_page_and_unknown_uuid_empty(self):
-        cid = self.verb("chain_put", name="Alpha")["id"]
-        self.verb("chain_put", id=cid, name="Beta")
-        self.verb("chain_put", id=cid, name="Gamma")
+        cid = self.verb("chain_put", name="Alpha")["chain_id"]
+        self.verb("chain_put", chain_id=cid, name="Beta")
+        self.verb("chain_put", chain_id=cid, name="Gamma")
         res = self.verb("history", id=cid, limit=2)
         # the page is limit-governed, newest first -- the rows are
         # stamped (visit 4) and read identically, so pin the emission
@@ -453,7 +459,7 @@ class History(QatenaTestCase):
         # genesis the empty array, history empty, trace empty
         self.conn.execute("DETACH DATABASE hist")
         del self._sidecar
-        cid = self.verb("chain_put", name="Alpha")["id"]
-        self.verb("chain_put", id=cid, name="Beta")
+        cid = self.verb("chain_put", name="Alpha")["chain_id"]
+        self.verb("chain_put", chain_id=cid, name="Beta")
         res = self.verb("history", id=cid)
         self.assertEqual(res, {"genesis": [], "history": [], "trace": []})

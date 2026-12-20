@@ -85,8 +85,8 @@ class AutoexportTests(QatenaTestCase):
             args["intentions"] = intentions
         res = self.verb("chain_put", **args)
         for text in blades:
-            self.verb("blade_insert", chain=res["id"], text=text)
-        return res["id"]
+            self.verb("blade_insert", chain=res["chain_id"], text=text)
+        return res["chain_id"]
 
     def _blade_id(self, chain_id, text=None):
         # walk 2 pass C: blades.chain_id ordinalized -- vBlades renders
@@ -322,7 +322,7 @@ class AutoexportTests(QatenaTestCase):
         # ruled 2026-12-04; the first exports mint nothing)
         self.assertEqual(self._stored_writes(), 3)
 
-        p, e = self._write("chain_delete", id=cid)
+        p, e = self._write("chain_delete", chain_id=cid)
         self.assertFalse(e, p)
         self.assertIsNone(self._register_row(cid, out1))
         self.assertIsNone(self._register_row(bid, out2))  # blade root too
@@ -401,7 +401,7 @@ class AutoexportTests(QatenaTestCase):
         with self.subTest("blade_edit re-exports (text is in the signature)"):
             file_before = self._read(out)
             writes_before = self._root_writes(bid)
-            p, e = self._write("blade_edit", id=bid, text="new text")
+            p, e = self._write("blade_edit", blade_id=bid, text="new text")
             self.assertFalse(e, p)
             doc = json.loads(self._read(out))
             self.assertEqual(doc["root"]["name"], "new text")
@@ -414,7 +414,7 @@ class AutoexportTests(QatenaTestCase):
             file_before = self._read(out)
             writes_before = self._root_writes(bid)
             stored_before = self._stored_writes()
-            p, e = self._write("blade_move", id=bid, to_chain=c2)
+            p, e = self._write("blade_move", blade_id=bid, to_chain=c2)
             self.assertFalse(e, p)
             self.assertRegex(p["write_id"], UUID7_RE)
             self.assertEqual(self._read(out), file_before)
@@ -465,7 +465,7 @@ class AutoexportTests(QatenaTestCase):
         self.verb("reblade_put", src=cid, dst=bid, kind="see")  # excluded in 'none'
         self.assertEqual(sig(), s1)
 
-        self.verb("blade_edit", id=bid, text="changed")
+        self.verb("blade_edit", blade_id=bid, text="changed")
         self.assertNotEqual(sig(), s1)
 
         with self.subTest("the same reblades ARE signed in 'out' mode"):
@@ -1040,7 +1040,7 @@ class AutoexportServerTests(unittest.TestCase):
     def test_register_reexport_deregister_over_stdio(self):
         key = self._create_vambrace()
         cid = self._body(
-            self._call_tool("chain_put", {"vambrace": key, "name": "Forge"}))["id"]
+            self._call_tool("chain_put", {"vambrace": key, "name": "Forge"}))["chain_id"]
         self._body(self._call_tool(
             "blade_insert", {"vambrace": key, "chain": cid, "text": "a line"}))
         out = os.path.join(self._outdir, "forge.json")

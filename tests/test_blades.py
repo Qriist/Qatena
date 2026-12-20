@@ -19,34 +19,34 @@ def insert(case, chain, text, index=None):
 
 class Insert(QatenaTestCase):
     def test_default_index_appends_gapless(self):
-        cid = self.verb("chain_put", name="Alpha")["id"]
+        cid = self.verb("chain_put", name="Alpha")["chain_id"]
         r1 = insert(self, cid, "first line")
         r2 = insert(self, cid, "second line")
         self.assertEqual((r1["blade"]["pos"], r2["blade"]["pos"]), (0, 1))
         self.assertEqual(r1["blade"]["chain_id"], cid)
-        self.assertRegex(r1["blade"]["id"], UUID_RE)
-        self.assertEqual(self.positions(cid), [r1["blade"]["id"], r2["blade"]["id"]])
+        self.assertRegex(r1["blade"]["blade_id"], UUID_RE)
+        self.assertEqual(self.positions(cid), [r1["blade"]["blade_id"], r2["blade"]["blade_id"]])
         self.assert_gapless(cid)
         self.assertEqual(r1["minted"], [])
         self.assertEqual(r1["candidates"], [])
 
     def test_insert_at_0_middle_end(self):
-        cid = self.verb("chain_put", name="Alpha")["id"]
+        cid = self.verb("chain_put", name="Alpha")["chain_id"]
         a = insert(self, cid, "first line")["blade"]
         c = insert(self, cid, "third line")["blade"]
         b = insert(self, cid, "second line", index=1)["blade"]
         self.assertEqual(b["pos"], 1)
-        self.assertEqual(self.positions(cid), [a["id"], b["id"], c["id"]])
+        self.assertEqual(self.positions(cid), [a["blade_id"], b["blade_id"], c["blade_id"]])
         self.assert_gapless(cid)
         # composite reflects the same order
         g = self.verb("get", id=cid)
-        self.assertEqual([x["id"] for x in g["blades"]], [a["id"], b["id"], c["id"]])
+        self.assertEqual([x["blade_id"] for x in g["blades"]], [a["blade_id"], b["blade_id"], c["blade_id"]])
 
     def test_insert_index_above_count_invalid_nothing_persisted(self):
         self.attach_sidecar()
-        cid = self.verb("chain_put", name="Alpha")["id"]
-        a = insert(self, cid, "first line")["blade"]["id"]
-        b = insert(self, cid, "second line")["blade"]["id"]
+        cid = self.verb("chain_put", name="Alpha")["chain_id"]
+        a = insert(self, cid, "first line")["blade"]["blade_id"]
+        b = insert(self, cid, "second line")["blade"]["blade_id"]
         n = self.log_count()
         self.expect_error("invalid_index", "blade_insert",
                           chain=cid, text="third line", index=3)
@@ -57,7 +57,7 @@ class Insert(QatenaTestCase):
         self.assertEqual(self.log_count(), n)
 
     def test_insert_negative_index_validation_failed(self):
-        cid = self.verb("chain_put", name="Alpha")["id"]
+        cid = self.verb("chain_put", name="Alpha")["chain_id"]
         self.expect_error("validation_failed", "blade_insert",
                           chain=cid, text="x", index=-1)
 
@@ -67,10 +67,10 @@ class Insert(QatenaTestCase):
 
 class Edit(QatenaTestCase):
     def test_edit_replaces_text_and_reports_pos(self):
-        cid = self.verb("chain_put", name="Alpha")["id"]
-        bid = insert(self, cid, "first line")["blade"]["id"]
-        res = self.verb("blade_edit", id=bid, text="first line edited")
-        self.assertEqual(res["blade"]["id"], bid)
+        cid = self.verb("chain_put", name="Alpha")["chain_id"]
+        bid = insert(self, cid, "first line")["blade"]["blade_id"]
+        res = self.verb("blade_edit", blade_id=bid, text="first line edited")
+        self.assertEqual(res["blade"]["blade_id"], bid)
         self.assertEqual(res["blade"]["text"], "first line edited")
         self.assertEqual(res["blade"]["pos"], 0)
         self.assertEqual(res["blade"]["chain_id"], cid)
@@ -80,26 +80,26 @@ class Edit(QatenaTestCase):
         self.assert_gapless(cid)
 
     def test_edit_unknown_not_found(self):
-        self.expect_error("not_found", "blade_edit", id=new_uuid7(), text="x")
+        self.expect_error("not_found", "blade_edit", blade_id=new_uuid7(), text="x")
 
     def test_edit_missing_text_validation_failed(self):
-        cid = self.verb("chain_put", name="Alpha")["id"]
-        bid = insert(self, cid, "first line")["blade"]["id"]
-        self.expect_error("validation_failed", "blade_edit", id=bid)
+        cid = self.verb("chain_put", name="Alpha")["chain_id"]
+        bid = insert(self, cid, "first line")["blade"]["blade_id"]
+        self.expect_error("validation_failed", "blade_edit", blade_id=bid)
 
     def test_edit_reconciliation_deleted_list_in_response_SPEC_1_6(self):
         # SPEC 1.6: reconciliation returns BOTH lists — stale refs as `deleted`
         # reblade dicts (same shape as `minted`), new refs as `minted`.
-        cid = self.verb("chain_put", name="Alpha")["id"]
+        cid = self.verb("chain_put", name="Alpha")["chain_id"]
         tid = self.insert_open_item("anvil")
-        bid = insert(self, cid, "the anvil glows")["blade"]["id"]
+        bid = insert(self, cid, "the anvil glows")["blade"]["blade_id"]
         self.assertEqual(self.pkeys(), {(bid, tid, "name-ref")})
-        res = self.verb("blade_edit", id=bid, text="the hammer glows")
+        res = self.verb("blade_edit", blade_id=bid, text="the hammer glows")
         self.assertEqual(res["deleted"],
                          [{"src": bid, "dst": tid, "kind": "name-ref"}])
         self.assertEqual(res["minted"], [])
         self.assertEqual(self.pkeys(), set())
-        res = self.verb("blade_edit", id=bid, text="anvil again")
+        res = self.verb("blade_edit", blade_id=bid, text="anvil again")
         self.assertEqual(res["deleted"], [])
         self.assertEqual(res["minted"],
                          [{"src": bid, "dst": tid, "kind": "name-ref"}])
@@ -108,14 +108,14 @@ class Edit(QatenaTestCase):
 class Move(QatenaTestCase):
     def test_move_within_chain(self):
         self.attach_sidecar()
-        cid = self.verb("chain_put", name="Alpha")["id"]
-        a = insert(self, cid, "first line")["blade"]["id"]
-        b = insert(self, cid, "second line")["blade"]["id"]
-        c = insert(self, cid, "third line")["blade"]["id"]
+        cid = self.verb("chain_put", name="Alpha")["chain_id"]
+        a = insert(self, cid, "first line")["blade"]["blade_id"]
+        b = insert(self, cid, "second line")["blade"]["blade_id"]
+        c = insert(self, cid, "third line")["blade"]["blade_id"]
         # index is measured after removal: [a, b, c] -> move c to 0 -> [c, a, b]
         n = self.log_count()
-        res = self.verb("blade_move", id=c, index=0)
-        self.assertEqual(res["blade"]["id"], c)
+        res = self.verb("blade_move", blade_id=c, index=0)
+        self.assertEqual(res["blade"]["blade_id"], c)
         self.assertEqual(res["blade"]["pos"], 0)
         self.assertEqual(res["blade"]["chain_id"], cid)
         self.assertEqual(self.positions(cid), [c, a, b])
@@ -148,14 +148,14 @@ class Move(QatenaTestCase):
              (anchor, res["write_id"], cid, b, 2)])
 
     def test_move_across_chains_gapless_both_uuid_and_reblades_stable(self):
-        c1 = self.verb("chain_put", name="Alpha")["id"]
-        c2 = self.verb("chain_put", name="Beta")["id"]
-        a = insert(self, c1, "first line")["blade"]["id"]
-        m = insert(self, c1, "second line")["blade"]["id"]
-        b = insert(self, c2, "third line")["blade"]["id"]
+        c1 = self.verb("chain_put", name="Alpha")["chain_id"]
+        c2 = self.verb("chain_put", name="Beta")["chain_id"]
+        a = insert(self, c1, "first line")["blade"]["blade_id"]
+        m = insert(self, c1, "second line")["blade"]["blade_id"]
+        b = insert(self, c2, "third line")["blade"]["blade_id"]
         self.verb("reblade_put", src=a, dst=b, kind="see")
         before = self.pkeys()
-        res = self.verb("blade_move", id=m, to_chain=c2, index=0)
+        res = self.verb("blade_move", blade_id=m, to_chain=c2, index=0)
         self.assertEqual(res["blade"]["chain_id"], c2)
         self.assertEqual(res["blade"]["pos"], 0)
         self.assertEqual(self.positions(c1), [a])
@@ -167,32 +167,32 @@ class Move(QatenaTestCase):
 
     def test_move_invalid_index_nothing_persisted(self):
         self.attach_sidecar()
-        cid = self.verb("chain_put", name="Alpha")["id"]
-        a = insert(self, cid, "first line")["blade"]["id"]
-        b = insert(self, cid, "second line")["blade"]["id"]
+        cid = self.verb("chain_put", name="Alpha")["chain_id"]
+        a = insert(self, cid, "first line")["blade"]["blade_id"]
+        b = insert(self, cid, "second line")["blade"]["blade_id"]
         n = self.log_count()
         # after removal the chain has 1 blade: valid indices 0..1
-        self.expect_error("invalid_index", "blade_move", id=a, index=2)
+        self.expect_error("invalid_index", "blade_move", blade_id=a, index=2)
         self.assertEqual(self.positions(cid), [a, b])
         # the failed write rolled back: nothing stored
         self.assertEqual(self.log_count(), n)
 
     def test_move_unknown_not_found(self):
-        self.expect_error("not_found", "blade_move", id=new_uuid7())
+        self.expect_error("not_found", "blade_move", blade_id=new_uuid7())
 
 
 class Delete(QatenaTestCase):
     def test_delete_gapless_outgoing_cascade_incoming_reported(self):
         self.attach_sidecar()
-        cid = self.verb("chain_put", name="Alpha")["id"]
-        a = insert(self, cid, "first line")["blade"]["id"]
-        b = insert(self, cid, "second line")["blade"]["id"]
-        c = insert(self, cid, "third line")["blade"]["id"]
+        cid = self.verb("chain_put", name="Alpha")["chain_id"]
+        a = insert(self, cid, "first line")["blade"]["blade_id"]
+        b = insert(self, cid, "second line")["blade"]["blade_id"]
+        c = insert(self, cid, "third line")["blade"]["blade_id"]
         tid = self.insert_open_item("anvil")
         self.verb("reblade_put", src=a, dst=b, kind="see")       # outgoing from a
         self.verb("reblade_put", src=tid, dst=a, kind="source")  # incoming to a
         n = self.log_count()
-        res = self.verb("blade_delete", id=a)
+        res = self.verb("blade_delete", blade_id=a)
         self.assertIn("write_id", res)
         self.assertEqual(self.positions(cid), [b, c])
         self.assert_gapless(cid)
@@ -231,21 +231,21 @@ class Delete(QatenaTestCase):
         self.assertEqual(self.log_count(), n + 1)
 
     def test_delete_unknown_not_found(self):
-        self.expect_error("not_found", "blade_delete", id=new_uuid7())
+        self.expect_error("not_found", "blade_delete", blade_id=new_uuid7())
 
 
 class AutoLink(QatenaTestCase):
     def test_exact_multiword_chain_name_mints_one(self):
-        cid = self.verb("chain_put", name="The Forge")["id"]
+        cid = self.verb("chain_put", name="The Forge")["chain_id"]
         res = insert(self, cid, "visit the forge at dawn")
         self.assertEqual(res["blade"]["pos"], 0)
         self.assertEqual(res["minted"],
-                         [{"src": res["blade"]["id"], "dst": cid, "kind": "name-ref"}])
+                         [{"src": res["blade"]["blade_id"], "dst": cid, "kind": "name-ref"}])
         self.assertEqual(res["candidates"], [])
-        self.assertIn((res["blade"]["id"], cid, "name-ref"), self.pkeys())
+        self.assertIn((res["blade"]["blade_id"], cid, "name-ref"), self.pkeys())
 
     def test_near_miss_is_candidate_not_linked(self):
-        cid = self.verb("chain_put", name="Forge")["id"]
+        cid = self.verb("chain_put", name="Forge")["chain_id"]
         res = insert(self, cid, "the forges gleam")
         self.assertEqual(res["minted"], [])
         self.assertLessEqual(len(res["candidates"]), 5)
@@ -255,7 +255,7 @@ class AutoLink(QatenaTestCase):
 
     def test_prefix_of_alias_is_candidate(self):
         self.insert_open_item("blacksmith")
-        cid = self.verb("chain_put", name="Alpha")["id"]
+        cid = self.verb("chain_put", name="Alpha")["chain_id"]
         res = insert(self, cid, "set the black on stone")
         self.assertEqual(res["minted"], [])
         self.assertIn({"name": "blacksmith", "space": "open_item", "token": "black"},
@@ -263,20 +263,20 @@ class AutoLink(QatenaTestCase):
         self.assertEqual(self.pkeys(), set())
 
     def test_cross_space_exact_mints_one_per_space(self):
-        cid = self.verb("chain_put", name="The Forge")["id"]
+        cid = self.verb("chain_put", name="The Forge")["chain_id"]
         tid = self.insert_open_item("the forge")
         res = insert(self, cid, "the forge is open")
         self.assertEqual(len(res["minted"]), 2)
         self.assertEqual({m["dst"] for m in res["minted"]}, {cid, tid})
         self.assertTrue(all(m["kind"] == "name-ref"
-                            and m["src"] == res["blade"]["id"]
+                            and m["src"] == res["blade"]["blade_id"]
                             for m in res["minted"]))
 
     def test_edit_reconciliation_stale_gone_new_minted(self):
         self.attach_sidecar()
-        cid = self.verb("chain_put", name="Alpha")["id"]
+        cid = self.verb("chain_put", name="Alpha")["chain_id"]
         tid = self.insert_open_item("anvil")
-        bid = insert(self, cid, "the anvil glows")["blade"]["id"]
+        bid = insert(self, cid, "the anvil glows")["blade"]["blade_id"]
         self.assertEqual(self.pkeys(), {(bid, tid, "name-ref")})
         # the insert mints its ONE row (stamped, visit 5 -- the text
         # rides historical_blades); the autolinked
@@ -295,7 +295,7 @@ class AutoLink(QatenaTestCase):
             [self.sidecar_history_rows(uuid=bid)[0][1]])
         # old match drops out -> stale ref deleted (disk only; NO row --
         # the autolink consequence)
-        res = self.verb("blade_edit", id=bid, text="the hammer glows")
+        res = self.verb("blade_edit", blade_id=bid, text="the hammer glows")
         self.assertEqual(res["minted"], [])
         self.assertEqual(self.pkeys(), set())
         self.assertEqual(
@@ -306,7 +306,7 @@ class AutoLink(QatenaTestCase):
             self.blade_family_rows(history_id=anchor),
             [(anchor, cid, bid, "the hammer glows", 0)])
         # a match reappears -> ref minted again (disk only; NO row)
-        res = self.verb("blade_edit", id=bid, text="anvil again")
+        res = self.verb("blade_edit", blade_id=bid, text="anvil again")
         self.assertEqual(res["minted"],
                          [{"src": bid, "dst": tid, "kind": "name-ref"}])
         self.assertEqual(self.pkeys(), {(bid, tid, "name-ref")})
@@ -320,11 +320,11 @@ class AutoLink(QatenaTestCase):
 
     def test_edit_same_text_keeps_ref_without_remint(self):
         self.attach_sidecar()
-        cid = self.verb("chain_put", name="Alpha")["id"]
+        cid = self.verb("chain_put", name="Alpha")["chain_id"]
         tid = self.insert_open_item("anvil")
-        bid = insert(self, cid, "the anvil glows")["blade"]["id"]
+        bid = insert(self, cid, "the anvil glows")["blade"]["blade_id"]
         n = self.log_count()
-        res = self.verb("blade_edit", id=bid, text="the anvil glows")
+        res = self.verb("blade_edit", blade_id=bid, text="the anvil glows")
         self.assertEqual(res["minted"], [])
         self.assertEqual(self.pkeys(), {(bid, tid, "name-ref")})
         # a no-op edit (old == new, no stale refs) is a zero-event write:
@@ -340,7 +340,7 @@ class AutoLink(QatenaTestCase):
         self.assertEqual(self.pkeys(), set())
 
     def test_candidate_cap_five(self):
-        cid = self.verb("chain_put", name="Alpha")["id"]
+        cid = self.verb("chain_put", name="Alpha")["chain_id"]
         for i in range(6):
             self.insert_open_item("base%d" % i)
         res = insert(self, cid, "a base of operations")
@@ -353,21 +353,21 @@ class AutoLink(QatenaTestCase):
         # a freshly minted intention defaults no_autolink to 0: its exact
         # name in blade text mints a name-ref as before (SPEC 1.6)
         cid = self.verb("chain_put", name="Alpha",
-                        intentions=[{"name": "Vault"}])["id"]
+                        intentions=[{"name": "Vault"}])["chain_id"]
         sid = self.conn.execute(
             "SELECT intention_id FROM vIntentions WHERE intention_name = 'Vault'").fetchone()["intention_id"]
         res = insert(self, cid, "the vault opens")
         self.assertEqual(
             res["minted"],
-            [{"src": res["blade"]["id"], "dst": sid, "kind": "name-ref"}])
+            [{"src": res["blade"]["blade_id"], "dst": sid, "kind": "name-ref"}])
         self.assertEqual(res["candidates"], [])
-        self.assertIn((res["blade"]["id"], sid, "name-ref"), self.pkeys())
+        self.assertIn((res["blade"]["blade_id"], sid, "name-ref"), self.pkeys())
 
     def test_flagged_intention_silenced_exact_mint(self):
         # a no_autolink=1 intention is absent from the alias registry: the
         # exact name mints no name-ref and surfaces in no candidate set
         cid = self.verb("chain_put", name="Alpha",
-                        intentions=[{"name": "Vault"}])["id"]
+                        intentions=[{"name": "Vault"}])["chain_id"]
         res = self.verb("intention", action="put", name="Vault", no_autolink=1)
         self.assertEqual(res["no_autolink"], 1)
         res = insert(self, cid, "the vault opens")
@@ -379,18 +379,18 @@ class AutoLink(QatenaTestCase):
         # the flag silences candidate suggestions too, and clearing it
         # restores them
         cid = self.verb("chain_put", name="Alpha",
-                        intentions=[{"name": "Vaults"}])["id"]
+                        intentions=[{"name": "Vaults"}])["chain_id"]
         res = insert(self, cid, "the vault opens")
         self.assertEqual(res["minted"], [])
         self.assertIn({"name": "Vaults", "space": "intention", "token": "vault"},
                       res["candidates"])
         self.verb("intention", action="put", name="Vaults", no_autolink=1)
-        res = self.verb("blade_edit", id=res["blade"]["id"],
+        res = self.verb("blade_edit", blade_id=res["blade"]["blade_id"],
                         text="the vault opens wide")
         self.assertEqual(res["minted"], [])
         self.assertEqual(res["candidates"], [])
         self.verb("intention", action="put", name="Vaults", no_autolink=0)
-        res = self.verb("blade_edit", id=res["blade"]["id"],
+        res = self.verb("blade_edit", blade_id=res["blade"]["blade_id"],
                         text="the vault opens wider")
         self.assertIn({"name": "Vaults", "space": "intention", "token": "vault"},
                       res["candidates"])

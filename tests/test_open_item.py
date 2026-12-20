@@ -17,7 +17,7 @@ from helpers import QatenaTestCase, ISO_RE, UUID7_RE
 class PutMint(QatenaTestCase):
     def test_mint_by_name_defaults_and_marker(self):
         res = self.verb("open_item", action="put", name="Polish the blade")
-        self.assertTrue(UUID7_RE.match(res["id"]))
+        self.assertTrue(UUID7_RE.match(res["open_item_id"]))
         self.assertEqual(res["name"], "Polish the blade")
         self.assertEqual(res["state"], "open")  # default on mint only
         self.assertIs(res["created"], True)  # fresh mint: marker always present
@@ -72,7 +72,7 @@ class PutMint(QatenaTestCase):
 
     def test_id_must_match_uuid_shape(self):
         self.expect_error("validation_failed", "open_item",
-                          action="put", name="X", id="not-a-uuid")
+                          action="put", name="X", open_item_id="not-a-uuid")
 
 
 class PutAddressing(QatenaTestCase):
@@ -95,60 +95,60 @@ class PutAddressing(QatenaTestCase):
             "SELECT u.uuid AS open_item_id FROM open_items o JOIN uuids u ON u.uuid_ordinal = o.open_item_uuid_ordinal WHERE o.open_item_name=?", ("Alpha",)).fetchall()), 1)
 
     def test_id_addressed_has_no_created_marker(self):
-        oid = self.verb("open_item", action="put", name="Alpha")["id"]
-        res = self.verb("open_item", action="put", id=oid, state="shelved")
+        oid = self.verb("open_item", action="put", name="Alpha")["open_item_id"]
+        res = self.verb("open_item", action="put", open_item_id=oid, state="shelved")
         # id-addressed path: no created-vs-found marker (never a bool)
         self.assertNotIsInstance(res.get("created"), bool)
         self.assertEqual(res["state"], "shelved")
-        self.assertEqual(res["id"], oid)
+        self.assertEqual(res["open_item_id"], oid)
 
     def test_nameless_resolvable_id_succeeds_as_update(self):
-        oid = self.verb("open_item", action="put", name="Alpha")["id"]
-        res = self.verb("open_item", action="put", id=oid, state="resolved")
+        oid = self.verb("open_item", action="put", name="Alpha")["open_item_id"]
+        res = self.verb("open_item", action="put", open_item_id=oid, state="resolved")
         self.assertEqual(res["state"], "resolved")
         self.assertEqual(res["name"], "Alpha")
         self.assertNotIsInstance(res.get("created"), bool)
 
     def test_nameless_unresolvable_id_not_found(self):
         self.expect_error("not_found", "open_item",
-                          action="put", id=new_uuid7())
+                          action="put", open_item_id=new_uuid7())
 
     def test_name_with_unresolvable_id_not_found(self):
         self.expect_error("not_found", "open_item",
-                          action="put", name="New", id=new_uuid7())
+                          action="put", name="New", open_item_id=new_uuid7())
 
     def test_empty_name_behaves_as_missing(self):
         # hard guard: empty name + unresolvable id -> not_found (not validation)
         self.expect_error("not_found", "open_item",
-                          action="put", name="", id=new_uuid7())
-        oid = self.verb("open_item", action="put", name="Alpha")["id"]
-        res = self.verb("open_item", action="put", name="", id=oid, text="set")
+                          action="put", name="", open_item_id=new_uuid7())
+        oid = self.verb("open_item", action="put", name="Alpha")["open_item_id"]
+        res = self.verb("open_item", action="put", name="", open_item_id=oid, text="set")
         self.assertEqual(res["text"], "set")
         self.assertEqual(res["name"], "Alpha")  # name unchanged
 
 
 class PutRename(QatenaTestCase):
     def test_id_and_new_name_is_rename(self):
-        oid = self.verb("open_item", action="put", name="Alpha")["id"]
-        res = self.verb("open_item", action="put", id=oid, name="Beta")
-        self.assertEqual((res["id"], res["name"]), (oid, "Beta"))
+        oid = self.verb("open_item", action="put", name="Alpha")["open_item_id"]
+        res = self.verb("open_item", action="put", open_item_id=oid, name="Beta")
+        self.assertEqual((res["open_item_id"], res["name"]), (oid, "Beta"))
         self.assertEqual(
             self.conn.execute("SELECT u.uuid AS open_item_id FROM open_items o JOIN uuids u ON u.uuid_ordinal = o.open_item_uuid_ordinal WHERE o.open_item_name=?",
                               ("Alpha",)).fetchall(), [])
 
     def test_rename_to_taken_name_duplicate(self):
         self.verb("open_item", action="put", name="Alpha")
-        oid = self.verb("open_item", action="put", name="Beta")["id"]
+        oid = self.verb("open_item", action="put", name="Beta")["open_item_id"]
         # case-insensitive duplicate check, as chain_put
         self.expect_error("duplicate_name", "open_item",
-                          action="put", id=oid, name="alpha")
+                          action="put", open_item_id=oid, name="alpha")
         self.assertEqual(self.conn.execute(
             "SELECT u.uuid AS open_item_id FROM open_items o JOIN uuids u ON u.uuid_ordinal = o.open_item_uuid_ordinal WHERE o.open_item_name=?", ("Beta",)).fetchall()[0]["open_item_id"],
             oid)
 
     def test_case_variant_of_own_name_is_not_a_rename(self):
-        oid = self.verb("open_item", action="put", name="Alpha")["id"]
-        res = self.verb("open_item", action="put", id=oid, name="alpha")
+        oid = self.verb("open_item", action="put", name="Alpha")["open_item_id"]
+        res = self.verb("open_item", action="put", open_item_id=oid, name="alpha")
         self.assertEqual(res["name"], "Alpha")
         self.assertEqual(len(self.conn.execute(
             "SELECT u.uuid AS open_item_id FROM open_items o JOIN uuids u ON u.uuid_ordinal = o.open_item_uuid_ordinal").fetchall()), 1)
@@ -157,8 +157,8 @@ class PutRename(QatenaTestCase):
 class PutClearing(QatenaTestCase):
     def test_explicit_null_clears_stored_fields(self):
         oid = self.verb("open_item", action="put", name="Alpha", text="body",
-                        current=3, due="2026-12-01")["id"]
-        res = self.verb("open_item", action="put", id=oid,
+                        current=3, due="2026-12-01")["open_item_id"]
+        res = self.verb("open_item", action="put", open_item_id=oid,
                         text=None, current=None, due=None)
         self.assertNotIn("text", res)
         self.assertNotIn("freeform_current", res)
@@ -171,16 +171,16 @@ class PutClearing(QatenaTestCase):
 
     def test_absent_fields_left_unchanged(self):
         oid = self.verb("open_item", action="put", name="Alpha",
-                        text="body", total=7)["id"]
-        res = self.verb("open_item", action="put", id=oid, state="shelved")
+                        text="body", total=7)["open_item_id"]
+        res = self.verb("open_item", action="put", open_item_id=oid, state="shelved")
         self.assertEqual(res["text"], "body")
         self.assertEqual(res["freeform_total"], 7)
         self.assertEqual(res["state"], "shelved")
 
     def test_explicit_null_on_already_null_field_is_noop(self):
         self.attach_sidecar()
-        oid = self.verb("open_item", action="put", name="Alpha")["id"]
-        res = self.verb("open_item", action="put", id=oid, text=None)
+        oid = self.verb("open_item", action="put", name="Alpha")["open_item_id"]
+        res = self.verb("open_item", action="put", open_item_id=oid, text=None)
         # nothing changed: a zero-event write, no updated bump
         self.assertEqual(self.history_ref_rows(res["write_id"]), [])
 
@@ -188,10 +188,10 @@ class PutClearing(QatenaTestCase):
 class PutNoOp(QatenaTestCase):
     def test_noop_put_does_not_bump_updated(self):
         self.attach_sidecar()
-        oid = self.verb("open_item", action="put", name="Alpha")["id"]
+        oid = self.verb("open_item", action="put", name="Alpha")["open_item_id"]
         before = self.conn.execute(
             "SELECT updated FROM open_items WHERE open_item_uuid_ordinal=(SELECT uuid_ordinal FROM uuids WHERE uuid=?)", (oid,)).fetchone()["updated"]
-        res = self.verb("open_item", action="put", id=oid)  # true no-op
+        res = self.verb("open_item", action="put", open_item_id=oid)  # true no-op
         after = self.conn.execute(
             "SELECT updated FROM open_items WHERE open_item_uuid_ordinal=(SELECT uuid_ordinal FROM uuids WHERE uuid=?)", (oid,)).fetchone()["updated"]
         self.assertEqual(before, after)
@@ -215,11 +215,11 @@ class PutNoOp(QatenaTestCase):
 
     def test_field_change_bumps_updated_and_mints_the_row_event(self):
         self.attach_sidecar()
-        oid = self.verb("open_item", action="put", name="Alpha")["id"]
+        oid = self.verb("open_item", action="put", name="Alpha")["open_item_id"]
         before = self.conn.execute(
             "SELECT updated FROM open_items WHERE open_item_uuid_ordinal=(SELECT uuid_ordinal FROM uuids WHERE uuid=?)", (oid,)).fetchone()["updated"]
         time.sleep(0.002)  # ensure a strictly later nanosecond
-        res = self.verb("open_item", action="put", id=oid, state="shelved")
+        res = self.verb("open_item", action="put", open_item_id=oid, state="shelved")
         after = self.conn.execute(
             "SELECT updated FROM open_items WHERE open_item_uuid_ordinal=(SELECT uuid_ordinal FROM uuids WHERE uuid=?)", (oid,)).fetchone()["updated"]
         self.assertGreater(after, before)
@@ -243,15 +243,15 @@ class PutNoOp(QatenaTestCase):
 
 class Delete(QatenaTestCase):
     def _item_with_incoming(self):
-        oid = self.verb("open_item", action="put", name="Alpha")["id"]
-        cid = self.verb("chain_put", name="Forge")["id"]
+        oid = self.verb("open_item", action="put", name="Alpha")["open_item_id"]
+        cid = self.verb("chain_put", name="Forge")["chain_id"]
         self.verb("reblade_put", src=cid, dst=oid, kind="see")  # incoming
         return oid, cid
 
     def test_delete_by_id_reports_incoming(self):
         oid, _cid = self._item_with_incoming()
-        res = self.verb("open_item", action="delete", id=oid)
-        self.assertEqual(res["id"], oid)
+        res = self.verb("open_item", action="delete", open_item_id=oid)
+        self.assertEqual(res["open_item_id"], oid)
         self.assertEqual(res["name"], "Alpha")
         self.assertEqual(len(res["incoming"]), 1)
         self.assertEqual(res["incoming"][0]["kind"], "see")
@@ -262,19 +262,19 @@ class Delete(QatenaTestCase):
     def test_delete_by_name_case_insensitive(self):
         oid, _cid = self._item_with_incoming()
         res = self.verb("open_item", action="delete", name="alpha")
-        self.assertEqual(res["id"], oid)
+        self.assertEqual(res["open_item_id"], oid)
         self.expect_error("not_found", "get", id=oid)
 
     def test_delete_removes_outgoing_keeps_incoming(self):
         oid, cid = self._item_with_incoming()
-        other = self.verb("chain_put", name="Voyager")["id"]
+        other = self.verb("chain_put", name="Voyager")["chain_id"]
         self.verb("reblade_put", src=oid, dst=other, kind="source")  # outgoing
-        self.verb("open_item", action="delete", id=oid)
+        self.verb("open_item", action="delete", open_item_id=oid)
         self.assertEqual(self.pkeys(), {(cid, oid, "see")})
 
     def test_delete_unresolvable_not_found(self):
         self.expect_error("not_found", "open_item",
-                          action="delete", id=new_uuid7())
+                          action="delete", open_item_id=new_uuid7())
         self.expect_error("not_found", "open_item",
                           action="delete", name="Nobody")
         self.expect_error("not_found", "open_item", action="delete")
@@ -307,12 +307,12 @@ class Timeline(QatenaTestCase):
         # visit 2: the value slots carry the spin-out stamp (the payload
         # lives in historical_open_items)
         self.assertEqual(
-            self.sidecar_rev_rows(res["id"]),
-            [("open_item / put", res["id"],
+            self.sidecar_rev_rows(res["open_item_id"]),
+            [("open_item / put", res["open_item_id"],
               "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]")])
         self.assertEqual(
             self.history_ref_rows(res["write_id"]),
-            [(1, res["write_id"], 1, res["id"])])
+            [(1, res["write_id"], 1, res["open_item_id"])])
         # the family row: the complete post-put image (name + the
         # effective state default; the rest NULL), anchored on the main
         # row's history_ordinal, double-anchored on the request's write_id
@@ -328,8 +328,8 @@ class Timeline(QatenaTestCase):
                          text="body", state="shelved", current=3)
         self.assertEqual(self.log_count(), before + 2)
         self.assertEqual(
-            self.sidecar_rev_rows(res2["id"]),
-            [("open_item / put", res2["id"],
+            self.sidecar_rev_rows(res2["open_item_id"]),
+            [("open_item / put", res2["open_item_id"],
               "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]")])
         # family row: the complete post-put image (name, the supplied
         # state, text, freeform_current; the rest NULL)
@@ -342,12 +342,12 @@ class Timeline(QatenaTestCase):
             [res2["write_id"]])
 
     def test_update_mints_exactly_one_row_event(self):
-        oid = self.verb("open_item", action="put", name="Alpha")["id"]
+        oid = self.verb("open_item", action="put", name="Alpha")["open_item_id"]
         before = self.log_count()
         # a non-rename update (several fields changing at once) is still
         # ONE event for the row -- the value slots carry the spin-out
         # stamp; the per-column delta is the family rows
-        res = self.verb("open_item", action="put", id=oid, state="shelved",
+        res = self.verb("open_item", action="put", open_item_id=oid, state="shelved",
                         text="body", current=3)
         self.assertEqual(self.log_count(), before + 1)
         self.assertEqual(
@@ -369,7 +369,7 @@ class Timeline(QatenaTestCase):
             [res["write_id"]])
         # a rename (with a second field changing) is the same one row
         # event carrying the name delta -- family rows name + total
-        res2 = self.verb("open_item", action="put", id=oid, name="Beta",
+        res2 = self.verb("open_item", action="put", open_item_id=oid, name="Beta",
                          total=7)
         self.assertEqual(self.log_count(), before + 2)
         self.assertEqual(
@@ -390,8 +390,8 @@ class Timeline(QatenaTestCase):
         # explicit-null clears are row modifications: the family row is
         # the complete post-put image with the cleared columns NULL
         oid = self.verb("open_item", action="put", name="Alpha",
-                        text="body", current=3)["id"]
-        self.verb("open_item", action="put", id=oid,
+                        text="body", current=3)["open_item_id"]
+        self.verb("open_item", action="put", open_item_id=oid,
                   text=None, current=None)
         self.assertEqual(
             self.open_item_family_rows(2),
@@ -403,7 +403,7 @@ class Timeline(QatenaTestCase):
         # column is not live): the snapshot records the column as NULL,
         # exactly as if it had been absent
         oid = self.verb("open_item", action="put", name="Alpha",
-                        text=None)["id"]
+                        text=None)["open_item_id"]
         self.assertEqual(
             self.open_item_family_rows(1),
             [(1, "Alpha", "open", None, None, None, None,
@@ -415,9 +415,9 @@ class Timeline(QatenaTestCase):
 
     def test_delete_mints_one_stamped_event(self):
         oid = self.verb("open_item", action="put", name="Alpha",
-                        text="body", current=3)["id"]
+                        text="body", current=3)["open_item_id"]
         before = self.log_count()
-        res = self.verb("open_item", action="delete", id=oid)
+        res = self.verb("open_item", action="delete", open_item_id=oid)
         self.assertEqual(self.log_count(), before + 1)
         # the deleted row is ONE event -- STAMPED like the family's put
         # (the delete token joins the family's stamping lifecycle,
@@ -502,7 +502,7 @@ class RowGrainPermutation(QatenaTestCase):
         for i, f in enumerate(f for f in self.FIELDS if f != "name"):
             name = f"walk-{i:02d}"
             oid = self.verb("open_item", action="put", name=name,
-                            **{f: self._values(i)[f]})["id"]
+                            **{f: self._values(i)[f]})["open_item_id"]
             self.assertEqual(
                 [tuple(r[3:8]) for r in self.sidecar_history_rows(oid)],
                 [("open_item / put", oid, "[PHASE 2][COMPLETE]",
@@ -515,7 +515,7 @@ class RowGrainPermutation(QatenaTestCase):
         # time -- every modifying update is exactly ONE row event
         oid = self.insert_open_item("walk")  # direct SQL: no timeline rows
         for i, f in enumerate(f for f in self.FIELDS if f != "name"):
-            res = self.verb("open_item", action="put", id=oid,
+            res = self.verb("open_item", action="put", open_item_id=oid,
                             **{f: self._values(i)[f]})
             rows = self.sidecar_history_rows(oid)
             self.assertEqual(len(rows), i + 1)
@@ -544,23 +544,23 @@ class RowGrainPermutation(QatenaTestCase):
                 # exactly one row event, whatever the optional fields
                 # carry: the value slots carry the Phase 2 spin-out
                 # stamp (the payload lives in historical_open_items)
-                rows = self.sidecar_history_rows(res["id"])
+                rows = self.sidecar_history_rows(res["open_item_id"])
                 self.assertEqual(
                     [tuple(r[3:8]) for r in rows],
-                    [("open_item / put", res["id"],
+                    [("open_item / put", res["open_item_id"],
                       "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]",
                       "[PHASE 2][COMPLETE]")])
                 # the 1:1 mirror: one ref for the request's write_id
                 self.assertEqual(
                     self.history_ref_rows(res["write_id"]),
-                    [(rows[0][0], res["write_id"], 1, res["id"])])
+                    [(rows[0][0], res["write_id"], 1, res["open_item_id"])])
                 # Phase 2 visit 2 (wide snapshot): the family row is the
                 # complete post-put image, 1:1 with the main row,
                 # double-anchored on the request's write_id
                 self.assertEqual(
                     self.open_item_family_rows(rows[0][0]),
                     [self._family_row_for(rows[0][0],
-                                          self._live_row(res["id"]))])
+                                          self._live_row(res["open_item_id"]))])
                 self.assertEqual(
                     self.open_item_family_write_ids(rows[0][0]),
                     [res["write_id"]])
@@ -582,7 +582,7 @@ class RowGrainPermutation(QatenaTestCase):
             args = {f: vals[f] for f in self.FIELDS if present[f]}
             before = len(self.sidecar_history_rows())
             fam_before = len(self.open_item_family_rows())
-            res = self.verb("open_item", action="put", id=oid, **args)
+            res = self.verb("open_item", action="put", open_item_id=oid, **args)
             if not any(present.values()):
                 # the empty combination: a true no-op -- success, zero
                 # events (the write_id is minted-but-unrecorded) and
@@ -629,26 +629,26 @@ class RowGrainPermutation(QatenaTestCase):
         # a fully-populated row (every field present on the mint): one
         # event for the mint, one stamped event for the delete
         res = self.verb("open_item", action="put", **self._values(0))
-        self.assertEqual(len(self.sidecar_history_rows(res["id"])), 1)
+        self.assertEqual(len(self.sidecar_history_rows(res["open_item_id"])), 1)
         # Phase 2 visit 2 (wide snapshot): the mint's family row = the
         # complete post-put image (ONE row, whatever the fields carry);
         # the delete mints none
         fam = self.open_item_family_rows()
         self.assertEqual(len(fam), 1)
-        resd = self.verb("open_item", action="delete", id=res["id"])
-        rows = self.sidecar_history_rows(res["id"])
+        resd = self.verb("open_item", action="delete", open_item_id=res["open_item_id"])
+        rows = self.sidecar_history_rows(res["open_item_id"])
         self.assertEqual(
             [tuple(r[3:8]) for r in rows],
-            [("open_item / put", res["id"], "[PHASE 2][COMPLETE]",
+            [("open_item / put", res["open_item_id"], "[PHASE 2][COMPLETE]",
               "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]"),
-             ("open_item / delete", res["id"], "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]")]
+             ("open_item / delete", res["open_item_id"], "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]", "[PHASE 2][COMPLETE]")]
 )
         self.assertEqual(
             self.history_ref_rows(resd["write_id"]),
-            [(rows[-1][0], resd["write_id"], 1, res["id"])])
+            [(rows[-1][0], resd["write_id"], 1, res["open_item_id"])])
         self.assertEqual(self.open_item_family_rows(), fam)
         # delete by name: the same one-event grain
-        oid2 = self.verb("open_item", action="put", name="Vestige")["id"]
+        oid2 = self.verb("open_item", action="put", name="Vestige")["open_item_id"]
         fam2 = self.open_item_family_rows()
         self.assertEqual(len(fam2), 2)  # + the name-only mint's row
         resd2 = self.verb("open_item", action="delete", name="Vestige")
@@ -666,7 +666,7 @@ class RowGrainPermutation(QatenaTestCase):
         # absent targets: rejected, no rows
         before = len(self.sidecar_history_rows())
         self.expect_error("not_found", "open_item", action="delete",
-                          id=new_uuid7())
+                          open_item_id=new_uuid7())
         self.expect_error("not_found", "open_item", action="delete",
                           name="Nobody")
         self.assertEqual(len(self.sidecar_history_rows()), before)
@@ -676,14 +676,14 @@ class ReadsRoundTrip(QatenaTestCase):
     def test_get_list_search_see_open_item(self):
         res = self.verb("open_item", action="put", name="Anvil work",
                         text="hammer time")
-        g = self.verb("get", id=res["id"])
+        g = self.verb("get", id=res["open_item_id"])
         self.assertEqual(g["name"], "Anvil work")
         self.assertEqual(g["text"], "hammer time")
         lst = self.verb("list", space="open_item")
         self.assertEqual([r["name"] for r in lst["items"]], ["Anvil work"])
         s = self.verb("search", probes=["Anvil"], spaces=["open_item"])["hits"]
         self.assertEqual([(h["space"], h["id"]) for h in s],
-                         [("open_item", res["id"])])
+                         [("open_item", res["open_item_id"])])
         # a deleted item leaves all read spaces
-        self.verb("open_item", action="delete", id=res["id"])
+        self.verb("open_item", action="delete", open_item_id=res["open_item_id"])
         self.assertEqual(self.verb("list", space="open_item")["items"], [])

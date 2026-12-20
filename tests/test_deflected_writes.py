@@ -100,18 +100,18 @@ class SingleVerbDeflection(DeflectedTestCase):
     def test_reblade_put_unresolvable_dst(self):
         chain = self._mk_chain("C1")
         dst = new_uuid7()
-        row = self._deflect("reblade_put", {"src": chain["id"], "dst": dst, "kind": "see"})
+        row = self._deflect("reblade_put", {"src": chain["chain_id"], "dst": dst, "kind": "see"})
         self.assertEqual(json.loads(row["args"]),
-                         {"dst": dst, "kind": "see", "src": chain["id"]})
+                         {"dst": dst, "kind": "see", "src": chain["chain_id"]})
 
     def test_open_item_put_nameless_unresolvable_id(self):
-        row = self._deflect("open_item", {"action": "put", "id": new_uuid7()})
-        self.assertEqual(json.loads(row["args"]), {"action": "put", "id": row["args"].join([]) or
-                                                   json.loads(row["args"])["id"]})
+        row = self._deflect("open_item", {"action": "put", "open_item_id": new_uuid7()})
+        self.assertEqual(json.loads(row["args"]), {"action": "put", "open_item_id": row["args"].join([]) or
+                                                   json.loads(row["args"])["open_item_id"]})
 
     def test_blade_move_not_found(self):
-        row = self._deflect("blade_move", {"id": new_uuid7()})
-        self.assertEqual(json.loads(row["args"])["id"], json.loads(row["args"])["id"])
+        row = self._deflect("blade_move", {"blade_id": new_uuid7()})
+        self.assertEqual(json.loads(row["args"])["blade_id"], json.loads(row["args"])["blade_id"])
         self.assertIn("not_found", row["error"])
 
 
@@ -243,7 +243,7 @@ class AutoClear(DeflectedTestCase):
         self.assertEqual(canon_args(a), canon_args(b))
         chain = self._mk_chain("C1")
         tid = new_uuid7()
-        self.route("reblade_put", src=chain["id"], dst=tid, kind="see")  # fails: unresolvable
+        self.route("reblade_put", src=chain["chain_id"], dst=tid, kind="see")  # fails: unresolvable
         self.assertEqual(len(self.rows(state="pending")), 1)
         now = db.now_ns()
         # open_item_state_ordinal (normalization pass 1): the fixture
@@ -256,7 +256,7 @@ class AutoClear(DeflectedTestCase):
             "VALUES (?, ?, (SELECT open_item_state_ordinal FROM open_item_states WHERE open_item_state=?), ?, ?, ?)",
             (register_uuid(self.conn, tid), "An item", "open", None, now, now))
         self.conn.commit()
-        self.route("reblade_put", kind="see", dst=tid, src=chain["id"])  # succeeds; key order differs
+        self.route("reblade_put", kind="see", dst=tid, src=chain["chain_id"])  # succeeds; key order differs
         self.assertEqual(len(self.rows(state="pending")), 0)
         self.assertEqual(len(self.rows(state="cleared")), 1)
 
@@ -323,7 +323,7 @@ class AutoClear(DeflectedTestCase):
     def test_idempotent_success_write_clears_and_stays(self):
         chain = self._mk_chain("C1")
         tid = new_uuid7()  # pre-minted: an open item will be inserted under this id
-        self.route("reblade_put", src=chain["id"], dst=tid, kind="see")  # fails: unresolvable
+        self.route("reblade_put", src=chain["chain_id"], dst=tid, kind="see")  # fails: unresolvable
         self.assertEqual(len(self.rows(state="pending")), 1)
         # make the endpoint resolve (direct SQL, like the open_item/ruling fixtures);
         # the state VALUE resolves to its register ordinal inline
@@ -336,15 +336,15 @@ class AutoClear(DeflectedTestCase):
             (register_uuid(self.conn, tid), "An item", "open", None, now, now))
         self.conn.commit()
         # identical re-issue now succeeds and pays off the row
-        p1, e1 = self.route("reblade_put", src=chain["id"], dst=tid, kind="see")
+        p1, e1 = self.route("reblade_put", src=chain["chain_id"], dst=tid, kind="see")
         self.assertFalse(e1, p1)
         row = self.rows()[0]
         self.assertEqual(row["state"], "cleared")
         # the idempotent no-op re-issue (reblade already exists) must not
         # append a row, un-clear, or mint a deflection
-        p2, e2 = self.route("reblade_put", src=chain["id"], dst=tid, kind="see")
+        p2, e2 = self.route("reblade_put", src=chain["chain_id"], dst=tid, kind="see")
         self.assertFalse(e2, p2)
-        self.assertEqual(p2["reblade"]["src"], chain["id"])
+        self.assertEqual(p2["reblade"]["src"], chain["chain_id"])
         self.assertEqual(len(self.rows()), 1)
         self.assertEqual(len(self.rows(state="pending")), 0)
 

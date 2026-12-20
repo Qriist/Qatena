@@ -230,7 +230,7 @@ class RoutedSuccess(VambraceTestCase):
         self.assertFalse(is_error, "chain_put failed: %r" % payload)
         self.assertEqual(payload["name"], "The Forge")
         self.assertIn("write_id", payload)
-        payload, is_error = self.routed("get", {"vambrace": key, "id": payload["id"]})
+        payload, is_error = self.routed("get", {"vambrace": key, "id": payload["chain_id"]})
         self.assertFalse(is_error)
         self.assertEqual(payload["name"], "The Forge")
 
@@ -269,7 +269,7 @@ class RoutedSuccess(VambraceTestCase):
         payload, is_error = self.routed("chain_put",
                                         {"vambrace": a, "name": "OnlyInA"})
         self.assertFalse(is_error)
-        cid = payload["id"]
+        cid = payload["chain_id"]
         # the chain is visible in its own vambrace...
         payload, is_error = self.routed("list", {"vambrace": a, "space": "chain"})
         self.assertFalse(is_error)

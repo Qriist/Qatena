@@ -386,7 +386,7 @@ class OpenItemBodyOptional(QatenaTestCase):
         self.assertEqual(got["name"], "Counter")
         self.assertIsNone(got["text"])
         self.assertEqual(got["freeform_current"], 7)
-        rec = [r for r in self.verb("list", space="open_item")["items"] if r["id"] == oid][0]
+        rec = [r for r in self.verb("list", space="open_item")["items"] if r["open_item_id"] == oid][0]
         self.assertIsNone(rec["text"])
         hits = [h for h in self.verb("search", probes=["Counter"])["hits"] if h["id"] == oid]
         self.assertEqual([h["space"] for h in hits], ["open_item"])

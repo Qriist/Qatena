@@ -71,8 +71,8 @@ class OneShotExportTests(QatenaTestCase):
             args["intentions"] = intentions
         res = self.verb("chain_put", **args)
         for text in blades:
-            self.verb("blade_insert", chain=res["id"], text=text)
-        return res["id"]
+            self.verb("blade_insert", chain=res["chain_id"], text=text)
+        return res["chain_id"]
 
     def _blade_id(self, chain_id, text=None):
         # walk 2 pass C: blades.chain_id ordinalized -- vBlades renders

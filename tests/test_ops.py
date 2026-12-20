@@ -21,23 +21,23 @@ def insert(case, chain, text, index=None):
 class Split(QatenaTestCase):
     def test_split_blades_and_reblades_travel(self):
         self.attach_sidecar()
-        sid = self.verb("chain_put", name="Source")["id"]
-        b1 = insert(self, sid, "first line")["blade"]["id"]
-        b2 = insert(self, sid, "second line")["blade"]["id"]
-        b3 = insert(self, sid, "third line")["blade"]["id"]
+        sid = self.verb("chain_put", name="Source")["chain_id"]
+        b1 = insert(self, sid, "first line")["blade"]["blade_id"]
+        b2 = insert(self, sid, "second line")["blade"]["blade_id"]
+        b3 = insert(self, sid, "third line")["blade"]["blade_id"]
         tid = self.insert_open_item("anvil")
         self.verb("reblade_put", src=b1, dst=b3, kind="see")      # src stays, dst travels
         self.verb("reblade_put", src=tid, dst=b2, kind="source")  # dst travels
         before = self.pkeys()
         res = self.verb("chain_split", source=sid, blades=[b3, b2], name="Offcut")
-        nid = res["new"]["id"]
+        nid = res["new"]["chain_id"]
         self.assertRegex(nid, UUID_RE)
         self.assertNotEqual(nid, sid)
         self.assertIn("write_id", res)
         # new chain: blades in listed order; source: remainder in original order
-        self.assertEqual([b["id"] for b in res["new"]["blades"]], [b3, b2])
-        self.assertEqual([b["id"] for b in res["source"]["blades"]], [b1])
-        self.assertEqual(res["source"]["id"], sid)
+        self.assertEqual([b["blade_id"] for b in res["new"]["blades"]], [b3, b2])
+        self.assertEqual([b["blade_id"] for b in res["source"]["blades"]], [b1])
+        self.assertEqual(res["source"]["chain_id"], sid)
         self.assertEqual(res["new"]["name"], "Offcut")
         # storage agrees with the composites
         self.assertEqual(self.positions(sid), [b1])
@@ -47,7 +47,7 @@ class Split(QatenaTestCase):
         # blade UUIDs and their reblades travel intact (same rows)
         self.assertEqual(self.pkeys(), before)
         self.assertEqual(self.verb("get", id=nid)["name"], "Offcut")
-        self.assertEqual([b["id"] for b in self.verb("get", id=sid)["blades"]], [b1])
+        self.assertEqual([b["blade_id"] for b in self.verb("get", id=sid)["blades"]], [b1])
         # ruled 2026-12-02 (one verb = one history_id): the write's ONLY
         # row is the driver (subject = the source). The header birth and
         # the travels are disk-only consequences. The historical_blade_
@@ -72,8 +72,8 @@ class Split(QatenaTestCase):
              (anchor, res["write_id"], nid, b2, 1)])
 
     def test_split_sections_option_upserted(self):
-        sid = self.verb("chain_put", name="Source")["id"]
-        b = insert(self, sid, "first line")["blade"]["id"]
+        sid = self.verb("chain_put", name="Source")["chain_id"]
+        b = insert(self, sid, "first line")["blade"]["blade_id"]
         res = self.verb("chain_split", source=sid, blades=[b], name="Offcut",
                         intentions=[{"name": "Core", "no_autolink": 1}])
         self.assertEqual(res["new"]["intentions"], ["Core"])
@@ -85,9 +85,9 @@ class Split(QatenaTestCase):
         # the source is tied to, plus the supplied additions (split and
         # merge are map-symmetric); the source keeps its full membership.
         sid = self.verb("chain_put", name="Source",
-                        intentions=[{"name": "Fruit"}])["id"]
-        b1 = insert(self, sid, "first line")["blade"]["id"]
-        b2 = insert(self, sid, "second line")["blade"]["id"]
+                        intentions=[{"name": "Fruit"}])["chain_id"]
+        b1 = insert(self, sid, "first line")["blade"]["blade_id"]
+        b2 = insert(self, sid, "second line")["blade"]["blade_id"]
         res = self.verb("chain_split", source=sid, blades=[b1], name="Offcut",
                         intentions=[{"name": "Green Object"}])
         self.assertEqual(res["new"]["intentions"], ["Fruit", "Green Object"])
@@ -100,23 +100,23 @@ class Split(QatenaTestCase):
     def test_split_no_autolink_presence_masked(self):
         # chain_split.intentions takes no_autolink with the same
         # presence-masking as chain_put (SPEC 3.3)
-        sid = self.verb("chain_put", name="Source")["id"]
-        b = insert(self, sid, "first line")["blade"]["id"]
+        sid = self.verb("chain_put", name="Source")["chain_id"]
+        b = insert(self, sid, "first line")["blade"]["blade_id"]
         self.verb("chain_split", source=sid, blades=[b], name="Offcut",
                   intentions=[{"name": "Core", "no_autolink": 1}])
         self.assertEqual(self.section_no_autolink("Core"), 1)
-        b2 = insert(self, sid, "second line")["blade"]["id"]
+        b2 = insert(self, sid, "second line")["blade"]["blade_id"]
         self.verb("chain_split", source=sid, blades=[b2], name="Offcut 2",
                   intentions=[{"name": "Core"}])
         self.assertEqual(self.section_no_autolink("Core"), 1)  # omitted
-        b3 = insert(self, sid, "third line")["blade"]["id"]
+        b3 = insert(self, sid, "third line")["blade"]["blade_id"]
         self.verb("chain_split", source=sid, blades=[b3], name="Offcut 3",
                   intentions=[{"name": "Core", "no_autolink": 0}])
         self.assertEqual(self.section_no_autolink("Core"), 0)
 
     def test_split_unknown_blade_not_found_nothing_persisted(self):
         self.attach_sidecar()
-        sid = self.verb("chain_put", name="Source")["id"]
+        sid = self.verb("chain_put", name="Source")["chain_id"]
         insert(self, sid, "first line")
         chains, logs = len(self.chain_ids()), self.log_count()
         self.expect_error("not_found", "chain_split",
@@ -125,27 +125,27 @@ class Split(QatenaTestCase):
         self.assertEqual(self.log_count(), logs)
 
     def test_split_foreign_blade_validation_failed(self):
-        s1 = self.verb("chain_put", name="One")["id"]
-        s2 = self.verb("chain_put", name="Two")["id"]
-        b = insert(self, s2, "first line")["blade"]["id"]
+        s1 = self.verb("chain_put", name="One")["chain_id"]
+        s2 = self.verb("chain_put", name="Two")["chain_id"]
+        b = insert(self, s2, "first line")["blade"]["blade_id"]
         self.expect_error("validation_failed", "chain_split",
                           source=s1, blades=[b], name="X")
 
     def test_split_blade_listed_twice_validation_failed(self):
-        sid = self.verb("chain_put", name="Source")["id"]
-        b = insert(self, sid, "first line")["blade"]["id"]
+        sid = self.verb("chain_put", name="Source")["chain_id"]
+        b = insert(self, sid, "first line")["blade"]["blade_id"]
         self.expect_error("validation_failed", "chain_split",
                           source=sid, blades=[b, b], name="X")
 
     def test_split_name_taken_duplicate_name(self):
         self.verb("chain_put", name="Offcut")
-        sid = self.verb("chain_put", name="Source")["id"]
-        b = insert(self, sid, "first line")["blade"]["id"]
+        sid = self.verb("chain_put", name="Source")["chain_id"]
+        b = insert(self, sid, "first line")["blade"]["blade_id"]
         self.expect_error("duplicate_name", "chain_split",
                           source=sid, blades=[b], name="offcut")  # case-insensitive
 
     def test_split_blank_blades_validation_failed(self):
-        sid = self.verb("chain_put", name="Source")["id"]
+        sid = self.verb("chain_put", name="Source")["chain_id"]
         self.expect_error("validation_failed", "chain_split",
                           source=sid, blades=[], name="X")
 
@@ -154,19 +154,19 @@ class Merge(QatenaTestCase):
     def test_merge_append_union_retargests(self):
         self.attach_sidecar()
         vid = self.verb("chain_put", name="Main",
-                        intentions=[{"name": "Core"}])["id"]
+                        intentions=[{"name": "Core"}])["chain_id"]
         did = self.verb("chain_put", name="Fold",
-                        intentions=[{"name": "Extra"}, {"name": "Core"}])["id"]
-        v1 = insert(self, vid, "first line")["blade"]["id"]
-        f1 = insert(self, did, "second line")["blade"]["id"]
-        f2 = insert(self, did, "third line")["blade"]["id"]
+                        intentions=[{"name": "Extra"}, {"name": "Core"}])["chain_id"]
+        v1 = insert(self, vid, "first line")["blade"]["blade_id"]
+        f1 = insert(self, did, "second line")["blade"]["blade_id"]
+        f2 = insert(self, did, "third line")["blade"]["blade_id"]
         tid = self.insert_open_item("anvil")
         self.verb("reblade_put", src=tid, dst=did, kind="source")  # aimed at dissolved
         self.verb("reblade_put", src=did, dst=tid, kind="see")     # dissolved's outgoing
         res = self.verb("chain_merge", into=vid, fold=did)
         self.assertIn("write_id", res)
         # blades appended in the dissolved chain's order
-        self.assertEqual([b["id"] for b in res["survivor"]["blades"]], [v1, f1, f2])
+        self.assertEqual([b["blade_id"] for b in res["survivor"]["blades"]], [v1, f1, f2])
         self.assertEqual(self.positions(vid), [v1, f1, f2])
         self.assert_gapless(vid)
         # intention memberships unioned
@@ -240,11 +240,11 @@ class Merge(QatenaTestCase):
         # one-row write that appears in the timeline, no longer a
         # zero-event write
         self.attach_sidecar()
-        vid = self.verb("chain_put", name="Main")["id"]
-        did = self.verb("chain_put", name="Fold")["id"]
+        vid = self.verb("chain_put", name="Main")["chain_id"]
+        did = self.verb("chain_put", name="Fold")["chain_id"]
         res = self.verb("chain_merge", into=vid, fold=did)
         self.assertEqual(res["retargeted"], [])
-        self.assertEqual([b["id"] for b in res["survivor"]["blades"]], [])
+        self.assertEqual([b["blade_id"] for b in res["survivor"]["blades"]], [])
         # the write's ENTIRE row set: exactly the driver
         self.assertEqual(
             [(r[4], r[5], r[6], r[7], r[3]) for r in
@@ -278,8 +278,8 @@ class Merge(QatenaTestCase):
               res["write_id"], vid)])
 
     def test_merge_dedupe_when_target_reblade_exists(self):
-        vid = self.verb("chain_put", name="Main")["id"]
-        did = self.verb("chain_put", name="Fold")["id"]
+        vid = self.verb("chain_put", name="Main")["chain_id"]
+        did = self.verb("chain_put", name="Fold")["chain_id"]
         tid = self.insert_open_item("anvil")
         self.verb("reblade_put", src=tid, dst=vid, kind="source")  # already exists
         self.verb("reblade_put", src=tid, dst=did, kind="source")  # would clash
@@ -288,23 +288,23 @@ class Merge(QatenaTestCase):
         self.assertEqual(self.pkeys(src_uuid=tid), {(tid, vid, "source")})
 
     def test_merge_into_self_validation_failed(self):
-        vid = self.verb("chain_put", name="Main")["id"]
+        vid = self.verb("chain_put", name="Main")["chain_id"]
         self.expect_error("validation_failed", "chain_merge", into=vid, fold=vid)
 
     def test_merge_fold_not_found(self):
-        vid = self.verb("chain_put", name="Main")["id"]
+        vid = self.verb("chain_put", name="Main")["chain_id"]
         self.expect_error("not_found", "chain_merge", into=vid, fold=new_uuid7())
 
 
 class ChainDelete(QatenaTestCase):
     def test_delete_cascades_blades_and_reports_incoming(self):
         self.attach_sidecar()
-        cid = self.verb("chain_put", name="Doomed")["id"]
-        b = insert(self, cid, "first line")["blade"]["id"]
+        cid = self.verb("chain_put", name="Doomed")["chain_id"]
+        b = insert(self, cid, "first line")["blade"]["blade_id"]
         tid = self.insert_open_item("anvil")
         self.verb("reblade_put", src=cid, dst=tid, kind="see")      # outgoing
         self.verb("reblade_put", src=tid, dst=cid, kind="source")   # incoming
-        res = self.verb("chain_delete", id=cid)
+        res = self.verb("chain_delete", chain_id=cid)
         self.assertIn("write_id", res)
         self.assertEqual(self.chain_ids("Doomed"), [])
         blades = self.conn.execute(
@@ -337,7 +337,7 @@ class ChainDelete(QatenaTestCase):
         self.assertEqual(self.chain_ids(), [])
 
     def test_delete_not_found(self):
-        self.expect_error("not_found", "chain_delete", id=new_uuid7())
+        self.expect_error("not_found", "chain_delete", chain_id=new_uuid7())
         self.expect_error("not_found", "chain_delete", name="Missing")
 
 
@@ -354,17 +354,17 @@ class Batch(QatenaTestCase):
         # one write_id per request: the batch's id rides every per-op result
         self.assertEqual(r1["write_id"], res["write_id"])
         self.assertEqual(r2["write_id"], res["write_id"])
-        cid = r1["id"]
+        cid = r1["chain_id"]
         self.assertEqual(r2["blade"]["chain_id"], cid)
         # op 2 auto-links against op 1's creation
         self.assertEqual(r2["minted"],
-                         [{"src": r2["blade"]["id"], "dst": cid, "kind": "name-ref"}])
+                         [{"src": r2["blade"]["blade_id"], "dst": cid, "kind": "name-ref"}])
         self.assertEqual(self.verb("get", id=cid)["name"], "Anvil")
 
     def test_failing_op_rolls_back_whole_batch(self):
         self.attach_sidecar()
         self.verb("chain_put", name="Taken")
-        vid = self.verb("chain_put", name="Voyager")["id"]
+        vid = self.verb("chain_put", name="Voyager")["chain_id"]
         chains = len(self.chain_ids())
         blades = self.conn.execute(
             "SELECT COUNT(*) c FROM blades").fetchone()["c"]
@@ -374,7 +374,7 @@ class Batch(QatenaTestCase):
             {"op": "blade_insert", "args": {"chain": "FreshBatch",
                                             "text": "first line"}},
             # rename to a case variant of a taken name -> duplicate_name
-            {"op": "chain_put", "args": {"id": vid, "name": "taken"}},
+            {"op": "chain_put", "args": {"chain_id": vid, "name": "taken"}},
         ])
         self.assertEqual(len(self.chain_ids()), chains)
         self.assertEqual(self.conn.execute(
@@ -389,12 +389,12 @@ class Batch(QatenaTestCase):
     def test_three_ops_all_results_single_write_id(self):
         self.attach_sidecar()
         tid = self.insert_open_item("anvil")
-        cid = self.verb("chain_put", name="Alpha")["id"]
-        bid = insert(self, cid, "first line")["blade"]["id"]
+        cid = self.verb("chain_put", name="Alpha")["chain_id"]
+        bid = insert(self, cid, "first line")["blade"]["blade_id"]
         self.verb("reblade_put", src=cid, dst=tid, kind="see")
         res = self.verb("batch", ops=[
-            {"op": "blade_edit", "args": {"id": bid, "text": "first line edited"}},
-            {"op": "blade_move", "args": {"id": bid, "index": 0}},
+            {"op": "blade_edit", "args": {"blade_id": bid, "text": "first line edited"}},
+            {"op": "blade_move", "args": {"blade_id": bid, "index": 0}},
             {"op": "reblade_delete", "args": {"src": cid, "dst": tid, "kind": "see"}},
         ])
         self.assertEqual(len(res["ops"]), 3)
@@ -448,16 +448,16 @@ class Batch(QatenaTestCase):
 
     def test_batch_real_and_noop_moves_only_real_mints(self):
         self.attach_sidecar()
-        cid = self.verb("chain_put", name="Alpha")["id"]
-        a = insert(self, cid, "first line")["blade"]["id"]
-        b = insert(self, cid, "second line")["blade"]["id"]
+        cid = self.verb("chain_put", name="Alpha")["chain_id"]
+        a = insert(self, cid, "first line")["blade"]["blade_id"]
+        b = insert(self, cid, "second line")["blade"]["blade_id"]
         # [a, b]: move b to 0 (a REAL same-chain move: the O1 row + the
         # post-verb snapshot), then move a to 1 (a positionally-
         # identical same-chain move: true no-op -- 2026-12-01 ruling:
         # zero rows)
         res = self.verb("batch", ops=[
-            {"op": "blade_move", "args": {"id": b, "index": 0}},
-            {"op": "blade_move", "args": {"id": a, "index": 1}},
+            {"op": "blade_move", "args": {"blade_id": b, "index": 0}},
+            {"op": "blade_move", "args": {"blade_id": a, "index": 1}},
         ])
         self.assertEqual(len(res["ops"]), 2)
         for o in res["ops"]:
@@ -523,10 +523,10 @@ class SystemLogs(QatenaTestCase):
         # role sets are restated as (subject_uuid, field, old, new)
         # event sets
         tid = self.insert_open_item("anvil")
-        cid = self.verb("chain_put", name="Alpha")["id"]
+        cid = self.verb("chain_put", name="Alpha")["chain_id"]
         self.verb("reblade_put", src=cid, dst=tid, kind="see")
-        bid = insert(self, cid, "first line")["blade"]["id"]
-        self.verb("blade_edit", id=bid, text="second line")
+        bid = insert(self, cid, "first line")["blade"]["blade_id"]
+        self.verb("blade_edit", blade_id=bid, text="second line")
         per_write, first = {}, {}
         for r in self.sidecar_history_rows():
             per_write.setdefault(r[1], []).append((r[4], r[5], r[6], r[7]))
@@ -559,8 +559,8 @@ class SystemLogs(QatenaTestCase):
         self.assertEqual({r[1] for r in self.history_ref_rows()}, set(ids))
 
     def test_reads_mint_zero_logs(self):
-        cid = self.verb("chain_put", name="Alpha")["id"]
-        bid = insert(self, cid, "hello world")["blade"]["id"]
+        cid = self.verb("chain_put", name="Alpha")["chain_id"]
+        bid = insert(self, cid, "hello world")["blade"]["blade_id"]
         n = self.log_count()
         self.verb("get", id=cid)
         self.verb("get", id=bid)
@@ -574,7 +574,7 @@ class SystemLogs(QatenaTestCase):
 
     def test_every_event_op_is_a_write_verb_and_each_write_has_rows(self):
         tid = self.insert_open_item("anvil")
-        cid = self.verb("chain_put", name="Alpha")["id"]
+        cid = self.verb("chain_put", name="Alpha")["chain_id"]
         self.verb("blade_insert", chain=cid, text="first line")
         self.verb("reblade_put", src=cid, dst=tid, kind="see")
         for r in self.sidecar_history_rows():
@@ -587,7 +587,7 @@ class SystemLogs(QatenaTestCase):
         # (SPEC 3.17 "Timeline access"), ordered by the request's first
         # history_ordinal (emission order); a bare conn (no sidecar) has an
         # EMPTY space (the mirror must stay 1:1)
-        cid = self.verb("chain_put", name="The Forge")["id"]
+        cid = self.verb("chain_put", name="The Forge")["chain_id"]
         res = self.verb("list", space="log", filter={"uuid": cid})
         self.assertEqual(res["count"], 1)
         item = res["items"][0]

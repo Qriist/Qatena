@@ -370,21 +370,21 @@ class StressBijection(unittest.TestCase):
         -> {"rulings"?} (host-side array); batch -> {"ops": [...]} aligned
         to the op order (recursed in order to preserve feed order). The
         host-side `rulings` arrays (chain_put / blade_insert / open_item
-        put) each carry [{"id", "name"}] for every upserted entry."""
+        put) each carry [{"ruling_id", "name"}] for every upserted entry."""
         if verb == "batch":
             for o, sub in zip(args["ops"], res["ops"]):
                 self._capture_created(o["op"], o.get("args") or {}, sub)
             return
         if verb == "chain_put":
-            self._reg_add(self.chain_reg, res["id"])
+            self._reg_add(self.chain_reg, res["chain_id"])
         elif verb == "chain_split":
-            self._reg_add(self.chain_reg, res["new"]["id"])
+            self._reg_add(self.chain_reg, res["new"]["chain_id"])
         elif verb == "blade_insert":
-            self._reg_add(self.blade_reg, res["blade"]["id"])
-        elif verb == "ruling" and "id" in res:
-            self._reg_add(self.ruling_reg, res["id"])
+            self._reg_add(self.blade_reg, res["blade"]["blade_id"])
+        elif verb == "ruling" and "ruling_id" in res:
+            self._reg_add(self.ruling_reg, res["ruling_id"])
         for r in res.get("rulings") or ():
-            self._reg_add(self.ruling_reg, r["id"])
+            self._reg_add(self.ruling_reg, r["ruling_id"])
 
     # the snapshot reads vReblades (the `v<Table>` view convention, user
     # ruling 2026-12-19): the view denormalizes the row's ordinal back to
@@ -596,7 +596,7 @@ class StressBijection(unittest.TestCase):
             op_tok = f"ruling / {oa.get('action')}"
             for r in rows:  # emission order: the first of the op's own
                 if r["op"] == op_tok and (  # family token is its anchor
-                        "id" not in oa or r["subject_uuid"] == oa["id"]):
+                        "ruling_id" not in oa or r["subject_uuid"] == oa["ruling_id"]):
                     return r["history_ordinal"]
         for r in rows:  # emission order: the first match is the op's
             # (visit 5: the blade tokens' value slots carry the stamp
@@ -606,10 +606,10 @@ class StressBijection(unittest.TestCase):
             if ov == "blade_insert" and r["op"] == "blade / insert":
                 return r["history_ordinal"]
             if ov == "blade_move" and r["op"] == "blade / move" \
-                    and r["subject_uuid"] == oa["id"]:
+                    and r["subject_uuid"] == oa["blade_id"]:
                 return r["history_ordinal"]
             if ov == "blade_delete" and r["op"] == "blade / delete" \
-                    and r["subject_uuid"] == oa["id"]:
+                    and r["subject_uuid"] == oa["blade_id"]:
                 return r["history_ordinal"]
             if ov == "chain_split" and r["op"] == "chain / split" \
                     and r["field"] == "[PHASE 2][COMPLETE]":  # Phase 2: the split driver's value slots carry the COMPLETE stamp (confirmed by the user 2026-12-06; the placeholder field no longer rides the row)
@@ -762,12 +762,12 @@ class StressBijection(unittest.TestCase):
                         mod_count -= 1
                 elif ov == "blade_delete":
                     for k in [k for k in removed["reblades"]
-                              if k[0] == oa["id"]]:
+                              if k[0] == oa["blade_id"]]:
                         removed["reblades"].remove(k)
                         mod_count -= 1
                 elif ov == "chain_delete":
-                    if "id" in oa:
-                        dcid = oa["id"]
+                    if "chain_id" in oa:
+                        dcid = oa["chain_id"]
                     else:  # name-addressed: the sole removed header
                         self.assertEqual(len(removed["chains"]), 1)
                         dcid = removed["chains"][0][0]
@@ -787,8 +787,8 @@ class StressBijection(unittest.TestCase):
                         removed["reblades"].remove(k)
                         mod_count -= 1
                 elif ov == "open_item" and oa.get("action") == "delete":
-                    if "id" in oa:
-                        oid = oa["id"]
+                    if "open_item_id" in oa:
+                        oid = oa["open_item_id"]
                     else:  # name-addressed: the sole removed item
                         self.assertEqual(len(removed["open_items"]), 1)
                         oid = removed["open_items"][0][0]
@@ -818,7 +818,7 @@ class StressBijection(unittest.TestCase):
                     # src = the blade this op wrote (disk-only, ruled
                     # 2026-12-02 -- replay re-fires the blade write)
                     if ov == "blade_edit":
-                        written = {oa["id"]}
+                        written = {oa["blade_id"]}
                     else:  # the blade(s) inserted into this op's chain
                         written = {k[0] for k in added["blades"]
                                    if post_t["blades"][k][1]
@@ -958,20 +958,20 @@ class StressBijection(unittest.TestCase):
                         before = work.setdefault(c, [])
                         idx = _idx(oa, len(before))
                         new_bid = (op_res[pos_i] if op_res else res
-                                   )["blade"]["id"]
+                                   )["blade"]["blade_id"]
                         work[c] = before[:idx] + [new_bid] + before[idx:]
                         sim_expect[pos_i] = (
                             {c: list(work[c])} if idx < len(before) else {})
                     elif ov == "blade_delete":
-                        c = _chain_of(oa["id"])
+                        c = _chain_of(oa["blade_id"])
                         before = work[c]
-                        at_tail = before.index(oa["id"]) == len(before) - 1
-                        work[c] = [b for b in before if b != oa["id"]]
+                        at_tail = before.index(oa["blade_id"]) == len(before) - 1
+                        work[c] = [b for b in before if b != oa["blade_id"]]
                         sim_expect[pos_i] = (
                             {} if at_tail or not work[c]
                             else {c: list(work[c])})
                     elif ov == "blade_move":
-                        bid = oa["id"]
+                        bid = oa["blade_id"]
                         src = _chain_of(bid)
                         dst = oa.get("to_chain")
                         if dst is None or dst == src:
@@ -1312,13 +1312,13 @@ class StressBijection(unittest.TestCase):
         alpha = self._q(
             "SELECT chain_id FROM vChains WHERE chain_name = 'Stress Alpha'")["chain_id"]
         self._write("S3 chain_put rename", "chain_put",
-                    {"id": alpha, "name": "Stress Alpha Renamed"},
+                    {"chain_id": alpha, "name": "Stress Alpha Renamed"},
                     {"touched": []})
         self._write("S4 chain_put no-op (zero-event)", "chain_put",
-                    {"id": alpha}, {"touched": []})
+                    {"chain_id": alpha}, {"touched": []})
         self._write("S5 chain_put no-op (intentions all mapped, zero-event)",
                     "chain_put",
-                    {"id": alpha,
+                    {"chain_id": alpha,
                      "intentions": [{"name": n} for n in ints]},
                     {"touched": []})
 
@@ -1394,30 +1394,30 @@ class StressBijection(unittest.TestCase):
                          (self._first_chain(),))["chain_name"]
         self._write("S14 blade_edit (new text: refs minted, stale died)",
                     "blade_edit",
-                    {"id": b14,
+                    {"blade_id": b14,
                      "text": f"the {target} again {self._next_nonce()}"},
                     {})
         b15 = self._q("SELECT blade_id, blade_body FROM vBlades WHERE blade_id = ?",
                       (self._first_blade(),))
         self._write("S15 blade_edit identical text (zero-event)",
-                    "blade_edit", {"id": b15["blade_id"], "text": b15["blade_body"]}, {})
+                    "blade_edit", {"blade_id": b15["blade_id"], "text": b15["blade_body"]}, {})
         src = self._chain_with(2)
         dst = self._other_chain(src)
         bid16 = self._orders(src)[0]
         self._write("S16 blade_move cross-chain", "blade_move",
-                    {"id": bid16, "to_chain": dst, "index": 0},
+                    {"blade_id": bid16, "to_chain": dst, "index": 0},
                     {"touched": [src, dst]})
         src = self._chain_with(3)
         o = self._orders(src)
         self._write("S17 blade_move same-chain (O1 row + snapshot)",
                     "blade_move",
-                    {"id": o[-1], "to_chain": src, "index": 0},
+                    {"blade_id": o[-1], "to_chain": src, "index": 0},
                     {"same_chain": True, "touched": [src]})
         src = self._chain_with(3)
         o = self._orders(src)
         self._write("S18 blade_move same-chain positionally identical "
                     "(true no-op: zero-event)", "blade_move",
-                    {"id": o[1], "to_chain": src, "index": 1},
+                    {"blade_id": o[1], "to_chain": src, "index": 1},
                     {"same_chain": True, "touched": [src]})
         counts = self._chain_counts()
         one = None
@@ -1431,7 +1431,7 @@ class StressBijection(unittest.TestCase):
         dst = self._other_chain(src)
         self._write("S19 blade_move cross-chain emptying the source",
                     "blade_move",
-                    {"id": bid19, "to_chain": dst, "index": 0},
+                    {"blade_id": bid19, "to_chain": dst, "index": 0},
                     {"touched": [src, dst]})
         rb_srcs = {r["src_uuid"] for r in self.main.execute(
             "SELECT src_uuid FROM vReblades")}
@@ -1448,7 +1448,7 @@ class StressBijection(unittest.TestCase):
                     {"src": b20["blade_id"], "dst": c20, "kind": "source",
                      "note": "stress"}, {})
         self._write("S20b blade_delete (outgoing reblade dies)",
-                    "blade_delete", {"id": b20["blade_id"]},
+                    "blade_delete", {"blade_id": b20["blade_id"]},
                     {"touched": [b20["chain_id"]]})
 
         # -- splits / merges / deletes -------------------------------------
@@ -1534,7 +1534,7 @@ class StressBijection(unittest.TestCase):
                     "chain)", "reblade_put",
                     {"src": cbd, "dst": tgt4, "kind": "conflict"}, {})
         self._write("S26 chain_delete (header + blades + map + outgoing "
-                    "reblades)", "chain_delete", {"id": cdel},
+                    "reblades)", "chain_delete", {"chain_id": cdel},
                     {"touched": [cdel]})
         # -- reblade lifecycle (self-sufficient: the earlier steps' reblades
         # were consumed by the cascade deletes above; a fresh add -> dup ->
@@ -1595,7 +1595,7 @@ class StressBijection(unittest.TestCase):
             "SELECT ruling_id FROM vRulings WHERE ruling_name = 'Stress Ruling One'")["ruling_id"]
         self._write("R4 ruling put (gained parent: O1 row + slot)",
                     "ruling",
-                    {"action": "put", "id": r1,
+                    {"action": "put", "ruling_id": r1,
                      "parents": [rpar1, rpar2, rpar3]},
                     {"r_touched": [rpar3]})
         r4p1 = self._chain_with(1)
@@ -1607,11 +1607,11 @@ class StressBijection(unittest.TestCase):
         r4 = self._q(
             "SELECT ruling_id FROM vRulings WHERE ruling_name = 'Stress Ruling Two'")["ruling_id"]
         self._write("R6 ruling detach (one of two: no rescue)", "ruling",
-                    {"action": "detach", "id": r4, "parents": [r4p1]},
+                    {"action": "detach", "ruling_id": r4, "parents": [r4p1]},
                     {"r_touched": [r4p1]})
         self._write("R7 ruling detach (the last parent: fresh-pen rescue)",
                     "ruling",
-                    {"action": "detach", "id": r4, "parents": [r4p2]},
+                    {"action": "detach", "ruling_id": r4, "parents": [r4p2]},
                     {"r_touched": [r4p2, "__pen__"]})
         pen = self._q(
             "SELECT intention_id FROM vIntentions "
@@ -1620,7 +1620,7 @@ class StressBijection(unittest.TestCase):
         with self.subTest("R8 the ruling guard refusals + the reblade "
                           "closure refuse and deflect"):
             res, is_err = server._call_routed(self._tmp, "ruling", {
-                "action": "detach", "id": r4, "parents": [pen],
+                "action": "detach", "ruling_id": r4, "parents": [pen],
                 "vambrace": self._key})
             self.assertTrue(is_err, res)
             self.assertEqual(res["error"]["code"], "not_empty")
@@ -1668,7 +1668,7 @@ class StressBijection(unittest.TestCase):
                 [pen])
         self._write("R9 ruling delete force1 (the sole death gate; the "
                     "pen ends empty: zero snapshot rows)", "ruling",
-                    {"action": "delete", "id": r4, "force1": True},
+                    {"action": "delete", "ruling_id": r4, "force1": True},
                     {"r_touched": [pen]})
         # the cascade kills: the trigger set is EXACTLY the three delete
         # verbs (each one reports killed_rulings)
@@ -1678,7 +1678,7 @@ class StressBijection(unittest.TestCase):
                      "parents": [rk1]},
                     {"r_touched": [rk1]})
         self._write("R11 chain_delete (cascade-kills the child ruling)",
-                    "chain_delete", {"id": rk1}, {"touched": [rk1]})
+                    "chain_delete", {"chain_id": rk1}, {"touched": [rk1]})
         rk2 = self._chain_with(1)
         rb1 = self._orders(rk2)[0]
         self._write("R12 ruling put (under a blade)", "ruling",
@@ -1686,7 +1686,7 @@ class StressBijection(unittest.TestCase):
                      "parents": [rb1]},
                     {"r_touched": [rb1]})
         self._write("R13 blade_delete (cascade-kills the child ruling)",
-                    "blade_delete", {"id": rb1},
+                    "blade_delete", {"blade_id": rb1},
                     {"touched": [rk2]})
         rk3 = self._q(
             "SELECT open_item_id FROM vOpen_items ORDER BY open_item_name LIMIT 1")["open_item_id"]
@@ -1695,7 +1695,7 @@ class StressBijection(unittest.TestCase):
                      "parents": [rk3]},
                     {"r_touched": [rk3]})
         self._write("R15 open_item delete (cascade-kills the child ruling)",
-                    "open_item", {"action": "delete", "id": rk3}, {})
+                    "open_item", {"action": "delete", "open_item_id": rk3}, {})
         # the ruling-bearing split: clone (default) + move + stay
         sp = self._chain_with(2)
         sp2 = self._other_chain(sp)
@@ -1771,7 +1771,7 @@ class StressBijection(unittest.TestCase):
                         {"op": "blade_insert",
                          "args": {"chain": bc, "text": txt()}},
                         {"op": "blade_move",
-                         "args": {"id": o[0], "to_chain": bc, "index": 2}},
+                         "args": {"blade_id": o[0], "to_chain": bc, "index": 2}},
                         {"op": "reblade_delete",
                          "args": {"src": o[0], "dst": bc3,
                                   "kind": "part-of"}},
@@ -1810,7 +1810,7 @@ class StressBijection(unittest.TestCase):
             bad_src = self._chain_with(1)
             bad = self._orders(bad_src)[0]
             res, is_err = server._call_routed(self._tmp, "blade_move", {
-                "id": bad, "to_chain": self._other_chain(bad_src),
+                "blade_id": bad, "to_chain": self._other_chain(bad_src),
                 "index": 999999, "vambrace": self._key})
             self.assertTrue(is_err, res)
             self.assertEqual(res["error"]["code"], "invalid_index")
@@ -1841,14 +1841,14 @@ class StressBijection(unittest.TestCase):
             elif action == "edit":
                 b = self._first_blade()
                 self._write(f"T{i:02d} random blade_edit", "blade_edit",
-                            {"id": b, "text": txt()}, {})
+                            {"blade_id": b, "text": txt()}, {})
             elif action == "move_cross":
                 s = self._chain_with(2)
                 d = self._other_chain(s)
                 o = self._orders(s)
                 self._write(f"T{i:02d} random blade_move cross-chain",
                             "blade_move",
-                            {"id": o[rng.randrange(len(o))], "to_chain": d,
+                            {"blade_id": o[rng.randrange(len(o))], "to_chain": d,
                              "index": rng.randint(0, len(self._orders(d)))},
                             {"touched": [s, d]})
             elif action == "move_same":
@@ -1856,7 +1856,7 @@ class StressBijection(unittest.TestCase):
                 o = self._orders(s)
                 self._write(f"T{i:02d} random blade_move same-chain",
                             "blade_move",
-                            {"id": o[rng.randrange(len(o))], "to_chain": s,
+                            {"blade_id": o[rng.randrange(len(o))], "to_chain": s,
                              "index": rng.randrange(len(o) - 1)},
                             {"same_chain": True, "touched": [s]})
             elif action == "delete":
@@ -1864,7 +1864,7 @@ class StressBijection(unittest.TestCase):
                 bchain = self._q("SELECT chain_id FROM vBlades "
                                  "WHERE blade_id = ?", (b,))["chain_id"]
                 self._write(f"T{i:02d} random blade_delete", "blade_delete",
-                            {"id": b}, {"touched": [bchain]})
+                            {"blade_id": b}, {"touched": [bchain]})
             elif action == "reblade_put":
                 s = self._first_blade()
                 d = self._first_chain()
@@ -1885,7 +1885,7 @@ class StressBijection(unittest.TestCase):
             elif action == "chain_put_noop":
                 c = self._first_chain()
                 self._write(f"T{i:02d} random chain_put no-op", "chain_put",
-                            {"id": c}, {"touched": []})
+                            {"chain_id": c}, {"touched": []})
             elif action == "oi_put":
                 # read through vOpen_items (the `v<Table>` view convention):
                 # the state slot stays VALUE-shaped (denormalized register text)
@@ -1947,7 +1947,7 @@ class StressBijection(unittest.TestCase):
                         f"T{i:02d} random ruling detach "
                         f"({'rescue: sole parent' if rescue else 'no rescue'})",
                         "ruling",
-                        {"action": "detach", "id": rr["ruling_id"],
+                        {"action": "detach", "ruling_id": rr["ruling_id"],
                          "parents": [rr["parent_id"]]},
                         {"r_touched": [rr["parent_id"]]
                          + (["__pen__"] if rescue else [])})
@@ -1992,7 +1992,7 @@ class StressBijection(unittest.TestCase):
                         f"T{i:02d} random ruling delete force1 (sole "
                         f"parent: the gate kills)",
                         "ruling",
-                        {"action": "delete", "id": rr["ruling_id"],
+                        {"action": "delete", "ruling_id": rr["ruling_id"],
                          "force1": True},
                         {"r_touched": [rr["parent_id"]]})
                     self.assertFalse(
@@ -2013,7 +2013,7 @@ class StressBijection(unittest.TestCase):
                                        (rr["ruling_id"],))]
                         res, is_err = server._call_routed(
                             self._tmp, "ruling", {
-                                "action": "delete", "id": rr["ruling_id"],
+                                "action": "delete", "ruling_id": rr["ruling_id"],
                                 "force1": True, "vambrace": self._key})
                         self.assertTrue(is_err, res)
                         self.assertEqual(

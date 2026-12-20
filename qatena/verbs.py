@@ -186,7 +186,7 @@ def _reblade_dict(row):
 
 def _ordered_blades(conn, chain_id):
     return conn.execute(
-        "SELECT w.uuid AS id, b.blade_body AS text, o.blade_pos AS pos "
+        "SELECT w.uuid AS blade_id, b.blade_body AS text, o.blade_pos AS pos "
         "FROM blades b "
         "JOIN blade_order o ON o.chain_uuid_ordinal = b.chain_uuid_ordinal AND o.blade_uuid_ordinal = b.blade_uuid_ordinal "
         "JOIN uuids w ON w.uuid_ordinal = b.blade_uuid_ordinal "
@@ -225,13 +225,13 @@ def _intention_names(conn, chain_id):
 def _chain_composite(conn, chain_id):
     h = conn.execute("SELECT c.*, u.uuid AS chain_id FROM chains c JOIN uuids u ON u.uuid_ordinal = c.chain_uuid_ordinal WHERE c.chain_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (chain_id,)).fetchone()
     return {
-        "id": h["chain_id"],
+        "chain_id": h["chain_id"],
         "name": h["chain_name"],
         "created": ns_to_iso(h["created"]),
         "updated": ns_to_iso(h["updated"]),
         "intentions": _intention_names(conn, chain_id),
         "blades": [
-            {"id": b["id"], "pos": b["pos"], "text": b["text"]}
+            {"blade_id": b["blade_id"], "pos": b["pos"], "text": b["text"]}
             for b in _ordered_blades(conn, chain_id)
         ],
     }
@@ -1169,15 +1169,15 @@ def _h_chain_put(conn, args, tx):
     if name is not None:
         _need_str(name, "name")
     intentions = args.get("intentions")
-    i = args.get("id")
+    i = args.get("chain_id")
     if i is not None and not isinstance(i, str):
-        raise VerbError("validation_failed", "id must be a uuid string")
+        raise VerbError("validation_failed", "chain_id must be a uuid string")
     row = None
     if i:
         row = conn.execute("SELECT c.*, u.uuid AS chain_id FROM chains c JOIN uuids u ON u.uuid_ordinal = c.chain_uuid_ordinal WHERE c.chain_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (i,)).fetchone()
         if row is None:
             raise VerbError("not_found", f"chain {i} not found")
-        # SPEC 3.1: renames are chain_put(id, new name) — a name that differs
+        # SPEC 3.1: renames are chain_put(chain_id, new name) — a name that differs
         # from the resolved name is a rename, not a validation failure.
     elif name is not None:
         row = conn.execute("SELECT c.*, u.uuid AS chain_id FROM chains c JOIN uuids u ON u.uuid_ordinal = c.chain_uuid_ordinal WHERE c.chain_name = ?", (name,)).fetchone()
@@ -1263,9 +1263,9 @@ def _h_chain_delete(conn, args, tx):
     from verb + subject + state (rewinds cut at write_id boundaries).
     The cascade DELETEs run as before; incoming reblades are preserved
     and carry no rows."""
-    row = _find_chain(conn, args, "id", "name")
+    row = _find_chain(conn, args, "chain_id", "name")
     if row is None:
-        raise VerbError("not_found", "chain not found (id or name required)")
+        raise VerbError("not_found", "chain not found (chain_id or name required)")
     cid, cname = row["chain_id"], row["chain_name"]
     incoming = conn.execute(
         "SELECT s.uuid AS src_uuid, d.uuid AS dst_uuid, r.note, r.created, k.reblade_kind AS kind FROM reblades r "
@@ -1316,7 +1316,7 @@ def _h_chain_split(conn, args, tx):
     dup = conn.execute("SELECT u.uuid AS chain_id FROM chains c JOIN uuids u ON u.uuid_ordinal = c.chain_uuid_ordinal WHERE c.chain_name = ?", (name,)).fetchone()
     if dup is not None:
         raise VerbError("duplicate_name", f"chain name {name!r} is taken (id {dup['chain_id']})")
-    by_id = {b["id"]: b for b in _ordered_blades(conn, sid)}
+    by_id = {b["blade_id"]: b for b in _ordered_blades(conn, sid)}
     moved = []
     for bid in blades_arg:
         if not isinstance(bid, str) or bid not in by_id:
@@ -1491,7 +1491,7 @@ def _h_chain_split(conn, args, tx):
                     mint_name_refs(conn, bid, exact, tx.now,
                                    _kind_ordinal(conn, "name-ref"),
                                    _main_uuid_ordinal)
-    _rebuild_order(conn, sid, [b["id"] for b in by_id.values() if b["id"] not in moved_set])
+    _rebuild_order(conn, sid, [b["blade_id"] for b in by_id.values() if b["blade_id"] not in moved_set])
     _rebuild_order(conn, nid, moved)
     # the post-verb slot lists of both touched chains (the source may end
     # EMPTY -> zero rows for it; the new chain is never empty: >=1 blade)
@@ -1546,8 +1546,8 @@ def _h_chain_merge(conn, args, tx):
     # history row; the family payload rides historical_chain_merges so
     # replay can re-fire the verb with `into` recovered.
     tx.families[idx] = (vid,)
-    vid_ids = [b["id"] for b in _ordered_blades(conn, vid)]
-    did_ids = [b["id"] for b in _ordered_blades(conn, did)]
+    vid_ids = [b["blade_id"] for b in _ordered_blades(conn, vid)]
+    did_ids = [b["blade_id"] for b in _ordered_blades(conn, did)]
     for bid in did_ids:  # appended in the dissolved chain's order
         # (the travel is a derived consequence -- NO rows, ruled 2026-12-02)
         conn.execute(
@@ -1723,7 +1723,7 @@ def _h_blade_insert(conn, args, tx):
     # walk 1 pass 2: the body rides historical_freeform as a verb-aware
     # ordinal (the reblade pass's note_ordinal precedent)
     tx.families[idx] = (cid, bid, _freeform_ordinal(conn, text), int(reordered))
-    ids = [b["id"] for b in ordered]
+    ids = [b["blade_id"] for b in ordered]
     if reordered:
         ids.insert(index, bid)
         _rebuild_order(conn, cid, ids)
@@ -1742,7 +1742,7 @@ def _h_blade_insert(conn, args, tx):
     # ride-alongs FOLLOW the blade's primary row (array order); the
     # default block anchor (the primary) tags the host's slot snapshot.
     out = {
-        "blade": {"id": bid, "pos": index, "text": text, "chain_id": cid},
+        "blade": {"blade_id": bid, "pos": index, "text": text, "chain_id": cid},
         "minted": minted,
         "candidates": candidates,
     }
@@ -1752,9 +1752,9 @@ def _h_blade_insert(conn, args, tx):
 
 
 def _h_blade_edit(conn, args, tx):
-    bid = args.get("id")
+    bid = args.get("blade_id")
     if not isinstance(bid, str) or not bid:
-        raise VerbError("validation_failed", "id is required (blade uuid)")
+        raise VerbError("validation_failed", "blade_id is required")
     row = conn.execute("SELECT b.*, u.uuid AS chain_id FROM blades b JOIN uuids u ON u.uuid_ordinal = b.chain_uuid_ordinal WHERE b.blade_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (bid,)).fetchone()
     if row is None:
         raise VerbError("not_found", f"blade {bid} not found")
@@ -1820,7 +1820,7 @@ def _h_blade_edit(conn, args, tx):
         "AND blade_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (cid, bid)
     ).fetchone()["blade_pos"]
     return {
-        "blade": {"id": bid, "pos": pos, "text": text, "chain_id": cid},
+        "blade": {"blade_id": bid, "pos": pos, "text": text, "chain_id": cid},
         "minted": minted,
         "deleted": deleted,
         "candidates": candidates,
@@ -1828,9 +1828,9 @@ def _h_blade_edit(conn, args, tx):
 
 
 def _h_blade_move(conn, args, tx):
-    bid = args.get("id")
+    bid = args.get("blade_id")
     if not isinstance(bid, str) or not bid:
-        raise VerbError("validation_failed", "id is required (blade uuid)")
+        raise VerbError("validation_failed", "blade_id is required")
     row = conn.execute("SELECT b.*, u.uuid AS chain_id FROM blades b JOIN uuids u ON u.uuid_ordinal = b.chain_uuid_ordinal WHERE b.blade_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (bid,)).fetchone()
     if row is None:
         raise VerbError("not_found", f"blade {bid} not found")
@@ -1842,7 +1842,7 @@ def _h_blade_move(conn, args, tx):
         dst_cid = _resolve_chain_ref(conn, to)["chain_id"]
     index = _check_index(args.get("index"), "index")
     if dst_cid == src_cid:
-        limit = len([b for b in _ordered_blades(conn, src_cid) if b["id"] != bid])
+        limit = len([b for b in _ordered_blades(conn, src_cid) if b["blade_id"] != bid])
     else:
         limit = len(_ordered_blades(conn, dst_cid))
     if index is None:
@@ -1852,8 +1852,8 @@ def _h_blade_move(conn, args, tx):
             "invalid_index",
             f"index {index} out of range: destination has {limit} blades after removal (valid 0..{limit})",
         )
-    pre_dst = [b["id"] for b in _ordered_blades(conn, dst_cid)]
-    pre_src = [b["id"] for b in _ordered_blades(conn, src_cid)]
+    pre_dst = [b["blade_id"] for b in _ordered_blades(conn, dst_cid)]
+    pre_src = [b["blade_id"] for b in _ordered_blades(conn, src_cid)]
     if dst_cid == src_cid and index == pre_src.index(bid):
         # true no-op (2026-12-01 ruling): the blade is already at its
         # destination -- the normalized index already encodes the
@@ -1862,7 +1862,7 @@ def _h_blade_move(conn, args, tx):
         # no timestamp bumps. The zero-event shape of the no-op
         # chain_put / identical-text blade_edit: the write_id stays
         # minted-but-unrecorded and is returned by _run_write.
-        return {"blade": {"id": bid, "pos": index, "text": row["blade_body"],
+        return {"blade": {"blade_id": bid, "pos": index, "text": row["blade_body"],
                           "chain_id": dst_cid}}
     if dst_cid != src_cid:
         conn.execute(
@@ -1873,8 +1873,8 @@ def _h_blade_move(conn, args, tx):
         # the travel: the blade row's `chain` field claims the move
         idx = len(tx.revisions)
         _rev(tx, bid, "chain", src_cid, dst_cid, op=_op_token("blade_move"))
-        src_ids = [b["id"] for b in _ordered_blades(conn, src_cid)]
-        dst_ids = [b["id"] for b in _ordered_blades(conn, dst_cid)]
+        src_ids = [b["blade_id"] for b in _ordered_blades(conn, src_cid)]
+        dst_ids = [b["blade_id"] for b in _ordered_blades(conn, dst_cid)]
         conn.execute("UPDATE chains SET updated = ? WHERE chain_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (tx.now, src_cid))
         # Shift gate (visit 5, ruled 2026-12-07), per side: the source
         # shifts only when the blade departs from NOT its tail (the
@@ -1937,7 +1937,7 @@ def _h_blade_move(conn, args, tx):
             (dst_cid,))]
         if post != pre_dst:
             tx.snapshot_order(conn, [dst_cid])
-    return {"blade": {"id": bid, "pos": index, "text": row["blade_body"], "chain_id": dst_cid}}
+    return {"blade": {"blade_id": bid, "pos": index, "text": row["blade_body"], "chain_id": dst_cid}}
 
 
 def _h_blade_delete(conn, args, tx):
@@ -1948,9 +1948,9 @@ def _h_blade_delete(conn, args, tx):
     from verb + subject + state (rewinds cut at write_id boundaries).
     The cascade DELETE runs as before; incoming reblades are preserved
     and reported, no rows."""
-    bid = args.get("id")
+    bid = args.get("blade_id")
     if not isinstance(bid, str) or not bid:
-        raise VerbError("validation_failed", "id is required (blade uuid)")
+        raise VerbError("validation_failed", "blade_id is required")
     row = conn.execute("SELECT b.*, u.uuid AS chain_id FROM blades b JOIN uuids u ON u.uuid_ordinal = b.chain_uuid_ordinal WHERE b.blade_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (bid,)).fetchone()
     if row is None:
         raise VerbError("not_found", f"blade {bid} not found")
@@ -1987,7 +1987,7 @@ def _h_blade_delete(conn, args, tx):
     # dying text rides historical_freeform as a verb-aware ordinal.
     tx.families[idx] = (cid, bid, _freeform_ordinal(conn, row["blade_body"]),
                         int(reordered))
-    remaining = [b["id"] for b in _ordered_blades(conn, cid)]
+    remaining = [b["blade_id"] for b in _ordered_blades(conn, cid)]
     if reordered:
         _rebuild_order(conn, cid, remaining)
     else:
@@ -2515,7 +2515,7 @@ def _oi_render(conn, row):
                 "SELECT open_item_state FROM open_item_states "
                 "WHERE open_item_state_ordinal = ?", (v,)).fetchone()[0]
             continue
-        out[{"open_item_id": "id", "open_item_name": "name",
+        out[{"open_item_name": "name",
           "open_item_body": "text"}.get(k, k)] = (
             ns_to_iso(v) if k in ("created", "updated") else v)
     return out
@@ -2525,7 +2525,7 @@ def _h_open_item(conn, args, tx):
     """open_item: the single action-driven write verb for the open_item space.
 
     put = create-or-update (presence-masked, idempotent by name, hard
-    nameless guard); delete = by id or name, incoming reblades reported.
+    nameless guard); delete = by open_item_id or name, incoming reblades reported.
     """
     action = args.get("action")
     if action not in ("put", "delete"):
@@ -2553,11 +2553,11 @@ def _h_open_item_put(conn, args, tx):
             raise VerbError("validation_failed", "name must be a string")
         if not name:
             name = None  # hard guard: an empty name is a missing name
-    i = args.get("id")
+    i = args.get("open_item_id")
     if i is not None and (not isinstance(i, str) or not _UUID_RE.match(i)):
-        raise VerbError("validation_failed", "id must be a uuid string")
+        raise VerbError("validation_failed", "open_item_id must be a uuid string")
     if name is None and i is None:
-        raise VerbError("validation_failed", "open_item put requires id or name")
+        raise VerbError("validation_failed", "open_item put requires open_item_id or name")
 
     row = None
     if i is not None:
@@ -2566,7 +2566,7 @@ def _h_open_item_put(conn, args, tx):
             # hard guard: an id that does not resolve to an open item is
             # rejected, with or without a name (creation needs a non-empty
             # name; an id-addressed put never mints).
-            raise VerbError("not_found", f"id {i} does not resolve to an open item")
+            raise VerbError("not_found", f"open_item_id {i} does not resolve to an open item")
     elif name is not None:
         row = conn.execute("SELECT o.*, u.uuid AS open_item_id FROM open_items o JOIN uuids u ON u.uuid_ordinal = o.open_item_uuid_ordinal WHERE o.open_item_name = ?", (name,)).fetchone()
 
@@ -2671,12 +2671,12 @@ def _h_open_item_put(conn, args, tx):
 
 
 def _find_open_item(conn, args):
-    """open_item delete addressing: id takes precedence (as _find_chain)."""
-    i = args.get("id")
+    """open_item delete addressing: open_item_id takes precedence (as _find_chain)."""
+    i = args.get("open_item_id")
     n = args.get("name")
     if i is not None:
         if not isinstance(i, str) or not _UUID_RE.match(i):
-            raise VerbError("validation_failed", "id must be a uuid string")
+            raise VerbError("validation_failed", "open_item_id must be a uuid string")
         row = conn.execute("SELECT o.*, u.uuid AS open_item_id FROM open_items o JOIN uuids u ON u.uuid_ordinal = o.open_item_uuid_ordinal WHERE o.open_item_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (i,)).fetchone()
         if row is None:
             raise VerbError("not_found", f"open item {i} not found")
@@ -2694,7 +2694,7 @@ def _find_open_item(conn, args):
         if row is None:
             raise VerbError("not_found", f"open item {n!r} not found")
         return row
-    raise VerbError("not_found", "open_item delete requires id or name")
+    raise VerbError("not_found", "open_item delete requires open_item_id or name")
 
 
 def _h_open_item_delete(conn, args, tx):
@@ -2726,7 +2726,7 @@ def _h_open_item_delete(conn, args, tx):
     # state).
     _rev(tx, oid, "name", oname, None)
     return (
-        {"id": oid, "name": oname, "incoming": [_reblade_dict(r) for r in incoming],
+        {"open_item_id": oid, "name": oname, "incoming": [_reblade_dict(r) for r in incoming],
          "killed_rulings": killed_rulings}
     )
 
@@ -2876,6 +2876,8 @@ def _h_get(conn, args):
         raise VerbError("validation_failed", "id is required")
     if conn.execute("SELECT 1 FROM chains c WHERE c.chain_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (uid,)).fetchone() is not None:
         rec = _chain_composite(conn, uid)
+        # the probe keeps the bare id + names the resolved space (API pass B)
+        rec = {"id": rec.pop("chain_id"), "space": "chain", **rec}
         size = len(rec["blades"])
     else:
         row = conn.execute(
@@ -2887,7 +2889,10 @@ def _h_get(conn, args):
             (uid,),
         ).fetchone()
         if row is not None:
-            rec, size = _bare(row), 1
+            rec = _bare(row)
+            rec = {"id": rec["id"], "space": "blade",
+                   **{k: v for k, v in rec.items() if k != "id"}}
+            size = 1
         else:
             rec, size = None, 0
             for table, idcol in (("intentions", "intention_id"),
@@ -2906,6 +2911,11 @@ def _h_get(conn, args):
                     if idcol != "id":
                         rec = {"id" if k == idcol else k: v
                                for k, v in rec.items()}
+                    space_name = {"intention_id": "intention",
+                                  "open_item_id": "open_item",
+                                  "ruling_id": "ruling"}[idcol]
+                    rec = {"id": rec["id"], "space": space_name,
+                           **{k: v for k, v in rec.items() if k != "id"}}
                     rec, size = rec, 1
                     break
 
@@ -3129,12 +3139,11 @@ def _h_list(conn, args):
             params.append(_like_escaped(str(filt["name_prefix"])) + "%")
 
         def render(r):
-            rec = {"id" if k == "chain_id" else k: v
-                   for k, v in _bare(r).items()}
+            rec = _bare(r)
             rec["intentions"] = _intention_names(conn, r["chain_id"])
             if include_blades:
                 rec["blades"] = [
-                    {"id": b["id"], "pos": b["pos"], "text": b["text"]}
+                    {"blade_id": b["blade_id"], "pos": b["pos"], "text": b["text"]}
                     for b in _ordered_blades(conn, r["chain_id"])
                 ]
             return rec
@@ -3150,8 +3159,7 @@ def _h_list(conn, args):
             params.append(_like_escaped(str(filt["name_prefix"])) + "%")
 
         def render(r):
-            return {"id" if k == "intention_id" else k: v
-                    for k, v in _bare(r).items()}
+            return _bare(r)
     elif space in ("open_item", "ruling"):
         table = {"open_item": "open_items", "ruling": "rulings"}[space]
         # 2026-12-18 naming pass: open_items' storage column renamed
@@ -3199,10 +3207,7 @@ def _h_list(conn, args):
             params.append(_like_escaped(str(filt["name_prefix"])) + "%")
 
         def render(r):
-            idcol = {"open_item": "open_item_id",
-                     "ruling": "ruling_id"}[space]
-            return {"id" if k == idcol else k: v
-                    for k, v in _bare(r).items()}
+            return _bare(r)
     elif space == "deflected_write":
         select = "SELECT * FROM deflected_writes WHERE "
         from_where = "FROM deflected_writes WHERE "
@@ -3455,7 +3460,7 @@ def _h_follow(conn, args):
             "edge_kind": edge_kind,
         }
         if expand and res is not None and res["space"] == "chain":
-            n["blades"] = [b["id"] for b in _ordered_blades(conn, uuid)]
+            n["blades"] = [b["blade_id"] for b in _ordered_blades(conn, uuid)]
         return n
 
     nodes = [_node(start, 0, None)]
@@ -3795,13 +3800,13 @@ def _h_intention(conn, args, tx):
 
 def _find_intention(conn, args):
     """Shared id/name addressing for the non-put intention actions. Both
-    missing is not_found; id takes precedence and must agree with a supplied
+    missing is not_found; intention_id takes precedence and must agree with a supplied
     name (rename is the name-change path, not this guard)."""
-    i = args.get("id")
+    i = args.get("intention_id")
     n = args.get("name")
     if i is not None:
         if not isinstance(i, str):
-            raise VerbError("validation_failed", "id must be a uuid string")
+            raise VerbError("validation_failed", "intention_id must be a uuid string")
         row = conn.execute(
             "SELECT i.*, u.uuid AS intention_id FROM intentions i JOIN uuids u ON u.uuid_ordinal = i.intention_uuid_ordinal WHERE i.intention_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (i,)).fetchone()
         if row is None:
@@ -3820,23 +3825,21 @@ def _find_intention(conn, args):
         if row is None:
             raise VerbError("not_found", f"intention {n!r} not found")
         return row
-    raise VerbError("not_found", "intention requires id or name")
+    raise VerbError("not_found", "intention requires intention_id or name")
 
 
 def _intention_rec(row):
-    """An intention row rendered for responses: the storage columns
-    `intention_id` / `intention_name` re-exposed under the API's `id` /
-    `name` keys (the naming-pass deferred-API convention -- render keys
-    stay, storage columns move)."""
-    return {"id" if k == "intention_id"
-            else "name" if k == "intention_name" else k: v
+    """An intention row rendered for responses: the name column
+    `intention_name` re-exposed under the API's `name` key; `intention_id`
+    renders as-is (the API pass -- type-specific id keys)."""
+    return {"name" if k == "intention_name" else k: v
             for k, v in _bare(row).items()
             if k != "intention_uuid_ordinal"}  # walk 2 pass B: no ordinal leak
 
 
 def _h_intention_put(conn, args, tx):
     """put: open_item-style presence-masked upsert by name. A nameless put
-    can never mint: missing/empty name plus an unresolvable id is
+    can never mint: missing/empty name plus an unresolvable intention_id is
     not_found. The created marker rides the name-addressed response only
     (true fresh mint / false found), as for open_item. no_autolink changes
     only if supplied; the mint default is 0. A no-op put mints nothing
@@ -3848,11 +3851,11 @@ def _h_intention_put(conn, args, tx):
             raise VerbError("validation_failed", "name must be a string")
         if not name:
             name = None
-    i = args.get("id")
+    i = args.get("intention_id")
     if i is not None and not isinstance(i, str):
-        raise VerbError("validation_failed", "id must be a uuid string")
+        raise VerbError("validation_failed", "intention_id must be a uuid string")
     if name is None and i is None:
-        raise VerbError("validation_failed", "intention put requires id or name")
+        raise VerbError("validation_failed", "intention put requires intention_id or name")
     no_autolink = args.get("no_autolink")
     if no_autolink is not None and no_autolink not in (0, 1):
         raise VerbError("validation_failed", f"no_autolink must be 0 or 1, got {no_autolink!r}")
@@ -3862,12 +3865,12 @@ def _h_intention_put(conn, args, tx):
             "SELECT i.*, u.uuid AS intention_id FROM intentions i JOIN uuids u ON u.uuid_ordinal = i.intention_uuid_ordinal WHERE i.intention_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (i,)).fetchone()
         if row is None:
             raise VerbError(
-                "not_found", f"id {i} does not resolve to an intention")
+                "not_found", f"intention_id {i} does not resolve to an intention")
         if name is not None and row["intention_name"].casefold() != name.casefold():
             # an id-addressed put is not a rename: name is the name-change path
             raise VerbError(
                 "validation_failed",
-                f"intention id {i} is named {row['intention_name']!r}, not {name!r}")
+                f"intention_id {i} is named {row['intention_name']!r}, not {name!r}")
     elif name is not None:
         row = conn.execute(
             "SELECT i.*, u.uuid AS intention_id FROM intentions i JOIN uuids u ON u.uuid_ordinal = i.intention_uuid_ordinal WHERE i.intention_name = ?", (name,)).fetchone()
@@ -3927,7 +3930,7 @@ def _h_intention_put(conn, args, tx):
 
 
 def _h_intention_rename(conn, args, tx):
-    """rename: by id or name; new_name required. Case-insensitive collision
+    """rename: by intention_id or name; new_name required. Case-insensitive collision
     with ANOTHER intention is duplicate_name (self excluded). Only the name
     column changes: the membership rows and the no_autolink flag travel
     (membership is keyed by intention id), and a no_autolink=0 intention
@@ -4387,7 +4390,7 @@ def _ruling_response(conn, row, parents, orphaned=None):
                 "SELECT ruling_state FROM ruling_states "
                 "WHERE ruling_state_ordinal = ?", (v,)).fetchone()[0]
             continue
-        out["id" if k == "ruling_id" else ("name" if k == "ruling_name" else ("body" if k == "ruling_body" else k))] = (
+        out[("name" if k == "ruling_name" else ("body" if k == "ruling_body" else k))] = (
             ns_to_iso(v) if k in ("created", "updated") else v)
     out["parents"] = parents
     if orphaned is not None:
@@ -4439,7 +4442,7 @@ def _ruling_cascade(conn, dying_parents):
             conn.execute("DELETE FROM rulings WHERE ruling_uuid_ordinal = "
                          "(SELECT uuid_ordinal FROM uuids WHERE uuid = ?)",
                          (r["ruling_id"],))
-            killed.append({"id": r["ruling_id"], "name": r["ruling_name"]})
+            killed.append({"ruling_id": r["ruling_id"], "name": r["ruling_name"]})
     return killed
 
 
@@ -4520,21 +4523,21 @@ def _host_rulings(conn, tx, host_id, entries):
             _rebuild_ruling_order(
                 conn, host_id, _parent_list(conn, host_id) + [rid])
             touched.append(host_id)
-        out.append({"id": rid, "name": final_name})
+        out.append({"ruling_id": rid, "name": final_name})
     if touched:
         tx.snapshot_ruling_order(conn, touched)
     return out
 
 
 def _find_ruling(conn, args):
-    """Ruling id/name addressing (put + move/detach/delete): id takes
+    """Ruling id/name addressing (put + move/detach/delete): ruling_id takes
     precedence and must agree with a supplied name; both missing is
     not_found."""
-    i = args.get("id")
+    i = args.get("ruling_id")
     n = args.get("name")
     if i is not None:
         if not isinstance(i, str) or not _UUID_RE.match(i):
-            raise VerbError("validation_failed", "id must be a uuid string")
+            raise VerbError("validation_failed", "ruling_id must be a uuid string")
         row = conn.execute(
             "SELECT r.*, g.uuid AS ruling_id FROM rulings r "
             "JOIN uuids g ON g.uuid_ordinal = r.ruling_uuid_ordinal "
@@ -4559,7 +4562,7 @@ def _find_ruling(conn, args):
         if row is None:
             raise VerbError("not_found", f"ruling {n!r} not found")
         return row
-    raise VerbError("not_found", "ruling requires id or name")
+    raise VerbError("not_found", "ruling requires ruling_id or name")
 
 
 def _ruling_family_row(conn, row):
@@ -4627,11 +4630,11 @@ def _h_ruling_put(conn, args, tx):
             raise VerbError("validation_failed", "name must be a string")
         if not name:
             name = None  # hard guard: an empty name is a missing name
-    i = args.get("id")
+    i = args.get("ruling_id")
     if i is not None and not isinstance(i, str):
-        raise VerbError("validation_failed", "id must be a uuid string")
+        raise VerbError("validation_failed", "ruling_id must be a uuid string")
     if name is None and i is None:
-        raise VerbError("validation_failed", "ruling put requires id or name")
+        raise VerbError("validation_failed", "ruling put requires ruling_id or name")
     state = _ruling_check_state(conn, args.get("state"))
     body = args.get("body")
     if body is not None and not isinstance(body, str):
@@ -4645,12 +4648,12 @@ def _h_ruling_put(conn, args, tx):
             "WHERE r.ruling_uuid_ordinal = "
             "(SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (i,)).fetchone()
         if row is None:
-            raise VerbError("not_found", f"id {i} does not resolve to a ruling")
+            raise VerbError("not_found", f"ruling_id {i} does not resolve to a ruling")
         if name is not None and row["ruling_name"].casefold() != name.casefold():
             # an id-addressed put is not a rename: name is the creation key
             raise VerbError(
                 "validation_failed",
-                f"ruling id {i} is named {row['ruling_name']!r}, not {name!r}")
+                f"ruling_id {i} is named {row['ruling_name']!r}, not {name!r}")
     elif name is not None:
         row = conn.execute(
             "SELECT r.*, g.uuid AS ruling_id FROM rulings r "
@@ -4738,7 +4741,7 @@ def _h_ruling_put(conn, args, tx):
                 "SELECT ruling_state FROM ruling_states "
                 "WHERE ruling_state_ordinal = ?", (v,)).fetchone()[0]
         else:
-            out["id" if k == "ruling_id" else ("name" if k == "ruling_name" else ("body" if k == "ruling_body" else k))] = v
+            out[("name" if k == "ruling_name" else ("body" if k == "ruling_body" else k))] = v
     if i is None:
         out["created"] = created
     out["parents"] = _ruling_parents(conn, rid)
@@ -4981,7 +4984,7 @@ def _h_ruling_delete(conn, args, tx):
                 "SELECT ruling_state FROM ruling_states "
                 "WHERE ruling_state_ordinal = ?", (v,)).fetchone()[0]
         else:
-            out["id" if k == "ruling_id" else ("name" if k == "ruling_name" else ("body" if k == "ruling_body" else k))] = v
+            out[("name" if k == "ruling_name" else ("body" if k == "ruling_body" else k))] = v
     out["incoming"] = [_reblade_dict(r) for r in incoming]
     return out
 
