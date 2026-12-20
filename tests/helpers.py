@@ -691,6 +691,41 @@ class QatenaTestCase(unittest.TestCase):
         sql += " ORDER BY f.rowid"
         return [r[0] for r in self.conn.execute(sql, args).fetchall()]
 
+    def ruling_admin_rows(self, history_id=None, write_id=None):
+        """The sidecar's historical_ruling_admin rows as
+        (history_ordinal, write_id, parent_id, extra_id, reordered) in
+        rowid (insertion) order -- the ruling recording redesign's
+        parentage-transfer log (ruled 2026-12-20,
+        scratch/RULING_RECORDING_SPEC.md): parent = the DEPARTING
+        parent (moved-from / detaching), extra = the moved-to parent
+        (move) or None (detach), reordered = the departing parent's gap
+        flag. NOT 1:1 with history rows (a detach fans out to N under
+        one anchor); no history_refs mirror -- outside the full-
+        bijection subject set. Base-table read with registry
+        JOIN-RENDER (the view carries no rowid; ordering by rowid
+        reproduces insertion order)."""
+        if getattr(self, "_sidecar", None) is None:
+            return []
+        sql = ("SELECT f.history_ordinal, w.uuid, p.uuid AS parent_id, "
+               "e.uuid AS extra_id, f.reordered "
+               "FROM hist.historical_ruling_admin f "
+               "JOIN hist.historical_uuids w "
+               "ON w.uuid_ordinal = f.write_uuid_ordinal "
+               "JOIN hist.historical_uuids p "
+               "ON p.uuid_ordinal = f.parent_uuid_ordinal "
+               "LEFT JOIN hist.historical_uuids e "
+               "ON e.uuid_ordinal = f.extra_uuid_ordinal WHERE 1=1")
+        args = []
+        if history_id is not None:
+            sql += " AND f.history_ordinal=?"
+            args.append(history_id)
+        if write_id is not None:
+            sql += " AND w.uuid=?"
+            args.append(write_id)
+        sql += " ORDER BY f.rowid"
+        return [tuple(r) for r in
+                self.conn.execute(sql, args).fetchall()]
+
     def reblades(self, **where):
         # read through vReblades (the `v<Table>` view convention, user
         # ruling 2026-12-19): the view denormalizes the ordinal back to

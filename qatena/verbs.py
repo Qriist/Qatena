@@ -293,7 +293,10 @@ class _Tx:
     block carries the order-snapshot data of its verb instance
     (``snapshots``: (chain_id, [post-verb blade ids]) pairs, post-verb
     slot lists; ``ruling_snapshots``: the (parent_id, [post-verb ruling
-    ids]) twin for the fourth ordering axis) and the offset of its
+    ids]) twin for the fourth ordering axis; ``ruling_placements``: the
+    (anchor_idx, parent_id, ruling_id, pos) placement rows;
+    ``ruling_admin``: the (parent_id, extra_id, reordered) admin rows --
+    the ruling redesign's buffers, landed by _mint_events) and the offset of its
     ANCHOR revision -- the block's first minted history row by default;
     a verb may re-point the anchor (set_anchor) to a later row of its
     own (chain_split anchors the order snapshots on its driver row)."""
@@ -322,7 +325,9 @@ class _Tx:
         self._current = {"start": len(self.revisions),
                          "anchor": len(self.revisions),
                          "snapshots": [],
-                         "ruling_snapshots": []}
+                         "ruling_snapshots": [],
+                         "ruling_admin": [],
+                         "ruling_placements": []}
         self.blocks.append(self._current)
 
     def set_anchor(self):
@@ -363,6 +368,38 @@ class _Tx:
                 "WHERE o.parent_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) "
                 "ORDER BY o.ruling_pos", (pid,))]
             self._current["ruling_snapshots"].append((pid, ids))
+
+    def record_ruling_placement(self, conn, parent_id, rid, anchor_idx=None):
+        """ONE twin row for the ruling's PLACEMENT under a parent (the
+        ruling redesign's put-style twin recording, 2026-12-20: parent +
+        ruling + the ruling's current slot pos under that parent -- NOT
+        the parent's full list). anchor_idx: the block's anchor when
+        None; an explicit revision INDEX (the put's own row / the
+        ride-along's row / the rescue's preemptive put) when the row
+        that leads the reference must anchor it. The slot must already
+        exist (callers record after the edge + slot are minted)."""
+        pos = conn.execute(
+            "SELECT ruling_pos FROM ruling_order o "
+            "WHERE o.parent_uuid_ordinal = "
+            "(SELECT uuid_ordinal FROM uuids WHERE uuid = ?) "
+            "AND o.ruling_uuid_ordinal = "
+            "(SELECT uuid_ordinal FROM uuids WHERE uuid = ?)",
+            (parent_id, rid)).fetchone()
+        if pos is None:
+            return  # no slot: nothing to place (defensive; callers gate)
+        self._current["ruling_placements"].append(
+            (anchor_idx, parent_id, rid, pos["ruling_pos"]))
+
+    def admin_ruling(self, parent_id, extra_id, reordered):
+        """ONE historical_ruling_admin row (the ruling redesign's
+        parentage-transfer log): parent = the DEPARTING parent,
+        extra = the moved-to parent (move) or None (detach), reordered
+        = the departing parent's gap flag. Landed under the block's
+        ANCHOR (move = the move row; detach = the first detach row;
+        the split disposition = the driver) -- admin rows are NOT
+        1:1 with history rows, so they buffer here like the twin
+        instead of riding tx.families."""
+        self._current["ruling_admin"].append((parent_id, extra_id, reordered))
 
 
 def next_history_id(conn):
@@ -412,9 +449,6 @@ def _mint_events(conn, write_id, tx):
     first = next_history_id(conn)
     for i, (op, uuid, field, old, new) in enumerate(tx.revisions, 1):
         hid = first + i - 1
-        raw_field = field  # the real field pre-stamp (the ruling / put
-                           # content-vs-edge routing -- the stamping
-                           # overwrites the value slots below)
         # Phase 2 spin-out stamps (visit 2 on): the stamped ops' value
         # slots carry the stamp INSTEAD of the payload (the payload
         # lives in the op's family table). Visit 1's ops (equip /
@@ -465,15 +499,18 @@ def _mint_events(conn, write_id, tx):
         # blade_uuid_ordinal + blade_body_ordinal -- walk 1 pass 2: the body
         # rides historical_freeform -- + the reordered flag; every
         # claiming row gets exactly one family row, PK 1:1); the ruling family
-        # (visit 7) -- `ruling / put` CONTENT rows (field 'name') ->
-        # historical_rulings (ruling_name / state / ruling_body -- the wide
-        # snapshot); `ruling / put` EDGE rows (field 'ruled-at' -- the
-        # split clones + the rescue parent-gains) AND `ruling / move`
-        # / `ruling / detach` -> historical_reblades (F5 UNIFIED:
-        # kind='ruled-at', dst_uuid_ordinal = the parent endpoint; note_ordinal
-        # carries the OLD parent's uuid (historical_uuids, walk 1 pass 1)
-        # on `ruling / move` rows (ruled 2026-12-18 -- the uniform move
-        # shape), NULL elsewhere);
+        # (the 2026-12-20 recording redesign, scratch/RULING_RECORDING_SPEC.md)
+        # -- `ruling / put` -> historical_rulings ONLY (the wide content
+        # snapshot, minted on the content rows: a fresh put / a body
+        # change / a ride-along mint; a parents-ONLY put sets NO family
+        # payload -- its face rides the twin placement rows instead);
+        # `ruling / move` / `ruling / detach` / `ruling / delete` mint
+        # ZERO family rows (the transfers record into
+        # historical_ruling_admin + the twin reorder sets, landed in
+        # the block loop below); the family is RETIRED from
+        # historical_reblades (the F5-UNIFIED borrowing is superseded --
+        # the table stays reserved for the reblade family's own
+        # non-ruled-at work);
         # `ruling / delete` mints ZERO family rows (the visit-2
         # precedent #5). The pen birth rides the intention family
         # (op `intention / put`).
@@ -556,39 +593,20 @@ def _mint_events(conn, write_id, tx):
                     (hid, hist_ord, family[0],
                      _history_uuid_ordinal(conn, family[1]), family[2]))
             elif op == _op_token("ruling", "put"):
-                # visit 7: the CONTENT rows (field 'name' -- the wide
-                # snapshot) ride historical_rulings; the EDGE rows
-                # (field 'ruled-at' -- the split clones + the rescue
-                # parent-gains) ride historical_reblades (F5 UNIFIED).
-                if raw_field == "name":
-                    conn.execute(
-                        "INSERT INTO hist.historical_rulings "
-                        "(history_ordinal, write_uuid_ordinal, ruling_name_ordinal, ruling_state_ordinal, ruling_body_ordinal) "
-                        "VALUES (?, ?, ?, ?, ?)",
-                        (hid, hist_ord, *family))
-                else:
-                    conn.execute(
-                        "INSERT INTO hist.historical_reblades "
-                        "(history_ordinal, write_uuid_ordinal, reblade_kind_ordinal, dst_uuid_ordinal, note_ordinal) "
-                        "VALUES (?, ?, ?, ?, ?)",
-                        # walk 2 pass F: dst is a sidecar-space ordinal (the
-                        # historical_uuids registry); the family tuple keeps the
-                        # uuid string (pass C precedent)
-                        (hid, hist_ord, family[0],
-                         _history_uuid_ordinal(conn, family[1]), family[2]))
-            elif op in (_op_token("ruling", "move"),
-                        _op_token("ruling", "detach")):
-                # visit 7: the edge payloads ride the SAME unified
-                # table (F5 UNIFIED)
+                # the recording redesign (2026-12-20): a put is
+                # CONTENT-ONLY -- historical_rulings (the wide snapshot)
+                # + the twin placement rows (landed in the block loop
+                # below). ZERO historical_reblades rows; no raw-field
+                # content-vs-edge split (the family retired from the
+                # unified table). The family payload is set ONLY on the
+                # content rows (a fresh put / a body change) -- a
+                # parents-only put's history row claims no family row
+                # (its face rides the twin).
                 conn.execute(
-                    "INSERT INTO hist.historical_reblades "
-                    "(history_ordinal, write_uuid_ordinal, reblade_kind_ordinal, dst_uuid_ordinal, note_ordinal) "
+                    "INSERT INTO hist.historical_rulings "
+                    "(history_ordinal, write_uuid_ordinal, ruling_name_ordinal, ruling_state_ordinal, ruling_body_ordinal) "
                     "VALUES (?, ?, ?, ?, ?)",
-                    # walk 2 pass F: dst is a sidecar-space ordinal (the
-                    # historical_uuids registry); the family tuple keeps the
-                    # uuid string (pass C precedent)
-                    (hid, hist_ord, family[0],
-                     _history_uuid_ordinal(conn, family[1]), family[2]))
+                    (hid, hist_ord, *family))
             else:
                 # NO silent default (user ruling 2026-12-06): a family
                 # payload recorded for an op the dispatch does not route
@@ -647,6 +665,38 @@ def _mint_events(conn, write_id, tx):
                     # ordinals (the historical_uuids registry)
                     (anchor, hist_ord, _history_uuid_ordinal(conn, pid),
                      _history_uuid_ordinal(conn, rid), pos))
+        # ruling REORDER SETS share the twin table (the recording
+        # redesign's style (b)): the snapshot rows above ARE the reorder
+        # sets -- fired only for reordered departures (the handlers gate).
+        # historical_ruling_admin (the parentage-transfer log, 2026-12-20):
+        # same block-anchor tagging, same double anchor (the request's
+        # write_uuid_ordinal); append-only, NOT 1:1 with history rows
+        # (a detach fans out to N under one anchor). No history_refs
+        # mirror -- the anchor is a pointer, not a claim; the table sits
+        # outside the full-bijection subject set.
+        for pid, extra, reordered in block["ruling_admin"]:
+            conn.execute(
+                "INSERT INTO hist.historical_ruling_admin "
+                "(history_ordinal, write_uuid_ordinal, parent_uuid_ordinal, extra_uuid_ordinal, reordered) "
+                "VALUES (?, ?, ?, ?, ?)",
+                # the endpoints are sidecar-space ordinals (the
+                # historical_uuids registry); extra is NULL on detaches
+                (anchor, hist_ord, _history_uuid_ordinal(conn, pid),
+                 _history_uuid_ordinal(conn, extra) if extra is not None else None,
+                 reordered))
+        # the put-style PLACEMENT rows (style (a): one row per parent,
+        # the ruling's placement under it): anchored on the put's OWN
+        # history row when the handler supplied an explicit anchor_idx
+        # (a ride-along's row / the rescue's preemptive put), else the
+        # block anchor.
+        for anchor_idx, pid, rid, pos in block["ruling_placements"]:
+            p_anchor = first + anchor_idx if anchor_idx is not None else anchor
+            conn.execute(
+                "INSERT INTO hist.historical_ruling_order "
+                "(history_ordinal, write_uuid_ordinal, parent_uuid_ordinal, ruling_uuid_ordinal, ruling_pos) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (p_anchor, hist_ord, _history_uuid_ordinal(conn, pid),
+                 _history_uuid_ordinal(conn, rid), pos))
 
 
 def _begin(conn):
@@ -824,25 +874,19 @@ _PHASE2_STAMPS = {
     _OP_TOKENS["reblade_put"]: PHASE2_STAMP_COMPLETE,
     _OP_TOKENS["reblade_delete"]: PHASE2_STAMP_COMPLETE,
     # the ruling family (visit 7, ruled 2026-12-18): the LAST family.
-    # put's content payload rides historical_rulings (the WIDE
-    # SNAPSHOT: ruling_name / state / ruling_body -- the open_item precedent); the
-    # ruled-at EDGE payloads ride historical_reblades (F5 UNIFIED:
-    # kind='ruled-at', dst_uuid = the PARENT endpoint -- the subject
-    # principle holds, the anchor uuid = the ruling; direction from
-    # the op token: put = born (the split clones + the rescue
-    # parent-gains), detach = dead, move = the new-value parent with
-    # the OLD parent riding note_ordinal (historical_uuids -- walk 1
-    # pass 1; ruled 2026-12-18 -- the uniform
-    # ruling / move shape, standalone AND split dispositions; ruled-at
-    # notes are never user-facing otherwise). delete
-    # mints ZERO family rows (the visit-2 precedent #5 -- replay
-    # re-fires by uuid; the forensic name no longer rides the row).
-    # The pen birth rides the intention family (op `intention / put`
-    # -- the carrier migration 2026-12-18). CONFIRMED by the user
+    # Stamps stay COMPLETE verbatim (the stamp machinery is untouched
+    # by the 2026-12-20 recording redesign -- scratch/RULING_RECORDING_SPEC.md).
+    # The recording shape that comment-era described (ruled-at edge
+    # payloads riding historical_reblades under F5 UNIFIED) is
+    # SUPERSEDED: put's content payload rides historical_rulings (the
+    # WIDE SNAPSHOT); the parentage transfers record into
+    # historical_ruling_admin + the twin placement / reorder rows; the
+    # family mints ZERO historical_reblades rows. delete mints ZERO
+    # family rows (the visit-2 precedent #5). The pen birth rides the
+    # intention family (op `intention / put`). CONFIRMED by the user
     # 2026-12-18 ("that looks good to me. You can stamp them" -- the
     # on-disk review of the emitted stable pair); the rows stamp
-    # COMPLETE; the payloads live in the family tables. THE FAMILY
-    # WALK IS COMPLETE -- every family visited.
+    # COMPLETE. THE FAMILY WALK IS COMPLETE -- every family visited.
     "ruling / put": PHASE2_STAMP_COMPLETE,
     "ruling / move": PHASE2_STAMP_COMPLETE,
     "ruling / detach": PHASE2_STAMP_COMPLETE,
@@ -1434,27 +1478,34 @@ def _h_chain_split(conn, args, tx):
     # stay rulings mint nothing. The edges + slots are disk work; the
     # rows are the CLAIMED events (the clone's parent-gain =
     # `ruling / put`; the transfer = `ruling / move` -- they do not join
-    # the unclaimed set). The driver above anchors BOTH order snapshots.
-    # The kind ordinal (normalization step 2): the ruled-at family rows
-    # + edge writes carry the register's ordinal; the _rev field tokens
-    # keep the value vocabulary.
+    # the unclaimed set). The recording redesign (2026-12-20): the
+    # clone's twin face is ONE placement row for the new chain (anchored
+    # on the clone's own row); the move's twin face is ONE admin row per
+    # moved ruling (parent = the source chain, extra = the new chain,
+    # reordered per the source list) + a reorder set for the source ONLY
+    # when a ruling left mid-list. The driver anchors the admin rows and
+    # the source reorder set. The kind ordinal (normalization step 2):
+    # the ruled-at edge writes carry the register's ordinal; the _rev
+    # field tokens keep the value vocabulary.
     ruled_ord = _kind_ordinal(conn, RULED_AT)
     for r in clones:
         idx = len(tx.revisions)
         _rev(tx, r, RULED_AT, None, nid, op=_op_token("ruling", "put"))
-        tx.families[idx] = (ruled_ord, nid, None)  # F5 unified: parent
         _ruled_at_edge(conn, nid, r, tx.now)
         _rebuild_ruling_order(conn, nid, _parent_list(conn, nid) + [r])
+        tx.record_ruling_placement(conn, nid, r, anchor_idx=idx)
+    source_reordered = False
     for r in move_rulings:
+        pre = _parent_list(conn, sid)
+        reordered = pre.index(r) < len(pre) - 1
+        source_reordered = source_reordered or reordered
         idx = len(tx.revisions)
         _rev(tx, r, RULED_AT, sid, nid, op=_op_token("ruling", "move"))
-        # Uniform ruling / move shape (user ruling 2026-12-18): the new
-        # parent rides dst_uuid, the OLD parent (the source chain here)
-        # rides note -- one row shape per op token, no call-site
-        # exceptions (Phase 3 normalizes note into the same lookup pool).
-        # Walk 1 pass 1: the old parent rides historical_uuids as a
-        # verb-aware ordinal (the move-note datum; user ruling 2026-12-18).
-        tx.families[idx] = (ruled_ord, nid, _history_uuid_ordinal(conn, sid))
+        # the admin row (2026-12-20): the OLD parent rides `parent` (the
+        # departing side), the new chain `extra` -- replacing the retired
+        # note-on-historical_reblades datum (the transfer's lossless
+        # shape now lives here).
+        tx.admin_ruling(sid, nid, reordered)
         conn.execute(
             "DELETE FROM reblades WHERE src_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) AND dst_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) "
             "AND reblade_kind_ordinal = ?",
@@ -1496,15 +1547,14 @@ def _h_chain_split(conn, args, tx):
     # the post-verb slot lists of both touched chains (the source may end
     # EMPTY -> zero rows for it; the new chain is never empty: >=1 blade)
     tx.snapshot_order(conn, [sid, nid])
-    # the ruling-order snapshots ride the SAME driver anchor: the
-    # source's list changes only when a ruling is moved out; the new
-    # chain's fresh list (empty when every ruling stayed -> zero rows).
-    r_touched = []
-    if move_rulings:
-        r_touched.append(sid)
-    if _parent_list(conn, nid):
-        r_touched.append(nid)
-    tx.snapshot_ruling_order(conn, r_touched)
+    # the ruling-order recording (2026-12-20 redesign): the source's
+    # reorder set rides the SAME driver anchor, ONLY when a moved ruling
+    # left mid-list (a tail departure changes no remaining positions --
+    # the shift gate). The new chain's placements ride the clones' own
+    # placement rows; moved rulings land as tail appends (never a
+    # reorder set).
+    if move_rulings and source_reordered:
+        tx.snapshot_ruling_order(conn, [sid])
     return {
         "source": _chain_composite(conn, sid),
         "new": _chain_composite(conn, nid),
@@ -1633,7 +1683,12 @@ def _h_chain_merge(conn, args, tx):
         have.add(r)
     if vid_list != pre_vid:
         _rebuild_ruling_order(conn, vid, vid_list)
-        tx.snapshot_ruling_order(conn, [vid])
+    # NO twin rows (2026-12-20 redesign): the relink only ever tail-
+    # appends the fold's rulings onto the survivor (duplicate slots drop
+    # without renumbering) -- a tail append changes no remaining
+    # positions, so the shift gate fires nothing. The relink itself
+    # stays disk-only (the driver is the merge's only row; it
+    # re-derives on replay).
     # The fold's OUTGOING reblades are RE-SOURCED onto the survivor
     # (user ruling 2026-12-07: "the dissolving chain's outgoing reblades
     # should get re-sourced to the target chain. Otherwise it's not
@@ -4456,12 +4511,15 @@ def _host_rulings(conn, tx, host_id, entries):
     ruled-at edge + a host ruling_order slot. An EXISTING entry's
     state/body change claims its one O1 row (the _intention_entries
     precedent); an unchanged entry is a deduped idempotent upsert (zero
-    rows). The host's post-verb slot list rides the snapshot under the
-    block's anchor. Returns the upserted rulings (uuid + name)."""
+    rows). The recording redesign (2026-12-20): a FRESH entry's twin
+    face is ONE placement row (the ruling's slot under the host)
+    anchored on the entry's own ride-along row (an unchanged entry's
+    fresh edge anchors on the block anchor -- the host's primary row);
+    the host's full-list snapshot is retired. Returns the upserted
+    rulings (uuid + name)."""
     if not isinstance(entries, list):
         raise VerbError("validation_failed", "rulings must be an array")
     out = []
-    touched = []
     for entry in entries:
         if not isinstance(entry, dict):
             raise VerbError(
@@ -4492,9 +4550,11 @@ def _host_rulings(conn, tx, host_id, entries):
             tx.families[idx] = _ruling_family_row(conn, conn.execute(
                 "SELECT * FROM rulings WHERE ruling_uuid_ordinal = ?",
                 (rid_ord,)).fetchone())
+            entry_idx = idx
             final_name = name
         else:
             rid, final_name = row["ruling_id"], row["ruling_name"]
+            entry_idx = None
             changed = []
             if state is not None:
                 ru_state_ord = _ruling_state_ordinal(conn, state)
@@ -4510,22 +4570,21 @@ def _host_rulings(conn, tx, host_id, entries):
                     [v for _, v in changed] + [tx.now, rid])
                 # the modified row claims its ONE O1 row (the identity
                 # field, old == new -- the refining values mint no rows)
-                idx = len(tx.revisions)
+                entry_idx = len(tx.revisions)
                 tx.revisions.append(
                     (_op_token("ruling", "put"), rid, "name",
                      row["ruling_name"], row["ruling_name"]))
-                tx.families[idx] = _ruling_family_row(conn, conn.execute(
+                tx.families[entry_idx] = _ruling_family_row(conn, conn.execute(
                     "SELECT * FROM rulings WHERE ruling_uuid_ordinal = "
                     "(SELECT uuid_ordinal FROM uuids WHERE uuid = ?)",
                     (rid,)).fetchone())
-        # the host edge + slot: disk-only; a FRESH edge touches the host
+        # the host edge + slot: disk-only; a FRESH edge's placement
+        # rides a twin row (the entry's own row when it has one)
         if _ruled_at_edge(conn, host_id, rid, tx.now):
             _rebuild_ruling_order(
                 conn, host_id, _parent_list(conn, host_id) + [rid])
-            touched.append(host_id)
+            tx.record_ruling_placement(conn, host_id, rid, anchor_idx=entry_idx)
         out.append({"ruling_id": rid, "name": final_name})
-    if touched:
-        tx.snapshot_ruling_order(conn, touched)
     return out
 
 
@@ -4619,11 +4678,16 @@ def _h_ruling_put(conn, args, tx):
     row-changing update (a content column OR a gained parent) = ONE O1
     row (name -> name); a no-op = ZERO rows. Parent edges are DISK-ONLY
     ruled-at reblades (unclaimed; replay re-fires the put); a gained
-    parent appends a ruling_order slot (snapshot per touched parent,
-    anchored by the row). `updated` bumps only on an actual content
-    change (parentage is not content). No state-machine logic: state is
-    a plain value against the ruling_states register, default active on
-    mint."""
+    parent appends a ruling_order slot. The recording redesign
+    (2026-12-20): the put's twin face is ONE placement row per supplied
+    parent (the ruling's placement under it -- parent + ruling + pos,
+    NOT the parent's full list), anchored on the put's own history row;
+    the historical_rulings family payload is set ONLY when the body is
+    involved (a fresh mint always; a content change) -- a parents-only
+    put's history row claims NO family row. `updated` bumps only on an
+    actual content change (parentage is not content). No state-machine
+    logic: state is a plain value against the ruling_states register,
+    default active on mint."""
     name = args.get("name")
     if name is not None:
         if not isinstance(name, str):
@@ -4705,8 +4769,7 @@ def _h_ruling_put(conn, args, tx):
     # Parent edges: DISK-ONLY (no history rows). A slot is appended per
     # FRESH edge; a gained parent changes the ruling's state (parentage)
     # -- when the rulings row itself did not change, the update still
-    # claims its ONE O1 row (the identity field, old == new), which also
-    # anchors the ruling-order snapshot.
+    # claims its ONE O1 row (the identity field, old == new).
     fresh_parents = []
     for p in parents:
         if _ruled_at_edge(conn, p, rid, tx.now):
@@ -4718,20 +4781,34 @@ def _h_ruling_put(conn, args, tx):
         o1_idx = len(tx.revisions)
         tx.revisions.append(
             (tx.op, rid, "name", row["ruling_name"], row["ruling_name"]))
-    if fresh_parents:
-        tx.snapshot_ruling_order(conn, fresh_parents)
 
     fresh = conn.execute(
         "SELECT r.*, g.uuid AS ruling_id FROM rulings r "
         "JOIN uuids g ON g.uuid_ordinal = r.ruling_uuid_ordinal "
         "WHERE r.ruling_uuid_ordinal = "
         "(SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (rid,)).fetchone()
-    # visit 7: the content row's family payload -- the complete
-    # post-put image (wide snapshot), on the fresh row or the O1
+    # the content row's family payload -- the complete post-put image
+    # (wide snapshot) -- ONLY when the body is involved: a fresh row
+    # (the name guarantees it) or a content change. A parents-only O1
+    # claims NO family row (the redesign: historical_rulings = 0; the
+    # parentage face rides the twin placement rows below).
     if created:
         tx.families[fresh_idx] = _ruling_family_row(conn, fresh)
-    elif o1_idx is not None:
+    elif o1_idx is not None and row_changed:
         tx.families[o1_idx] = _ruling_family_row(conn, fresh)
+    # the twin face: ONE placement row per SUPPLIED parent (the verb's
+    # parentage + positioning face), anchored on the put's own history
+    # row. A no-op put (no row) records nothing -- never-neither holds:
+    # history=1 implies the content row or the placement rows carry.
+    if created:
+        placement_anchor = fresh_idx
+    elif o1_idx is not None:
+        placement_anchor = o1_idx
+    else:
+        placement_anchor = None
+    if placement_anchor is not None:
+        for p in parents:
+            tx.record_ruling_placement(conn, p, rid, anchor_idx=placement_anchor)
     out = {}
     for k, v in _bare(fresh).items():
         if k == "ruling_uuid_ordinal":
@@ -4755,10 +4832,16 @@ def _h_ruling_move(conn, args, tx):
     claims the transfer (R, ruled-at, old -> new, ruling / move); the
     old edge dies, the new edge is minted (both disk-only), the slots
     swap, and the rulings row is UNMODIFIED (parentage is not content:
-    no updated bump). The cascade is NEVER invoked -- a transfer is not
-    a death. Requires EXACTLY ONE live parent (a multi-parent transfer
-    has no single old parent); a move onto the current parent is a true
-    no-op (zero events, no order churn)."""
+    no updated bump). The recording redesign (2026-12-20): the transfer
+    records ONE historical_ruling_admin row (parent = moved-from, extra
+    = moved-to, reordered per the moved-from list) + a twin REORDER SET
+    for the moved-from parent ONLY when reordered=1 (its new full
+    gapless list) -- the moved-to parent is always a tail append and
+    never reorders. ZERO historical_reblades rows. The cascade is NEVER
+    invoked -- a transfer is not a death. Requires EXACTLY ONE live
+    parent (a multi-parent transfer has no single old parent); a move
+    onto the current parent is a true no-op (zero events, no order
+    churn)."""
     row = _find_ruling(conn, args)
     rid, rname = row["ruling_id"], row["ruling_name"]
     to_parent = args.get("to_parent")
@@ -4779,6 +4862,12 @@ def _h_ruling_move(conn, args, tx):
         # true no-op (2026-12-01 ruling): the disk has not changed, so
         # there is literally nothing to record.
         return _ruling_response(conn, row, [old_parent])
+    # the reorder gate (2026-12-20): the ruling sits mid-list in the
+    # moved-from parent iff it is NOT at the tail -- removing it shifts
+    # the remaining slots (reordered=1 -> the departing parent re-
+    # records its new full list); a tail departure gaps nothing.
+    old_list = _parent_list(conn, old_parent)
+    reordered = old_list.index(rid) < len(old_list) - 1
     conn.execute(
         "DELETE FROM reblades WHERE src_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) AND dst_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) "
         "AND reblade_kind_ordinal = ?",
@@ -4788,29 +4877,30 @@ def _h_ruling_move(conn, args, tx):
         conn, old_parent, [x for x in _parent_list(conn, old_parent) if x != rid])
     _rebuild_ruling_order(
         conn, to_parent, _parent_list(conn, to_parent) + [rid])
-    idx = len(tx.revisions)
     _rev(tx, rid, RULED_AT, old_parent, to_parent)
-    # The move row's subject is the ruling; the family row carries the new
-    # parent in dst_uuid and the OLD parent's uuid in note (user ruling
-    # 2026-12-18: ruled-at rows never use note otherwise; the transfer is
-    # verb-aware, so the old parent's edge death is verb-inherent -- this
-    # note is the transfer's only lossless datum, unrecoverable from the
-    # live table after the fact). Walk 1 pass 1: the old parent rides
-    # historical_uuids as a verb-aware ordinal (user ruling 2026-12-18).
-    tx.families[idx] = (_kind_ordinal(conn, RULED_AT), to_parent,
-                        _history_uuid_ordinal(conn, old_parent))
-    # both parents (the emptied one contributes nothing), anchored by
-    # the move row
-    tx.snapshot_ruling_order(conn, [old_parent, to_parent])
+    # the admin row (the recording redesign replaces the retired
+    # note-on-historical_reblades move datum): the moved-from parent
+    # rides `parent`, the moved-to `extra`; anchored on the move row
+    # (the block anchor).
+    tx.admin_ruling(old_parent, to_parent, reordered)
+    # the moved-from parent's reorder set ONLY when it gapped; the
+    # emptied parent contributes nothing (the snapshot's parity rule)
+    if reordered:
+        tx.snapshot_ruling_order(conn, [old_parent])
     return _ruling_response(conn, row, [to_parent])
 
 
 def _h_ruling_detach(conn, args, tx):
     """detach: {id/name, parents[]} -- pops the ruling off the listed
-    parents WITHOUT destruction; one row per DETACHED parent, PARAM
-    ORDER (R, ruled-at, P -> NULL, ruling / detach); a listed parent
-    that is not live is a no-op pop (nothing to detach: no row, no
-    error). The rulings row is UNMODIFIED (no updated bump). The ORPHAN
+    parents WITHOUT destruction; ONE history row per detach call (the
+    2026-12-20 recording redesign: the per-parent fan-out lives in the
+    admin rows, not the history rows); a listed parent that is not live
+    is a no-op pop (nothing to detach: no row, no admin row, no error).
+    The rulings row is UNMODIFIED (no updated bump). The recording
+    redesign (2026-12-20): each popped parent ALSO records ONE
+    historical_ruling_admin row (parent = popped, extra NULL, reordered
+    per the pre-detach list) + a twin reorder set for the reordered
+    departures only; ZERO historical_reblades rows. The ORPHAN
     RESCUE (ruled 2026-12-03; the pen migrated to an intention, user
     ruling 2026-12-18): a detach that would leave zero live
     parents, in the one spanning tx, in this emission order -- (1)
@@ -4818,18 +4908,20 @@ def _h_ruling_detach(conn, args, tx):
     only on the first-ever orphanage: (Orphaned, name, NULL -> name,
     intention / put, seeded no_autolink=1); a true no-op thereafter;
     a user intention bearing the name is adopted via the lookup);
-    (2) the rescue row
-    (R, ruled-at, NULL -> Orphaned, ruling / put -- the clone row's
-    exact shape: a parent-gain) + the edge + the pen's slot -- minted
-    ONLY on an actual parent-gain (a fresh pen, or an existing pen that
-    is not already a live parent; the edge + slot of an already-live
-    pen stand and are not re-minted); (3) the bulk detach rows. R is never parentless at any point (the would-
-    orphan condition is state-derivable at the boundary: replay
-    re-derives the rescue identically). The pen's snapshot rides the
-    same anchor (the first detach row). REFUSAL: popping the pen as the
-    SOLE live parent (the rescue would cancel the detach) --
-    not_empty-shaped, deflected like every guard refusal; the response
-    routes to ruling delete force1 (the sole death gate)."""
+    (2) the PREEMPTIVE put (R, ruled-at, NULL -> Orphaned, ruling / put
+    -- a parent-gain, recorded as a put with its own history row + a pen
+    placement twin row anchored on it) + the edge + the pen's slot --
+    minted ONLY on an actual parent-gain (a fresh pen, or an existing
+    pen that is not already a live parent; the edge + slot of an
+    already-live pen stand and are not re-minted); (3) the bulk detach
+    rows + admin rows. R is never parentless at any point (the pen is
+    gained BEFORE the old parents pop; the would-orphan condition is
+    state-derivable at the boundary: replay re-derives the rescue
+    identically). The admin rows + reorder sets ride the detach row's
+    anchor. REFUSAL: popping the pen as the SOLE live parent (the
+    rescue would cancel the detach) -- not_empty-shaped, deflected like
+    every guard refusal; the response routes to ruling delete force1
+    (the sole death gate)."""
     row = _find_ruling(conn, args)
     rid, rname = row["ruling_id"], row["ruling_name"]
     listed = _check_parents(conn, args.get("parents"))
@@ -4879,40 +4971,61 @@ def _h_ruling_detach(conn, args, tx):
             orphaned_id = o_row["intention_id"]  # a true no-op: zero rows
             rescue_row = orphaned_id not in live_set  # already live: no gain
         if rescue_row:
-            # (2) the rescue row: a parent-gain = ruling / put, + the disk
-            # edge + the pen's slot. An already-live pen gains nothing --
-            # its edge + slot stand, and re-minting them would be a false
-            # claim (and a UNIQUE violation in ruling_order).
+            # (2) the preemptive put (the recording redesign, 2026-12-20):
+            # a parent-gain = `ruling / put` (its OWN history row) + the
+            # disk edge + the pen's slot + the pen PLACEMENT twin row
+            # anchored on that put row -- the pen is gained BEFORE any
+            # detach is processed (the ruling is never parentless at any
+            # point). An already-live pen gains nothing -- its edge +
+            # slot stand, and re-minting them would be a false claim
+            # (and a UNIQUE violation in ruling_order).
             idx = len(tx.revisions)
             _rev(tx, rid, RULED_AT, None, orphaned_id,
                  op=_op_token("ruling", "put"))
-            tx.families[idx] = (_kind_ordinal(conn, RULED_AT), orphaned_id, None)  # F5 unified
             _ruled_at_edge(conn, orphaned_id, rid, tx.now)
             _rebuild_ruling_order(
                 conn, orphaned_id, _parent_list(conn, orphaned_id) + [rid])
+            tx.record_ruling_placement(conn, orphaned_id, rid, anchor_idx=idx)
     # (3) the bulk detach rows, param order. When the rescue fires the pen
     # is the LAST WORD: its re-addition stands, so it is out of the
-    # effective detach set -- no P -> NULL row for a parent that ends the
-    # verb live (R is never parentless at any point; a pen-pop here would
-    # be a false claim the rescue immediately re-derives).
+    # effective detach set -- no detach row / admin row for a parent that
+    # ends the verb live (R is never parentless at any point; a pen-pop
+    # here would be a false claim the rescue immediately re-derives).
     if rescue:
         detached = [p for p in detached if p != orphaned_id]
-    tx.set_anchor()  # the anchor = the first detach row
-    for p in detached:
-        idx = len(tx.revisions)
-        _rev(tx, rid, RULED_AT, p, None, op=_op_token("ruling", "detach"))
-        tx.families[idx] = (_kind_ordinal(conn, RULED_AT), p, None)  # the dead parent
-    for p in detached:
-        conn.execute(
-            "DELETE FROM reblades WHERE src_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) AND dst_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) "
-            "AND reblade_kind_ordinal = ?",
-            (p, rid, _kind_ordinal(conn, RULED_AT)))
-        _rebuild_ruling_order(
-            conn, p, [x for x in _parent_list(conn, p) if x != rid])
-    touched = list(detached)
-    if rescue_row:
-        touched.append(orphaned_id)  # pen snapshot only when its list changed
-    tx.snapshot_ruling_order(conn, touched)
+    if detached:
+        # ONE history row per detach call (the 2026-12-20 recording
+        # redesign: the per-parent fan-out moved OUT of the history rows
+        # and into the admin rows below -- the verb fired once, the row
+        # records the fire). The anchor = this row.
+        tx.set_anchor()
+        tx.revisions.append(
+            (_op_token("ruling", "detach"), rid, RULED_AT, None, None))
+        # the reorder gate (2026-12-20), per popped parent: the ruling
+        # sat mid-list in the departing parent iff it is NOT at the tail
+        # (its departure shifts the remaining slots); a tail departure
+        # gaps nothing. Computed against the PRE-detach lists.
+        admin = []
+        for p in detached:
+            pre = _parent_list(conn, p)
+            admin.append((p, pre.index(rid) < len(pre) - 1))
+        for p in detached:
+            conn.execute(
+                "DELETE FROM reblades WHERE src_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) AND dst_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) "
+                "AND reblade_kind_ordinal = ?",
+                (p, rid, _kind_ordinal(conn, RULED_AT)))
+            _rebuild_ruling_order(
+                conn, p, [x for x in _parent_list(conn, p) if x != rid])
+        # the admin rows (one per popped parent, param order) + the twin
+        # reorder sets for the reordered departures ONLY (a tail
+        # departure changes no remaining positions -- the emptied parent
+        # contributes nothing regardless), all anchored on the detach
+        # row.
+        for p, reordered in admin:
+            tx.admin_ruling(p, None, reordered)
+        reorder_ps = [p for p, reordered in admin if reordered]
+        if reorder_ps:
+            tx.snapshot_ruling_order(conn, reorder_ps)
     return _ruling_response(
         conn, row, post + ([orphaned_id] if rescue else []),
         orphaned=ORPHAN_PEN if rescue else None)

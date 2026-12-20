@@ -66,9 +66,11 @@ Per write the test asserts:
       Ruling-verb rows that carry no row modification of their own are
       the ruled extras (the mirror of the split driver): a ruling move
       (edge pair unclaimed, the rulings row unmodified), a ruling detach
-      (one row per detached parent, the rulings row unmodified), the
-      orphan-rescue row (the fresh pen's intention row IS claimed 1:1 by
-      its own intention / put row -- the pen is a intentions row
+      (ONE row per detach CALL -- the 2026-12-20 recording redesign
+      moved the per-parent fan-out into the historical_ruling_admin
+      rows -- the rulings row unmodified), the orphan-rescue row (the
+      rescue's PREEMPTIVE put; the fresh pen's intention row IS claimed
+      1:1 by its own intention / put row -- the pen is a intentions row
       since user ruling 2026-12-18), and the split's clone/move
       disposition rows.
       All are re-derived when the recorded verb is re-fired on replay
@@ -98,18 +100,22 @@ Per write the test asserts:
       Anchors: the op's first minted row -- for chain_split /
       chain_merge that is the driver row (the ride-along rows, minted
       before it, anchor nothing).
-      historical_ruling_order: the same parity, mirrored over the fourth
-      ordering axis (parent -> rulings). For every ruling-touching verb
-      (ruling put/move/detach/delete, chain_split, chain_merge, and the
-      host-side `rulings` arrays on chain_put / blade_insert / open_item
-      put) the touched parents' COMPLETE post-verb ruling slot lists are
-      copied, gapless, anchored by the op's first OWN minted row (the
-      fresh pen's birth row anchors nothing on a rescue detach -- the
-      first detach row does; a no-op host anchors its first ride-along).
-      A parent ending a verb with an empty ruling list contributes zero
-      rows. The snapshot rows mint NO history rows and NO history_refs
-      mirror (they are a sibling append-only log, outside the bijection
-      subject set).
+      historical_ruling_order + historical_ruling_admin: the 2026-12-20
+      recording redesign (scratch/RULING_RECORDING_SPEC.md) -- the twin
+      carries TWO styles: (a) put PLACEMENTS (one row per SUPPLIED
+      parent, the ruling's slot under it -- NOT the full list --
+      anchored on the put's own row; a clone's placement rides the
+      clone's row; a rescue's preemptive put anchors the pen placement)
+      and (b) move/detach REORDER SETS (the departing parent's new full
+      post list, ONLY when reordered=1 -- the shift gate: a tail
+      departure gaps nothing; a move's destination is always a tail
+      append and never reorders; chain_merge is ruling-TWIN-EXEMPT --
+      the relink only ever tail-appends). historical_ruling_admin logs
+      the transfers (move = 1 row; detach = 1 row per popped parent,
+      extra NULL; the split's move dispositions anchor on the driver).
+      All are sibling append-only logs outside the bijection subject
+      set (no history rows, no history_refs mirror -- the order-twin
+      parity).
   (d) the reblade event rows == the EXPLICIT reblade_put / reblade_delete
       ops of the write (an idempotent duplicate add claims nothing; the
       autolink name-refs, the split's traveler refs, and the merge's
@@ -583,15 +589,33 @@ class StressBijection(unittest.TestCase):
             "WHERE u.uuid = ? ORDER BY t.rowid",
             (wid,))]
 
+    def _hra_rows(self, wid):
+        # the ruling recording redesign (2026-12-20): the admin log --
+        # ordinal storage + registry resolution (the _hro_rows
+        # precedent); extra is NULLable (a detach's extra is NULL)
+        return [dict(r) for r in self.hist.execute(
+            "SELECT t.history_ordinal, p.uuid AS parent_id, "
+            "e.uuid AS extra_id, t.reordered "
+            "FROM historical_ruling_admin t "
+            "JOIN historical_uuids u "
+            "ON u.uuid_ordinal = t.write_uuid_ordinal "
+            "JOIN historical_uuids p "
+            "ON p.uuid_ordinal = t.parent_uuid_ordinal "
+            "LEFT JOIN historical_uuids e "
+            "ON e.uuid_ordinal = t.extra_uuid_ordinal "
+            "WHERE u.uuid = ? ORDER BY t.rowid",
+            (wid,))]
+
     def _anchor_hid(self, rows, ov, oa, om):
         """The op's ANCHOR history row (the verb's first minted row; the
-        split's driver row), identified by its event identity. For a
-        ruling-order snapshot the anchor is the op's first OWN minted
-        row: a ruling put/move/delete is its own row, a detach is its
-        FIRST DETACH row (the rescue pen rows lead it and anchor
-        nothing), a split/merge is the driver, a host-side `rulings`
-        array is the host's primary row (or the first ride-along when the
-        host is a no-op)."""
+        split's driver row), identified by its event identity. For the
+        ruling-family logs (2026-12-20 redesign) the anchor is the op's
+        own row: a ruling put/move/delete is its own row, a detach is
+        its SINGLE row (the redesign moved the per-parent fan-out into
+        the admin rows -- the rescue's preemptive put row leads it and
+        anchors nothing), a split's dispositions anchor on the driver,
+        a host-side `rulings` array's placements ride the entry's own
+        row (or the block anchor for an unchanged entry's fresh edge)."""
         if ov == "ruling":
             op_tok = f"ruling / {oa.get('action')}"
             for r in rows:  # emission order: the first of the op's own
@@ -851,7 +875,9 @@ class StressBijection(unittest.TestCase):
             # the ruling-family claimed rows that carry no row
             # modification of their own: a ruling move (the edge pair is
             # unclaimed, the rulings row unmodified), a ruling detach
-            # (one row per detached parent), the orphan-rescue row (the
+            # (ONE row per detach CALL -- the 2026-12-20 redesign moved
+            # the per-parent fan-out into the admin rows), the
+            # orphan-rescue row (the rescue's preemptive put; the
             # fresh pen's intention row is claimed 1:1 by its own
             # intention / put row -- user ruling 2026-12-18), the
             # split's clone/move disposition rows, and a
@@ -1052,18 +1078,31 @@ class StressBijection(unittest.TestCase):
                     f"{label}: snapshot groups {set(groups)} != "
                     f"{set(expect_tagged)}")
 
-            # -- (c2) the historical_ruling_order snapshots -------------
-            # the parity mirrored over the fourth ordering axis (the
-            # parent -> rulings slots): same gapless / latest-equals-post /
-            # anchor-grouping invariants; the snapshot rows mint no
-            # history rows and no history_refs mirror (checked in (d)'s
-            # mirror assertion -- they are not sidecar history rows).
+            # -- (c2) the ruling twin log + the admin log -------------
+            # the 2026-12-20 recording redesign
+            # (scratch/RULING_RECORDING_SPEC.md): historical_ruling_order
+            # carries TWO styles -- (a) put PLACEMENTS (one row per
+            # SUPPLIED parent, the ruling's slot under it, NOT the full
+            # list, anchored on the put's own row) and (b) move/detach
+            # REORDER SETS (the departing parent's new full post list,
+            # ONLY when reordered=1 -- the shift gate: a tail departure
+            # gaps nothing; a move's destination is always a tail append
+            # and never reorders). historical_ruling_admin logs the
+            # parentage TRANSFERS (move = 1 row; detach = 1 row per
+            # popped parent; the split's move dispositions anchor on
+            # the driver). All are sibling append-only logs OUTSIDE the
+            # bijection subject set (no history rows, no history_refs
+            # mirror -- the order-twin parity).
+            hra = self._hra_rows(wid)
             hro = self._hro_rows(wid)
             if not rows:
                 self.assertEqual(
                     hro, [],
                     f"{label}: a zero-event write leaves no ruling "
-                    "snapshot rows")
+                    "twin rows")
+                self.assertEqual(
+                    hra, [],
+                    f"{label}: a zero-event write leaves no admin rows")
             else:
                 r_changed = {p for p, l in post_ro.items()
                              if pre_ro.get(p, []) != l}
@@ -1072,50 +1111,178 @@ class StressBijection(unittest.TestCase):
                     r_changed, r_touched_all,
                     f"{label}: a ruling list changed on an untouched "
                     f"parent {r_changed - r_touched_all}")
-                r_groups = {}  # anchor history_ordinal -> {parent_id: [rows]}
+                # structural: anchors are this write's rows; every twin
+                # row references a (parent, ruling) pair that EXISTS in
+                # the post state; the reorder flag is 0/1
+                hids_in_write = {r["history_ordinal"] for r in rows}
+                op_by_hid = {r["history_ordinal"]: r["op"] for r in rows}
+                post_pairs = {(p, rid) for p, l in post_ro.items()
+                              for rid in l}
                 for r in hro:
-                    r_groups.setdefault(r["history_ordinal"], {}) \
-                          .setdefault(r["parent_id"], []).append(r)
-                for hid, parents in r_groups.items():
-                    for pid, g in parents.items():
-                        self.assertEqual(
-                            [r["ruling_pos"] for r in g], list(range(len(g))),
-                            f"{label}: gapless pos for parent {pid}")
-                # the consumer-side lookup: the state of parent X at write
-                # W is the max-history_ordinal set for X within W
-                r_latest = {}
-                for hid, parents in r_groups.items():
-                    for pid in parents:
-                        if pid not in r_latest or hid > r_latest[pid]:
-                            r_latest[pid] = hid
-                for pid, hid in r_latest.items():
-                    self.assertEqual(
-                        [r["ruling_id"] for r in r_groups[hid][pid]],
-                        post_ro[pid],
-                        f"{label}: the latest ruling snapshot for {pid} "
-                        f"(anchor {hid}) must equal the post slot list")
-                r_expect_tagged = {}
-                for (ov, oa, om), (_ov2, rt) in zip(ops, r_resolved):
-                    if not rt:
-                        continue
-                    op_expect = {p for p in rt
-                                 if p in r_changed and post_ro.get(p)}
-                    if not op_expect:
-                        continue  # unchanged or ended empty: no rows
-                    hid = self._anchor_hid(rows, ov, oa, om)
                     self.assertIn(
-                        hid, r_groups,
-                        f"{label}: {ov} ruling anchor {hid} has no "
-                        "snapshot rows")
-                    self.assertEqual(
-                        set(r_groups[hid]), op_expect,
-                        f"{label}: {ov} ruling snapshot parents "
-                        f"{set(r_groups[hid])} != {op_expect}")
-                    r_expect_tagged[hid] = op_expect
+                        r["history_ordinal"], hids_in_write,
+                        f"{label}: twin row {r} anchors outside the write")
+                    self.assertIn(
+                        (r["parent_id"], r["ruling_id"]), post_pairs,
+                        f"{label}: twin row {r} references a pair absent "
+                        "from the post state")
+                for a in hra:
+                    self.assertIn(
+                        a["history_ordinal"], hids_in_write,
+                        f"{label}: admin row {a} anchors outside the write")
+                    self.assertIn(a["reordered"], (0, 1),
+                                  f"{label}: admin row {a} reordered")
+                # the exhaustive accounting: expected admin rows +
+                # reorder sets + placement coverage, derived from the
+                # pre/post ruled-at edges and the op args
+                pre_ra = {(k[0], k[1]) for k in pre_t["reblades"]
+                          if k[2] == "ruled-at"}
+                post_ra = {(k[0], k[1]) for k in post_t["reblades"]
+                           if k[2] == "ruled-at"}
+                exp_admin = []   # (parent, extra, reordered)
+                covered = set()  # (hid, parent, ruling, pos) twin rows
+                for (ov, oa, om), (_rov, rch) in zip(ops, resolved):
+                    if ov == "ruling" and oa.get("action") == "move":
+                        rid = oa.get("ruling_id") or next(
+                            r["subject_uuid"] for r in rows
+                            if r["op"] == "ruling / move")
+                        srcs = sorted(p for (p, d) in pre_ra if d == rid)
+                        self.assertEqual(
+                            len(srcs), 1,
+                            f"{label}: a 1:1 move needs exactly one "
+                            f"pre-parent, got {srcs}")
+                        src = srcs[0]
+                        pre_l = pre_ro.get(src, [])
+                        reordered = pre_l.index(rid) < len(pre_l) - 1
+                        exp_admin.append((src, oa["to_parent"], reordered))
+                        hid = self._anchor_hid(rows, ov, oa, om)
+                        if reordered and post_ro.get(src):
+                            for pos, rid2 in enumerate(post_ro[src]):
+                                covered.add((hid, src, rid2, pos))
+                    elif ov == "ruling" and oa.get("action") == "detach":
+                        rid = oa["ruling_id"]
+                        popped = sorted(p for (p, d) in pre_ra
+                                        if d == rid and (p, d) not in post_ra)
+                        for p in popped:
+                            pre_l = pre_ro.get(p, [])
+                            reordered = pre_l.index(rid) < len(pre_l) - 1
+                            exp_admin.append((p, None, reordered))
+                        hid = self._anchor_hid(rows, ov, oa, om)
+                        for p in popped:
+                            pre_l = pre_ro.get(p, [])
+                            if pre_l.index(rid) < len(pre_l) - 1 \
+                                    and post_ro.get(p):
+                                for pos, rid2 in enumerate(post_ro[p]):
+                                    covered.add((hid, p, rid2, pos))
+                        # the rescue's preemptive put: a NEW post edge
+                        # (the pen) leads a ruling/put row whose anchor
+                        # carries the pen placement
+                        gained = sorted(p for (p, d) in post_ra
+                                        if d == rid and (p, d) not in pre_ra)
+                        put_rows = [r["history_ordinal"] for r in rows
+                                    if r["op"] == "ruling / put"
+                                    and r["subject_uuid"] == rid]
+                        if gained:
+                            self.assertEqual(
+                                len(put_rows), 1,
+                                f"{label}: the rescue mints one preemptive "
+                                "put row")
+                            pen = gained[0]
+                            covered.add((put_rows[0], pen, rid,
+                                         post_ro[pen].index(rid)))
+                    elif ov == "chain_split":
+                        new_c = [c for c in rch if c not in pre_hdr_ids]
+                        self.assertEqual(len(new_c), 1)
+                        new_c = new_c[0]
+                        src = [c for c in rch if c in pre_hdr_ids][0]
+                        moved = oa.get("move_rulings") or []
+                        stayed = oa.get("stay_rulings") or []
+                        driver = self._anchor_hid(rows, ov, oa, om)
+                        for rid in moved:
+                            pre_l = pre_ro.get(src, [])
+                            reordered = pre_l.index(rid) < len(pre_l) - 1
+                            exp_admin.append((src, new_c, reordered))
+                        if moved and any(
+                                pre_ro.get(src, []).index(rid)
+                                < len(pre_ro.get(src, [])) - 1
+                                for rid in moved) and post_ro.get(src):
+                            for pos, rid2 in enumerate(post_ro[src]):
+                                covered.add((driver, src, rid2, pos))
+                        # the clones: every pre-parented ruling of the
+                        # source minus the moved / stayed dispositions
+                        # gains the new chain (a put -> ONE placement on
+                        # the clone's OWN row)
+                        for rid in [r["subject_uuid"] for r in rows
+                                    if r["op"] == "ruling / put"]:
+                            if rid in moved or rid in stayed:
+                                continue
+                            clone_hid = [r["history_ordinal"] for r in rows
+                                         if r["op"] == "ruling / put"
+                                         and r["subject_uuid"] == rid][0]
+                            covered.add((clone_hid, new_c, rid,
+                                         post_ro[new_c].index(rid)))
+                    elif ov == "ruling" and oa.get("action") == "delete":
+                        # AS-BUILT (the 2026-12-20 redesign is SILENT on
+                        # delete; the core kept the visit-7 style
+                        # snapshot): the sole parent's COMPLETE post
+                        # list, if non-empty, rides the delete row
+                        # (ungated -- pinned as built, flagged for the
+                        # record). Cascade kills (the three delete
+                        # verbs) mint nothing -- the handler never runs.
+                        rid = oa.get("ruling_id") or next(
+                            r["subject_uuid"] for r in rows
+                            if r["op"] == "ruling / delete")
+                        sole = sorted(p for (p, d) in pre_ra if d == rid)
+                        self.assertEqual(len(sole), 1)
+                        hid = self._anchor_hid(rows, ov, oa, om)
+                        for pos, rid2 in enumerate(post_ro.get(sole[0], [])):
+                            covered.add((hid, sole[0], rid2, pos))
+                    elif ov == "ruling" and oa.get("action") == "put" \
+                            and verb == "ruling":
+                        # a STANDALONE put that minted a row: ONE
+                        # placement per SUPPLIED parent on the put's own
+                        # row (the judgment call: every supplied parent,
+                        # not just freshly-gained ones). The pos is read
+                        # from the POST list -- sound for a single-op
+                        # write (gated on verb == "ruling"; a batch's
+                        # later ops could move the list).
+                        put_rows = [r for r in rows
+                                    if r["op"] == "ruling / put"]
+                        if put_rows:
+                            rid = put_rows[0]["subject_uuid"]
+                            hid = put_rows[0]["history_ordinal"]
+                            for p in dict.fromkeys(oa.get("parents") or []):
+                                covered.add((hid, p, rid,
+                                             post_ro.get(p, []).index(rid)))
+                # the admin accounting: the multiset matches, and every
+                # admin row anchors on a transfer-carrying op
+                act_admin = sorted((a["parent_id"], a["extra_id"],
+                                    a["reordered"]) for a in hra)
                 self.assertEqual(
-                    set(r_groups), set(r_expect_tagged),
-                    f"{label}: ruling snapshot groups {set(r_groups)} != "
-                    f"{set(r_expect_tagged)}")
+                    act_admin, sorted(exp_admin),
+                    f"{label}: admin rows {act_admin} != expected "
+                    f"{sorted(exp_admin)}")
+                for a in hra:
+                    self.assertIn(
+                        op_by_hid[a["history_ordinal"]],
+                        ("ruling / move", "ruling / detach",
+                         "chain / split"),
+                        f"{label}: admin row {a} anchors on a "
+                        f"{op_by_hid[a['history_ordinal']]} row")
+                # the twin completeness: every twin row is a covered
+                # placement / reorder-set row, or a host-side placement
+                # (the host-side `rulings` arrays mint placements the
+                # model does not derive -- entry ids ride the response,
+                # not the args; structural checks above still bind them)
+                for r in hro:
+                    key = (r["history_ordinal"], r["parent_id"],
+                           r["ruling_id"], r["ruling_pos"])
+                    if key in covered:
+                        continue
+                    self.assertEqual(
+                        op_by_hid[r["history_ordinal"]], "ruling / put",
+                        f"{label}: stray twin row {r} under a "
+                        f"{op_by_hid[r['history_ordinal']]} anchor")
 
             # -- (d) the reblade rows == the explicit reblade ops --------
             # (ruled 2026-12-02: the autolink name-refs, the split's

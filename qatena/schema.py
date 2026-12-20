@@ -609,16 +609,21 @@ JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal
 JOIN historical_uuids c ON c.uuid_ordinal = f.chain_uuid_ordinal
 JOIN historical_uuids b ON b.uuid_ordinal = f.blade_uuid_ordinal""",
     # The ruling-order twin of the blade-order log (the fourth ordering
-    # axis, ruled 2026-12-03): the same parity invariants verbatim --
-    # strictly append-only, the complete post-verb slot list of every
-    # parent whose ruling list a successful verb changes, every row tagged
-    # with the verb's ANCHOR history_ordinal (the verb's first OWN minted row)
-    # + the request's write_id. No PK / index / constraint ceremony; the
-    # rows mint NO history rows and NO history_refs mirror (the anchor is
-    # a pointer, not a claim); the table sits outside the full-bijection
-    # subject set. walk 2 pass E: both endpoint columns are sidecar-space
-    # ordinals (parent_uuid_ordinal / ruling_uuid_ordinal; no FKs -- the
-    # history-car rule).
+    # axis, ruled 2026-12-03): strictly append-only, every row tagged
+    # with the verb's ANCHOR history_ordinal (the verb's first OWN minted
+    # row) + the request's write_id. No PK / index / constraint ceremony;
+    # the rows mint NO history rows and NO history_refs mirror (the
+    # anchor is a pointer, not a claim); the table sits outside the
+    # full-bijection subject set. walk 2 pass E: both endpoint columns are
+    # sidecar-space ordinals (parent_uuid_ordinal / ruling_uuid_ordinal;
+    # no FKs -- the history-car rule).
+    # TWO recording styles (ruling recording redesign, 2026-12-20):
+    # (a) put parentage + positioning -- ONE row per supplied parent,
+    # the ruling's placement under it (parent_uuid_ordinal /
+    # ruling_uuid_ordinal / ruling_pos), anchored on the put's own row;
+    # (b) move / detach REORDER SETS -- the departing parent's NEW full
+    # gapless list, fired ONLY when reordered=1 (the shift gate: a tail
+    # departure changes no remaining positions and writes nothing).
     """CREATE TABLE IF NOT EXISTS historical_ruling_order (
     history_ordinal INTEGER NOT NULL,
     write_uuid_ordinal INTEGER,
@@ -636,6 +641,44 @@ FROM historical_ruling_order f
 JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal
 JOIN historical_uuids p ON p.uuid_ordinal = f.parent_uuid_ordinal
 JOIN historical_uuids r ON r.uuid_ordinal = f.ruling_uuid_ordinal""",
+    # The ruling-family admin log (ruling recording redesign, settled
+    # 2026-12-20 -- scratch/RULING_RECORDING_SPEC.md): the parentage
+    # TRANSFERS (move / detach), recorded per departing parent. An
+    # append-only ANCHORED log following the order-twin precedent --
+    # history_ordinal is the verb row's anchor and is NOT unique (a
+    # detach fans out to N admin rows under one history row: one per
+    # popped parent; a move is exactly 1). No PK / index / FK ceremony:
+    # a log, not a database (single server writer, per-request spanning
+    # tx); the endpoint columns are sidecar-space historical_uuids
+    # ordinals (the history-car rule). parent = the DEPARTING parent
+    # (moved-from / detaching); extra is NULLable -- a move carries the
+    # moved-to parent, a detach NULL (deliberately generic -- reserved
+    # for a future op that needs a third id); reordered tracks the
+    # departing parent's gap (1 = the ruling sat mid-list and its
+    # departure shifts the remaining slots; 0 = tail, no reorder --
+    # the single-flag blade contrast: rulings only ever leave one
+    # side). Rows mint NO history_refs row -- the anchor is a pointer,
+    # not a claim; the table sits outside the full-bijection subject
+    # set. The ruling family mints ZERO historical_reblades rows under
+    # this design (the F5-UNIFIED borrowing is retired).
+    """CREATE TABLE IF NOT EXISTS historical_ruling_admin (
+    history_ordinal INTEGER NOT NULL,
+    write_uuid_ordinal INTEGER,
+    parent_uuid_ordinal INTEGER,
+    extra_uuid_ordinal INTEGER,
+    reordered INTEGER NOT NULL
+)""",
+    # the denormalized CHECK/REVIEW surface (view convention): the
+    # registry references render as uuid strings under the denormalized
+    # external keys (parent_id / extra_id / write_id); extra is a LEFT
+    # join (a detach's extra is NULL).
+    """CREATE VIEW IF NOT EXISTS vHistorical_ruling_admin AS
+SELECT f.history_ordinal, w.uuid AS write_id, p.uuid AS parent_id,
+       e.uuid AS extra_id, f.reordered
+FROM historical_ruling_admin f
+JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal
+JOIN historical_uuids p ON p.uuid_ordinal = f.parent_uuid_ordinal
+LEFT JOIN historical_uuids e ON e.uuid_ordinal = f.extra_uuid_ordinal""",
     # the vambrace-ops family table (Phase 2 visit 1, ruled 2026-12-05):
     # one row per claiming history row of the vambrace ops (equip /
     # acquire / the saga rows; regenesis when the deferred rewind
@@ -1070,8 +1113,10 @@ JOIN historical_uuids dd ON dd.uuid_ordinal = f.dst_uuid_ordinal""",
     # (historical_ruling_states -- pass 2, a register value, not
     # freeform). The wide-snapshot substance stands (the COMPLETE
     # POST-PUT image; a clear records NULL); its storage changed. The
-    # edge ops (move / detach) ride historical_reblades (F5 UNIFIED --
-    # no content payload); delete mints ZERO family rows (visit-2
+    # edge ops (move / detach) mint ZERO rows here -- the ruling
+    # redesign (2026-12-20) retired the family from historical_reblades;
+    # they record into historical_ruling_admin + the twin reorder sets
+    # instead); delete mints ZERO family rows (visit-2
     # precedent); the pen birth rides the intention family (carrier
     # migration). NO FKs on the freeform ordinals (the history-car
     # rule). The view (vHistorical_rulings) denormalizes both back.
