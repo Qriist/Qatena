@@ -1,43 +1,67 @@
 # History mint-map — manual review table
 
 Source: `history-rearch` @ `a56e6b1`. Generated 2026-11-30 for the manual review of the
-current history logging mechanics. Notation: `(uuid, field, old→new)` — HISTORICAL:
-the `field`/`old`/`new` value slots were DROPPED 2026-12-20 (Phase-3 condensation);
-the tuples keep that form as an intended-value readability reference, and every
-`history` row is IDENTITY-ONLY; `∅` = NULL;
+current history logging mechanics.
+
+Notation: `(uuid, field, old→new)` — HISTORICAL: the `field`/`old`/`new` value slots were
+DROPPED 2026-12-20 (Phase-3 condensation); the tuples keep that form as an intended-value
+readability reference, and every `history` row is IDENTITY-ONLY; `∅` = NULL;
 `op` = the row's `op` column. Review State is updated as each row is verified.
-2026-11-30 update: Ruling 1 (saga no-clear) and the `seed` removal (Finding 3b)
-implemented — rows 37/41/42 resolved. Second update: open_item rows 23–28
-rewritten under the per-row ruling (one `history_ordinal` per modified row; the
-P3 per-field fan-out removed) — implemented + test-pinned. Third update:
-rows 23–28 reviewed live on `review-openitem` (2026-11-30): 23/24/26/27/28
-OK; 25 NULL ISSUE (the explicit-null clear is unexercisable through the
-live tool — the interface null-collapse; PENDING investigation item). Fourth update:
-the chain / blade / reblade rows re-pointed to the live shape (user worded 2026-12-06:
-"you may update chain, blade, reblade and ruling rows as you see fit within that mint map
-since we haven't yet gotten to them") — the one-verb ruling (2026-12-02), the
-cascade-rides-verb ruling (2026-12-01 18:11), and the visit-4 stamps folded in; the ruling
-verb (built 2026-12-04, after this table) gains its own rows 54–58, PENDING. NOTE on op
-tokens: since ruling 2026-12-03 the `op` column carries the `class / action` form
-(space-slash-space, e.g. `chain / put`); the table's Verb/Action column keeps verb names
-for readability. Fifth update (same day, user words): the table reflects the old
-system's INTENDED values as the reference point (value slots die at the end of Phase 3 —
-stamps are interim, not this doc's concern); rows 1/2/5 absorb the deleted 51/53; the
-autoexport rows 43-46 are DELETED (out of scope); the intention family (rows 29-33,
-47-50) flipped to OK; findings 1/2/5 annotated with their resolutions. Sixth update
-(same day, user words "break up the giant list"): the single table is split into
-per-family collapsible sections (walk order: chain → blade → reblade → ruling →
-intention → open_item → vambrace → misc); row CONTENTS unchanged except the
-intended-value consistency fixes on rows 8/9 and the stale row-51 pointer in row 56.
-Seventh update (2026-12-20): the Phase-3 condensation landed — the `field`/`old_val`/`new_val`
-value slots are DROPPED and the Phase-2 stamp machinery REMOVED (`history` is
-IDENTITY-ONLY); the ruling family's recording was REDESIGNED (authoritative spec
-`scratch/RULING_RECORDING_SPEC.md`) — the ruling section rewritten to the live
-shape, and the stamp / value-slot claims across the table reframed as historical.
+
+Update history:
+
+- 2026-11-30 update: Ruling 1 (saga no-clear) and the `seed` removal (Finding 3b)
+  implemented — rows 37/41/42 resolved. Second update: open_item rows 23–28 rewritten
+  under the per-row ruling (one `history_ordinal` per modified row; the P3 per-field
+  fan-out removed) — implemented + test-pinned. Third update: rows 23–28 reviewed live on
+  `review-openitem` (2026-11-30): 23/24/26/27/28 OK; 25 NULL ISSUE (the explicit-null
+  clear is unexercisable through the live tool — the interface null-collapse; PENDING
+  investigation item).
+- Fourth update (2026-12-06): the chain / blade / reblade rows re-pointed to the live
+  shape (user worded: "you may update chain, blade, reblade and ruling rows as you see
+  fit within that mint map since we haven't yet gotten to them") — the one-verb ruling
+  (2026-12-02), the cascade-rides-verb ruling (2026-12-01 18:11), and the visit-4 stamps
+  folded in; the ruling verb (built 2026-12-04, after this table) gains its own rows
+  54–58, PENDING. NOTE on op tokens: since ruling 2026-12-03 the `op` column carries the
+  `class / action` form (space-slash-space, e.g. `chain / put`); the table's
+  Verb/Action column keeps verb names for readability.
+- Fifth update (2026-12-06, same day, user words): the table reflects the old system's
+  INTENDED values as the reference point (value slots die at the end of Phase 3 — stamps
+  are interim, not this doc's concern); rows 1/2/5 absorb the deleted 51/53; the
+  autoexport rows 43-46 are DELETED (out of scope); the intention family (rows 29-33,
+  47-50) flipped to OK; findings 1/2/5 annotated with their resolutions.
+- Sixth update (2026-12-06, same day, user words "break up the giant list"): the single
+  table is split into per-family collapsible sections (walk order: chain → blade →
+  reblade → ruling → intention → open_item → vambrace → misc); row CONTENTS unchanged
+  except the intended-value consistency fixes on rows 8/9 and the stale row-51 pointer
+  in row 56.
+- Seventh update (2026-12-20): the Phase-3 condensation landed — the
+  `field`/`old_val`/`new_val` value slots are DROPPED and the Phase-2 stamp machinery
+  REMOVED (`history` is IDENTITY-ONLY); the ruling family's recording was REDESIGNED
+  (authoritative spec `scratch/RULING_RECORDING_SPEC.md`) — the ruling section rewritten
+  to the live shape, and the stamp / value-slot claims across the table reframed as
+  historical.
 
 ## How the minting works
 
-- Every write request mints **one `write_id`** (UUIDv7), even when it stores zero rows (returned, never recorded). Storage re-point (walk 2, user rulings 2026-12-19): the uuid is registered per db and stored as `write_uuid_ordinal` (the timeline tables carry FKs onto the `uuids` / `historical_uuids` registries; the family/twin anchor columns carry NO FK — the history-car rule); readers render the string back under the unchanged `write_id` key, and the request-internal ordinal column is now `write_rank_ordinal`. The walk-2 BATCH (user rulings 2026-12-19; commits `10b6329`..`974892b`) extended the same treatment: every entity PK + entity-reference uuid column — `<thing>_uuid_ordinal` (FKs onto `uuids` / `historical_uuids` live; the sidecar family-car columns NO FK — the history-car rule); `history.subject_uuid` / `history_refs.subject_uuid` — `subject_uuid_ordinal` (timeline FKs); `history.op` — `op_id` (FK onto the seeded `historical_ops` register — 25 pairs; the rendered vocabulary stays the `class / action` token); views + render boundaries keep the existing external keys rendering uuid STRINGS (the x_id ruling; the API surface UNCHANGED).
+- Every write request mints **one `write_id`** (UUIDv7), even when it stores zero rows
+  (returned, never recorded).
+- Storage re-point (walk 2, user rulings 2026-12-19): the uuid is registered per db and
+  stored as `write_uuid_ordinal` (the timeline tables carry FKs onto the `uuids` /
+  `historical_uuids` registries; the family/twin anchor columns carry NO FK — the
+  history-car rule); readers render the string back under the unchanged `write_id` key,
+  and the request-internal ordinal column is now `write_rank_ordinal`.
+- The walk-2 BATCH (user rulings 2026-12-19; commits `10b6329`..`974892b`) extended the
+  same treatment:
+  - every entity PK + entity-reference uuid column — `<thing>_uuid_ordinal` (FKs onto
+    `uuids` / `historical_uuids` live; the sidecar family-car columns NO FK — the
+    history-car rule);
+  - `history.subject_uuid` / `history_refs.subject_uuid` — `subject_uuid_ordinal`
+    (timeline FKs);
+  - `history.op` — `op_id` (FK onto the seeded `historical_ops` register — 25 pairs; the
+    rendered vocabulary stays the `class / action` token);
+  - views + render boundaries keep the existing external keys rendering uuid STRINGS (the
+    x_id ruling; the API surface UNCHANGED).
 - Each row-modifying event mints **one `history_ordinal`** (dense global, +1 per event in the request), landing as a sidecar `history` row + its 1:1 `history_refs` mirror in the same spanning tx.
 - A true no-op mints nothing. The old `_rev` `old == new` dedupe gate is GONE — with the
   value slots dropped, `_rev(tx, uuid, op=None)` appends `(op, uuid)` UNCONDITIONALLY;
@@ -219,20 +243,28 @@ old system's intended values, not the interim stamps).
 
 ## Zero-event writes (write_id minted + returned, no rows)
 
-*Current behavior:* positionally-identical same-chain `blade_move` (the J1
-true no-op — cross-chain travel claims the `chain` row and a same-chain
-different-position move claims its O1, 2026-12-01) · duplicate `reblade_put` ·
-`ruling` move onto the current parent · `ruling` detach of a non-live parent (a
-no-op pop — no row, no admin row, no error) · `ruling` put re-supplying only
-already-held parents with no body change (gained-only placements; zero rows) ·
-no-op `open_item`/`chain_put`/`intention` put or identical-text `blade_edit` (a refining-only intention put
-claims its O1 row — the full-bijection ruling, 2026-12-01; only the true
-no-op lands here) · `intention` move to == from (the J1 shape, response
-`moved: 0`) · `saga` set-identical · `register_autoexport` /
-`deregister_autoexport` (EMPTY writes — out of history tracking entirely by
-ruling 2026-12-04; any call, not merely same-path) · `deflected_write` clear. Ruling 1, implemented: `saga` ∅-clear is out of the
-mechanism (rejected, not a write). The general question — should *any* row-less write
-return a write_id at all? — is OPEN, not ruled.
+*Current behavior:*
+
+- positionally-identical same-chain `blade_move` (the J1 true no-op — cross-chain travel
+  claims the `chain` row and a same-chain different-position move claims its O1,
+  2026-12-01)
+- duplicate `reblade_put`
+- `ruling` move onto the current parent
+- `ruling` detach of a non-live parent (a no-op pop — no row, no admin row, no error)
+- `ruling` put re-supplying only already-held parents with no body change (gained-only
+  placements; zero rows)
+- no-op `open_item`/`chain_put`/`intention` put or identical-text `blade_edit` (a
+  refining-only intention put claims its O1 row — the full-bijection ruling, 2026-12-01;
+  only the true no-op lands here)
+- `intention` move to == from (the J1 shape, response `moved: 0`)
+- `saga` set-identical
+- `register_autoexport` / `deregister_autoexport` (EMPTY writes — out of history tracking
+  entirely by ruling 2026-12-04; any call, not merely same-path)
+- `deflected_write` clear
+
+Ruling 1, implemented: `saga` ∅-clear is out of the mechanism (rejected, not a write).
+The general question — should *any* row-less write return a write_id at all? — is OPEN,
+not ruled.
 
 ## No write_id, no rows
 

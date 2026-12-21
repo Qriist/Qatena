@@ -47,10 +47,31 @@ the autoexport child process' single small per-export transaction (§3.18).
 
 ### 1.5 System-minted history
 
-The timeline is system-minted and lives in TWO files of the vambrace: the sidecar
-`<key>.history.db` (the `history` event rows + the `genesis` birth frames + the
-`historical_blade_order` / `historical_ruling_order` snapshot logs + the Phase 2 family tables (`historical_vambrace_ops` — visit 1; `historical_open_items` — visit 2; `historical_intentions` / `historical_chain_intention_map` / `historical_intention_moves` — visit 3 + its extension; `historical_chains` — visit 4; `historical_blades` — visit 5; `historical_reblades` — visit 6; `historical_rulings` — visit 7; `historical_ruling_admin` — ruling recording redesign, 2026-12-20: the ruling family's parentage-transfer log (move / detach; the anchor is NOT unique — a detach fans out); `historical_chain_merges` — field-sweep gap-fix, 2026-12-18; `historical_reblade_kinds` — Phase 3 normalization step 2, 2026-12-18: the sidecar's OWN seeded kinds register — the self-contained-lookup pattern; `historical_open_item_states` / `historical_ruling_states` — Phase 3 normalization passes 1 / 2, 2026-12-19: the sidecar's OWN seeded states registers — the same pattern; `historical_freeform` / `historical_uuids` — content normalization walk 1, pass 1, 2026-12-19: the raw freeform register (STRICT + ANY, `freeform_value`, since walk 1 pass 5, 2026-12-19) + the uuid registry — no FKs, verb-aware ordinals), §3.17) and the main db's `history_refs` —
-a 1:1 mirror of the sidecar's event keys, landed in the SAME spanning transaction.
+The timeline is system-minted and lives in TWO files of the vambrace:
+
+- the sidecar `<key>.history.db` — the `history` event rows + the `genesis` birth frames +
+  the `historical_blade_order` / `historical_ruling_order` snapshot logs + the Phase 2
+  family tables (§3.17):
+  - `historical_vambrace_ops` — visit 1
+  - `historical_open_items` — visit 2
+  - `historical_intentions` / `historical_chain_intention_map` / `historical_intention_moves`
+    — visit 3 + its extension
+  - `historical_chains` — visit 4
+  - `historical_blades` — visit 5
+  - `historical_reblades` — visit 6
+  - `historical_rulings` — visit 7
+  - `historical_ruling_admin` — ruling recording redesign, 2026-12-20: the ruling family's
+    parentage-transfer log (move / detach; the anchor is NOT unique — a detach fans out)
+  - `historical_chain_merges` — field-sweep gap-fix, 2026-12-18
+  - `historical_reblade_kinds` — Phase 3 normalization step 2, 2026-12-18: the sidecar's OWN
+    seeded kinds register — the self-contained-lookup pattern
+  - `historical_open_item_states` / `historical_ruling_states` — Phase 3 normalization
+    passes 1 / 2, 2026-12-19: the sidecar's OWN seeded states registers — the same pattern
+  - `historical_freeform` / `historical_uuids` — content normalization walk 1, pass 1,
+    2026-12-19: the raw freeform register (STRICT + ANY, `freeform_value`, since walk 1
+    pass 5, 2026-12-19) + the uuid registry — no FKs, verb-aware ordinals
+- the main db's `history_refs` — a 1:1 mirror of the sidecar's event keys, landed in the
+  SAME spanning transaction.
 
 **Three ids.**
 
@@ -486,7 +507,9 @@ into the normalizing portion").** All three value registers — `reblade_kinds` 
 `open_item_states` / `ruling_states` (here) — gain a dense value-ordinal
 `<thing>_ordinal INTEGER PRIMARY KEY`, "like `history`" (the rowid alias; new values
 auto-assign max+1 — the acquire upsert path is unchanged); the seeds carry EXPLICIT dense
-ordinals in seed order. **Step 2 (same day, user rulings 2026-12-18 — the indexed-value
+ordinals in seed order.
+
+**Step 2 (same day, user rulings 2026-12-18 — the indexed-value
 reference, the reblade family first):** "change: reblades.kind = reblade_kind_ordinal /
 reblade_kinds.kind = reblade_kinds.reblade_kind / Then, go through everywhere relevant to
 update the SQL statements to reflect normalized references." The KIND leg is now
@@ -498,20 +521,25 @@ the same 8 seeds / ordinals; §3.17) — `historical_reblades.reblade_kind_ordin
 references it. The governing principle (user, verbatim): "We want lookup tables to be
 self-contained within each db per whatever is actually getting looked up" — the pattern
 extrapolates to any future lookup table (a live register + a seeded historical twin,
-seeded directly alongside its live counterpart; same seeds, same ordinals). **The write
-direction** resolves value → ordinal through a per-VAMBRACE-cached helper
+seeded directly alongside its live counterpart; same seeds, same ordinals).
+
+**The write direction** resolves value → ordinal through a per-VAMBRACE-cached helper
 (`_kind_ordinal(conn, value)` in verbs.py; the cache is `{main-db path: {value: ordinal}}`
 — the register grows only at acquire, frozen per vambrace thereafter, so a lazily-built
 entry is valid for the process lifetime; a future register-write path MUST invalidate it;
 a miss raises fail-closed). `mint_name_refs` (autolink) gained the `kind_ordinal`
 parameter — callers pass the resolved ordinal (autolink cannot import verbs' helper,
-circular). **The read direction** needs no cache: render sites (get / list / search /
+circular).
+
+**The read direction** needs no cache: render sites (get / list / search /
 reblades_of / follow / the mythos codec / the autoexport reblade layer) JOIN the register
 and alias the value back — the API / response vocabulary stays `kind` on values.
 The protected-kind guard stays VALUE-level: the `ruled-at` refusal is 2 Python checks at
 the public reblade handlers (caller-boundary enforcement — SQLite has no caller
 identity); the ruling machinery's own edge ops are trusted by construction.
-`RULED_AT` (the value constant) stays as vocabulary. The entity STATE legs indexed incrementally: `open_items` landed in PASS 1 and
+`RULED_AT` (the value constant) stays as vocabulary.
+
+The entity STATE legs indexed incrementally: `open_items` landed in PASS 1 and
 `rulings` in PASS 2 (both user rulings 2026-12-19 -- `open_item_state_ordinal` /
 `ruling_state_ordinal`, the pass paragraphs below); THE SEQUENCE IS COMPLETE (all
 three legs: reblades pass 0, open_item pass 1, ruling pass 2). The recorded future
@@ -525,19 +553,25 @@ prefix; NO `_view` suffix). A view denormalizes an ordinal reference back to its
 TEXT value: "expect the actual plain text values, but do it through a stored view that
 denormalizes the text. We almost never want to check against ordinals because that doesn't
 tell us if we're storing correctly." So the CHECK/REVIEW surfaces read the VIEWS; production
-rendering (responses / mythos / autoexport) KEEPS the register-JOIN shape. **NO stripping aliases** (user correction
+rendering (responses / mythos / autoexport) KEEPS the register-JOIN shape.
+
+**NO stripping aliases** (user correction
 2026-12-19, verbatim: "Don't strip away the type label in the view. That
 completely defeats the renames we did" — the original `AS kind`
 aliases are GONE: a view exposes the register's DISAMBIGUATED column name
 as-is, `reblade_kind` never `kind`. The rule generalizes to the future
 passes' state views — they expose `open_item_state` / `ruling_state`,
-never bare `state`). Built: `vReblades`
+never bare `state`).
+
+Built: `vReblades`
 (main: `reblades` joined to `reblade_kinds`, the kind column exposed
 under its disambiguated name `reblade_kind`) + `vHistorical_reblades`
 (sidecar: `historical_reblades` joined to `historical_reblade_kinds`) — the reblade
 tables were already ordinal-normalized (step 2 above); this pass adds the view layer (the
 DDLs sit with their tables, §2 + §3.17) and rewires the check surfaces (the battery's
-rbrows check, the stress snapshot, the test helpers' value reads) to read them. SEQUENCE
+rbrows check, the stress snapshot, the test helpers' value reads) to read them.
+
+SEQUENCE
 (user: "two passes. Don't mix'n'match when normalizing as that will make it harder to
 identify bugs as they arise."; the sequence opened with "Add a third pass, executed first,
 that extends this same plan to the reblade tables" — pass 0 is that pass): pass 0 (the
@@ -547,6 +581,7 @@ the state normalization) — each checkpointed. The resolver discipline (user ru
 the step-2 per-VAMBRACE-cached resolver is REGISTER-SPECIFIC — "must not be used
 generically for all ordinals. We'll have more ordinals later as we normalize
 content" — no generic ordinal funnel.
+
 **Pass 1 (user rulings 2026-12-19): the open_item state leg -- the second pass of
 the sequence.** The STATE leg indexed after the reblade kind leg: `open_items.state`
 (the value FK) -> `open_item_state_ordinal INTEGER NOT NULL` (FK ->
@@ -557,13 +592,18 @@ self-contained-lookup pattern extends: the sidecar gains its OWN register
 the same 3 seeds / ordinals -- 1 open / 2 shelved / 3 resolved; §3.17), and the
 family snapshot `historical_open_items`' state slot becomes
 `open_item_state_ordinal` (FK -> the sidecar register -- the family carries the
-ordinal, mirroring the live table). Resolver: `_open_item_state_ordinal(conn, value)`
+ordinal, mirroring the live table).
+
+Resolver: `_open_item_state_ordinal(conn, value)`
 -- REGISTER-SPECIFIC, per-vambrace cache (the resolver discipline: no generic
-ordinal funnel). Read direction: production rendering JOINs the register and renders
+ordinal funnel).
+
+Read direction: production rendering JOINs the register and renders
 the VALUE under the API's `state` key (the get override + the list select
 JOIN-alias; `_oi_render` resolves the ordinal slot via a direct register read) --
 the API boundary is UNCHANGED (the response key `state`, the tool param `state=` on
 VALUES, the mint default `open`, the not-clearable guard -- all VALUE-level).
+
 The CHECK surfaces read the new views `vOpen_items` (main) +
 `vHistorical_open_items` (sidecar), exposing `open_item_state` AS-IS -- the
 NO-stripping rule travels (the pass-0 correction). Pass 2 (`ruling_states`) has LANDED — the paragraph below.
@@ -578,35 +618,100 @@ self-contained-lookup pattern extends: the sidecar gains its OWN register
 the same 4 seeds / ordinals — 1 active / 2 retracted / 3 corrected / 4 final;
 §3.17), and the family snapshot `historical_rulings`' state slot becomes
 `ruling_state_ordinal` (FK -> the sidecar register — the family carries the
-ordinal, mirroring the live table). Resolver: `_ruling_state_ordinal(conn, value)`
+ordinal, mirroring the live table).
+
+Resolver: `_ruling_state_ordinal(conn, value)`
 -- REGISTER-SPECIFIC, per-vambrace cache (the resolver discipline: no generic
-ordinal funnel). Read direction: production rendering JOINs the register and renders
+ordinal funnel).
+
+Read direction: production rendering JOINs the register and renders
 the VALUE under the API's `state` key (the get override + the list select
 JOIN-alias; `_ruling_response` + the put/delete response comprehensions resolve
 the ordinal slot via a direct register read) — the API boundary is UNCHANGED (the
 response key `state`, the tool param `state=` on VALUES, the mint default
 `active`, the plain-value/no-state-machine guards — all VALUE-level).
+
 The CHECK surfaces read the new views `vRulings` (main) + `vHistorical_rulings`
 (sidecar), exposing `ruling_state` AS-IS — the NO-stripping rule travels (the
 pass-0 correction). `deflected_writes` remains off-limits until its own pass.
 
 Convention home: §3.17 "Response keys vs storage columns."
 
-**Content normalization — the two-walk plan + walk 1 pass 1 (user rulings 2026-12-19): the reblade pass.** CONTENT NORMALIZATION runs as two walks, each type-driven, walking every family per family. Walk 1 = the FREEFORM type (sidecar-only; live content stays raw — user: "Qatena isn't about filling in structured forms; rather, the goal is freeform note taking"); walk 2 = the UUID type (both dbs). Freeform walk FIRST; uuid leg LAST ("Don't mix. We'll want to do the uuid leg last as that touches more integral stuff"). Walk 1 family order: reblade → blade → intention → chain → open_item → ruling. The VAMBRACE family is EXCLUDED — deliberate exception (user: "There's scant few rows that get recorded and it just complicates things"). History rows' value slots (`field` / `old_val` / `new_val`) are IGNORED: "ignore them. They carry nothing useful and will be dropped soon." The freeform leg: a SINGLE `historical_freeform` register ("the history db is append-only and mostly lax on constraints, it's sufficient to use a single historical_freeform register for everything"), values = "essentially ANYTHING the user passes" (names + bodies + notes + saga); PK0 semantics (the visit-2 record): cleared = 0, absent = NULL; it is a RAW table ("what pattern??? it's a raw table" — no standalone register pass; born with walk 1's first family). **WALK 1 PASS 1 (the reblade pass) BUILT** (§3.17 DDLs): (1) `historical_freeform (freeform_ordinal INTEGER PRIMARY KEY, freeform_text TEXT NOT NULL UNIQUE)` — no FK; (2) `historical_uuids (uuid_ordinal INTEGER PRIMARY KEY, uuid TEXT NOT NULL UNIQUE)` — no FK, born NOW for the move-note datum; walk 2 extends it (the live `uuids` register — user: "No need to make it complicated. the uuid table can be `uuids`, with `uuid_ordinal` and `uuid` columns" — per-db like the lookup tables; lockstep birth registration arrives in walk 2; on-demand INSERT OR IGNORE registration keeps assignments consistent meanwhile); (3) `historical_reblades.note TEXT` → `note_ordinal INTEGER` — NO FK (user: "There's zero reason to use FKs in the history car so zero reason to constraint a verb-aware ordinal"), POLYMORPHIC: reblade rows → the freeform register; moved ruled-at rows (`ruling / move` + the split's move dispositions) → the uuid registry (user: "The note_ordinal will point at historical_uuids for moved ruled-at reblades"); PK0: cleared = 0, absent = NULL; remove / clone / detach / rescue rows stay NULL; (4) `vHistorical_reblades` extended with op-aware CASE resolution; (5) verbs.py gained the verb-aware resolvers `_freeform_ordinal` / `_uuid_ordinal` (registration INSERT OR IGNORE + lookup; per-vambrace caches; the `_hist_attached` guard → None on bare conns). VERB-AWARE ORDINAL: the ordinal is assigned by the VERB at write time (vs seeded register values) — replay is verb-aware. Gate protocol: the full suite + stress seeds 999 / 862065475 + battery 88/88 + ref suite 81 (in flight at this entry's write time).
+**Content normalization — the two-walk plan + walk 1 pass 1 (user rulings 2026-12-19): the reblade pass.** CONTENT NORMALIZATION runs as two walks, each type-driven, walking every family per family. Walk 1 = the FREEFORM type (sidecar-only; live content stays raw — user: "Qatena isn't about filling in structured forms; rather, the goal is freeform note taking"); walk 2 = the UUID type (both dbs). Freeform walk FIRST; uuid leg LAST ("Don't mix. We'll want to do the uuid leg last as that touches more integral stuff"). Walk 1 family order: reblade → blade → intention → chain → open_item → ruling. The VAMBRACE family is EXCLUDED — deliberate exception (user: "There's scant few rows that get recorded and it just complicates things"). History rows' value slots (`field` / `old_val` / `new_val`) are IGNORED: "ignore them. They carry nothing useful and will be dropped soon."
 
-**WALK 1 PASS 2 (the blade pass) BUILT** (§3.17 DDLs): the blade family's freeform content surface is EXACTLY ONE thing — the body text (chain_id / blade_id are entity references — walk 2's uuid leg; `reordered` is a 0/1 flag, not freeform; live content stays raw — walk 1 is sidecar-only; NO new registers — the body rides the EXISTING `historical_freeform`). (1) `historical_blades.blade_body TEXT NOT NULL` → `blade_body_ordinal INTEGER NOT NULL` — NO FK (the history-car rule), the verb-aware ordinal via `_freeform_ordinal` (the reblade pass's `note_ordinal` precedent); the PK0 convention is documented but blade text has no clear path, so the register always holds a real value. Capture sites: insert (the new text), edit (the post-image), move (both branches — the post-move body), delete (the dying text, preserved losslessly per the visit-5 ruling — the ruling's substance stands, its storage changed). (2) NEW view `vHistorical_blades` (sidecar) denormalizes the ordinal → `fr.freeform_text AS blade_body` — the rendering column keeps the pre-normalization name (the `vHistorical_reblades` precedent; NO stripping aliases). (3) The family-dispatch INSERT column list re-pointed `blade_body` → `blade_body_ordinal`. The API boundary is UNCHANGED — `blade_insert` / `blade_edit`'s `text` param stays a string VALUE. Gate protocol: the full suite + stress seeds 999 / 862065475 + battery 88/88 + ref suite 81 (in flight at this entry's write time).
+The freeform leg: a SINGLE `historical_freeform` register ("the history db is append-only and mostly lax on constraints, it's sufficient to use a single historical_freeform register for everything"), values = "essentially ANYTHING the user passes" (names + bodies + notes + saga); PK0 semantics (the visit-2 record): cleared = 0, absent = NULL; it is a RAW table ("what pattern??? it's a raw table" — no standalone register pass; born with walk 1's first family).
 
-**WALK 1 PASS 3 (the intention pass) BUILT** (§3.17 DDLs): the intention family's freeform content surface is EXACTLY ONE thing — the name (`intention_id` is an entity reference — walk 2's uuid leg; `no_autolink` is a 0/1 flag, not freeform; live content stays raw — walk 1 is sidecar-only; NO new registers — the name rides the EXISTING `historical_freeform`). (1) `historical_intentions.intention_name TEXT NOT NULL` -> `intention_name_ordinal INTEGER NOT NULL` — NO FK (the history-car rule), the verb-aware ordinal via `_freeform_ordinal` (the blade pass's `blade_body_ordinal` precedent). Seven capture sites: the verb's fresh + O1 rows, the chain_put / chain_split ride-along fresh + O1, the rename post-image, the move fresh-destination ride-along, and the pen birth (the constant ORPHAN_PEN registers like any other value). (2) NEW view `vHistorical_intentions` (sidecar) denormalizes the ordinal -> `fr.freeform_text AS intention_name` — the rendering column keeps the pre-normalization name (the `vHistorical_blades` precedent; NO stripping aliases); `no_autolink` renders as-is. (3) The family-dispatch INSERT column list re-pointed `intention_name` -> `intention_name_ordinal`. The API boundary is UNCHANGED — the intention verb's `name` param stays a string VALUE. Gate protocol: the full suite + stress seeds 999 / 862065475 + battery 88/88 + ref suite 81 (in flight at this entry's write time).
+**WALK 1 PASS 1 (the reblade pass) BUILT** (§3.17 DDLs): (1) `historical_freeform (freeform_ordinal INTEGER PRIMARY KEY, freeform_text TEXT NOT NULL UNIQUE)` — no FK;
 
-**WALK 1 PASS 4 (the chain pass) BUILT** (§3.17 DDLs): the chain family's freeform content surface is EXACTLY ONE thing — the chain name (`chain_id` is an entity reference — walk 2's uuid leg; live content stays raw — walk 1 is sidecar-only; NO new registers — the name rides the EXISTING `historical_freeform`). (1) `historical_chains.chain_name TEXT NOT NULL` → `chain_name_ordinal INTEGER NOT NULL` — NO FK (the history-car rule), the verb-aware ordinal via `_freeform_ordinal` (the intention pass's `intention_name_ordinal` precedent). THREE capture sites: the chain_put fresh birth, the chain_put rename post-image, the chain_split driver (the new chain's name — the visit-4 family-carrier ruling); `chain / delete` mints ZERO family rows (the visit-2 precedent), and the pen is not here (migrated to the intention family by the carrier work). (2) NEW view `vHistorical_chains` (sidecar) denormalizes the ordinal → `fr.freeform_text AS chain_name` — the rendering column keeps the pre-normalization name (the `vHistorical_intentions` precedent; NO stripping aliases). (3) The family-dispatch INSERT column list re-pointed `chain_name` → `chain_name_ordinal`. `historical_chain_merges.into_uuid` stays TEXT (a uuid reference — walk 2's leg, not freeform). The API boundary is UNCHANGED — the chain verb's `name` param stays a string VALUE. Gate protocol: the full suite + stress seeds 999 / 862065475 + battery 88/88 + ref suite 81 (in flight at this entry's write time).
+(2) `historical_uuids (uuid_ordinal INTEGER PRIMARY KEY, uuid TEXT NOT NULL UNIQUE)` — no FK, born NOW for the move-note datum; walk 2 extends it (the live `uuids` register — user: "No need to make it complicated. the uuid table can be `uuids`, with `uuid_ordinal` and `uuid` columns" — per-db like the lookup tables; lockstep birth registration arrives in walk 2; on-demand INSERT OR IGNORE registration keeps assignments consistent meanwhile);
 
-**WALK 1 PASS 5 (the open_item pass) BUILT** (§3.17 DDLs): the open_item family's freeform content surface is the NINE content columns EXCEPT state — `open_item_name`, `open_item_body`, and the seven `freeform_*` tracking fields (`open_item_state_ordinal` rides the SEEDED register — pass 1, a register value, not freeform; live table UNCHANGED — walk 1 is sidecar-only; NO new registers — the nine ride the EXISTING `historical_freeform`). (1) `historical_open_items`: the nine columns → `*_ordinal INTEGER` — NO FKs (the history-car rule; verb-aware freeform references). The snapshot semantics the user settled: **"Every historical_open_item row is a complete snapshot of the live row, just now normalized"** — read-back of the post-put row, NULL stays NULL, NO clear-tracking (the reblade pass's clear→0 PK0 does NOT apply to this family — the read-back machinery can't distinguish clears, and the user's framing settled it); `open_item / delete` mints ZERO family rows (the visit-2 precedent — unchanged). (2) `vHistorical_open_items` REBUILT: nine LEFT JOINs to `historical_freeform` rendering each column under its pre-normalization name + the state register JOIN — zero reconstruction logic (plain pass-through retains the stored class). (3) The open_item columns are NOT type-bound (user: "We don't enforce it and SQLite doesn't either") — a quantity like 5 rides as an integer, "soon" as text. The API boundary is UNCHANGED — the `open_item` tool params (`name` / `text` / `state` / the seven freeform fields) stay values. Gate protocol: the full suite + stress seeds 999 / 862065475 + battery 88/88 + ref suite 81 (in flight at this entry's write time).
+(3) `historical_reblades.note TEXT` → `note_ordinal INTEGER` — NO FK (user: "There's zero reason to use FKs in the history car so zero reason to constraint a verb-aware ordinal"), POLYMORPHIC: reblade rows → the freeform register; moved ruled-at rows (`ruling / move` + the split's move dispositions) → the uuid registry (user: "The note_ordinal will point at historical_uuids for moved ruled-at reblades"); PK0: cleared = 0, absent = NULL; remove / clone / detach / rescue rows stay NULL;
 
-**THE STRICT+ANY REGISTER (the approved solution report, user-ratified 2026-12-19, after an external consult; supersedes the original TEXT declaration — an AGENT choice made in the reblade pass before the type question existed; recorded for provenance).** `historical_freeform (freeform_ordinal INTEGER PRIMARY KEY, freeform_value ANY NOT NULL) STRICT` + `CREATE UNIQUE INDEX ux_historical_freeform_value ON historical_freeform (typeof(freeform_value), freeform_value)`. ANY = no affinity: values store AS-IS with their SQLite storage class (integer / real / text / blob; NULL prohibited by NOT NULL). The expression index makes uniqueness STORAGE-CLASS-SENSITIVE: INTEGER 5 / REAL 5.0 / TEXT '5' are distinct registrations (deliberate); within a class, normal equality. The column RENAMED `freeform_text` → `freeform_value` (user: "good name change, do that" — freeform_text was never accurate for any-class content). Resolver `_freeform_ordinal`: `ON CONFLICT(typeof(freeform_value), freeform_value) DO NOTHING` registration + typeof()-gated lookup; TYPE-AWARE cache key (storage-class, value) — a plain dict collides 5 with 5.0; the value bound in its ORIGINAL Python type. Views: zero reconstruction logic (no CAST/GLOB) — plain pass-through retains the stored class. Requires SQLite >= 3.37.0 (STRICT; machine: 3.45.3). Migration: moot under the no-installed-base re-emit policy. Design verified in isolation first — `scratch/_test_strict_any_register.py` (all tests passed before the build).
+(4) `vHistorical_reblades` extended with op-aware CASE resolution;
 
-**WALK 1 PASS 6 (the ruling pass) BUILT — WALK 1 COMPLETE** (§3.17 DDLs): the ruling family's freeform content surface is EXACTLY TWO things — the name and the body (`ruling_id` is an entity reference — walk 2's uuid leg; `ruling_state_ordinal` rides the seeded register — pass 2, a register value, not freeform; live content stays raw — walk 1 is sidecar-only; NO new registers — the two ride the EXISTING `historical_freeform`). (1) `historical_rulings`: `ruling_name TEXT NOT NULL` → `ruling_name_ordinal INTEGER NOT NULL`, `ruling_body TEXT` → `ruling_body_ordinal INTEGER` — NO FKs (the history-car rule; verb-aware freeform references via `_freeform_ordinal`). Capture sites: the put's fresh mint + the O1 update (the two content-row sites; the host-side ride-along helpers share them); the edge ops (move / detach) ride `historical_reblades` (F5 UNIFIED — no content payload), `ruling / delete` mints ZERO family rows (visit-2 precedent), and the pen birth rides the intention family (carrier migration). (2) `vHistorical_rulings` REBUILT: two LEFT JOINs to `historical_freeform` rendering ruling_name / ruling_body back (the open_item-pass precedent; pass-through, no reconstruction) + the state register JOIN. (3) The family-dispatch INSERT column list re-pointed. SURFACED during the smoke (pre-existing live semantics, NOT changed by this pass): the ruling put's presence-mask reads body via `args.get` — `body=None` is ABSENT (no clear path for ruling body, unlike open_item's explicit-null path). The API boundary is UNCHANGED — the ruling tool's params (`name` / `state` / `body` / `parents`) stay values. Gate protocol: the full suite + stress seeds 999 / 862065475 + battery 88/88 + ref suite 81 (in flight at this entry's write time). **WALK 1 IS COMPLETE** — reblade → blade → intention → chain → open_item → ruling, all six families walked; walk 2 = the UUID leg, both dbs, pending.
+(5) verbs.py gained the verb-aware resolvers `_freeform_ordinal` / `_uuid_ordinal` (registration INSERT OR IGNORE + lookup; per-vambrace caches; the `_hist_attached` guard → None on bare conns). VERB-AWARE ORDINAL: the ordinal is assigned by the VERB at write time (vs seeded register values) — replay is verb-aware. Gate protocol: the full suite + stress seeds 999 / 862065475 + battery 88/88 + ref suite 81 (in flight at this entry's write time).
 
-**WALK 2 — the write_id lineage pass BUILT (user rulings 2026-12-19; the write_id line lands FIRST across the entire code base — the scope revision, provenance recorded: the design-exchange line "write_id stays TEXT" was an AGENT scope proposal, never a user-confirmed ruling; the user corrected the record).** Safe-revert points recorded BEFORE the pass opened: main repo `history-rearch` @ ad508cb / scratch repo `master` @ 8f44288. Five ops, each checkpointed + gated (suite 618 OK; stress 999 / 862065475 PASS; battery 88/88 ZERO drift; ref 81 passed): **OP 1 (`99b4e19`)** — `write_ordinal` → `write_rank_ordinal` (history + history_refs, both dbs; pure rename; the response key stays `write_index` via alias; the user's naming rationale: "Rank is used over pos because this value does matter for addressing."; `deflected_write_ordinal` untouched — the substring collision guarded). **OP 2 (`2b6b46d`)** — registry activation + lockstep registration: the resolvers `_main_uuid_ordinal` (main db `uuids`) + `_history_uuid_ordinal` (sidecar `historical_uuids`; RENAMED from `_uuid_ordinal` — user ruling: the pair mirrors the db aliases main/hist) + `_register_write_id` fires at ALL FOUR write_id mint sites (`_run_write`, equip birth, saga action, acquire birth), same spanning tx, bare-conn guarded; columns untouched. **OP 3 (`9d7a36d`)** — the timeline ordinalized: `history.write_id` + `history_refs.write_id` → `write_uuid_ordinal INTEGER NOT NULL` WITH FKs onto their registries (the self-contained-lookup pattern); indexes renamed (`idx_history_write_uuid_ordinal` / `idx_history_refs_write_uuid_ordinal`; `idx_history_refs_subject_uuid` retargeted); `_mint_events` + the equip/saga/acquire birth INSERTs store the ordinals; the timeline readers render the uuid string back under the UNCHANGED API keys (the history verb's rows via registry JOIN; `_write_meta`/`_write_rows` keyed by the internal ordinal; `_trace` groups by the ordinal carrying the uuid for the response; the `list` log-space cands JOIN; the search timeline probe JOINs rendering `u.uuid AS id`). **OP 4 (`2566e16`)** — the family double anchors ordinalized: ALL 11 sidecar tables with a write_id column (`write_id TEXT(36)` → `write_uuid_ordinal INTEGER`, NO FK — the history-car rule): the nine family tables + both order twins (`historical_vambrace_ops` has NO write_id column); the flush dispatch's 13 INSERTs store the ordinal; the six `vHistorical_*` views render `w.uuid AS write_id` via `JOIN historical_uuids w` (reblades' view carries TWO uuid joins — `u` for the move-note, `w` for the write anchor); the anchor JOINs compare INTEGER-to-INTEGER (value equality). **OP 5** — the obvious-fixes sweep: NO stale column references found; `deflected_writes.group_id` STAYS TEXT (the noted outlier — "re-align once there is something to align to", minutiae ignored during this normalization per the user); J7 responses keep the in-hand string. NO code changes in OP 5. **WALK-2 POSITION: the write_id lineage is DONE; the entity families + the history-layer `subject_uuid` pass followed — see the BATCH PARAGRAPH below.**
+**WALK 1 PASS 2 (the blade pass) BUILT** (§3.17 DDLs): the blade family's freeform content surface is EXACTLY ONE thing — the body text (chain_id / blade_id are entity references — walk 2's uuid leg; `reordered` is a 0/1 flag, not freeform; live content stays raw — walk 1 is sidecar-only; NO new registers — the body rides the EXISTING `historical_freeform`). (1) `historical_blades.blade_body TEXT NOT NULL` → `blade_body_ordinal INTEGER NOT NULL` — NO FK (the history-car rule), the verb-aware ordinal via `_freeform_ordinal` (the reblade pass's `note_ordinal` precedent); the PK0 convention is documented but blade text has no clear path, so the register always holds a real value. Capture sites: insert (the new text), edit (the post-image), move (both branches — the post-move body), delete (the dying text, preserved losslessly per the visit-5 ruling — the ruling's substance stands, its storage changed).
+
+(2) NEW view `vHistorical_blades` (sidecar) denormalizes the ordinal → `fr.freeform_text AS blade_body` — the rendering column keeps the pre-normalization name (the `vHistorical_reblades` precedent; NO stripping aliases).
+
+(3) The family-dispatch INSERT column list re-pointed `blade_body` → `blade_body_ordinal`. The API boundary is UNCHANGED — `blade_insert` / `blade_edit`'s `text` param stays a string VALUE. Gate protocol: the full suite + stress seeds 999 / 862065475 + battery 88/88 + ref suite 81 (in flight at this entry's write time).
+
+**WALK 1 PASS 3 (the intention pass) BUILT** (§3.17 DDLs): the intention family's freeform content surface is EXACTLY ONE thing — the name (`intention_id` is an entity reference — walk 2's uuid leg; `no_autolink` is a 0/1 flag, not freeform; live content stays raw — walk 1 is sidecar-only; NO new registers — the name rides the EXISTING `historical_freeform`). (1) `historical_intentions.intention_name TEXT NOT NULL` -> `intention_name_ordinal INTEGER NOT NULL` — NO FK (the history-car rule), the verb-aware ordinal via `_freeform_ordinal` (the blade pass's `blade_body_ordinal` precedent). Seven capture sites: the verb's fresh + O1 rows, the chain_put / chain_split ride-along fresh + O1, the rename post-image, the move fresh-destination ride-along, and the pen birth (the constant ORPHAN_PEN registers like any other value).
+
+(2) NEW view `vHistorical_intentions` (sidecar) denormalizes the ordinal -> `fr.freeform_text AS intention_name` — the rendering column keeps the pre-normalization name (the `vHistorical_blades` precedent; NO stripping aliases); `no_autolink` renders as-is.
+
+(3) The family-dispatch INSERT column list re-pointed `intention_name` -> `intention_name_ordinal`. The API boundary is UNCHANGED — the intention verb's `name` param stays a string VALUE. Gate protocol: the full suite + stress seeds 999 / 862065475 + battery 88/88 + ref suite 81 (in flight at this entry's write time).
+
+**WALK 1 PASS 4 (the chain pass) BUILT** (§3.17 DDLs): the chain family's freeform content surface is EXACTLY ONE thing — the chain name (`chain_id` is an entity reference — walk 2's uuid leg; live content stays raw — walk 1 is sidecar-only; NO new registers — the name rides the EXISTING `historical_freeform`). (1) `historical_chains.chain_name TEXT NOT NULL` → `chain_name_ordinal INTEGER NOT NULL` — NO FK (the history-car rule), the verb-aware ordinal via `_freeform_ordinal` (the intention pass's `intention_name_ordinal` precedent). THREE capture sites: the chain_put fresh birth, the chain_put rename post-image, the chain_split driver (the new chain's name — the visit-4 family-carrier ruling); `chain / delete` mints ZERO family rows (the visit-2 precedent), and the pen is not here (migrated to the intention family by the carrier work).
+
+(2) NEW view `vHistorical_chains` (sidecar) denormalizes the ordinal → `fr.freeform_text AS chain_name` — the rendering column keeps the pre-normalization name (the `vHistorical_intentions` precedent; NO stripping aliases).
+
+(3) The family-dispatch INSERT column list re-pointed `chain_name` → `chain_name_ordinal`. `historical_chain_merges.into_uuid` stays TEXT (a uuid reference — walk 2's leg, not freeform). The API boundary is UNCHANGED — the chain verb's `name` param stays a string VALUE. Gate protocol: the full suite + stress seeds 999 / 862065475 + battery 88/88 + ref suite 81 (in flight at this entry's write time).
+
+**WALK 1 PASS 5 (the open_item pass) BUILT** (§3.17 DDLs): the open_item family's freeform content surface is the NINE content columns EXCEPT state — `open_item_name`, `open_item_body`, and the seven `freeform_*` tracking fields (`open_item_state_ordinal` rides the SEEDED register — pass 1, a register value, not freeform; live table UNCHANGED — walk 1 is sidecar-only; NO new registers — the nine ride the EXISTING `historical_freeform`). (1) `historical_open_items`: the nine columns → `*_ordinal INTEGER` — NO FKs (the history-car rule; verb-aware freeform references). The snapshot semantics the user settled: **"Every historical_open_item row is a complete snapshot of the live row, just now normalized"** — read-back of the post-put row, NULL stays NULL, NO clear-tracking (the reblade pass's clear→0 PK0 does NOT apply to this family — the read-back machinery can't distinguish clears, and the user's framing settled it); `open_item / delete` mints ZERO family rows (the visit-2 precedent — unchanged).
+
+(2) `vHistorical_open_items` REBUILT: nine LEFT JOINs to `historical_freeform` rendering each column under its pre-normalization name + the state register JOIN — zero reconstruction logic (plain pass-through retains the stored class).
+
+(3) The open_item columns are NOT type-bound (user: "We don't enforce it and SQLite doesn't either") — a quantity like 5 rides as an integer, "soon" as text. The API boundary is UNCHANGED — the `open_item` tool params (`name` / `text` / `state` / the seven freeform fields) stay values. Gate protocol: the full suite + stress seeds 999 / 862065475 + battery 88/88 + ref suite 81 (in flight at this entry's write time).
+
+**THE STRICT+ANY REGISTER (the approved solution report, user-ratified 2026-12-19, after an external consult; supersedes the original TEXT declaration — an AGENT choice made in the reblade pass before the type question existed; recorded for provenance).** `historical_freeform (freeform_ordinal INTEGER PRIMARY KEY, freeform_value ANY NOT NULL) STRICT` + `CREATE UNIQUE INDEX ux_historical_freeform_value ON historical_freeform (typeof(freeform_value), freeform_value)`. ANY = no affinity: values store AS-IS with their SQLite storage class (integer / real / text / blob; NULL prohibited by NOT NULL).
+
+The expression index makes uniqueness STORAGE-CLASS-SENSITIVE: INTEGER 5 / REAL 5.0 / TEXT '5' are distinct registrations (deliberate); within a class, normal equality.
+
+The column RENAMED `freeform_text` → `freeform_value` (user: "good name change, do that" — freeform_text was never accurate for any-class content).
+
+Resolver `_freeform_ordinal`: `ON CONFLICT(typeof(freeform_value), freeform_value) DO NOTHING` registration + typeof()-gated lookup; TYPE-AWARE cache key (storage-class, value) — a plain dict collides 5 with 5.0; the value bound in its ORIGINAL Python type.
+
+Views: zero reconstruction logic (no CAST/GLOB) — plain pass-through retains the stored class. Requires SQLite >= 3.37.0 (STRICT; machine: 3.45.3). Migration: moot under the no-installed-base re-emit policy. Design verified in isolation first — `scratch/_test_strict_any_register.py` (all tests passed before the build).
+
+**WALK 1 PASS 6 (the ruling pass) BUILT — WALK 1 COMPLETE** (§3.17 DDLs): the ruling family's freeform content surface is EXACTLY TWO things — the name and the body (`ruling_id` is an entity reference — walk 2's uuid leg; `ruling_state_ordinal` rides the seeded register — pass 2, a register value, not freeform; live content stays raw — walk 1 is sidecar-only; NO new registers — the two ride the EXISTING `historical_freeform`). (1) `historical_rulings`: `ruling_name TEXT NOT NULL` → `ruling_name_ordinal INTEGER NOT NULL`, `ruling_body TEXT` → `ruling_body_ordinal INTEGER` — NO FKs (the history-car rule; verb-aware freeform references via `_freeform_ordinal`). Capture sites: the put's fresh mint + the O1 update (the two content-row sites; the host-side ride-along helpers share them); the edge ops (move / detach) ride `historical_reblades` (F5 UNIFIED — no content payload), `ruling / delete` mints ZERO family rows (visit-2 precedent), and the pen birth rides the intention family (carrier migration).
+
+(2) `vHistorical_rulings` REBUILT: two LEFT JOINs to `historical_freeform` rendering ruling_name / ruling_body back (the open_item-pass precedent; pass-through, no reconstruction) + the state register JOIN.
+
+(3) The family-dispatch INSERT column list re-pointed.
+
+SURFACED during the smoke (pre-existing live semantics, NOT changed by this pass): the ruling put's presence-mask reads body via `args.get` — `body=None` is ABSENT (no clear path for ruling body, unlike open_item's explicit-null path).
+
+The API boundary is UNCHANGED — the ruling tool's params (`name` / `state` / `body` / `parents`) stay values. Gate protocol: the full suite + stress seeds 999 / 862065475 + battery 88/88 + ref suite 81 (in flight at this entry's write time).
+
+**WALK 1 IS COMPLETE** — reblade → blade → intention → chain → open_item → ruling, all six families walked; walk 2 = the UUID leg, both dbs, pending.
+
+**WALK 2 — the write_id lineage pass BUILT (user rulings 2026-12-19; the write_id line lands FIRST across the entire code base — the scope revision, provenance recorded: the design-exchange line "write_id stays TEXT" was an AGENT scope proposal, never a user-confirmed ruling; the user corrected the record).** Safe-revert points recorded BEFORE the pass opened: main repo `history-rearch` @ ad508cb / scratch repo `master` @ 8f44288.
+
+Five ops, each checkpointed + gated (suite 618 OK; stress 999 / 862065475 PASS; battery 88/88 ZERO drift; ref 81 passed):
+
+**OP 1 (`99b4e19`)** — `write_ordinal` → `write_rank_ordinal` (history + history_refs, both dbs; pure rename; the response key stays `write_index` via alias; the user's naming rationale: "Rank is used over pos because this value does matter for addressing."; `deflected_write_ordinal` untouched — the substring collision guarded).
+
+**OP 2 (`2b6b46d`)** — registry activation + lockstep registration: the resolvers `_main_uuid_ordinal` (main db `uuids`) + `_history_uuid_ordinal` (sidecar `historical_uuids`; RENAMED from `_uuid_ordinal` — user ruling: the pair mirrors the db aliases main/hist) + `_register_write_id` fires at ALL FOUR write_id mint sites (`_run_write`, equip birth, saga action, acquire birth), same spanning tx, bare-conn guarded; columns untouched.
+
+**OP 3 (`9d7a36d`)** — the timeline ordinalized: `history.write_id` + `history_refs.write_id` → `write_uuid_ordinal INTEGER NOT NULL` WITH FKs onto their registries (the self-contained-lookup pattern); indexes renamed (`idx_history_write_uuid_ordinal` / `idx_history_refs_write_uuid_ordinal`; `idx_history_refs_subject_uuid` retargeted); `_mint_events` + the equip/saga/acquire birth INSERTs store the ordinals; the timeline readers render the uuid string back under the UNCHANGED API keys (the history verb's rows via registry JOIN; `_write_meta`/`_write_rows` keyed by the internal ordinal; `_trace` groups by the ordinal carrying the uuid for the response; the `list` log-space cands JOIN; the search timeline probe JOINs rendering `u.uuid AS id`).
+
+**OP 4 (`2566e16`)** — the family double anchors ordinalized: ALL 11 sidecar tables with a write_id column (`write_id TEXT(36)` → `write_uuid_ordinal INTEGER`, NO FK — the history-car rule): the nine family tables + both order twins (`historical_vambrace_ops` has NO write_id column); the flush dispatch's 13 INSERTs store the ordinal; the six `vHistorical_*` views render `w.uuid AS write_id` via `JOIN historical_uuids w` (reblades' view carries TWO uuid joins — `u` for the move-note, `w` for the write anchor); the anchor JOINs compare INTEGER-to-INTEGER (value equality).
+
+**OP 5** — the obvious-fixes sweep: NO stale column references found; `deflected_writes.group_id` STAYS TEXT (the noted outlier — "re-align once there is something to align to", minutiae ignored during this normalization per the user); J7 responses keep the in-hand string. NO code changes in OP 5.
+
+**WALK-2 POSITION: the write_id lineage is DONE; the entity families + the history-layer `subject_uuid` pass followed — see the BATCH PARAGRAPH below.**
 
 **WALK 2 BATCH COMPLETE — the entity passes + the subject_uuid + the op-token passes BUILT (user rulings 2026-12-19; commits `10b6329` / `466e5d2` / `9e55dce` / `78ebe31` / `8cf6480` / `dc2c4b1` / `409dd24` / `974892b`). THE NORMALIZATION BATCH IS COMPLETE. In brief (per-pass detail lives in AGENTS.md):**
 - **Entity passes A-F** (open_item → intention → chain → blade → ruling → reblade): every entity PK + entity-reference uuid column became `<thing>_uuid_ordinal` (FK onto `uuids` live / `historical_uuids` sidecar; lockstep registration at mints) — entity PKs in BOTH dbs; the sidecar family-car columns carry NO FK (the history-car rule); `chain_intention_map`'s intention side FKs `uuids` (the CASCADE intent covered by the delete GATE); `ruling_order`'s parent side is polymorphic (NO FK — the uuids registry is the shared namespace) and its ruling side bare-FKs `rulings` (NO ACTION: the verbs sweep slots before a ruling dies) [ANNOTATED: superseded 2026-12-20 — the FK is now ON DELETE CASCADE, item 16; §2]; `reblades` endpoints both ordinalize (the LAST entity pass).
@@ -977,7 +1082,9 @@ by the death — one of the three cascade sites (§3.17 / §3.22).
 
 ### 3.9 `batch`
 
-**Per-op argument keys (`args_<verb>` scheme -- user ruling 2026-12-10, permanent):** each op item carries its arguments under a dedicated key named after the verb -- `args_chain_put`, ..., `args_reblade_put`, `args_reblade_delete` -- with that verb's fields explicitly declared in the schema (mirroring the standalone verb's inputSchema, minus the routing key). `required` is `["op"]` -- static JSON Schema cannot enforce "the key matches the op value", so the handler validates. The scheme exists because the MCP client's tool-call serialization drops object-valued fields inside array items unless the schema declares them: under the bare nested `args` shape, every batch call arrived with each op's arguments EMPTIED through the agent interface (the raw-wire path was unaffected); the per-op declared keys transfer intact (validated at 150 ops across all 10 verbs through the interface). **TWO-PLACE DISCIPLINE: the batch schema and the standalone tool schemas are TWO PLACES -- any tool-surface change updates BOTH** (the args_<verb> blocks mirror the standalone inputSchemas, so a field change in one place is a change in the other). The handler reads `args_<verb>` and still accepts the nested `args` shape as a fallback for wire callers.
+**Per-op argument keys (`args_<verb>` scheme -- user ruling 2026-12-10, permanent):** each op item carries its arguments under a dedicated key named after the verb -- `args_chain_put`, ..., `args_reblade_put`, `args_reblade_delete` -- with that verb's fields explicitly declared in the schema (mirroring the standalone verb's inputSchema, minus the routing key). `required` is `["op"]` -- static JSON Schema cannot enforce "the key matches the op value", so the handler validates. The scheme exists because the MCP client's tool-call serialization drops object-valued fields inside array items unless the schema declares them: under the bare nested `args` shape, every batch call arrived with each op's arguments EMPTIED through the agent interface (the raw-wire path was unaffected); the per-op declared keys transfer intact (validated at 150 ops across all 10 verbs through the interface).
+
+**TWO-PLACE DISCIPLINE: the batch schema and the standalone tool schemas are TWO PLACES -- any tool-surface change updates BOTH** (the args_<verb> blocks mirror the standalone inputSchemas, so a field change in one place is a change in the other). The handler reads `args_<verb>` and still accepts the nested `args` shape as a fallback for wire callers.
 
 ```json
 {
@@ -1227,7 +1334,9 @@ are the truth, this is the index) · `created`. It references the birth event by
 naming pass — every column that directly corresponds to
 `history.history_ordinal` shares the new name) — the
 birth frame and the `history` table share one file, so no `write_id` is needed
-here. `genesis` is an **append-only birth-frame index** —
+here.
+
+`genesis` is an **append-only birth-frame index** —
 one row per lineage birth: today `equip` and `acquire`; `regenesis` (the
 deferred rewind) appends its own row without touching the earlier ones. If the sidecar is missing at a routed open, it is created and its
 schema bootstrapped **at open** with NO genesis row — the response's `genesis` is
@@ -1950,10 +2059,14 @@ spin-outs land — the stamps exist for the user's eye-level db-viewer review;
 the `op` is the visual identity of the row's family; the family tables are
 WIDE and new-value-only (the old value is derivable under function replay).
 Ops not yet visited keep their real field/old/new (no stamp — the slots are
-current there). Visit 1 (BUILT + CONFIRMED by the user 2026-12-05): the
-vambrace ops (`vambrace / equip`, `vambrace / acquire`, `vambrace / saga`) →
-`historical_vambrace_ops`. Visit 2 (ruled 2026-12-05; BUILT 2026-12-05,
-`aadda0b`; CONFIRMED by the user 2026-12-05): `open_item / put` →
+current there.
+
+**Visit 1** (BUILT + CONFIRMED by the user 2026-12-05): the vambrace ops
+(`vambrace / equip`, `vambrace / acquire`, `vambrace / saga`) →
+`historical_vambrace_ops`.
+
+**Visit 2** (ruled 2026-12-05; BUILT 2026-12-05, `aadda0b`; CONFIRMED by
+the user 2026-12-05): `open_item / put` →
 `historical_open_items` (the wide SNAPSHOT shape: the complete post-put
 image of the item's content columns - the NINE EXCEPT state ride `historical_freeform`
 as verb-aware ordinals since content normalization walk 1, pass 5 (user rulings
@@ -1968,7 +2081,9 @@ single row carries the family stamp (ruled 2026-12-05: a family's
 delete token joins the stamping lifecycle - `--->[PHASE 2]` during the
 shape work, `[PHASE 2][COMPLETE]` after confirmation - so the open_item
 put's and delete's rows both carry `[PHASE 2][COMPLETE]`); the host-side `rulings` ride-alongs carry no family payload - rulings get
-their own shape-establishing visit). Visit 3 (ruled 2026-12-06; BUILT
+their own shape-establishing visit).
+
+**Visit 3** (ruled 2026-12-06; BUILT
 2026-12-06, put + delete + rename + detach + attach; move joined as the
 visit-3 extension; CONFIRMED by the user 2026-12-06 — the stamp flip
 landed in the confirmation pass): `intention / put` AND
@@ -1990,7 +2105,9 @@ the SOURCE intention; a fresh `to_intention` NAME spawns an
 `intention / put` ride-along emitted BEFORE the move rows);
 `intention / delete` mints NO family row (the visit-2 precedent) and
 its row carries the stamp); the family is confirmed, so all six
-tokens' rows carry `[PHASE 2][COMPLETE]`. Visit 4 (ruled 2026-12-06;
+tokens' rows carry `[PHASE 2][COMPLETE]`.
+
+**Visit 4** (ruled 2026-12-06;
 BUILT 2026-12-06, the chain family's put + delete increment; DELETE
 CONFIRMED by the user 2026-12-06, PUT held): `chain / put` AND
 `chain / delete` → `historical_chains` (the wide SNAPSHOT of the
@@ -2002,7 +2119,9 @@ the pen is an intention now, riding `historical_intentions` under op
 `intention / put`, seeded no_autolink=1);
 `chain / delete` mints NO family row (the visit-2 precedent) and its
 row carries the stamp — op + uuid only, the forensic name no longer
-riding the row (the name derivable from the last snapshot)). The name slot is `chain_name_ordinal` since content normalization walk 1, pass 4 (user rulings 2026-12-19 -- the name rides `historical_freeform`, NO FK; the view `vHistorical_chains` denormalizes back to `chain_name`). Visit 5
+riding the row (the name derivable from the last snapshot)). The name slot is `chain_name_ordinal` since content normalization walk 1, pass 4 (user rulings 2026-12-19 -- the name rides `historical_freeform`, NO FK; the view `vHistorical_chains` denormalizes back to `chain_name`).
+
+**Visit 5**
 (ruled 2026-12-07; BUILT 2026-12-07): `blade / insert`, `blade / edit`,
 `blade / move`, `blade / delete` → `historical_blades` (the live
 blades value-address mirror + the `reordered` flag; EVERY claiming
@@ -2019,15 +2138,18 @@ fanned quadratically). chain_split keeps its as-is twin firing (its
 twin is the ONLY record of which blades traveled); chain_merge is
 TWIN-EXEMPT (user ruling 2026-12-07: the append is intrinsic -- the
 replay unit is the verb itself, a full automatic append deterministic
-from into/fold); both bypass the blade table entirely. Stamp
-state (all user-worded 2026-12-06): `chain / put`
+from into/fold); both bypass the blade table entirely.
+
+**Stamp state** (all user-worded 2026-12-06): `chain / put`
 AND `chain / delete` carry `[PHASE 2][COMPLETE]` (rows 1-6 + 52 OK'd;
 the cascade functionally verified 15/15; put's earlier hold — the
 per-token stamp vs the same-token DEFERRED pen-birth site — resolved:
 the pen birth's ruling behavior is recorded and mint-map row 66 stands
 as the reminder; the DEFERRED state lived on row 59 until the pen MIGRATED
 to an intention carrier (user ruling + built 2026-12-18), and row 59 was
-re-pointed to the migrated shape); `chain / split`
+re-pointed to the migrated shape).
+
+`chain / split`
 carries `[PHASE 2][COMPLETE]` — CONFIRMED by the user 2026-12-06 after
 the on-disk verification of the attach-is-intrinsic build (rows 7/8/9
 OK; the driver's placeholder field + the new chain's uuid still do not
@@ -2035,13 +2157,18 @@ ride the row's value slots);
 `chain / merge` carries `[PHASE 2][COMPLETE]` — CONFIRMED by the user
 2026-12-07 after the visit's intent pass settled the row set + the
 outgoing re-source ruling (the placeholder field + the fold→survivor
-value still do not ride the row's value slots); the four blade tokens
+value still do not ride the row's value slots).
+
+The four blade tokens
 (`blade / insert`, `blade / edit`, `blade / move`, `blade / delete`)
 carry `[PHASE 2][COMPLETE]` — CONFIRMED by the user 2026-12-09 (the flip
 landed in the confirmation pass, one event per family).
-the two reblade tokens (`reblade / put`, `reblade / delete`) carry
+
+The two reblade tokens (`reblade / put`, `reblade / delete`) carry
 `[PHASE 2][COMPLETE]` — CONFIRMED by the user 2026-12-10 (the flip
-landed in the confirmation pass, one event per family). Visit 7
+landed in the confirmation pass, one event per family).
+
+**Visit 7**
 (ruled 2026-12-18; BUILT 2026-12-18, the ruling family — the LAST):
 `ruling / put` CONTENT rows → `historical_rulings` (the wide SNAPSHOT:
 ruling_name / state / ruling_body — the open_item precedent; the state
@@ -2052,7 +2179,9 @@ walk 1, pass 6, user rulings 2026-12-19); `ruling / delete` mints ZERO family
 rows (the visit-2 precedent — replay re-fires by uuid; its twin face is
 SHIFT-GATED like move/detach, user ruling 2026-12-20 — a mid-list death fires
 a reorder set for the sole parent, a tail death fires nothing); the pen birth
-rides the intention family (the carrier build, op `intention / put`). **The ruling
+rides the intention family (the carrier build, op `intention / put`).
+
+**The ruling
 RECORDING REDESIGN (settled + BUILT 2026-12-20 — scratch/RULING_RECORDING_SPEC.md,
 the authoritative spec) SUPERSEDED the visit's F5-UNIFIED borrowing of
 `historical_reblades`:** the ruling family is RETIRED from that table (zero
@@ -2073,11 +2202,13 @@ departures (the reorder gate — tail-append landings never gap; the
 single flag's blade contrast: blades gap on both sides, rulings only leave one;
 a `ruling / delete`'s sole parent is the same departure shape — mid-list
 gapped, tail silent, user ruling 2026-12-20).
+
 Clone = a put (a placement row for the new chain); the split's `move_rulings`
 disposition = a `ruling / move` (an admin row, the old parent riding `parent`);
 the rescue = a PREEMPTIVE `ruling / put` onto the pen BEFORE any detach is
 processed (the put's own history row + placement row; the pen birth still only
 on the first-ever orphanage) — the ruling is never parentless at any point.
+
 The four ruling tokens (`ruling / put`, `ruling / move`, `ruling / detach`,
 `ruling / delete`) carry `[PHASE 2][COMPLETE]` — CONFIRMED by the user
 2026-12-18 after the on-disk review of the emitted stable pair; the recording
@@ -2087,7 +2218,9 @@ every family visited; every op token COMPLETE.
 **The three ids and the one-verb law.** A request mints a UUIDv7 `write_id`
 (§1.5) and — for every row-modifying event it causes — one `history` row plus
 its `history_refs` mirror. The row's `write_rank_ordinal` is its 1-based ordinal within
-the request; its `history_ordinal` is the dense global emission sequence. **One
+the request; its `history_ordinal` is the dense global emission sequence.
+
+**One
 user-requestable verb = one `history_ordinal`:** a request's rows are the PRIMARY
 (the requested verb's own row) plus the RIDE-ALONGS — the request's parameters
 that independently describe a discrete, unrelated action (`saga` on `equip`,
@@ -2398,7 +2531,9 @@ chain C, the (W, C) group with the MAXIMUM anchor `history_ordinal` equals C's
 actual post-write slot list, and every group is gapless — max-anchor is safe
 because the anchor is the first row the VERB mints, `history_ordinal` is dense in
 emission order, and earlier groups within W are the intermediate post-op
-states of a batch's earlier ops. Direct lookup: `SELECT … FROM
+states of a batch's earlier ops.
+
+Direct lookup: `SELECT … FROM
 historical_blade_order WHERE chain_uuid_ordinal = C AND write_uuid_ordinal = W ORDER BY blade_pos`
 (W = the request's write uuid ordinal — walk 2 op 4).
 
@@ -2409,7 +2544,9 @@ styles (ruling recording redesign, 2026-12-20 — scratch/RULING_RECORDING_SPEC.
 (supplying an already-held parent records nothing — user ruling 2026-12-20) —
 the ruling's placement under it (the parent + ruling + its slot pos), anchored
 on the put's OWN row (a standalone / ride-along / clone row, or the rescue's
-preemptive put). **Style (b) — move / detach / delete reorder sets:** when a
+preemptive put).
+
+**Style (b) — move / detach / delete reorder sets:** when a
 transfer or a force1 death leaves a gap (reordered=1), the departing parent's
 NEW complete gapless list re-records here, anchored on the verb's block anchor
 (move = the move row; detach = its one row; delete = its one forensic row;
@@ -2419,6 +2556,7 @@ still stands. The gate is single-flag by design: rulings are always
 tail-APPENDED (no mid-insert granularity), so the destination side never gaps
 and only the DEPARTING parent can — the blade contrast: blades can gap on BOTH
 sides of a move (per-side tracking); rulings leave one side only.
+
 Strictly append-only across writes; the rows mint no `history` rows and no
 `history_refs` mirror (the anchor is a pointer, not a claim); the table sits
 outside the full-bijection subject set. Direct lookup for a reorder set:
@@ -2474,14 +2612,34 @@ stands on this.
   touched). Same time window as the history page when history rows exist; else
   default 20, as before.
 
-**Response keys vs storage columns.** The API contract is KEPT: the `history` verb still renders the `write_index` / `history_id` keys and the genesis frames' `history_id`, `list`'s log space still renders and filters on the entity's `uuid` key (the `uuid` filter key stays) — the Stage 1 naming pass (user directive 2026-12-18) renamed only the `history` / `history_refs` STORAGE columns (`history_ordinal` / `write_ordinal` / `subject_uuid`); the SQL reads through aliases (e.g. `r.write_ordinal AS write_index`), so the response shapes are unchanged. Stage 1b (same day, user directive) extended the rename to every OTHER column that directly corresponds to `history.history_ordinal` and shares its exact name — the ten family tables' own PK columns, the two order twins' anchor columns, and `genesis.history_ordinal` — while the response keys stay: the genesis frames' `history_id` key and the history rows' `history_id` key render through `history_ordinal AS history_id` aliases. Stage 2 (same day, user
+**Response keys vs storage columns.** The API contract is KEPT: the `history` verb still renders the `write_index` / `history_id` keys and the genesis frames' `history_id`, `list`'s log space still renders and filters on the entity's `uuid` key (the `uuid` filter key stays) — the Stage 1 naming pass (user directive 2026-12-18) renamed only the `history` / `history_refs` STORAGE columns (`history_ordinal` / `write_ordinal` / `subject_uuid`); the SQL reads through aliases (e.g. `r.write_ordinal AS write_index`), so the response shapes are unchanged.
+
+Stage 1b (same day, user directive) extended the rename to every OTHER column that directly corresponds to `history.history_ordinal` and shares its exact name — the ten family tables' own PK columns, the two order twins' anchor columns, and `genesis.history_ordinal` — while the response keys stay: the genesis frames' `history_id` key and the history rows' `history_id` key render through `history_ordinal AS history_id` aliases.
+
+Stage 2 (same day, user
 ruling 2026-12-18 — the ordinals stage, under the governing convention "ids that
 are uuid-based can retain the '<thing>_id' moniker. The rare ids that are
 digit-based will be `<thing>_ordinal`.") renamed the ONE remaining digit-based
 ID column: `deflected_writes.id` → `deflected_write_ordinal` (AUTOINCREMENT kept,
 column stays first). The deflected-row renderer maps the column BACK to the `id`
 response key (the bare records under `list` space `deflected_write` and the clear
-response), and the `deflected_write` tool's `id` parameter is unchanged — its `id` key genuinely stays (the API pass, built 2026-12-20, ruled deflected writes OUT of its scope; §3.20). Entity-PK stage (same day, user rulings 2026-12-18, under the same governing convention + the incremental directive -- one rename per checkpointed commit, each gated by the full suite + stress seeds): the five entity tables' UUIDv7 PK columns were renamed to their `<thing>_id` monikers -- `open_items.open_item_id`, `rulings.ruling_id`, `chain_intentions.intention_id`, `chain_blades.blade_id`, `chain_headers.chain_id`. The API surface is UNCHANGED: the render boundaries keep the `id` response key (the `_oi_render` / `_ruling_response` / `_intention_rec` / snapshot remaps, the autolink-registry + autoexport-stack `AS id` aliases, the get/list/search idcol maps), the tool parameters stay `id`, the error text stays. The FK/slot columns that already carried the names (`chain_blades.chain_id`, `chain_intention_map.intention_id`, `blade_order.blade_id`, `ruling_order.ruling_id`) kept theirs; after the hub rename `chain_headers.chain_id` (PK) shares its name with those FK/slot columns -- the joining SQL is alias-qualified. [EXECUTED 2026-12-20 — the API pass RAN; the closing API-pass clause below records the live shape.] POS family (same day, user ruling 2026-12-18 -- "change blade_order.pos to blade_order.blade_pos / change rulings.pos to rulings.ruling_pos / apply to both dbs" -- partially revising the companion ruling "pos can stay as-is" for the COLUMN NAMES): the two ordering tables' duplicate `pos` columns were disambiguated per table -- `blade_order.pos` -> `blade_pos`, `ruling_order.pos` -> `ruling_pos`, in BOTH dbs (main + the sidecar twins `historical_blade_order` / `historical_ruling_order`). The response keys stay `pos`: the blade-side render boundaries alias `blade_pos AS pos` (the chain composite, the autoexport stack signature, the mythos codec); the ruling side renders no pos at all (`ruling_order` is absent from mythos + autoexport). [EXECUTED 2026-12-20 — see the closing API-pass clause below.] Table renames (same day, user ruling 2026-12-18 -- "Let's adjust the table names. 1) chain_blades = blades 2) chain_headers = chains 3) chain_intentions = intentions / apply to both dbs"): the three entity tables were renamed to their space/stack vocabulary -- `chain_headers` -> `chains`, `chain_blades` -> `blades`, `chain_intentions` -> `intentions` -- with the sidecar twins: `historical_chain_headers` -> `historical_chains`, `historical_chain_blades` -> `historical_blades`, `historical_chain_intentions` -> `historical_intentions`. The mythos SPACES already carried these names -- the rename aligns the TABLES with the existing space/stack vocabulary; no file-format or space-key change. The FK clauses retargeted (blades.chain_id / chain_intention_map.chain_id / blade_order.chain_id -> REFERENCES chains(chain_id); chain_intention_map.intention_id -> REFERENCES intentions(intention_id)); `chain_intention_map` / `historical_chain_intention_map` / `historical_chain_merges` keep their names (not on the ruling's list). Checkpoints `9f0a48b` / `66b6aa6` / `61c3fad`; the API surface is UNCHANGED (the response keys / params stay; the API pass ran 2026-12-20 — see the closing clause below). NAME FAMILY (same day, user rulings 2026-12-18 -- "chains.name = chain_name / intentions.name = intention_name / open_item_states.name = open_item_state / open_items.name = open_item_name / ruling_states.name = ruling_state / rulings.name = ruling_name"): the six generic `name` columns were disambiguated per table -- the four entity tables' name columns to their `<thing>_name` monikers and the two state registers' PK columns to `open_item_state` / `ruling_state`, the FK clauses retargeted (`open_items.state REFERENCES open_item_states(open_item_state)`, `rulings.state REFERENCES ruling_states(ruling_state)`). STANDING RULE (user ruling 2026-12-18, verbatim): "unless explicitly mentioned for whatever reason, the column renames apply to their live AND historical tables." -- the four twins (`historical_chains` / `historical_intentions` / `historical_open_items` / `historical_rulings`) renamed with their live tables; this generalizes the Stage 1b surface-first rule for all future renames. Checkpoints `e1eada9` / `6fcdac4` / `74e7a36` / `674b73c`. The API surface is UNCHANGED: response keys stay `name` / `state` -- the render-boundary remaps (`_oi_render` / `_ruling_response` / `_intention_rec` / the snapshot remaps) and the select / registry / autoexport `AS` aliases carry them; `deflected_writes` is OFF-LIMITS until its own pass (user ruling 2026-12-18). [EXECUTED 2026-12-20 — see the closing API-pass clause below.] BODY FAMILY (same day, user rulings 2026-12-18 -- "blades.text = blade_body / open_items.text = open_item_body / rulings.body = ruling_body"): the three generic content columns were disambiguated per table -- `blades.text` -> `blade_body`, `open_items.text` -> `open_item_body`, `rulings.body` -> `ruling_body` -- in BOTH dbs under the STANDING RULE. The `historical_blades` twin's column was `blade_text`, an exact-NAME mismatch that surfaced the surface-first question; the user verified and ruled: "I believe blade_text was an early disambiguation that we're resolving now. Double check that it does in fact mirror the current blades.text field. If so, then blade_body would be the appropriate rename." -- VERIFIED: the three family captures (`_h_blade_insert` / `_h_blade_edit` / `_h_blade_delete`) feed the twin the blade's text value; the twin renamed `blade_body`. Checkpoints `3d5cab1` / `51de42c` / `6e21b22`, each gated by the full suite + stress seeds 999 / 862065475. The API surface is UNCHANGED: response keys stay `text` / `body` -- the render-boundary remaps (`_oi_render` / `_ruling_response` / the snapshot remaps) and the select `AS` aliases carry them; the tool parameters stay `text=` / `body=`; the `_rev` field token `text` (history vocabulary) stays. `created` / `updated` are ruled OUT of the naming pass (row-local timestamps); `reblade_kinds.kind` + `reblades.kind` stay NOT on the list [ANNOTATED: superseded as of Phase 3 NORMALIZATION step 2 (same day, user rulings 2026-12-18) -- the kind x2 renames landed as the normalization's indexed-value reference, not a naming-pass rename: `reblade_kinds.kind` -> `reblade_kind`, `reblades.kind` -> `reblade_kind_ordinal` (FK to the register's ordinal), + the self-contained sidecar register `historical_reblade_kinds` -- see the §2 normalization note; the API / response vocabulary stays `kind` on values]; `deflected_writes` remains OFF-LIMITS until its own pass. [EXECUTED 2026-12-20 — see the closing API-pass clause below.] PASS 0 (user rulings 2026-12-19): the `v<Table>` VIEW convention (the home this paragraph is pointed at by the §2 Pass 0 prose) — the views denormalize an ordinal reference back to its register's TEXT for the CHECK/REVIEW surfaces, and expose the register's DISAMBIGUATED column name AS-IS: NO stripping aliases (user correction 2026-12-19, verbatim: "Don't strip away the type label in the view. That completely defeats the renames we did" — `vReblades` / `vHistorical_reblades` expose `reblade_kind`, never `kind`; the rule generalizes: the future passes' state views expose `open_item_state` / `ruling_state`, never bare `state`). Production rendering keeps the register-JOIN shape and its `AS` aliases (the API vocabulary is unchanged). PASS 1 (user rulings 2026-12-19) indexed the open_item state leg: `open_items.state` -> `open_item_state_ordinal` (FK to the register's ordinal) + the self-contained sidecar register `historical_open_item_states` (the same 3 seeds / ordinals, seeded at bootstrap) + `historical_open_items`' state slot now the ordinal (FK onto the sidecar register) + the resolver `_open_item_state_ordinal` (register-specific, per-vambrace cache -- no generic funnel); the views `vOpen_items` / `vHistorical_open_items` expose `open_item_state` AS-IS (the NO-stripping rule travels); the API boundary is UNCHANGED (the response key `state`, the tool param `state=` on values, the mint default `open`, the not-clearable guard -- value-level). PASS 2 (user rulings 2026-12-19) indexed the ruling state leg — `rulings.state`
+response), and the `deflected_write` tool's `id` parameter is unchanged — its `id` key genuinely stays (the API pass, built 2026-12-20, ruled deflected writes OUT of its scope; §3.20).
+
+Entity-PK stage (same day, user rulings 2026-12-18, under the same governing convention + the incremental directive -- one rename per checkpointed commit, each gated by the full suite + stress seeds): the five entity tables' UUIDv7 PK columns were renamed to their `<thing>_id` monikers -- `open_items.open_item_id`, `rulings.ruling_id`, `chain_intentions.intention_id`, `chain_blades.blade_id`, `chain_headers.chain_id`. The API surface is UNCHANGED: the render boundaries keep the `id` response key (the `_oi_render` / `_ruling_response` / `_intention_rec` / snapshot remaps, the autolink-registry + autoexport-stack `AS id` aliases, the get/list/search idcol maps), the tool parameters stay `id`, the error text stays. The FK/slot columns that already carried the names (`chain_blades.chain_id`, `chain_intention_map.intention_id`, `blade_order.blade_id`, `ruling_order.ruling_id`) kept theirs; after the hub rename `chain_headers.chain_id` (PK) shares its name with those FK/slot columns -- the joining SQL is alias-qualified. [EXECUTED 2026-12-20 — the API pass RAN; the closing API-pass clause below records the live shape.]
+
+POS family (same day, user ruling 2026-12-18 -- "change blade_order.pos to blade_order.blade_pos / change rulings.pos to rulings.ruling_pos / apply to both dbs" -- partially revising the companion ruling "pos can stay as-is" for the COLUMN NAMES): the two ordering tables' duplicate `pos` columns were disambiguated per table -- `blade_order.pos` -> `blade_pos`, `ruling_order.pos` -> `ruling_pos`, in BOTH dbs (main + the sidecar twins `historical_blade_order` / `historical_ruling_order`). The response keys stay `pos`: the blade-side render boundaries alias `blade_pos AS pos` (the chain composite, the autoexport stack signature, the mythos codec); the ruling side renders no pos at all (`ruling_order` is absent from mythos + autoexport). [EXECUTED 2026-12-20 — see the closing API-pass clause below.]
+
+Table renames (same day, user ruling 2026-12-18 -- "Let's adjust the table names. 1) chain_blades = blades 2) chain_headers = chains 3) chain_intentions = intentions / apply to both dbs"): the three entity tables were renamed to their space/stack vocabulary -- `chain_headers` -> `chains`, `chain_blades` -> `blades`, `chain_intentions` -> `intentions` -- with the sidecar twins: `historical_chain_headers` -> `historical_chains`, `historical_chain_blades` -> `historical_blades`, `historical_chain_intentions` -> `historical_intentions`. The mythos SPACES already carried these names -- the rename aligns the TABLES with the existing space/stack vocabulary; no file-format or space-key change. The FK clauses retargeted (blades.chain_id / chain_intention_map.chain_id / blade_order.chain_id -> REFERENCES chains(chain_id); chain_intention_map.intention_id -> REFERENCES intentions(intention_id)); `chain_intention_map` / `historical_chain_intention_map` / `historical_chain_merges` keep their names (not on the ruling's list). Checkpoints `9f0a48b` / `66b6aa6` / `61c3fad`; the API surface is UNCHANGED (the response keys / params stay; the API pass ran 2026-12-20 — see the closing clause below).
+
+NAME FAMILY (same day, user rulings 2026-12-18 -- "chains.name = chain_name / intentions.name = intention_name / open_item_states.name = open_item_state / open_items.name = open_item_name / ruling_states.name = ruling_state / rulings.name = ruling_name"): the six generic `name` columns were disambiguated per table -- the four entity tables' name columns to their `<thing>_name` monikers and the two state registers' PK columns to `open_item_state` / `ruling_state`, the FK clauses retargeted (`open_items.state REFERENCES open_item_states(open_item_state)`, `rulings.state REFERENCES ruling_states(ruling_state)`). STANDING RULE (user ruling 2026-12-18, verbatim): "unless explicitly mentioned for whatever reason, the column renames apply to their live AND historical tables." -- the four twins (`historical_chains` / `historical_intentions` / `historical_open_items` / `historical_rulings`) renamed with their live tables; this generalizes the Stage 1b surface-first rule for all future renames. Checkpoints `e1eada9` / `6fcdac4` / `74e7a36` / `674b73c`. The API surface is UNCHANGED: response keys stay `name` / `state` -- the render-boundary remaps (`_oi_render` / `_ruling_response` / `_intention_rec` / the snapshot remaps) and the select / registry / autoexport `AS` aliases carry them; `deflected_writes` is OFF-LIMITS until its own pass (user ruling 2026-12-18). [EXECUTED 2026-12-20 — see the closing API-pass clause below.]
+
+BODY FAMILY (same day, user rulings 2026-12-18 -- "blades.text = blade_body / open_items.text = open_item_body / rulings.body = ruling_body"): the three generic content columns were disambiguated per table -- `blades.text` -> `blade_body`, `open_items.text` -> `open_item_body`, `rulings.body` -> `ruling_body` -- in BOTH dbs under the STANDING RULE. The `historical_blades` twin's column was `blade_text`, an exact-NAME mismatch that surfaced the surface-first question; the user verified and ruled: "I believe blade_text was an early disambiguation that we're resolving now. Double check that it does in fact mirror the current blades.text field. If so, then blade_body would be the appropriate rename." -- VERIFIED: the three family captures (`_h_blade_insert` / `_h_blade_edit` / `_h_blade_delete`) feed the twin the blade's text value; the twin renamed `blade_body`. Checkpoints `3d5cab1` / `51de42c` / `6e21b22`, each gated by the full suite + stress seeds 999 / 862065475. The API surface is UNCHANGED: response keys stay `text` / `body` -- the render-boundary remaps (`_oi_render` / `_ruling_response` / the snapshot remaps) and the select `AS` aliases carry them; the tool parameters stay `text=` / `body=`; the `_rev` field token `text` (history vocabulary) stays. `created` / `updated` are ruled OUT of the naming pass (row-local timestamps); `reblade_kinds.kind` + `reblades.kind` stay NOT on the list [ANNOTATED: superseded as of Phase 3 NORMALIZATION step 2 (same day, user rulings 2026-12-18) -- the kind x2 renames landed as the normalization's indexed-value reference, not a naming-pass rename: `reblade_kinds.kind` -> `reblade_kind`, `reblades.kind` -> `reblade_kind_ordinal` (FK to the register's ordinal), + the self-contained sidecar register `historical_reblade_kinds` -- see the §2 normalization note; the API / response vocabulary stays `kind` on values]; `deflected_writes` remains OFF-LIMITS until its own pass. [EXECUTED 2026-12-20 — see the closing API-pass clause below.]
+
+PASS 0 (user rulings 2026-12-19): the `v<Table>` VIEW convention (the home this paragraph is pointed at by the §2 Pass 0 prose) — the views denormalize an ordinal reference back to its register's TEXT for the CHECK/REVIEW surfaces, and expose the register's DISAMBIGUATED column name AS-IS: NO stripping aliases (user correction 2026-12-19, verbatim: "Don't strip away the type label in the view. That completely defeats the renames we did" — `vReblades` / `vHistorical_reblades` expose `reblade_kind`, never `kind`; the rule generalizes: the future passes' state views expose `open_item_state` / `ruling_state`, never bare `state`). Production rendering keeps the register-JOIN shape and its `AS` aliases (the API vocabulary is unchanged).
+
+PASS 1 (user rulings 2026-12-19) indexed the open_item state leg: `open_items.state` -> `open_item_state_ordinal` (FK to the register's ordinal) + the self-contained sidecar register `historical_open_item_states` (the same 3 seeds / ordinals, seeded at bootstrap) + `historical_open_items`' state slot now the ordinal (FK onto the sidecar register) + the resolver `_open_item_state_ordinal` (register-specific, per-vambrace cache -- no generic funnel); the views `vOpen_items` / `vHistorical_open_items` expose `open_item_state` AS-IS (the NO-stripping rule travels); the API boundary is UNCHANGED (the response key `state`, the tool param `state=` on values, the mint default `open`, the not-clearable guard -- value-level).
+
+PASS 2 (user rulings 2026-12-19) indexed the ruling state leg — `rulings.state`
 -> `ruling_state_ordinal` (FK to the register's ordinal) + the self-contained sidecar
 register `historical_ruling_states` (the same 4 seeds / ordinals, seeded at bootstrap)
 + `historical_rulings`' state slot now the ordinal (FK onto the sidecar register) + the
@@ -2489,11 +2647,35 @@ resolver `_ruling_state_ordinal` (register-specific, per-vambrace cache — no g
 funnel); the views `vRulings` / `vHistorical_rulings` expose `ruling_state` AS-IS (the
 NO-stripping rule travels); the API boundary is UNCHANGED (the response key `state`,
 the tool param `state=` on values, the mint default `active`, the plain-value/
-no-state-machine guards — value-level). THE NORMALIZATION SEQUENCE IS COMPLETE
-(all three legs: reblades pass 0, open_item pass 1, ruling pass 2). See §2. CONTENT NORMALIZATION walk 1, pass 1 (user rulings 2026-12-19): `historical_reblades.note` -> `note_ordinal` (polymorphic -- `historical_freeform` for reblade rows, `historical_uuids` for moved ruled-at rows; NO FK -- the history-car rule); the API boundary is UNCHANGED -- `reblade_put`'s `note` param stays a string VALUE and the `note` rendering is unaffected (the CHECK surface `vHistorical_reblades` resolves op-aware). CONTENT NORMALIZATION walk 1, pass 2 (user rulings 2026-12-19): `historical_blades.blade_body` -> `blade_body_ordinal` (the body rides `historical_freeform` -- NO FK -- the history-car rule); the API boundary is UNCHANGED -- `blade_insert` / `blade_edit`'s `text` param stays a string VALUE, and the rendering column keeps the name `blade_body` via the `vHistorical_blades` view's alias. CONTENT NORMALIZATION walk 1, pass 3 (user rulings 2026-12-19): `historical_intentions.intention_name` -> `intention_name_ordinal` (the name rides `historical_freeform` -- NO FK -- the history-car rule); the API boundary is UNCHANGED -- the intention verb's `name` param / response key stays a string VALUE, and the rendering column keeps the name `intention_name` via the `vHistorical_intentions` view's alias. CONTENT NORMALIZATION walk 1, pass 4 (user rulings 2026-12-19): `historical_chains.chain_name` -> `chain_name_ordinal` (the name rides `historical_freeform` -- NO FK -- the history-car rule); the API boundary is UNCHANGED -- the chain verb's `name` param / response key stays a string VALUE, and the rendering column keeps the name `chain_name` via the `vHistorical_chains` view's alias. CONTENT NORMALIZATION walk 1, pass 5 (user rulings 2026-12-19): `historical_open_items`' nine content columns EXCEPT state -> `*_ordinal` (they ride `historical_freeform` -- NO FK -- the history-car rule; the complete-snapshot semantics the user settled: "Every historical_open_item row is a complete snapshot of the live row, just now normalized" -- NULL stays NULL, NO clear-tracking); the view `vHistorical_open_items` was REBUILT to denormalize all nine back to their pre-normalization names (zero reconstruction logic); the API boundary is UNCHANGED -- the `open_item` tool's params (`name` / `text` / `state` / the seven freeform fields) stay values. THE FREEFORM REGISTER ITSELF became STRICT + ANY the same day (the approved solution report, user-ratified 2026-12-19): `freeform_text` -> `freeform_value ANY NOT NULL` (no affinity -- values store AS-IS with their storage class), storage-class-sensitive uniqueness via the expression index `ux_historical_freeform_value (typeof(freeform_value), freeform_value)`, the resolver `_freeform_ordinal` type-aware (cache key (storage class, value)); requires SQLite >= 3.37.0 -- see §2. CONTENT NORMALIZATION walk 1, pass 6 (user rulings 2026-12-19): `historical_rulings`' `ruling_name` / `ruling_body` -> `ruling_name_ordinal` / `ruling_body_ordinal` (they ride `historical_freeform` -- NO FK -- the history-car rule; captured at the put's fresh + O1 sites, shared by the host-side ride-along helpers); the view `vHistorical_rulings` was REBUILT to denormalize both back to their pre-normalization names (the open_item-pass precedent; pass-through); the API boundary is UNCHANGED -- the ruling tool's params stay values. **WALK 1 IS COMPLETE** (all six families: reblade -> blade -> intention -> chain -> open_item -> ruling); walk 2 = the uuid leg, both dbs, pending -- see §2. WALK 2 — THE write_id LINEAGE PASS (user rulings 2026-12-19; built first, ahead of the entity families): the timeline's `write_id` STORAGE became `write_uuid_ordinal` (registry ordinal, FKs onto the main `uuids` / sidecar `historical_uuids` registers in history + history_refs; the eleven sidecar family/twin tables carry `write_uuid_ordinal INTEGER` with NO FK — the history-car rule) and `write_ordinal` was renamed `write_rank_ordinal` (walk 2 op 1). The API boundary is UNCHANGED: the `write_id` response key renders the registry's uuid string back (the history verb's rows / trace / list log space / search hits via registry JOINs; the six `vHistorical_*` views render `w.uuid AS write_id`), and `write_index` renders `write_rank_ordinal` via alias; the J7 responses keep the in-hand string; `deflected_writes.group_id` stays TEXT (the noted outlier). Full record: §2's walk-2 paragraph. WALK 2 BATCH (user rulings 2026-12-19; commits `10b6329`..`974892b`): THE NORMALIZATION BATCH IS COMPLETE — the entity passes A-F ordinalized every entity PK + entity-reference uuid column (`<thing>_uuid_ordinal`; FKs onto `uuids` / `historical_uuids` live, sidecar family-car columns NO FK — the history-car rule; `ruling_order`'s parent side polymorphic NO FK; the sidecar twins' endpoint columns ordinalize in sidecar space), pass G ordinalized `history.subject_uuid` / `history_refs.subject_uuid` → `subject_uuid_ordinal` (timeline FKs; genesis + vambrace_ops.source_uuid untouched — the vambrace exception), and pass H seeded the `historical_ops` register (25 pairs) with `history.op` → `op_id` (FK; the rendered vocabulary stays the `class / action` token). THE PATTERN (the x_id ruling): storage `<thing>_uuid_ordinal`; views + render boundaries keep the existing external keys rendering uuid STRINGS via registry JOINs; uuid-addressed WHEREs = uuid-gated subselects; renderers skip the ordinal key; the API surface UNCHANGED. Full record: AGENTS.md's per-pass entries.
+no-state-machine guards — value-level).
+
+THE NORMALIZATION SEQUENCE IS COMPLETE
+(all three legs: reblades pass 0, open_item pass 1, ruling pass 2). See §2.
+
+CONTENT NORMALIZATION walk 1, pass 1 (user rulings 2026-12-19): `historical_reblades.note` -> `note_ordinal` (polymorphic -- `historical_freeform` for reblade rows, `historical_uuids` for moved ruled-at rows; NO FK -- the history-car rule); the API boundary is UNCHANGED -- `reblade_put`'s `note` param stays a string VALUE and the `note` rendering is unaffected (the CHECK surface `vHistorical_reblades` resolves op-aware).
+
+CONTENT NORMALIZATION walk 1, pass 2 (user rulings 2026-12-19): `historical_blades.blade_body` -> `blade_body_ordinal` (the body rides `historical_freeform` -- NO FK -- the history-car rule); the API boundary is UNCHANGED -- `blade_insert` / `blade_edit`'s `text` param stays a string VALUE, and the rendering column keeps the name `blade_body` via the `vHistorical_blades` view's alias.
+
+CONTENT NORMALIZATION walk 1, pass 3 (user rulings 2026-12-19): `historical_intentions.intention_name` -> `intention_name_ordinal` (the name rides `historical_freeform` -- NO FK -- the history-car rule); the API boundary is UNCHANGED -- the intention verb's `name` param / response key stays a string VALUE, and the rendering column keeps the name `intention_name` via the `vHistorical_intentions` view's alias.
+
+CONTENT NORMALIZATION walk 1, pass 4 (user rulings 2026-12-19): `historical_chains.chain_name` -> `chain_name_ordinal` (the name rides `historical_freeform` -- NO FK -- the history-car rule); the API boundary is UNCHANGED -- the chain verb's `name` param / response key stays a string VALUE, and the rendering column keeps the name `chain_name` via the `vHistorical_chains` view's alias.
+
+CONTENT NORMALIZATION walk 1, pass 5 (user rulings 2026-12-19): `historical_open_items`' nine content columns EXCEPT state -> `*_ordinal` (they ride `historical_freeform` -- NO FK -- the history-car rule; the complete-snapshot semantics the user settled: "Every historical_open_item row is a complete snapshot of the live row, just now normalized" -- NULL stays NULL, NO clear-tracking); the view `vHistorical_open_items` was REBUILT to denormalize all nine back to their pre-normalization names (zero reconstruction logic); the API boundary is UNCHANGED -- the `open_item` tool's params (`name` / `text` / `state` / the seven freeform fields) stay values.
+
+THE FREEFORM REGISTER ITSELF became STRICT + ANY the same day (the approved solution report, user-ratified 2026-12-19): `freeform_text` -> `freeform_value ANY NOT NULL` (no affinity -- values store AS-IS with their storage class), storage-class-sensitive uniqueness via the expression index `ux_historical_freeform_value (typeof(freeform_value), freeform_value)`, the resolver `_freeform_ordinal` type-aware (cache key (storage class, value)); requires SQLite >= 3.37.0 -- see §2.
+
+CONTENT NORMALIZATION walk 1, pass 6 (user rulings 2026-12-19): `historical_rulings`' `ruling_name` / `ruling_body` -> `ruling_name_ordinal` / `ruling_body_ordinal` (they ride `historical_freeform` -- NO FK -- the history-car rule; captured at the put's fresh + O1 sites, shared by the host-side ride-along helpers); the view `vHistorical_rulings` was REBUILT to denormalize both back to their pre-normalization names (the open_item-pass precedent; pass-through); the API boundary is UNCHANGED -- the ruling tool's params stay values.
+
+**WALK 1 IS COMPLETE** (all six families: reblade -> blade -> intention -> chain -> open_item -> ruling); walk 2 = the uuid leg, both dbs, pending -- see §2.
+
+WALK 2 — THE write_id LINEAGE PASS (user rulings 2026-12-19; built first, ahead of the entity families): the timeline's `write_id` STORAGE became `write_uuid_ordinal` (registry ordinal, FKs onto the main `uuids` / sidecar `historical_uuids` registers in history + history_refs; the eleven sidecar family/twin tables carry `write_uuid_ordinal INTEGER` with NO FK — the history-car rule) and `write_ordinal` was renamed `write_rank_ordinal` (walk 2 op 1). The API boundary is UNCHANGED: the `write_id` response key renders the registry's uuid string back (the history verb's rows / trace / list log space / search hits via registry JOINs; the six `vHistorical_*` views render `w.uuid AS write_id`), and `write_index` renders `write_rank_ordinal` via alias; the J7 responses keep the in-hand string; `deflected_writes.group_id` stays TEXT (the noted outlier). Full record: §2's walk-2 paragraph.
+
+WALK 2 BATCH (user rulings 2026-12-19; commits `10b6329`..`974892b`): THE NORMALIZATION BATCH IS COMPLETE — the entity passes A-F ordinalized every entity PK + entity-reference uuid column (`<thing>_uuid_ordinal`; FKs onto `uuids` / `historical_uuids` live, sidecar family-car columns NO FK — the history-car rule; `ruling_order`'s parent side polymorphic NO FK; the sidecar twins' endpoint columns ordinalize in sidecar space), pass G ordinalized `history.subject_uuid` / `history_refs.subject_uuid` → `subject_uuid_ordinal` (timeline FKs; genesis + vambrace_ops.source_uuid untouched — the vambrace exception), and pass H seeded the `historical_ops` register (25 pairs) with `history.op` → `op_id` (FK; the rendered vocabulary stays the `class / action` token). THE PATTERN (the x_id ruling): storage `<thing>_uuid_ordinal`; views + render boundaries keep the existing external keys rendering uuid STRINGS via registry JOINs; uuid-addressed WHEREs = uuid-gated subselects; renderers skip the ordinal key; the API surface UNCHANGED. Full record: AGENTS.md's per-pass entries.
 
 No live state in the response: current state is `get`'s single plane, and this
-shape carries no `include_live`. Ruling recording redesign (2026-12-20): the ruling family's SIDECAR recording
+shape carries no `include_live`.
+
+Ruling recording redesign (2026-12-20): the ruling family's SIDECAR recording
 was re-cut — `historical_ruling_admin` (the parentage-transfer log) + the
 twin's TWO styles + the `historical_reblades` retirement (§3.17); the API
 surface is UNCHANGED (the ruling tool's schemas / responses / description
@@ -2599,7 +2781,9 @@ presence-masked — omitted = no-change (a READ, not a write: returns the curren
 saga existing at all implies a human who cared to set it), a non-empty name = set/change. The
 set path runs a case-insensitive conflict check against the OTHER known sags (self excluded,
 live + waylaid; the dbs are truth, not the ledger); a conflict rejects `duplicate_name` naming
-the offending key. One small RW tx on the db (upsert the meta `saga` row + the `history` row
+the offending key.
+
+One small RW tx on the db (upsert the meta `saga` row + the `history` row
 under the vambrace's own key — field `saga`, NULL→name on first set, name→name' on change,
 §3.17), then the ledger mirror. A label equal to the current value is a ZERO-EVENT write
 (the `write_id` is minted but unrecorded). Response: `{"key", "saga": <effective>}` +
@@ -2616,18 +2800,26 @@ rejects `duplicate_name` naming the offending key; (5) mint a NEW UUIDv7 + boots
 (`snapshot.import_mythos`) lands all six spaces verbatim in ONE RW tx: entity UUIDs preserved —
 reblades and the graph land intact; reblade endpoints NOT resolved (polymorphic by
 design); value registers `reblade_kinds` / `open_item_states` / `ruling_states` upserted from
-imported rows (import extends a register, never fails on an unknown value). Then the **birth
+imported rows (import extends a register, never fails on an unknown value).
+
+Then the **birth
 frame** in the same tx: the birth `history` event under the new key (`op` `vambrace / acquire`)
 + its `history_refs` mirror + the genesis row
 (`kind` `acquire`, `detail` = the source path) + the `historical_vambrace_ops` family row
 (`source_uuid` = the SOURCE vambrace's uuid — the mythos payload carries the
-exported key) — one `write_id`. The import mints NO per-entity rows and NO
+exported key) — one `write_id`.
+
+The import mints NO per-entity rows and NO
 saga row: the export already exists and the import itself is a new timeline — nothing
 changed in the acquired vambrace, so nothing is recorded beyond the birth; subsequent
 writes replay against the imported state. The source's own timeline is NOT
 imported — the mythos payload carries no history layer; it is provenance of the source
-file. The effective saga (when any) is written to meta — it rides the carry-over set, not
-the timeline (the first `saga` set mints the first `saga` row). A failed import removes
+file.
+
+The effective saga (when any) is written to meta — it rides the carry-over set, not
+the timeline (the first `saga` set mints the first `saga` row).
+
+A failed import removes
 the new `<key>.db` + sidecars (zero file litter) → `validation_failed` or `db_error`;
 then a best-effort ledger mirror (failure → `ledger_warning`; never fails the action —
 the in-db saga is truth). Response:
@@ -2747,11 +2939,14 @@ a new one) and the `saga` from meta (omitted when unset); `exported_at` is ISO-8
 Excluded by design: `deflected_writes` (declared memory, not truth),
 `autoexport_registers` (machine-local config; an acquired vambrace starts with none), and the
 history layer (the sidecar file + `history_refs`) — mythos is a snapshot of live truth, not of
-the timeline; an acquired vambrace starts a fresh timeline at its import. One
+the timeline; an acquired vambrace starts a fresh timeline at its import.
+
+One
 codec, two directions: the same `md` / `csv` / `json` / `ndjson` render serves `furnish`
 (root = `'mythos'`) out and `acquire` in. Mythos identification is uniform across formats —
 the presence of the meta records; a stack-shaped payload (root/stack/counts/reblades, no
 meta) is rejected, and corrupt input fails cleanly (`validation_failed`), never a crash.
+
 **Round-trip**: `furnish(mythos)` → `acquire` → `furnish(mythos)` is identical in all four
 formats except `exported_at`, the new key, and the acquired db's birth frame (the birth event + its genesis row).
 
@@ -2762,7 +2957,9 @@ no retry bookkeeping. The child process is the one sanctioned exception to the s
 surface: it opens the vambrace **read-only** (first re-reading its own register row — absent,
 i.e. deregistered in flight, is a clean no-op: no file write, no history row), then does exactly one
 small read-write transaction (store `last_sig` / `last_emitted` — no `history` row: the
-register's row already records the event, and a re-export is its re-written output, sig-gated). Cascade: deleting a registered root (`chain_delete` / `blade_delete`) deletes
+register's row already records the event, and a re-export is its re-written output, sig-gated).
+
+Cascade: deleting a registered root (`chain_delete` / `blade_delete`) deletes
 its register rows in the same transaction — a dead root can never re-trigger, and UUIDs are
 never reused. Any db file lacking the column gets it added by `schema.bootstrap`
 on next open, with default `out`, idempotently.
@@ -3030,13 +3227,17 @@ re-validated against the current state).
 `intention` is the write surface for the intention space (SPEC 3.21). Actions: `put` /
 `rename` / `detach` / `attach` / `move` / `delete`; only `put` can mint the entity — the other five
 address existing intentions (a fresh `move` destination is the exception: an unresolvable
-`to_intention` NAME is minted via an `intention / put` ride-along). Every call mints a `write_id` (row or not, §1.5); the
+`to_intention` NAME is minted via an `intention / put` ride-along).
+
+Every call mints a `write_id` (row or not, §1.5); the
 per-action `history` rows follow the one-verb mint map (§3.17): `put` claims the
 entity row (a no-op upsert claims none), `rename` claims one row, `detach`
 claims the membership-event row UNDER THE INTENTION (the subject, ruling
 2026-12-06), `attach` claims its MIRROR membership-event row, `move` claims ONE
 membership-event row per moved chain UNDER THE SOURCE intention, and `delete` claims the forensic row. A no-op action is a
-zero-event write: no `history` row, no refs, no bump. The visit-3 spin-out
+zero-event write: no `history` row, no refs, no bump.
+
+The visit-3 spin-out
 (put + delete + rename + detach + attach, ruled 2026-12-06; move joined as
 the visit-3 extension):
 the put's AND the rename's payload ride 1:1 in `historical_intentions`
@@ -3252,7 +3453,9 @@ new chain (clone) / swaps (`move_rulings`) / touches nothing (`stay_rulings`);
 order (a `(survivor, ruling)` pair already in the survivor's sequence keeps its
 position); the three delete verbs sweep a dying parent's whole sequence (no FK —
 the parent is polymorphic; intention delete GATES on ruling parents — user
-ruling 2026-12-18 — so it never sweeps). Sidecar: the twin `historical_ruling_order` carries TWO recording styles
+ruling 2026-12-18 — so it never sweeps).
+
+Sidecar: the twin `historical_ruling_order` carries TWO recording styles
 (redesign 2026-12-20) — put placements (one row per GAINED parent — re-supplying
 an already-held parent records nothing — the ruling's slot under it) +
 move/detach/delete reorder sets (the departing parent's new full gapless list,
