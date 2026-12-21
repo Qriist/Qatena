@@ -286,7 +286,7 @@ class _Tx:
     ``revisions`` holds (op, uuid) tuples in emission order -- the
     Phase-3 condensation made events IDENTITY-ONLY (the field /
     old_val / new_val value slots are gone); ``op`` is the per-event
-    recorded token (the `class / action` placeholder, _OP_TOKENS) -- for
+    recorded token (the `class / action` vocabulary, _OP_TOKENS) -- for
     a batch, the specific op's token (set by _h_batch around each
     dispatch), else the write's token.
 
@@ -678,8 +678,8 @@ def _mint_events(conn, write_id, tx):
                 (anchor, hist_ord, _history_uuid_ordinal(conn, pid),
                  _history_uuid_ordinal(conn, extra) if extra is not None else None,
                  reordered))
-        # the put-style PLACEMENT rows (style (a): one row per parent,
-        # the ruling's placement under it): anchored on the put's OWN
+        # the put-style PLACEMENT rows (style (a): one row per GAINED
+        # parent, the ruling's placement under it): anchored on the put's OWN
         # history row when the handler supplied an explicit anchor_idx
         # (a ride-along's row / the rescue's preemptive put), else the
         # block anchor.
@@ -711,17 +711,17 @@ def _rollback(conn):
 
 # The recorded-op vocabulary (ruled 2026-12-03 -- stage 1 of the two-stage
 # op-token shape): every history row's op is the verb's `class / action`
-# placeholder token (space-slash-space separator). The single op column
-# stays (no DDL); stage 2 (the Phase 3 normalization) splits it into a
-# lookup register with distinct class / action fields. The decomposition
-# is a pure function over the closed vocabulary: flat verbs look up their
-# whole token; the three action verbs (open_item / intention / ruling)
-# qualify their class with the request's action at mint time. Mint
-# behavior (which rows,
-# how many, in what order) is bit-identical -- only the recorded token
-# changes. The deflection cache's request-level op stays the tool-surface
-# verb name (a separate concern); batch / deflected_write mint no rows of
-# their own (batch swaps tx.op per op; the cache is memory, not truth).
+# token (space-slash-space separator). Stage 2 (the Phase 3 normalization,
+# walk 2 pass H) is BUILT: the sidecar's `historical_ops` register holds
+# the distinct class / action pairs and the history row records the
+# register's op_id (the read side renders the token back). The
+# decomposition is a pure function over the closed vocabulary: flat verbs
+# look up their whole token; the three action verbs (open_item /
+# intention / ruling) qualify their class with the request's action at
+# mint time. The deflection cache's request-level op stays the
+# tool-surface verb name (a separate concern); batch / deflected_write
+# mint no rows of their own (batch swaps tx.op per op; the cache is
+# memory, not truth).
 _OP_TOKENS = {
     "equip": "vambrace / equip",
     "acquire": "vambrace / acquire",
@@ -915,13 +915,14 @@ def _intention_entries(conn, tx, intentions):
     Upsert each supplied entry by name: absent intentions are created
     (no_autolink default 0); an existing intention's no_autolink updates
     only if supplied (presence-masked). Events (full-bijection, 2026-12-01):
-    a created intention mints its name (NULL->name, a first appearance is a
-    change) under the intention's own uuid with the FAMILY op `intention`
-    (the row-modification family, not the request that carried it); an
-    existing entity whose refining variable (no_autolink) actually changes
-    has its row modified -> it claims ONE event in the
-    O1 shape (the identity field, old == new) -- the refining values
-    themselves mint no dedicated field rows (phase-2 material).
+    a created intention claims ONE event under the intention's own uuid
+    with the FAMILY op `intention / put` (the row-modification family, not
+    the request that carried it) -- a first appearance is a change; the
+    name rides the family snapshot (events are IDENTITY-ONLY since the
+    Phase-3 condensation). An existing entity whose refining variable
+    (no_autolink) actually changes has its row modified -> it claims ONE
+    event; the refining values ride the family snapshot (the visit-3
+    spin-out).
 
     Returns (members, changed): members = [(id, name, no_autolink)] in
     supplied order; changed = any entity row created or updated."""
@@ -969,8 +970,8 @@ def _intention_entries(conn, tx, intentions):
                 entity_changed = True
             if entity_changed:
                 # The row was modified (refining-variable-only) -> it
-                # claims exactly ONE event, O1 shape: the identity field,
-                # old == new (appended directly -- _rev dedups those).
+                # claims exactly ONE event, identity-only (op + subject;
+                # the call site guards its own change check).
                 # The visit-3 spin-out records the POST-image (the
                 # unchanged name + the new no_autolink).
                 idx = len(tx.revisions)
@@ -1004,8 +1005,8 @@ def _map_intentions(conn, tx, chain_id, members, chain_name, mint_rows=True):
     the verb). The attach mint is OPTIONAL either way -- the same
     no-op check everywhere: an already-mapped membership (INSERT OR
     IGNORE, rowcount 0) mints NOTHING. The row sits UNDER THE
-    INTENTION (the subject, the detach mirror), value slots NULL ->
-    the chain's name; the chain endpoint (chain_uuid_ordinal -- the typed
+    INTENTION (the subject, the detach mirror); the chain endpoint
+    (chain_uuid_ordinal -- the typed
     replay datum) rides historical_chain_intention_map (the visit-3
     family). Returns changed = any map row inserted (it gates the
     owning chain's updated sidekick)."""
@@ -1074,13 +1075,13 @@ def _h_chain_put(conn, args, tx):
     # needs no chain id; the map phase runs after the header exists and
     # mints an `intention / attach` ride-along per newly inserted
     # membership (the hook, ruled 2026-12-06). One row per entity
-    # ride-along (family `intention`); the header row below is the write's
+    # ride-along (family `intention / put`); the header row below is the write's
     # single `chain / put` row.
     members = None
     ent_changed = False
     if intentions is not None:
         members, ent_changed = _intention_entries(conn, tx, intentions)
-    # The ruling-order snapshot (the host-side `rulings` array) anchors
+    # The ruling-order recording (the host-side `rulings` array) anchors
     # the PRIMARY -- the next row minted (a no-op host anchors its first
     # ruling ride-along instead: the default position already holds).
     tx.set_anchor()
@@ -1142,8 +1143,9 @@ def _h_chain_put(conn, args, tx):
 def _h_chain_delete(conn, args, tx):
     """chain_delete: the actual-deletion forensic surface (the J6
     precedent stands) -- the SUBJECT ROW ONLY (ruling 2026-12-01 18:11,
-    "cascades ride on the verb"): the header's name (name -> NULL,
-    family `chain_delete`). The cascade-consequence rows -- the blades,
+    "cascades ride on the verb"): the header's death claims ONE
+    identity-only forensic row (op + subject; the name no longer rides
+    the row). The cascade-consequence rows -- the blades,
     the intention-map rows, and the OUTGOING reblades (the header's and
     the blades') -- are modified-but-unclaimed: re-derived on replay
     from verb + subject + state (rewinds cut at write_id boundaries).
@@ -1282,8 +1284,8 @@ def _h_chain_split(conn, args, tx):
             "WHERE m.chain_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) ORDER BY s.intention_name COLLATE NOCASE", (sid,))
     ]
     # Phase 2: the effective chain_put. The header birth IS recorded
-    # by the `chain / split` driver row (phase 3a): the new chain's
-    # uuid rides the driver's value slot -- that row IS the birth --
+    # by the `chain / split` driver row (phase 3a): that row IS the
+    # birth --
     # and (user ruling 2026-12-07: the new chain is a standard
     # header) its name rides the chain-header family table on the
     # driver's history_ordinal (historical_chains -- no specialized
@@ -1328,8 +1330,7 @@ def _h_chain_split(conn, args, tx):
     # reordered per the source list) + a reorder set for the source ONLY
     # when a ruling left mid-list. The driver anchors the admin rows and
     # the source reorder set. The kind ordinal (normalization step 2):
-    # the ruled-at edge writes carry the register's ordinal; the _rev
-    # field tokens keep the value vocabulary.
+    # the ruled-at edge writes carry the register's ordinal.
     ruled_ord = _kind_ordinal(conn, RULED_AT)
     for r in clones:
         idx = len(tx.revisions)
@@ -1414,10 +1415,10 @@ def _h_chain_merge(conn, args, tx):
         raise VerbError("validation_failed", "cannot merge a chain into itself")
     # Row set (ruled 2026-12-02, one user-requestable verb = one
     # history_id; supersedes the 2026-12-01 22:21 sub-row set): a single
-    # chain_merge mints EXACTLY ONE row -- the driver, (uuid = the dying
-    # chain, field = the 'chain_merge' placeholder [the verb repeated;
-    # provisional, Phase 2 revisits the table], old = NULL, new = the
-    # destination chain's uuid, op = chain / merge). The verb is a single
+    # chain_merge mints EXACTLY ONE row -- the driver (subject = the
+    # dying chain, op = chain / merge; identity-only since the
+    # Phase-3 condensation -- the survivor rides the family row below).
+    # The verb is a single
     # logical action (put the fold with the survivor) and the replay unit
     # is the verb, so the record carries it and nothing derived: the
     # travels, the map union (inserts on the survivor, deaths on the
@@ -1433,8 +1434,9 @@ def _h_chain_merge(conn, args, tx):
     # The field sweep's gap-fix (user ruling 2026-12-18, option A): the
     # driver's family row carries the survivor's uuid -- the merge's
     # `into` parameter, whose pre-stamp value-slot carrier died with
-    # the 2026-12-07 COMPLETE flip (the driver is stamped; the merge is
-    # twin-exempt; the ruling-order twin fires only on a relink change).
+    # the 2026-12-07 COMPLETE flip (the stamps themselves are gone with
+    # the Phase-3 condensation; the merge is twin-exempt; the
+    # ruling-order twin fires only on a relink change).
     # The ROW SET is unchanged -- the driver remains the merge's ONLY
     # history row; the family payload rides historical_chain_merges so
     # replay can re-fire the verb with `into` recovered.
@@ -1467,8 +1469,9 @@ def _h_chain_merge(conn, args, tx):
             (_main_uuid_ordinal(conn, vid), sec_id),
         )
     # reblades aimed at the dissolved header are retargeted onto the
-    # survivor: the dst change is the death + birth pair the framework's
-    # NULL <-> dst value form already covers (no new op tokens).
+    # survivor: the dst change is the death + birth pair the framework
+    # already covers (no new op tokens; disk-only -- the driver
+    # re-derives it on replay).
     incoming = conn.execute(
         "SELECT s.uuid AS src_uuid, d.uuid AS dst_uuid, r.note, r.created, k.reblade_kind AS kind FROM reblades r "
         "JOIN reblade_kinds k ON k.reblade_kind_ordinal = r.reblade_kind_ordinal "
@@ -1638,7 +1641,7 @@ def _h_blade_insert(conn, args, tx):
         tx.snapshot_order(conn, [cid])
     # The host-side `rulings` array (ruled 2026-12-03, §4.2): the
     # ride-alongs FOLLOW the blade's primary row (array order); the
-    # default block anchor (the primary) tags the host's slot snapshot.
+    # default block anchor (the primary) tags the host's placement rows.
     out = {
         "blade": {"blade_id": bid, "pos": index, "text": text, "chain_id": cid},
         "minted": minted,
@@ -1702,9 +1705,8 @@ def _h_blade_edit(conn, args, tx):
         else:
             # a state-changing edit with identical text (stale-ref
             # reconciliation only): the row was modified -> the verb still
-            # claims its ONE history_id, O1 shape on the identity field,
-            # old == new (ruled 2026-12-02; appended directly -- _rev
-            # dedups those)
+            # claims its ONE history_id (ruled 2026-12-02; identity-only
+            # since the Phase-3 condensation -- op + subject)
             tx.revisions.append((tx.op, bid))
         # family row (visit 5, ruled 2026-12-07): edit ALWAYS mints a
         # history row + a family row -- "nothing changes except text
@@ -1768,7 +1770,8 @@ def _h_blade_move(conn, args, tx):
             "WHERE blade_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)",
             (_main_uuid_ordinal(conn, dst_cid), tx.now, bid),
         )
-        # the travel: the blade row's `chain` field claims the move
+        # the travel: the blade row claims the move (identity-only:
+        # op + subject)
         idx = len(tx.revisions)
         _rev(tx, bid, op=_op_token("blade_move"))
         src_ids = [b["blade_id"] for b in _ordered_blades(conn, src_cid)]
@@ -1810,8 +1813,7 @@ def _h_blade_move(conn, args, tx):
             tx.snapshot_order(conn, touched)
     else:
         # same-chain reposition: no `chain_id` change, but the move still
-        # claims the blade row in the O1 shape (the primary field,
-        # old == new; appended directly -- _rev dedups those) -- a verb
+        # claims the blade row (identity-only: op + subject) -- a verb
         # that changes a chain's order always mints >=1 row, so the
         # snapshot's anchor always exists
         idx = len(tx.revisions)
@@ -1841,7 +1843,8 @@ def _h_blade_move(conn, args, tx):
 def _h_blade_delete(conn, args, tx):
     """blade_delete: the SUBJECT ROW ONLY (ruling 2026-12-01 18:11,
     "cascades ride on the verb") -- the J6 forensic row for the deleted
-    blade (text -> NULL, family `blade_delete`). The cascade-deleted
+    blade (identity-only since the Phase-3 condensation: op + subject;
+    the dying text rides the visit-5 family row). The cascade-deleted
     OUTGOING reblades are modified-but-unclaimed: re-derived on replay
     from verb + subject + state (rewinds cut at write_id boundaries).
     The cascade DELETE runs as before; incoming reblades are preserved
@@ -2172,11 +2175,11 @@ def _h_reblade_put(conn, args, tx):
         # explicit null = clear, string = set. The endpoints and kind are
         # never changed (remove the edge and re-add to change them). A
         # note change MODIFIES the live row -> the full bijection claims
-        # exactly ONE row: O1 shape (the field = kind, old == new --
-        # appended directly, _rev dedups those) + the family row's
-        # POST-IMAGE (ruled 2026-12-09: the new value is in-hand on the
-        # write -- unlike remove, nothing is cached from the live). An
-        # identical re-add is a true no-op (zero rows, the S27b shape).
+        # exactly ONE history row (identity-only: op + subject) + the
+        # family row's POST-IMAGE (ruled 2026-12-09: the new value is
+        # in-hand on the write -- unlike delete, nothing is cached from
+        # the live). An identical re-put is a true no-op (zero rows,
+        # the S27b shape).
         if "note" in args:
             new_note = args["note"]
             if new_note != existing["note"]:
@@ -2490,7 +2493,8 @@ def _h_open_item_put(conn, args, tx):
         )
         # Row-grain event (per-row ruling 2026-11-30): a mint is ONE
         # modified row -> exactly ONE history_id, whatever the optional
-        # fields carry -- the row's identity field (name, NULL -> name).
+        # fields carry (identity-only: op + subject; the fields ride
+        # the family row).
         # Phase 2 visit 2 family row (ruled 2026-12-05, wide snapshot):
         # the complete post-put image of the ten content columns,
         # anchored on the primary row (a mint's post-state is the
@@ -3782,8 +3786,8 @@ def _h_intention_put(conn, args, tx):
             changed.append(("no_autolink", no_autolink))
         if changed:
             # The row was modified (refining-variable-only: no identity
-            # column changed) -> it claims exactly ONE event, O1 shape:
-            # the identity field, old == new (the full-bijection ruling
+            # column changed) -> it claims exactly ONE event,
+            # identity-only (op + subject) (the full-bijection ruling
             # of 2026-12-01 resolved the open_item/intention
             # disagreement in favor of the open_item shape; J1
             # superseded). The visit-3 spin-out records the POST-image
@@ -3836,7 +3840,7 @@ def _h_intention_rename(conn, args, tx):
         )
         # visit 3 spin-out: the rename's post-image rides the SAME
         # family table (the new name + the traveling no_autolink --
-        # rename touches only the name); the row is stamped, replay
+        # rename touches only the name); replay
         # re-fires rename(uuid, new_name) off the snapshot
         idx = len(tx.revisions)
         _rev(tx, sid)  # the name row (SPEC 3.17)
@@ -3852,7 +3856,8 @@ def _h_intention_detach(conn, args, tx):
     response carries detached true|false and a no-op still occupies its
     write id (mints no rows). An actual removal moves the owning chain's
     updated and mints the membership-event row UNDER THE INTENTION (the
-    subject; field `intention`, the chain's name -> NULL; SPEC 3.17) --
+    subject; identity-only since the Phase-3 condensation -- op +
+    subject; SPEC 3.17) --
     the intention's entity row is untouched. (Ruling 2026-12-06: the
     intention is the subject in the mapping -- the chain-subject shape
     was an overlooked artifact of the tool surface's later build.)
@@ -3876,7 +3881,7 @@ def _h_intention_detach(conn, args, tx):
         conn.execute(
             "UPDATE chains SET updated = ? WHERE chain_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (tx.now, cid))
         # the membership event's SUBJECT is the intention (ruling
-        # 2026-12-06); the visit-3 spin-out stamps the row and the
+        # 2026-12-06); the visit-3 spin-out records the row and the
         # non-subject endpoint rides the family table (chain_uuid_ordinal --
         # the typed replay datum; the chain's name stays derivable)
         idx = len(tx.revisions)
@@ -3896,12 +3901,13 @@ def _h_intention_attach(conn, args, tx):
     write id (mints no rows). An actual addition moves the owning
     chain's updated and mints the membership-event row UNDER THE
     INTENTION (the subject, ruling 2026-12-06 -- symmetric with
-    detach; field `intention`, NULL -> the chain's name; SPEC 3.17) --
+    detach; identity-only since the Phase-3 condensation -- op +
+    subject; SPEC 3.17) --
     the intention's entity row is untouched. The visit-3 spin-out
-    stamps the row; the non-subject endpoint (chain_uuid_ordinal -- the typed
+    records the row; the non-subject endpoint (chain_uuid_ordinal -- the typed
     replay datum) rides historical_chain_intention_map. (User ruling
     2026-12-06: any recorded op needs a visible tool surface -- the
-    chain_put ride-along's attach mint hooks in as a LATER step.)
+    chain_put ride-along's attach mint hooks in, built the same day.)
     """
     row = _find_intention(conn, args)
     sid = row["intention_id"]
@@ -3944,7 +3950,7 @@ def _h_intention_move(conn, args, tx):
     an unresolvable ID stays not_found -- ids reference, they do not mint).
     Each moved chain detaches from the source and attaches to the
     destination; ONE `intention / move` row mints per chain (subject = the
-    source intention, stamped; the two non-subject endpoints --
+    source intention; the two non-subject endpoints --
     chain_uuid_ordinal + to_intention_uuid_ordinal -- ride
     historical_intention_moves).
 
@@ -4030,7 +4036,7 @@ def _h_intention_move(conn, args, tx):
         conn.execute(
             "UPDATE chains SET updated = ? WHERE chain_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)",
             (tx.now, cid))
-        # the move row: subject = the source intention, stamped; the two
+        # the move row: subject = the source intention; the two
         # non-subject endpoints (the mover + the destination) ride the
         # family table (the typed replay datum)
         idx = len(tx.revisions)
@@ -4092,9 +4098,10 @@ def _h_intention_delete(conn, args, tx):
     conn.execute("DELETE FROM intentions WHERE intention_uuid_ordinal = "
                  "(SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (sid,))
     tx.deleted.add(sid)
-    # the deleted row claims ONE forensic event (the J6 precedent: the
-    # row's identity field -> NULL; the 2026-12-01 full-bijection ruling
-    # closes the step-27 violator in this shape)
+    # the deleted row claims ONE forensic event (the J6 precedent:
+    # identity-only since the Phase-3 condensation -- op + subject;
+    # replay re-fires the delete by uuid; the 2026-12-01
+    # full-bijection ruling closes the step-27 violator in this shape)
     _rev(tx, sid, op=_op_token("intention", "delete"))
     return rec
 
@@ -4329,10 +4336,11 @@ def _host_rulings(conn, tx, host_id, entries):
     chain_put / blade_insert / open_item put: entries upserted by NAME
     (the put side: rulings are created by name; the ruling put's
     `parents` array is the UUID side). Each FRESH entry = one
-    `ruling / put` ride-along row (R, name, NULL -> name) FOLLOWING the
-    host's primary row (array order) + a disk-only host -> ruling
+    `ruling / put` ride-along row (identity-only: op + subject; the
+    content rides the family row) FOLLOWING the host's primary row
+    (array order) + a disk-only host -> ruling
     ruled-at edge + a host ruling_order slot. An EXISTING entry's
-    state/body change claims its one O1 row (the _intention_entries
+    state/body change claims its one history row (the _intention_entries
     precedent); an unchanged entry is a deduped idempotent upsert (zero
     rows). The recording redesign (2026-12-20): a FRESH entry's twin
     face is ONE placement row (the ruling's slot under the host)
@@ -4391,8 +4399,9 @@ def _host_rulings(conn, tx, host_id, entries):
                     f"UPDATE rulings SET {cols}, updated = ? "
                     "WHERE ruling_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)",
                     [v for _, v in changed] + [tx.now, rid])
-                # the modified row claims its ONE O1 row (the identity
-                # field, old == new -- the refining values mint no rows)
+                # the modified row claims its ONE history row
+                # (identity-only: op + subject -- the payload rides
+                # the family row)
                 entry_idx = len(tx.revisions)
                 tx.revisions.append((_op_token("ruling", "put"), rid))
                 tx.families[entry_idx] = _ruling_family_row(conn, conn.execute(
@@ -4592,7 +4601,7 @@ def _h_ruling_put(conn, args, tx):
     # Parent edges: DISK-ONLY (no history rows). A slot is appended per
     # FRESH edge; a gained parent changes the ruling's state (parentage)
     # -- when the rulings row itself did not change, the update still
-    # claims its ONE O1 row (the identity field, old == new).
+    # claims its ONE history row (identity-only: op + subject).
     fresh_parents = []
     for p in parents:
         if _ruled_at_edge(conn, p, rid, tx.now):
@@ -4611,8 +4620,8 @@ def _h_ruling_put(conn, args, tx):
         "(SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (rid,)).fetchone()
     # the content row's family payload -- the complete post-put image
     # (wide snapshot) -- ONLY when the body is involved: a fresh row
-    # (the name guarantees it) or a content change. A parents-only O1
-    # claims NO family row (the redesign: historical_rulings = 0; the
+    # (the name guarantees it) or a content change. A parents-only
+    # update claims NO family row (the redesign: historical_rulings = 0; the
     # parentage face rides the twin placement rows below).
     if created:
         tx.families[fresh_idx] = _ruling_family_row(conn, fresh)
@@ -4653,7 +4662,8 @@ def _h_ruling_move(conn, args, tx):
     """move: {id/name, to_parent} -- the 1:1 parentage transfer (the
     sole-parent re-parent; the batch remove-then-add footgun on the
     public reblade surface is gone with the reblade closure). ONE row
-    claims the transfer (R, ruled-at, old -> new, ruling / move); the
+    claims the transfer (op `ruling / move`, identity-only: op +
+    subject); the
     old edge dies, the new edge is minted (both disk-only), the slots
     swap, and the rulings row is UNMODIFIED (parentage is not content:
     no updated bump). The recording redesign (2026-12-20): the transfer
@@ -4729,10 +4739,10 @@ def _h_ruling_detach(conn, args, tx):
     ruling 2026-12-18): a detach that would leave zero live
     parents, in the one spanning tx, in this emission order -- (1)
     intention_put the server constant `Orphaned Qatena Rulings` (a row
-    only on the first-ever orphanage: (Orphaned, name, NULL -> name,
-    intention / put, seeded no_autolink=1); a true no-op thereafter;
-    a user intention bearing the name is adopted via the lookup);
-    (2) the PREEMPTIVE put (R, ruled-at, NULL -> Orphaned, ruling / put
+    only on the first-ever orphanage: op `intention / put`, seeded
+    no_autolink=1, the name riding the family row; a true no-op
+    thereafter; a user intention bearing the name is adopted via the
+    lookup); (2) the PREEMPTIVE put onto the pen (op `ruling / put`
     -- a parent-gain, recorded as a put with its own history row + a pen
     placement twin row anchored on it) + the edge + the pen's slot --
     minted ONLY on an actual parent-gain (a fresh pen, or an existing
@@ -4857,7 +4867,8 @@ def _h_ruling_delete(conn, args, tx):
     not_empty shape RETURNING ALL LIVE PARENT UUIDS (refusals are
     deflected; the list is the information). force1 succeeds iff
     EXACTLY ONE live parent: the ruling + its last edge die; exactly
-    ONE forensic row (R, name, name -> NULL, ruling / delete); the edge
+    ONE forensic row (op `ruling / delete`, identity-only: op +
+    subject); the edge
     removal is verb-inherent (disk-only, unclaimed). NO state-machine
     logic: force1 is the sole death gate (detach structurally cannot
     reach zero parents -- the rescue inserts first). The sole slot
@@ -4914,8 +4925,8 @@ def _h_ruling_delete(conn, args, tx):
                  "(SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (rid,))
     tx.deleted.add(rid)
     # visit 7: ZERO family rows (the visit-2 precedent #5) -- the
-    # stamped forensic row carries op + uuid only; replay re-fires the
-    # delete by uuid off the anchor.
+    # forensic row is identity-only (op + subject); replay re-fires
+    # the delete by uuid off the anchor.
     _rev(tx, rid)
     # the reorder set ONLY when the death gapped (mid-list); a tail
     # death writes no twin rows, and an emptied parent contributes
