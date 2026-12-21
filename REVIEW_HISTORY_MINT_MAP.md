@@ -1,39 +1,46 @@
 # History mint-map — manual review table
 
-Source: `history-rearch` @ `a56e6b1`. Generated 2026-11-30 for the manual review of the
-current history logging mechanics. Notation: `(uuid, field, old→new)` — HISTORICAL:
-the `field`/`old`/`new` value slots were DROPPED 2026-12-20 (Phase-3 condensation);
-the tuples keep that form as an intended-value readability reference, and every
-`history` row is IDENTITY-ONLY; `∅` = NULL;
-`op` = the row's `op` column. Review State is updated as each row is verified.
-2026-11-30 update: Ruling 1 (saga no-clear) and the `seed` removal (Finding 3b)
-implemented — rows 37/41/42 resolved. Second update: open_item rows 23–28
-rewritten under the per-row ruling (one `history_ordinal` per modified row; the
-P3 per-field fan-out removed) — implemented + test-pinned. Third update:
-rows 23–28 reviewed live on `review-openitem` (2026-11-30): 23/24/26/27/28
-OK; 25 NULL ISSUE (the explicit-null clear is unexercisable through the
-live tool — the interface null-collapse; PENDING investigation item). Fourth update:
-the chain / blade / reblade rows re-pointed to the live shape (user worded 2026-12-06:
-"you may update chain, blade, reblade and ruling rows as you see fit within that mint map
-since we haven't yet gotten to them") — the one-verb ruling (2026-12-02), the
-cascade-rides-verb ruling (2026-12-01 18:11), and the visit-4 stamps folded in; the ruling
-verb (built 2026-12-04, after this table) gains its own rows 54–58, PENDING. NOTE on op
-tokens: since ruling 2026-12-03 the `op` column carries the `class / action` form
-(space-slash-space, e.g. `chain / put`); the table's Verb/Action column keeps verb names
-for readability. Fifth update (same day, user words): the table reflects the old
-system's INTENDED values as the reference point (value slots die at the end of Phase 3 —
-stamps are interim, not this doc's concern); rows 1/2/5 absorb the deleted 51/53; the
-autoexport rows 43-46 are DELETED (out of scope); the intention family (rows 29-33,
-47-50) flipped to OK; findings 1/2/5 annotated with their resolutions. Sixth update
-(same day, user words "break up the giant list"): the single table is split into
-per-family collapsible sections (walk order: chain → blade → reblade → ruling →
-intention → open_item → vambrace → misc); row CONTENTS unchanged except the
-intended-value consistency fixes on rows 8/9 and the stale row-51 pointer in row 56.
+Source: `history-rearch` @ `a56e6b1`. Generated 2026-11-30 for the manual review of the current
+history logging mechanics. Notation: `(uuid, field, old→new)` — HISTORICAL: the
+`field`/`old`/`new` value slots were DROPPED 2026-12-20 (Phase-3 condensation); the tuples keep
+that form as an intended-value readability reference, and every `history` row is IDENTITY-ONLY;
+`∅` = NULL; `op` = the row's `op` column. Review State is updated as each row is verified.
+
+2026-11-30 update: Ruling 1 (saga no-clear) and the `seed` removal (Finding 3b) implemented —
+rows 37/41/42 resolved. Second update: open_item rows 23–28 rewritten under the per-row ruling
+(one `history_ordinal` per modified row; the P3 per-field fan-out removed) — implemented +
+test-pinned.
+
+Third update: rows 23–28 reviewed live on `review-openitem` (2026-11-30): 23/24/26/27/28 OK; 25
+NULL ISSUE (the explicit-null clear is unexercisable through the live tool — the interface
+null-collapse; PENDING investigation item).
+
+Fourth update: the chain / blade / reblade rows re-pointed to the live shape (user worded
+2026-12-06: "you may update chain, blade, reblade and ruling rows as you see fit within that
+mint map since we haven't yet gotten to them") — the one-verb ruling (2026-12-02), the
+cascade-rides-verb ruling (2026-12-01 18:11), and the visit-4 stamps folded in; the ruling verb
+(built 2026-12-04, after this table) gains its own rows 54–58, PENDING.
+
+NOTE on op tokens: since ruling 2026-12-03 the `op` column carries the `class / action` form
+(space-slash-space, e.g. `chain / put`); the table's Verb/Action column keeps verb names for
+readability.
+
+Fifth update (same day, user words): the table reflects the old system's INTENDED values as the
+reference point (value slots die at the end of Phase 3 — stamps are interim, not this doc's
+concern); rows 1/2/5 absorb the deleted 51/53; the autoexport rows 43-46 are DELETED (out of
+scope); the intention family (rows 29-33, 47-50) flipped to OK; findings 1/2/5 annotated with
+their resolutions.
+
+Sixth update (same day, user words "break up the giant list"): the single table is split into
+per-family collapsible sections (walk order: chain → blade → reblade → ruling → intention →
+open_item → vambrace → misc); row CONTENTS unchanged except the intended-value consistency fixes
+on rows 8/9 and the stale row-51 pointer in row 56.
+
 Seventh update (2026-12-20): the Phase-3 condensation landed — the `field`/`old_val`/`new_val`
-value slots are DROPPED and the Phase-2 stamp machinery REMOVED (`history` is
-IDENTITY-ONLY); the ruling family's recording was REDESIGNED (authoritative spec
-`scratch/RULING_RECORDING_SPEC.md`) — the ruling section rewritten to the live
-shape, and the stamp / value-slot claims across the table reframed as historical.
+value slots are DROPPED and the Phase-2 stamp machinery REMOVED (`history` is IDENTITY-ONLY);
+the ruling family's recording was REDESIGNED (authoritative spec
+`scratch/RULING_RECORDING_SPEC.md`) — the ruling section rewritten to the live shape, and the
+stamp / value-slot claims across the table reframed as historical.
 
 ## How the minting works
 
@@ -45,11 +52,13 @@ shape, and the stamp / value-slot claims across the table reframed as historical
 - **On value slots (DROPPED 2026-12-20):** the Phase-3 condensation landed — the
   `field`/`old_val`/`new_val` columns are OUT of `history`, which is IDENTITY-ONLY
   (`history_ordinal`, `write_uuid_ordinal`, `write_rank_ordinal`, `op_id`,
-  `subject_uuid_ordinal`, `timestamp`), and the Phase-2 stamp machinery
-  (`_PHASE2_STAMPS` / `_phase2_stamp`, the `[PHASE 2]` literals) is REMOVED entirely —
-  every family reached COMPLETE before the slots went. The tuples below keep their
-  `(uuid, field, old→new)` INTENDED-value form as a readability reference for the
-  reconstruction review; no column stores them. The family tables carry the real payloads.
+  `subject_uuid_ordinal`, `timestamp`), and the Phase-2 stamp machinery (`_PHASE2_STAMPS` /
+  `_phase2_stamp`, the `[PHASE 2]` literals) is REMOVED entirely — every family reached COMPLETE
+  before the slots went.
+
+  The tuples below keep their `(uuid, field, old→new)` INTENDED-value form as a readability
+  reference for the reconstruction review; no column stores them. The family tables carry the
+  real payloads.
 
 ## Mint map
 
@@ -104,38 +113,38 @@ shape, and the stamp / value-slot claims across the table reframed as historical
 
 </details>
 
-<details>
-<summary><strong>ruling</strong> — rows 54–58, 66–68 · all OK (the verb was built 2026-12-04, after this table; its own shape-establishing visit is last in the walk — visit 7 ruled + BUILT 2026-12-18, CONFIRMED by the user 2026-12-18 after the on-disk review of the emitted stable pair; the row CONTENT + the STATES flipped with the confirmation; normalization
-pass 2 (user rulings 2026-12-19): the family snapshot's state slot is now
-`ruling_state_ordinal` (FK onto the sidecar's seeded register
-`historical_ruling_states`); content normalization walk 1, pass 6 (user
-rulings 2026-12-19): the snapshot's name + body slots are now
-`ruling_name_ordinal` / `ruling_body_ordinal` (they ride `historical_freeform`
-as verb-aware ordinals, NO FK; `vHistorical_rulings` denormalizes both back).
-<strong>RECORDING REDESIGN (2026-12-20; authoritative spec
-`scratch/RULING_RECORDING_SPEC.md`): the rows below carry the LIVE shape</strong> —
-`historical_reblades` is RETIRED for rulings (ZERO ruled-at rows — the F5-UNIFIED
-borrowing superseded); parentage transfers record into the NEW
-`historical_ruling_admin` table (move: 1 row, parent = moved-from, extra =
-moved-to, reordered; detach: N rows, one per popped parent, extra NULL); the
-twin `historical_ruling_order` carries TWO styles — put placements (ONE row per
-GAINED parent) + move/detach reorder sets (reordered=1 only; single flag,
-departing parent only); `ruling / delete` is shift-gated (tail death → no
-reorder set). The Phase-2 stamps are gone with the value slots (row states stay
-OK — the confirmation governs; the redesign + normalization are not
-re-reviews)</summary>
+<details> <summary><strong>ruling</strong> — rows 54–58, 66–68 · all OK (the verb was built
+2026-12-04, after this table; its own shape-establishing visit is last in the walk — visit 7
+ruled + BUILT 2026-12-18, CONFIRMED by the user 2026-12-18 after the on-disk review of the
+emitted stable pair; the row CONTENT + the STATES flipped with the confirmation; normalization
+pass 2 (user rulings 2026-12-19): the family snapshot's state slot is now `ruling_state_ordinal`
+(FK onto the sidecar's seeded register `historical_ruling_states`); content normalization walk
+1, pass 6 (user rulings 2026-12-19): the snapshot's name + body slots are now
+`ruling_name_ordinal` / `ruling_body_ordinal` (they ride `historical_freeform` as verb-aware
+ordinals, NO FK; `vHistorical_rulings` denormalizes both back). <strong>RECORDING REDESIGN
+(2026-12-20; authoritative spec `scratch/RULING_RECORDING_SPEC.md`): the rows below carry the
+LIVE shape</strong> — `historical_reblades` is RETIRED for rulings (ZERO ruled-at rows — the
+F5-UNIFIED borrowing superseded); parentage transfers record into the NEW
+`historical_ruling_admin` table (move: 1 row, parent = moved-from, extra = moved-to, reordered;
+detach: N rows, one per popped parent, extra NULL); the twin `historical_ruling_order` carries
+TWO styles — put placements (ONE row per GAINED parent) + move/detach reorder sets (reordered=1
+only; single flag, departing parent only); `ruling / delete` is shift-gated (tail death → no
+reorder set).
+
+The Phase-2 stamps are gone with the value slots (row states stay OK — the confirmation governs;
+the redesign + normalization are not re-reviews)</summary>
 
 | # | Review State | Verb/Action | history_ordinal Mint Event |
 |---|--------------|-------------|-----------------------|
 | 54 | OK | `ruling` put | `(rid, name, ∅→name)` — a fresh mint (one primary row, whatever body/state the entry carries); a row-changing update (a content column OR a gained parent) = ONE O1 row (intended shape `name`, old == new — the history row is identity-only); a no-op = zero; parent edges (`ruled-at`, disk-only) mint no edge rows on put — parents are UUIDs (entities — chain / blade / open item / intention since the carrier ruling 2026-12-18), the tool's `parents` param; rulings are NEVER autolink targets (the two UNION branches deleted from `load_aliases`). RECORDING (redesign 2026-12-20): the `historical_rulings` CONTENT row is minted ONLY when the body is involved (a fresh mint always; a content change) — a PARENTS-ONLY put's history row claims ZERO family rows; the twin face is ONE placement row in `historical_ruling_order` per GAINED parent (the ruling's placement under it, anchored on the put's own history row) — re-supplying an already-held parent records NOTHING (gained-only, user ruling 2026-12-20). The snapshot itself: name / state / body — the complete post-put image, the open_item precedent — keyed on the claiming history_ordinal; id / created / updated excluded (the anchor carries uuid + timestamp); no history_refs mirror. ANNOTATED (normalization
-pass 2, user rulings 2026-12-19): the snapshot's state slot carries
-`ruling_state_ordinal` (FK onto the sidecar's seeded register
-`historical_ruling_states`) — the ordinal, not the value string. ANNOTATED
-(content normalization walk 1, pass 6, user rulings 2026-12-19): the
-snapshot's name + body slots carry `ruling_name_ordinal` /
-`ruling_body_ordinal` — verb-aware `historical_freeform` ordinals, NO FK (the
-history-car rule; captured at the fresh + O1 sites, shared by the host-side
-ride-along helpers); `vHistorical_rulings` denormalizes both back |
+pass 2, user rulings 2026-12-19): the snapshot's state slot carries `ruling_state_ordinal` (FK
+onto the sidecar's seeded register `historical_ruling_states`) — the ordinal, not the value
+string.
+
+ANNOTATED (content normalization walk 1, pass 6, user rulings 2026-12-19): the snapshot's name +
+body slots carry `ruling_name_ordinal` / `ruling_body_ordinal` — verb-aware
+`historical_freeform` ordinals, NO FK (the history-car rule; captured at the fresh + O1 sites,
+shared by the host-side ride-along helpers); `vHistorical_rulings` denormalizes both back |
 | 55 | OK | `ruling` move | ONE history row per call — the 1:1 parentage transfer, EXACTLY one live parent required; a move onto the current parent is a true no-op (zero events). SUBJECT MODEL (user ruling 2026-12-18): the row's subject is ALWAYS the RULING for every ruling-verb row, content AND edge alike (the edge's own live subject is the PARENT — src; direction parent→ruling). RECORDING (redesign 2026-12-20): ONE `historical_ruling_admin` row — parent_uuid_ordinal = the MOVED-FROM parent, extra_uuid_ordinal = the MOVED-TO, reordered — + a twin reorder set in `historical_ruling_order` ONLY when reordered=1 (a mid-list departure shifts the remaining slots); ZERO `historical_reblades` rows (the old edge's death is verb-inherent / unclaimed / re-derived on re-fire; the F5-UNIFIED `historical_reblades` borrowing — which had carried dst = the NEW parent + note = the OLD parent's uuid via `note_ordinal` — is RETIRED) |
 | 56 | OK | `ruling` detach | ONE history row per detach call (the per-parent fan-out moved OUT of the history rows — redesign 2026-12-20), subject = the ruling (subject model, row 55); a listed parent that is not live is a no-op pop (no row, no admin row, no error); the ruling row itself unmodified. RECORDING: ONE `historical_ruling_admin` row per popped parent, in param order (parent = the POPPED parent, extra NULL, reordered per the pre-detach list) + twin reorder sets for the reordered departures only; ZERO `historical_reblades` rows. Popping the pen as the SOLE live parent is refused `not_empty` (force1 is the verb that finishes the job); a detach listing the pen AND the last other parent excludes the pen from the effective detach set — the rescue is the last word |
 | 66 | OK | `ruling` detach (orphan rescue) | the ORPHAN RESCUE: a detach that would leave ZERO live parents lands the ruling in the server-constant intention `Orphaned Qatena Rulings` (migrated from a chain header to an intention carrier — user ruling + built 2026-12-18) in the same spanning tx — the pen's birth rides as an `intention / put` row (row 59, uniform treatment — seeded no_autolink=1) minted ONLY on the first-ever orphanage. RECORDING (redesign 2026-12-20): the rescue is a PREEMPTIVE `ruling / put` onto the pen (a parent-gain, recorded AS a put) — its OWN history row + a pen PLACEMENT twin row in `historical_ruling_order` (gained-only) — minted ONLY on an actual parent-gain (a fresh pen, or an existing pen not already a live parent); the ruling is NEVER parentless at any point (the pen is gained BEFORE the old parents pop; the would-orphan condition is state-derivable at the boundary); ZERO `historical_reblades` rows. Emission order: pen birth (first orphanage only) → preemptive put → bulk detach rows + admin rows |
@@ -208,31 +217,32 @@ ride-along helpers); `vHistorical_rulings` denormalizes both back |
 
 ## Row-numbering note (2026-12-06)
 
-Rows are append-only identifiers — numbers are never reused; the per-family sections
-above are presentation only, every row keeps its original number, and within each family
-the physical rows are grouped by op (verb/action), ops in tool-enum order. Gaps: **43–46 DELETED**
-(`register_autoexport` / `deregister_autoexport` — EMPTY writes, out of history tracking by
-ruling 2026-12-04; out of scope for this table, user worded); **51 / 53 DELETED** — their
-content folded into rows 1 / 2 / 5 (the visit-4 description belongs with the verb rows;
-the stamp-emphasis framing dropped per the user's guidance that this doc reflects the
+Rows are append-only identifiers — numbers are never reused; the per-family sections above are
+presentation only, every row keeps its original number, and within each family the physical rows
+are grouped by op (verb/action), ops in tool-enum order.
+
+Gaps: **43–46 DELETED** (`register_autoexport` / `deregister_autoexport` — EMPTY writes, out of
+history tracking by ruling 2026-12-04; out of scope for this table, user worded); **51 / 53
+DELETED** — their content folded into rows 1 / 2 / 5 (the visit-4 description belongs with the
+verb rows; the stamp-emphasis framing dropped per the user's guidance that this doc reflects the
 old system's intended values, not the interim stamps).
 
 ## Zero-event writes (write_id minted + returned, no rows)
 
-*Current behavior:* positionally-identical same-chain `blade_move` (the J1
-true no-op — cross-chain travel claims the `chain` row and a same-chain
-different-position move claims its O1, 2026-12-01) · duplicate `reblade_put` ·
-`ruling` move onto the current parent · `ruling` detach of a non-live parent (a
-no-op pop — no row, no admin row, no error) · `ruling` put re-supplying only
-already-held parents with no body change (gained-only placements; zero rows) ·
-no-op `open_item`/`chain_put`/`intention` put or identical-text `blade_edit` (a refining-only intention put
-claims its O1 row — the full-bijection ruling, 2026-12-01; only the true
-no-op lands here) · `intention` move to == from (the J1 shape, response
-`moved: 0`) · `saga` set-identical · `register_autoexport` /
-`deregister_autoexport` (EMPTY writes — out of history tracking entirely by
-ruling 2026-12-04; any call, not merely same-path) · `deflected_write` clear. Ruling 1, implemented: `saga` ∅-clear is out of the
-mechanism (rejected, not a write). The general question — should *any* row-less write
-return a write_id at all? — is OPEN, not ruled.
+*Current behavior:* positionally-identical same-chain `blade_move` (the J1 true no-op —
+cross-chain travel claims the `chain` row and a same-chain different-position move claims its
+O1, 2026-12-01) · duplicate `reblade_put` · `ruling` move onto the current parent · `ruling`
+detach of a non-live parent (a no-op pop — no row, no admin row, no error) · `ruling` put
+re-supplying only already-held parents with no body change (gained-only placements; zero rows) ·
+no-op `open_item`/`chain_put`/`intention` put or identical-text `blade_edit` (a refining-only
+intention put claims its O1 row — the full-bijection ruling, 2026-12-01; only the true no-op
+lands here) · `intention` move to == from (the J1 shape, response `moved: 0`) · `saga`
+set-identical · `register_autoexport` / `deregister_autoexport` (EMPTY writes — out of history
+tracking entirely by ruling 2026-12-04; any call, not merely same-path) · `deflected_write`
+clear.
+
+Ruling 1, implemented: `saga` ∅-clear is out of the mechanism (rejected, not a write). The
+general question — should *any* row-less write return a write_id at all? — is OPEN, not ruled.
 
 ## No write_id, no rows
 
@@ -243,23 +253,26 @@ deflection-cache insert on a failed write.
 ## Rulings (2026-11-30 review)
 
 1. **Saga can never be cleared.** A saga may start NULL and may be changed, but once set
-   it can NEVER be cleared to an empty string or NULL. `label: ""` is not a member of
-   the label vocabulary (omitted = no-change; non-empty name = set/change) and must be
-   rejected (`validation_failed`). Design intent: a saga existing AT ALL implies a human
-   in the loop who cared to set it — the saga exists to keep the file findable; clearing
-   it would strand the file under a raw UUID. Consequences: the clear path is removed
-   (`_call_saga` / `_saga_tx`); the `name→∅` saga event leaves the event map (row 41);
-   saga timeline events are ∅→name (first set) and name→name′ (change) only. Observed
-   live: the current build accepted `""` as a clear and, on an unset saga, returned a
-   dangling write_id present in neither file. Resolved: (a) error = the standard tool
-   error envelope, code `validation_failed` (as the other such rejections); (b)
-   set-identical (`label` == the current stored value) = checked, no-op success
-   (zero-event write — a single field to check, no rejection).
-   NOTE: the intermediate generalization (no row → no write_id for ALL verbs) was
-   over-read; it is RE-OPENED as a standing question, not a ruling.
-   Implemented 2026-11-30: the clear branch and the `name→∅` event are gone
-   (`_call_saga` / `_saga_tx`); `label: ""` / `null` / non-string reject with
-   `validation_failed`; set-identical stays a checked no-op.
+   it can NEVER be cleared to an empty string or NULL. `label: ""` is not a member of the label
+   vocabulary (omitted = no-change; non-empty name = set/change) and must be rejected
+   (`validation_failed`). Design intent: a saga existing AT ALL implies a human in the loop who
+   cared to set it — the saga exists to keep the file findable; clearing it would strand the
+   file under a raw UUID.
+
+   Consequences: the clear path is removed (`_call_saga` / `_saga_tx`); the `name→∅` saga event
+   leaves the event map (row 41); saga timeline events are ∅→name (first set) and name→name′
+   (change) only. Observed live: the current build accepted `""` as a clear and, on an unset
+   saga, returned a dangling write_id present in neither file.
+
+   Resolved: (a) error = the standard tool error envelope, code `validation_failed` (as the
+   other such rejections); (b) set-identical (`label` == the current stored value) = checked,
+   no-op success (zero-event write — a single field to check, no rejection). NOTE: the
+   intermediate generalization (no row → no write_id for ALL verbs) was over-read; it is
+   RE-OPENED as a standing question, not a ruling.
+
+   Implemented 2026-11-30: the clear branch and the `name→∅` event are gone (`_call_saga` /
+   `_saga_tx`); `label: ""` / `null` / non-string reject with `validation_failed`; set-identical
+   stays a checked no-op.
 
 2. **An acquired lineage starts with only its birth row.** The export already exists and
    the import itself is a new timeline: nothing has changed in the acquired vambrace, so
@@ -273,11 +286,12 @@ deflection-cache insert on a failed write.
 1. **Cascade reblade deletion mints no events** — `chain_delete`, `blade_delete`,
    `open_item` delete, merge dedupe, and merge *retarget* all remove/rewrite reblade rows
    silently, while explicit `reblade_put`/`remove`/autolink do mint. Asymmetric.
-   **RESOLVED BY RULING (2026-12-01 18:11 + one-verb 2026-12-02): the asymmetry is by
-   design** — cascades ride on the verb: verb-inherent consequences are
-   modified-but-unclaimed and re-derived on replay by re-firing the verb (rewinds cut at
-   write_id boundaries); only DISCRETE user-requestable actions mint (explicit
-   reblade_put/remove; the deliberate detach/attach/move verbs). Rows 6/21/57.
+
+   **RESOLVED BY RULING (2026-12-01 18:11 + one-verb 2026-12-02): the asymmetry is by design** —
+   cascades ride on the verb: verb-inherent consequences are modified-but-unclaimed and
+   re-derived on replay by re-firing the verb (rewinds cut at write_id boundaries); only
+   DISCRETE user-requestable actions mint (explicit reblade_put/remove; the deliberate
+   detach/attach/move verbs). Rows 6/21/57.
 2. **`intention` delete has no forensic row**, unlike `chain_delete` (name→∅),
    `blade_delete` (text→∅), `open_item` delete (all columns→∅).
    **RESOLVED (2026-12-01 fix; the step-27 violator of the full-bijection ruling):**
@@ -291,20 +305,26 @@ deflection-cache insert on a failed write.
    seeding.
 
 3. **Stratum seeding is server default behavior, not a request parameter.** The `seed`
-   parameter on equip was a mangling: equip should prefill the intention layer with a
-   handful of pre-defined common creative terms (e.g. "Locations", "Characters"), each
-   `no_autolink=1` — so user content never auto-links to the backbone groupings; this is
-   how the dedicated `terms` space was dropped developmentally. `seed` is REMOVED
-   (implemented 2026-11-30: tool schema, `_seed_strata`, the seed events, and the tests);
-   the constant default-set minting is the follow-up — row 37's pitfall stands (stratum
-   rows carry `op='intention'`). Default term list, PROVISIONAL until then:
+   parameter on equip was a mangling: equip should prefill the intention layer with a handful of
+   pre-defined common creative terms (e.g. "Locations", "Characters"), each `no_autolink=1` — so
+   user content never auto-links to the backbone groupings; this is how the dedicated `terms`
+   space was dropped developmentally.
+
+   `seed` is REMOVED (implemented 2026-11-30: tool schema, `_seed_strata`, the seed events, and
+   the tests); the constant default-set minting is the follow-up — row 37's pitfall stands
+   (stratum rows carry `op='intention'`). Default term list, PROVISIONAL until then:
    "Locations", "Characters", "Plot", "Themes", "Notes".
 4. **`acquire`'s imported entities appear on the timeline only via the birth row** (the P3
    per-entity map was superseded by the locked shape — confirming that's the intended
    reading).
 5. **`open_item` event fields use storage column names** (`freeform_current`, …) with
-   int→decimal-string normalization. **SUPERSEDED (visit 2, 2026-12-05):** the history
-   row claims only `name` (the O1 identity shape); the ten content columns (under their
-   storage names) ride `historical_open_items` as the complete post-put snapshot; the
-   value slots themselves were DROPPED 2026-12-20 (Phase-3 condensation — the `history`
-   row is identity-only; DONE, not pending). **ANNOTATED (normalization pass 1, user rulings 2026-12-19):** the state slot of the family tuple rides `open_item_state_ordinal` (FK onto the sidecar's own seeded register `historical_open_item_states`) — the ordinal, not the value string; the resolver is `_open_item_state_ordinal`.
+   int→decimal-string normalization. **SUPERSEDED (visit 2, 2026-12-05):** the history row
+   claims only `name` (the O1 identity shape); the ten content columns (under their storage
+   names) ride `historical_open_items` as the complete post-put snapshot; the value slots
+   themselves were DROPPED 2026-12-20 (Phase-3 condensation — the `history` row is
+   identity-only; DONE, not pending).
+
+   **ANNOTATED (normalization pass 1, user rulings 2026-12-19):** the state slot of the family
+   tuple rides `open_item_state_ordinal` (FK onto the sidecar's own seeded register
+   `historical_open_item_states`) — the ordinal, not the value string; the resolver is
+   `_open_item_state_ordinal`.
