@@ -1016,7 +1016,7 @@ the kind fails the batch — rollback + deflection). Ruling parentage lives in t
 `ruling` verb family and the structural verbs, never the public reblade surface; the
 kind stays in the read enums (§3.15 / §3.16, §3.22).
 
-The verb is CREATE-OR-UPDATE (ruled 2026-12-09): on an existing (src, dst, kind) the note is presence-masked (open_item's shape) -- omit to leave it unchanged, explicit null clears, a string sets it. A changed note claims ONE O1-style history row (field=kind, old==new -- the full bijection: the row was modified) + the family row's POST-IMAGE (the new note is in-hand on the write; unlike remove, nothing is cached from the live). An identical re-add is a true no-op (zero rows, the S27b shape). The endpoints and kind are never changed (remove the edge and re-add to change them).
+The verb is CREATE-OR-UPDATE (ruled 2026-12-09): on an existing (src, dst, kind) the note is presence-masked (open_item's shape) -- omit to leave it unchanged, explicit null clears, a string sets it. A changed note claims ONE history row (the full bijection: the row was modified) + the family row's POST-IMAGE (the new note is in-hand on the write; unlike remove, nothing is cached from the live). An identical re-add is a true no-op (zero rows, the S27b shape). The endpoints and kind are never changed (remove the edge and re-add to change them).
 
 ```json
 {
@@ -1029,7 +1029,7 @@ The verb is CREATE-OR-UPDATE (ruled 2026-12-09): on an existing (src, dst, kind)
       "src": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" },
       "dst": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" },
       "kind": { "type": "string", "enum": ["name-ref", "supersedes", "part-of", "source", "see", "conflict", "depends-on"] },
-      "note": { "type": ["string", "null"], "description": "Link note. On a fresh add: recorded as given (omitted = NULL). On an existing (src, dst, kind): presence-masked -- omit to leave unchanged, explicit null clears, a string sets it; a changed note claims one O1-style history row + the family row's post-image (ruled 2026-12-09)." }
+      "note": { "type": ["string", "null"], "description": "Link note. On a fresh add: recorded as given (omitted = NULL). On an existing (src, dst, kind): presence-masked -- omit to leave unchanged, explicit null clears, a string sets it; a changed note claims one history row + the family row's post-image (ruled 2026-12-09)." }
     },
     "required": ["vambrace", "src", "dst", "kind"]
   }
@@ -1470,8 +1470,9 @@ JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal;
 -- carries the uuid and created), and the subject uuid is excluded too
 -- ("derived on the JOIN walk" - the family tables never repeat the
 -- subject; the user-penned DDL minus intention_id). Covers the fresh
--- mint, the O1 refining row, the chain_put / chain_split ride-along
--- mints alike (the family op), AND the orphan-rescue pen birth (minted
+-- mint, the refining-only update row (the post-image), the chain_put /
+-- chain_split ride-along mints alike (the family op), AND the orphan-rescue
+-- pen birth (minted
 -- under ruling detach but op `intention / put` per the family-op ruling;
 -- uniform treatment -- the token IS the family; seeded no_autolink=1;
 -- user ruling 2026-12-18). `intention / delete` mints ZERO rows
@@ -1490,9 +1491,10 @@ JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal;
 -- freeform content surface is EXACTLY the name: intention_uuid_ordinal is an
 -- entity reference (walk 2 pass B), no_autolink is a 0/1 flag,
 -- NOT freeform. NOT NULL: every mint site carries the name -- the verb's
--- fresh + refining-only rows, the chain_put / chain_split ride-along fresh + refining-only,
--- the rename post-image, the move fresh-destination ride-along, and the
--- pen birth (the constant ORPHAN_PEN registers like any other value).
+-- fresh + refining-only rows, the chain_put / chain_split ride-along fresh +
+-- refining-only, the rename post-image, the move fresh-destination
+-- ride-along, and the pen birth (the constant ORPHAN_PEN registers like any
+-- other value).
 CREATE TABLE IF NOT EXISTS historical_intentions (
   history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
   write_uuid_ordinal INTEGER NOT NULL,
@@ -1559,9 +1561,8 @@ CREATE TABLE IF NOT EXISTS historical_intention_moves (
 -- snapshots -- the visit-1 new-value-only ruling). (The orphan-rescue
 -- PEN BIRTH moved OUT of this table -- user ruling 2026-12-18: the pen
 -- is an intention now, riding historical_intentions.) The
--- `chain / split` driver row IS the new chain's birth (the new uuid rides
--- its value slot) and ALSO carries that name here, anchored on the
--- driver's history_ordinal (user ruling 2026-12-07 -- a standard header, no
+-- `chain / split` driver row IS the new chain's birth and ALSO carries
+-- that name here, anchored on the driver's history_ordinal (user ruling 2026-12-07 -- a standard header, no
 -- specialized table).
 -- `chain_name_ordinal` is NOT NULL -- a chain always has a name (birth
 -- requires it, rename always sets it, no clear path); id / created /
@@ -1611,7 +1612,8 @@ JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal;
 -- deference to reconstruction needs, not conflation) -- plus the
 -- `reordered` flag. Every claiming blade op's history_ordinal gets exactly ONE
 -- family row (PK 1:1): insert (the new text), edit (the post-text -- the
--- O1 stale-ref shape included), move (the post-chain + the text + whether
+-- identical-text stale-ref reconciliation included), move (the post-chain
+-- + the text + whether
 -- the twin carries this HID's order snapshot), delete (the DYING text --
 -- the row is minted for the reorder flag; the lossless text copy stands in
 -- the blade's own insert/edit rows). `reordered` = 1 iff the twin
@@ -1810,22 +1812,21 @@ JOIN historical_uuids dd ON dd.uuid_ordinal = f.dst_uuid_ordinal;
 -- the name + body slots are `ruling_name_ordinal` / `ruling_body_ordinal`
 -- since content normalization walk 1 pass 6, user rulings 2026-12-19 -- they
 -- ride `historical_freeform` as verb-aware ordinals, NO FKs -- the
--- history-car rule),
--- the COMPLETE POST-PUT image as it stands AFTER
--- the put. Fed by `ruling / put` rows ONLY when the BODY (name/state/body) is
+-- history-car rule), the COMPLETE POST-PUT image as it stands AFTER the put.
+-- Fed by `ruling / put` rows ONLY when the BODY (name/state/body) is
 -- involved -- the fresh mint (always), a body-changing update, the host-side
--- (chain_put / blade_insert / open_item put) ride-along fresh/refining-only rows; a
--- PARENTS-ONLY put claims its history row but ZERO family rows (the recording
--- redesign, 2026-12-20 -- supersedes the earlier "a parent-gain keeps its O1
--- content row" refinement: the put's parentage face rides the twin's
--- placement rows, not this table). move / detach change no content column
--- (ZERO family rows -- the redesign retired the family from
+-- (chain_put / blade_insert / open_item put) ride-along fresh/refining-only
+-- rows; a PARENTS-ONLY put claims its history row but ZERO family rows (the
+-- recording redesign, 2026-12-20 -- supersedes the earlier "a parent-gain
+-- keeps its O1 content row" refinement: the put's parentage face rides the
+-- twin's placement rows, not this table). move / detach change no content
+-- column (ZERO family rows -- the redesign retired the family from
 -- historical_reblades; the transfers record in historical_ruling_admin + the
--- twin reorder sets); delete
--- mints ZERO family rows (the visit-2 precedent -- replay re-fires the
--- delete by uuid off the anchor; the forensic name no longer rides the
--- row). The pen birth rides the intention family (op `intention / put`,
--- historical_intentions -- the carrier migration 2026-12-18).
+-- twin reorder sets); delete mints ZERO family rows (the visit-2 precedent
+-- -- replay re-fires the delete by uuid off the anchor; the forensic name
+-- no longer rides the row). The pen birth rides the intention family
+-- (op `intention / put`, historical_intentions -- the carrier migration
+-- 2026-12-18).
 -- id / created / updated excluded (the anchor row carries the uuid +
 -- created; updated is the machine-timestamp sidekick, never an
 -- independent claim). Rows mint NO history rows and NO history_refs
@@ -1957,18 +1958,16 @@ vambrace ops (`vambrace / equip`, `vambrace / acquire`, `vambrace / saga`) →
 image of the item's content columns - the NINE EXCEPT state ride `historical_freeform`
 as verb-aware ordinals since content normalization walk 1, pass 5 (user rulings
 2026-12-19 -- NULL stays NULL, NO clear-tracking; the view `vHistorical_open_items`
-denormalizes all nine back); the state
-slot rides `open_item_state_ordinal` (FK onto the sidecar's own seeded register
-`historical_open_item_states`) since normalization pass 1, user rulings
-2026-12-19; the
-double anchor: the claiming row's `history_ordinal` (the family table's own `history_ordinal` PK) + the request's
-`write_uuid_ordinal` as a regular column — walk 2 op 4); `open_item / delete` mints NO family
+denormalizes all nine back); the state slot rides `open_item_state_ordinal`
+(FK onto the sidecar's own seeded register `historical_open_item_states`)
+since normalization pass 1, user rulings 2026-12-19; the double anchor: the
+claiming row's `history_ordinal` (the family table's own `history_ordinal`
+PK) + the request's `write_uuid_ordinal` as a regular column — walk 2 op 4); `open_item / delete` mints NO family
 row (replay walks the main `history` as the source of truth), and its
 single row carries the family stamp (ruled 2026-12-05: a family's
 delete token joins the stamping lifecycle - `--->[PHASE 2]` during the
 shape work, `[PHASE 2][COMPLETE]` after confirmation - so the open_item
-put's and delete's rows both carry `[PHASE 2][COMPLETE]`); the
-host-side `rulings` ride-alongs carry no family payload - rulings get
+put's and delete's rows both carry `[PHASE 2][COMPLETE]`); the host-side `rulings` ride-alongs carry no family payload - rulings get
 their own shape-establishing visit). Visit 3 (ruled 2026-12-06; BUILT
 2026-12-06, put + delete + rename + detach + attach; move joined as the
 visit-3 extension; CONFIRMED by the user 2026-12-06 — the stamp flip
@@ -1978,7 +1977,8 @@ of the entity's ENTIRE content surface - the name + no_autolink; the
 subject uuid is derived from the anchor -- "derived on the JOIN walk"
 -- so the table carries no intention_id; the chain_put / chain_split
 ride-along mints land there too, the family op; the rename's
-post-image -- the new name + the traveling flag -- rides the SAME\1table); the name slot is `intention_name_ordinal` since
+post-image -- the new name + the traveling flag -- rides the SAME
+table); the name slot is `intention_name_ordinal` since
 content normalization walk 1, pass 3 (user rulings 2026-12-19 -- the name
 rides `historical_freeform`, NO FK; the view `vHistorical_intentions`
 denormalizes back to `intention_name`); `intention / detach` AND `intention / attach` →
@@ -2092,8 +2092,9 @@ user-requestable verb = one `history_ordinal`:** a request's rows are the PRIMAR
 (the requested verb's own row) plus the RIDE-ALONGS — the request's parameters
 that independently describe a discrete, unrelated action (`saga` on `equip`,
 `intentions` on `chain_put` / `chain_split`, the host-side `rulings` array on
-`chain_put` / `blade_insert` / `open_item` `put`), each ride-along in its own family
-`op` under its own entity as its `subject_uuid_ordinal`. EVERYTHING INHERENT to the verb mints NO row
+`chain_put` / `blade_insert` / `open_item` `put`), each ride-along in its own
+family `op` under its own entity as its `subject_uuid_ordinal`. EVERYTHING
+INHERENT to the verb mints NO row
 — replay re-fires the recorded verb and re-derives the consequence (the full
 bijection closes: the unclaimed set IS the re-derived set). A request that
 modifies no in-scope row mints nothing — a true no-op is not an event.
@@ -2115,11 +2116,10 @@ condensation):
   nothing. Phase 2 visit 4 (ruled + built 2026-12-06, the put + delete
   increment): the header row is SPUN OUT — the value slots carry the
   spin-out stamp (`[PHASE 2][COMPLETE]` — CONFIRMED by the user
-  2026-12-06) and the
-  complete POST-PUT name rides 1:1 in `historical_chains` as its
-  `chain_name_ordinal` since walk 1 pass 4, user rulings 2026-12-19
-  (the
-  wide SNAPSHOT: the `chain / put` sites — the fresh birth, the
+  2026-12-06) and the complete POST-PUT name rides 1:1 in
+  `historical_chains` as its `chain_name_ordinal` since walk 1 pass 4,
+  user rulings 2026-12-19 (the wide SNAPSHOT: the `chain / put` sites —
+  the fresh birth, the
   rename's post-image (the old name stays derivable — walk the prior
   snapshots, the visit-1 new-value-only ruling) (the orphan-rescue pen
   birth moved OUT of this table -- user ruling 2026-12-18: the pen is an
@@ -2157,8 +2157,8 @@ condensation):
   travels (the moved blades' `chain_id`), and the travelers' new name-refs.
   The header birth is NOT unclaimed — the driver row IS the birth (its NAME
   rides `historical_chains` anchored on the driver's history_ordinal). A
-  plain
-  split (no fresh intentions, no rulings) = 1 row; a split of a chain
+  plain split (no fresh intentions, no rulings) = 1 row; a split of a
+  chain
   WITH members mints NO attach rows for the inherited memberships
   (settled at the chain visit, 2026-12-06).
 - **`chain_merge`** — EXACTLY ONE row: the DRIVER `(the fold/dissolving chain,
@@ -2315,19 +2315,20 @@ condensation):
   `autoexport_registers` row is the record. A same-path format/fidelity
   replace, a sig-gated re-export, and `furnish` (one-shot) likewise mint
   nothing.
-- **`ruling`** (the 22nd tool, §3.22) — **`put`**: a fresh mint = ONE primary row
-  (`op` `ruling / put`); a row-changing update (a content column
-  OR a gained parent) = ONE row; a no-op = ZERO rows.
+- **`ruling`** (the 22nd tool, §3.22) — **`put`**: a fresh mint = ONE primary
+  row (`op` `ruling / put`); a row-changing update (a content column OR a
+  gained parent) = ONE row; a no-op = ZERO rows.
   Recording (redesign 2026-12-20 — scratch/RULING_RECORDING_SPEC.md): a put
   is CONTENT-ONLY plus the twin's placement face — `historical_rulings` = 1 when
   the body (name/state/body) is involved (fresh mint always; body-changing
   update; host-side ride-along), 0 for a parents-only change; the twin
   `historical_ruling_order` carries ONE placement row per GAINED parent (the
   ruling's slot under it, anchored on the put's own row; re-supplying an
-  already-held parent records nothing — user ruling 2026-12-20). **`move`**: ONE row
-  (`op` `ruling / move`); recording = ONE `historical_ruling_admin` row
-  (`parent` = moved-from, `extra` = moved-to, `reordered` per the moved-from
-  list) + a twin reorder set for the moved-from parent ONLY when reordered=1.
+  already-held parent records nothing — user ruling 2026-12-20). **`move`**:
+  ONE row (`op` `ruling / move`); recording = ONE `historical_ruling_admin`
+  row (`parent` = moved-from, `extra` = moved-to, `reordered` per the
+  moved-from list) + a twin reorder set for the moved-from parent ONLY when
+  reordered=1.
   **`detach`**: ONE history row (the per-parent fan-out moved OUT — 2026-12-20)
   + N `historical_ruling_admin` rows (one per popped parent: `parent` = popped,
   `extra` NULL, `reordered` per the pre-detach list) + a twin reorder set for
@@ -3178,10 +3179,10 @@ below + the split's clone / move rows + the merge's relink.
   never mint). `parents` = UUID array, deduped silently — **REQUIRED on a fresh
   mint** (a free-floating ruling cannot exist), **optional on an update** (a found
   ruling already has at least one parent: supplied = upserts fresh edges, absent =
-  no parentage change). A fresh mint = ONE primary row; a row-changing update (a
-  content column OR a gained parent) = ONE row; a no-op =
-  ZERO rows. Parent edges are disk-only `ruled-at` reblades (unclaimed — replay
-  re-fires the put); a gained parent appends a `ruling_order` slot. Recording (redesign
+  no parentage change). A fresh mint = ONE primary row; a row-changing update
+  (a content column OR a gained parent) = ONE row; a no-op = ZERO rows. Parent
+  edges are disk-only `ruled-at` reblades (unclaimed — replay re-fires the
+  put); a gained parent appends a `ruling_order` slot. Recording (redesign
   2026-12-20): the put's face splits across tables — the BODY (name/state/body)
   rides `historical_rulings` ONLY when the body is involved (a fresh mint
   always; a parents-only put claims ZERO family rows), the PARENTAGE rides the
@@ -3277,9 +3278,9 @@ gated intention never joins the trigger set by dying.
 take an optional `rulings` array: entries upserted by name, each fresh entry =
 one `ruling / put` ride-along row FOLLOWING the host's primary row (array order)
 + a disk-only host→ruling edge + a host `ruling_order` slot; an existing entry's
-`state` / `body` change claims one history row — a FRESH entry's twin face is ONE placement row
-for the host (the ruling's slot under it), anchored on the entry's own row
-(redesign 2026-12-20). (The symmetry: rulings are created
+`state` / `body` change claims one history row — a FRESH entry's twin face is
+ONE placement row for the host (the ruling's slot under it), anchored on the
+entry's own row (redesign 2026-12-20). (The symmetry: rulings are created
 by name, host side; the `ruling` put's `parents` are parent ENTITIES, by UUID.)
 
 ```json

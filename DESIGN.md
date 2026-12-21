@@ -352,8 +352,8 @@ The armory verb `vambrace` (multi-vambrace routing, above) hosts **10 actions**:
 - `reblades_of` — incoming/outgoing edges for a UUID, filterable by `kind`
 - `follow` — multi-hop traversal with a `kind` filter
 - `history` — identity-only timeline history for any UUID: the sidecar's `history` event rows (each self-describing —
-  `op` + `write_id` / `write_index` / `history_id` / `created` on the row; IDENTITY-ONLY since the Phase-3 condensation,
-  2026-12-20 -- the value slots dropped) plus the full write trace
+  `op` + `write_id` / `write_index` / `history_id` / `created` on the row; IDENTITY-ONLY since the Phase-3 condensation, 2026-12-20 -- the value
+  slots dropped) plus the full write trace
   (every request touching the uuid via `history_refs`, deepened with that request's identity rows)
   (SPEC §3.17)
 - All six take the optional **read-surface keys** (the section after §3.17) — agent

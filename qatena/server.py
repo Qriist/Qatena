@@ -777,7 +777,7 @@ TOOLS = [
                         "string",
                         "null"
                     ],
-                    "description": "Link note. On a fresh add: recorded as given (omitted = NULL). On an existing (src, dst, kind): presence-masked -- omit to leave unchanged, explicit null clears, a string sets it; a changed note claims one O1-style history row + the family row's post-image (ruled 2026-12-09)."
+                    "description": "Link note. On a fresh add: recorded as given (omitted = NULL). On an existing (src, dst, kind): presence-masked -- omit to leave unchanged, explicit null clears, a string sets it; a changed note claims one history row + the family row's post-image (ruled 2026-12-09)."
                 }
                 # NOTE: 'ruled-at' is deliberately ABSENT from this enum (the
                 # reblade closure, ruled 2026-12-03): the public reblade
