@@ -71,9 +71,10 @@ STATEMENTS = [
     # per-parent slot list of a ruling's live ruled-at parents --
     # essentially identical to blade_order (0-based gapless per parent).
     # walk 2 pass E: BOTH sides ordinalize -- the ruling side carries the
-    # rulings PK's FK (the blade_order blade-side precedent; a BARE
-    # REFERENCES -- NO ACTION, immediate under foreign_keys=ON -- so the
-    # verbs sweep the slots BEFORE a ruling row dies). The parent side is
+    # rulings PK's FK (the blade_order blade-side precedent); the FK is
+    # ON DELETE CASCADE (user ruling 2026-12-20, item 16) -- purely
+    # DECLARATIVE: the verbs still sweep the slots BEFORE a ruling row
+    # dies, so the cascade never fires at runtime. The parent side is
     # POLYMORPHIC (chain / blade / open_item / intention -- all
     # ordinalized by passes A-D), so NO FK: the uuids registry is the
     # shared namespace. The three delete verbs still sweep the slots of a
@@ -622,7 +623,9 @@ JOIN historical_uuids b ON b.uuid_ordinal = f.blade_uuid_ordinal""",
     # sidecar-space ordinals (parent_uuid_ordinal / ruling_uuid_ordinal;
     # no FKs -- the history-car rule).
     # TWO recording styles (ruling recording redesign, 2026-12-20):
-    # (a) put parentage + positioning -- ONE row per supplied parent,
+    # (a) put parentage + positioning -- ONE row per GAINED parent (a
+    # placement row marks a parentage EVENT, so re-supplying an
+    # already-held parent records nothing -- user ruling 2026-12-20),
     # the ruling's placement under it (parent_uuid_ordinal /
     # ruling_uuid_ordinal / ruling_pos), anchored on the put's own row;
     # (b) move / detach REORDER SETS -- the departing parent's NEW full
@@ -963,15 +966,13 @@ JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal
 JOIN historical_uuids c ON c.uuid_ordinal = f.chain_uuid_ordinal
 JOIN historical_uuids g ON g.uuid_ordinal = f.blade_uuid_ordinal""",
     # Phase 2 visit 6 (the reblade family, ruled 2026-12-09): the FLOOR
-    # shape for ALL reblades -- the basic family first (rulings have
-    # extra rules attached but are fundamentally reblades; their own
-    # shape was the ruling visit's business -- visit 7, ruled
-    # 2026-12-18, F5 UNIFIED: the ruled-at parentage rows ride THIS
-    # table with kind='ruled-at', dst_uuid_ordinal = the PARENT endpoint (the
-    # subject = the ruling rides the anchor), note NULL -- except
-    # `ruling / move` rows, where the OLD parent's uuid rides note
-    # (ruled 2026-12-18: the uniform move shape; the transfer's only
-    # datum unrecoverable from the live table after the fact)).
+    # shape for ALL reblades -- the basic family first. The ruling
+    # family's F5-UNIFIED borrowing (visit 7, ruled 2026-12-18: the
+    # ruled-at parentage rows rode THIS table with kind='ruled-at') is
+    # RETIRED (user ruling 2026-12-20, the recording redesign): ruled-at
+    # rows record into historical_ruling_admin + the twin reorder sets
+    # instead; THIS table stays reserved for the reblade family's own
+    # non-ruled-at work.
     # One row per claiming history row (PK 1:1): the kind
     # IS the field (the 2026-11-29 framework convention) moved off the
     # row + the non-subject endpoint (the subject = src rides the

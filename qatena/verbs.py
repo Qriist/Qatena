@@ -4495,9 +4495,11 @@ def _h_ruling_put(conn, args, tx):
     -- REQUIRED on a fresh mint, optional on an update (ruled
     2026-12-04: a found ruling already has at least one parent
     established; supplied = upserts fresh edges, absent = no parent
-    change). Fresh = ONE primary row (R, name, NULL -> name); a
-    row-changing update (a content column OR a gained parent) = ONE O1
-    row (name -> name); a no-op = ZERO rows. Parent edges are DISK-ONLY
+    change). Fresh = ONE primary history row; a row-changing update (a
+    content column OR a gained parent) = ONE row; a no-op = ZERO rows
+    -- rows are IDENTITY-ONLY since the condensation (op + subject; no
+    field/old/new value slots -- the payloads live in the family table
+    + the twin). Parent edges are DISK-ONLY
     ruled-at reblades (unclaimed; replay re-fires the put); a gained
     parent appends a ruling_order slot. The recording redesign
     (2026-12-20): the put's twin face is ONE placement row per GAINED

@@ -85,7 +85,8 @@ its `write_id` is minted but unrecorded.
 **`history_refs`** (main db) — one row per `history` event:
 `(history_ordinal, write_uuid_ordinal, write_rank_ordinal, subject_uuid_ordinal)` — `subject_uuid_ordinal` is the SUBJECT entity (a registry ordinal, walk 2 pass G). It is
 a 1:1 mirror of join keys, not a fan-out: cross-entity effects live in the entity
-tables and in the event's `new_val`. Append-only and permanent — a request's refs
+tables — the family tables carry the payloads (the `history` row itself is
+identity-only since the Phase-3 condensation, §3.17). Append-only and permanent — a request's refs
 outlive every entity they name; a rewind rewrites entity tables only, never refs.
 
 The settled verb surface has **no history-write verb**: there is no reason for a user
@@ -236,10 +237,15 @@ CREATE TABLE ruling_order (
   parent_uuid_ordinal INTEGER NOT NULL,  -- the ruling's parent entity (polymorphic; NO FK --
                                          -- the uuids registry is the shared namespace;
                                          -- walk 2 pass E)
-  ruling_uuid_ordinal INTEGER NOT NULL REFERENCES rulings(ruling_uuid_ordinal),
-                                         -- a BARE REFERENCES -- NO ACTION, immediate under
-                                         -- foreign_keys=ON: the verbs sweep the slots BEFORE
-                                         -- a ruling row dies (walk 2 pass E)
+  ruling_uuid_ordinal INTEGER NOT NULL REFERENCES rulings(ruling_uuid_ordinal)
+                                         ON DELETE CASCADE,
+                                         -- the slot rows BELONG to the ruling: when it dies
+                                         -- they die with it (user ruling 2026-12-20, item 16).
+                                         -- ZERO runtime change -- under the prior bare
+                                         -- NO ACTION every ruling death was ALREADY preceded
+                                         -- by its slot-row drop (the force1 rebuild, the
+                                         -- cascade-kill sweeps), so the cascade never fires:
+                                         -- purely declarative.
   ruling_pos INTEGER NOT NULL,
   PRIMARY KEY (parent_uuid_ordinal, ruling_pos),
   UNIQUE (parent_uuid_ordinal, ruling_uuid_ordinal)
@@ -603,10 +609,10 @@ Convention home: §3.17 "Response keys vs storage columns."
 **WALK 2 — the write_id lineage pass BUILT (user rulings 2026-12-19; the write_id line lands FIRST across the entire code base — the scope revision, provenance recorded: the design-exchange line "write_id stays TEXT" was an AGENT scope proposal, never a user-confirmed ruling; the user corrected the record).** Safe-revert points recorded BEFORE the pass opened: main repo `history-rearch` @ ad508cb / scratch repo `master` @ 8f44288. Five ops, each checkpointed + gated (suite 618 OK; stress 999 / 862065475 PASS; battery 88/88 ZERO drift; ref 81 passed): **OP 1 (`99b4e19`)** — `write_ordinal` → `write_rank_ordinal` (history + history_refs, both dbs; pure rename; the response key stays `write_index` via alias; the user's naming rationale: "Rank is used over pos because this value does matter for addressing."; `deflected_write_ordinal` untouched — the substring collision guarded). **OP 2 (`2b6b46d`)** — registry activation + lockstep registration: the resolvers `_main_uuid_ordinal` (main db `uuids`) + `_history_uuid_ordinal` (sidecar `historical_uuids`; RENAMED from `_uuid_ordinal` — user ruling: the pair mirrors the db aliases main/hist) + `_register_write_id` fires at ALL FOUR write_id mint sites (`_run_write`, equip birth, saga action, acquire birth), same spanning tx, bare-conn guarded; columns untouched. **OP 3 (`9d7a36d`)** — the timeline ordinalized: `history.write_id` + `history_refs.write_id` → `write_uuid_ordinal INTEGER NOT NULL` WITH FKs onto their registries (the self-contained-lookup pattern); indexes renamed (`idx_history_write_uuid_ordinal` / `idx_history_refs_write_uuid_ordinal`; `idx_history_refs_subject_uuid` retargeted); `_mint_events` + the equip/saga/acquire birth INSERTs store the ordinals; the timeline readers render the uuid string back under the UNCHANGED API keys (the history verb's rows via registry JOIN; `_write_meta`/`_write_rows` keyed by the internal ordinal; `_trace` groups by the ordinal carrying the uuid for the response; the `list` log-space cands JOIN; the search timeline probe JOINs rendering `u.uuid AS id`). **OP 4 (`2566e16`)** — the family double anchors ordinalized: ALL 11 sidecar tables with a write_id column (`write_id TEXT(36)` → `write_uuid_ordinal INTEGER`, NO FK — the history-car rule): the nine family tables + both order twins (`historical_vambrace_ops` has NO write_id column); the flush dispatch's 13 INSERTs store the ordinal; the six `vHistorical_*` views render `w.uuid AS write_id` via `JOIN historical_uuids w` (reblades' view carries TWO uuid joins — `u` for the move-note, `w` for the write anchor); the anchor JOINs compare INTEGER-to-INTEGER (value equality). **OP 5** — the obvious-fixes sweep: NO stale column references found; `deflected_writes.group_id` STAYS TEXT (the noted outlier — "re-align once there is something to align to", minutiae ignored during this normalization per the user); J7 responses keep the in-hand string. NO code changes in OP 5. **WALK-2 POSITION: the write_id lineage is DONE; the entity families + the history-layer `subject_uuid` pass followed — see the BATCH PARAGRAPH below.**
 
 **WALK 2 BATCH COMPLETE — the entity passes + the subject_uuid + the op-token passes BUILT (user rulings 2026-12-19; commits `10b6329` / `466e5d2` / `9e55dce` / `78ebe31` / `8cf6480` / `dc2c4b1` / `409dd24` / `974892b`). THE NORMALIZATION BATCH IS COMPLETE. In brief (per-pass detail lives in AGENTS.md):**
-- **Entity passes A-F** (open_item → intention → chain → blade → ruling → reblade): every entity PK + entity-reference uuid column became `<thing>_uuid_ordinal` (FK onto `uuids` live / `historical_uuids` sidecar; lockstep registration at mints) — entity PKs in BOTH dbs; the sidecar family-car columns carry NO FK (the history-car rule); `chain_intention_map`'s intention side FKs `uuids` (the CASCADE intent covered by the delete GATE); `ruling_order`'s parent side is polymorphic (NO FK — the uuids registry is the shared namespace) and its ruling side bare-FKs `rulings` (NO ACTION: the verbs sweep slots before a ruling dies); `reblades` endpoints both ordinalize (the LAST entity pass).
+- **Entity passes A-F** (open_item → intention → chain → blade → ruling → reblade): every entity PK + entity-reference uuid column became `<thing>_uuid_ordinal` (FK onto `uuids` live / `historical_uuids` sidecar; lockstep registration at mints) — entity PKs in BOTH dbs; the sidecar family-car columns carry NO FK (the history-car rule); `chain_intention_map`'s intention side FKs `uuids` (the CASCADE intent covered by the delete GATE); `ruling_order`'s parent side is polymorphic (NO FK — the uuids registry is the shared namespace) and its ruling side bare-FKs `rulings` (NO ACTION: the verbs sweep slots before a ruling dies) [ANNOTATED: superseded 2026-12-20 — the FK is now ON DELETE CASCADE, item 16; §2]; `reblades` endpoints both ordinalize (the LAST entity pass).
 - **Pass G** (the history-layer subject): `history.subject_uuid` + `history_refs.subject_uuid` → `subject_uuid_ordinal` WITH FKs (the timeline tables carry FKs — the op-3 shape); the vambrace's own key registers on-demand through the resolvers; `genesis` + `historical_vambrace_ops.source_uuid` UNTOUCHED (the vambrace-family exception).
 - **Pass H** (the op tokens): the sidecar register `historical_ops (op_id, op_class, op_action, UNIQUE (op_class, op_action))` seeded at every bootstrap with 25 explicit dense pairs (the closed vocabulary); `history.op` → `op_id INTEGER NOT NULL REFERENCES historical_ops(op_id)` (SEEDED, not verb-aware); the fail-closed resolver `_op_id`; the rendered vocabulary stays the `class / action` token string (all five read renders JOIN back).
-- **THE PATTERN** (the x_id ruling — "retain rendering as x_id where it already exists. That's the actual key that's being interacted with from the outside"): storage columns disambiguated (`<thing>_uuid_ordinal`); VIEWS + render boundaries keep the EXISTING external keys rendering uuid STRINGS via registry JOINs; uuid-addressed WHEREs are side-effect-free uuid-gated subselects; renderers skip the ordinal key; handler variables hold uuid strings (ordinals resolve at storage boundaries). The resolvers: `_main_uuid_ordinal` / `_history_uuid_ordinal` (the db-alias naming), register-on-demand. The API surface is UNCHANGED throughout (the API-returns-actual-type pass stays deferred).
+- **THE PATTERN** (the x_id ruling — "retain rendering as x_id where it already exists. That's the actual key that's being interacted with from the outside"): storage columns disambiguated (`<thing>_uuid_ordinal`); VIEWS + render boundaries keep the EXISTING external keys rendering uuid STRINGS via registry JOINs; uuid-addressed WHEREs are side-effect-free uuid-gated subselects; renderers skip the ordinal key; handler variables hold uuid strings (ordinals resolve at storage boundaries). The resolvers: `_main_uuid_ordinal` / `_history_uuid_ordinal` (the db-alias naming), register-on-demand. The API surface is UNCHANGED throughout [ANNOTATED: the API-returns-actual-type pass RAN 2026-12-20 — §3.17's closing API-pass clause; the record as of the pass].
 - Gates at every pass: suite + stress seeds 999 / 862065475 + battery 88/88 zero drift + ref suite 81.
 
 *The `terms` space is dropped (5 item 4, RESOLVED): entryless chains + stratum intentions replace it — see §5 item 4.*
@@ -628,20 +634,42 @@ The write surface’s full contract — addressing, the `created` marker, the ha
 
 ```sql
 CREATE TABLE autoexport_registers (
-  root_uuid    TEXT(36) NOT NULL,
-  emit_path    TEXT     NOT NULL,
-  emit_format  TEXT     NOT NULL,
-  last_sig     TEXT,                -- NULL until first successful export
-  last_emitted INTEGER,             -- Unix ns of last successful export
-  created      INTEGER NOT NULL,
-  PRIMARY KEY (root_uuid, emit_path)
+  root_uuid_ordinal INTEGER NOT NULL REFERENCES uuids(uuid_ordinal),
+                                              -- the register root is a LIVE entity
+                                              -- (intention / chain / blade, all ordinalized):
+                                              -- walk-2 scope miss fixed, user-approved
+                                              -- 2026-12-19
+  emit_path        TEXT     NOT NULL,
+  emit_format      TEXT     NOT NULL,
+  reblade_fidelity TEXT     NOT NULL DEFAULT 'out',  -- none | in | out | both
+  last_sig         TEXT,                -- NULL until first successful export
+  last_emitted     INTEGER,             -- Unix ns of last successful export
+  created          INTEGER NOT NULL,
+  PRIMARY KEY (root_uuid_ordinal, emit_path)
 );
 ```
 
-**Indexing notes.** The UNIQUE alias columns give implicit indexes. Beyond PKs, only two
-explicit indexes exist (`idx_csm_intention`, `idx_reblades_dst`, `idx_history_refs_subject_uuid`,
-`idx_blades_chain`; the sidecar's `idx_history_subject_uuid` / `idx_history_write_uuid_ordinal` live in §3.17); all tables are personal-project scale — no
+**Indexing notes.** The UNIQUE alias columns give implicit indexes. Beyond PKs, six
+explicit indexes exist in the main db (`idx_csm_intention`, `idx_blades_chain`,
+`idx_reblades_dst`, `idx_history_refs_subject_uuid`, `idx_history_refs_write_uuid_ordinal`,
+`idx_deflected_writes_state`; the sidecar's `idx_history_subject_uuid` /
+`idx_history_write_uuid_ordinal` live in §3.17); all tables are personal-project scale — no
 speculative indexes. `search` is LIKE-probe based in v1 (FTS5 is a later optimization, §5).
+
+**The view layer.** Every table whose columns were normalized or disambiguated also
+carries its `v<Table>` denormalized CHECK/REVIEW surface (the convention: §3.17's
+"Response keys vs storage columns" — registry ordinals render back as uuid strings and
+value ordinals as their register values, under the existing keys, NO stripping
+aliases). The full live inventory — main db: `vChains` / `vBlades` / `vIntentions` /
+`vBlade_order` / `vRuling_order` / `vChain_intention_map` / `vReblades` / `vOpen_items` /
+`vRulings` / `vHistory_refs` / `vAutoexport_registers`; sidecar: `vHistory` /
+`vHistorical_chains` / `vHistorical_blades` / `vHistorical_intentions` /
+`vHistorical_open_items` / `vHistorical_rulings` / `vHistorical_reblades` /
+`vHistorical_ruling_admin` / `vHistorical_blade_order` / `vHistorical_ruling_order` /
+`vHistorical_chain_intention_map` / `vHistorical_intention_moves` /
+`vHistorical_chain_merges`. The plain entity / structural passthroughs are `SELECT *`
+mirrors upgraded to render the uuid registries; the denormalizing DDL blocks appear
+where each family is discussed.
 
 ### Deflected writes (failed content-write cache)
 
@@ -680,9 +708,12 @@ open) applies it to whatever db files are present — no separate migration code
   `^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$`. Required on every verb
   except `vambrace` itself (§1.9).
 
-**Addressing.** Where a tool takes an entity address, `id` (uuid) takes precedence over `name`;
-at least one must be supplied. If both are supplied, the name must equal the resolved entity's
-current name — except `chain_put` and `open_item` (`action` `put`), where `id` + a different name **is the rename** (per §3.1, §3.19).
+**Addressing.** Where a tool takes an entity address, the type-specific uuid key —
+`chain_id` / `blade_id` / `intention_id` / `open_item_id` / `ruling_id` (the API pass,
+built 2026-12-20: a bare `id` is type-ambiguous) — takes precedence over `name`;
+at least one must be supplied. If both are supplied, the name must equal the resolved
+entity's current name — except `chain_put` and `open_item` (`action` `put`), where the
+uuid + a different name **is the rename** (per §3.1, §3.19).
 A name-only call whose case-variant already exists resolves to that chain (NOCASE alias):
 an idempotent upsert, not an error.
 
@@ -1029,7 +1060,7 @@ The verb is CREATE-OR-UPDATE (ruled 2026-12-09): on an existing (src, dst, kind)
 ```json
 {
   "name": "get",
-  "description": "Fetch any tracked entity by UUID. Chains return the composite: header, ordered blades (UUID, index, text), and intention names. Blades return the blade plus its chain's name. Intentions, open items, and rulings return their bare records. A dissolved (merged) UUID returns not_found; the dissolving merge is recoverable via history on that UUID.",
+  "description": "Fetch any tracked entity by UUID. get is the investigatory probe across the uuid space: the record keeps the bare id key and ALWAYS carries a top-level space naming the resolved entity space. Chains return the composite: header, ordered blades (blade_id, pos, text), and intention names. Blades return the blade plus its chain's name. Intentions, open items, and rulings return their bare records. A dissolved (merged) UUID returns not_found; the dissolving merge is recoverable via history on that UUID.",
   "inputSchema": {
     "type": "object",
     "properties": {
@@ -1049,7 +1080,7 @@ The verb is CREATE-OR-UPDATE (ruled 2026-12-09): on an existing (src, dst, kind)
 ```json
 {
   "name": "search",
-  "description": "Multi-probe union search across entity spaces: chain names, blade text, intention names, open item names/text, ruling names/bodies, the write timeline (op, field, values). Probes are OR'd (substring, case-insensitive). Results are unioned, each with its entity space, UUID, name, and a context window around the match. Returns up to limit hits.",
+  "description": "Multi-probe union search across entity spaces: chain names, blade text, intention names, open item names/text, ruling names/bodies, the write timeline (op token only — the value slots dropped in the Phase-3 condensation). Probes are OR'd (substring, case-insensitive). Results are unioned, each with its entity space, UUID, name, and a context window around the match. Returns up to limit hits.",
   "inputSchema": {
     "type": "object",
     "properties": {
@@ -1162,7 +1193,7 @@ The verb is CREATE-OR-UPDATE (ruled 2026-12-09): on an existing (src, dst, kind)
 
 ### 3.17 `history`
 
-Field-level old→new history for any UUID — and, with it, the vambrace's timeline.
+Event history for any UUID — the identity rows of the write timeline — and, with it, the vambrace's timeline.
 The contract formerly reserved is now settled and built: the history layer owns
 the timeline. Content writes mint **event rows** into a per-vambrace
 **sidecar** `<key>.history.db` beside `<key>.db`, mirrored 1:1 into the main
@@ -2410,7 +2441,7 @@ stands on this.
 ```json
 {
   "name": "history",
-     "description": "Field-level old→new history for a UUID. Returns {genesis, history, trace}: genesis = the vambrace's sidecar birth-frame index as an ordered array (empty when no birth frame), each entry carrying kind, detail, history_id, created; history = limit-governed event rows (default 20), each self-describing (op, write_id, write_index, history_id, created) — identity-only since the Phase-3 condensation dropped the value slots — no join, no body; trace = every request touching the UUID via history_refs, each deepened with that request's event rows (the identity rows across every uuid the request touched) — the write is the why, one truth, same time window as the history page when it exists, else default 20. Carries no live state (current state is get's job); no include_live. The read-surface keys (count / emit_path / emit_format) apply — the section after this one.",
+     "description": "Event history for a UUID — the identity rows of the write timeline: which op touched which subject, in which request, when. Returns {genesis, history, trace}: genesis = the vambrace's sidecar birth-frame index as an ordered array (empty when no birth frame), each entry carrying kind, detail, history_id, created; history = limit-governed event rows (default 20), each self-describing (op, write_id, write_index, history_id, created) — identity-only since the Phase-3 condensation dropped the value slots — no join, no body; trace = every request touching the UUID via history_refs, each deepened with that request's event rows (the identity rows across every uuid the request touched) — the write is the why, one truth, same time window as the history page when it exists, else default 20. Carries no live state (current state is get's job); no include_live. The read-surface keys (count / emit_path / emit_format) apply — the section after this one.",
   "inputSchema": {
     "type": "object",
     "properties": {
@@ -2449,7 +2480,7 @@ digit-based will be `<thing>_ordinal`.") renamed the ONE remaining digit-based
 ID column: `deflected_writes.id` → `deflected_write_ordinal` (AUTOINCREMENT kept,
 column stays first). The deflected-row renderer maps the column BACK to the `id`
 response key (the bare records under `list` space `deflected_write` and the clear
-response), and the `deflected_write` tool's `id` parameter is unchanged — the API pass is deferred (user ruling 2026-12-18). Entity-PK stage (same day, user rulings 2026-12-18, under the same governing convention + the incremental directive -- one rename per checkpointed commit, each gated by the full suite + stress seeds): the five entity tables' UUIDv7 PK columns were renamed to their `<thing>_id` monikers -- `open_items.open_item_id`, `rulings.ruling_id`, `chain_intentions.intention_id`, `chain_blades.blade_id`, `chain_headers.chain_id`. The API surface is UNCHANGED: the render boundaries keep the `id` response key (the `_oi_render` / `_ruling_response` / `_intention_rec` / snapshot remaps, the autolink-registry + autoexport-stack `AS id` aliases, the get/list/search idcol maps), the tool parameters stay `id`, the error text stays. The FK/slot columns that already carried the names (`chain_blades.chain_id`, `chain_intention_map.intention_id`, `blade_order.blade_id`, `ruling_order.ruling_id`) kept theirs; after the hub rename `chain_headers.chain_id` (PK) shares its name with those FK/slot columns -- the joining SQL is alias-qualified. The API pass (response keys -> the actual types, `chain_id` instead of `id`) remains deferred to its own pass (user ruling 2026-12-18). POS family (same day, user ruling 2026-12-18 -- "change blade_order.pos to blade_order.blade_pos / change rulings.pos to rulings.ruling_pos / apply to both dbs" -- partially revising the companion ruling "pos can stay as-is" for the COLUMN NAMES): the two ordering tables' duplicate `pos` columns were disambiguated per table -- `blade_order.pos` -> `blade_pos`, `ruling_order.pos` -> `ruling_pos`, in BOTH dbs (main + the sidecar twins `historical_blade_order` / `historical_ruling_order`). The response keys stay `pos`: the blade-side render boundaries alias `blade_pos AS pos` (the chain composite, the autoexport stack signature, the mythos codec); the ruling side renders no pos at all (`ruling_order` is absent from mythos + autoexport). The API pass (response keys -> the actual types) remains deferred to its own pass. Table renames (same day, user ruling 2026-12-18 -- "Let's adjust the table names. 1) chain_blades = blades 2) chain_headers = chains 3) chain_intentions = intentions / apply to both dbs"): the three entity tables were renamed to their space/stack vocabulary -- `chain_headers` -> `chains`, `chain_blades` -> `blades`, `chain_intentions` -> `intentions` -- with the sidecar twins: `historical_chain_headers` -> `historical_chains`, `historical_chain_blades` -> `historical_blades`, `historical_chain_intentions` -> `historical_intentions`. The mythos SPACES already carried these names -- the rename aligns the TABLES with the existing space/stack vocabulary; no file-format or space-key change. The FK clauses retargeted (blades.chain_id / chain_intention_map.chain_id / blade_order.chain_id -> REFERENCES chains(chain_id); chain_intention_map.intention_id -> REFERENCES intentions(intention_id)); `chain_intention_map` / `historical_chain_intention_map` / `historical_chain_merges` keep their names (not on the ruling's list). Checkpoints `9f0a48b` / `66b6aa6` / `61c3fad`; the API surface is UNCHANGED (the response keys / params stay; the API pass remains deferred). NAME FAMILY (same day, user rulings 2026-12-18 -- "chains.name = chain_name / intentions.name = intention_name / open_item_states.name = open_item_state / open_items.name = open_item_name / ruling_states.name = ruling_state / rulings.name = ruling_name"): the six generic `name` columns were disambiguated per table -- the four entity tables' name columns to their `<thing>_name` monikers and the two state registers' PK columns to `open_item_state` / `ruling_state`, the FK clauses retargeted (`open_items.state REFERENCES open_item_states(open_item_state)`, `rulings.state REFERENCES ruling_states(ruling_state)`). STANDING RULE (user ruling 2026-12-18, verbatim): "unless explicitly mentioned for whatever reason, the column renames apply to their live AND historical tables." -- the four twins (`historical_chains` / `historical_intentions` / `historical_open_items` / `historical_rulings`) renamed with their live tables; this generalizes the Stage 1b surface-first rule for all future renames. Checkpoints `e1eada9` / `6fcdac4` / `74e7a36` / `674b73c`. The API surface is UNCHANGED: response keys stay `name` / `state` -- the render-boundary remaps (`_oi_render` / `_ruling_response` / `_intention_rec` / the snapshot remaps) and the select / registry / autoexport `AS` aliases carry them; `deflected_writes` is OFF-LIMITS until its own pass (user ruling 2026-12-18). The API pass (response keys -> the actual types) remains deferred to its own pass. BODY FAMILY (same day, user rulings 2026-12-18 -- "blades.text = blade_body / open_items.text = open_item_body / rulings.body = ruling_body"): the three generic content columns were disambiguated per table -- `blades.text` -> `blade_body`, `open_items.text` -> `open_item_body`, `rulings.body` -> `ruling_body` -- in BOTH dbs under the STANDING RULE. The `historical_blades` twin's column was `blade_text`, an exact-NAME mismatch that surfaced the surface-first question; the user verified and ruled: "I believe blade_text was an early disambiguation that we're resolving now. Double check that it does in fact mirror the current blades.text field. If so, then blade_body would be the appropriate rename." -- VERIFIED: the three family captures (`_h_blade_insert` / `_h_blade_edit` / `_h_blade_delete`) feed the twin the blade's text value; the twin renamed `blade_body`. Checkpoints `3d5cab1` / `51de42c` / `6e21b22`, each gated by the full suite + stress seeds 999 / 862065475. The API surface is UNCHANGED: response keys stay `text` / `body` -- the render-boundary remaps (`_oi_render` / `_ruling_response` / the snapshot remaps) and the select `AS` aliases carry them; the tool parameters stay `text=` / `body=`; the `_rev` field token `text` (history vocabulary) stays. `created` / `updated` are ruled OUT of the naming pass (row-local timestamps); `reblade_kinds.kind` + `reblades.kind` stay NOT on the list [ANNOTATED: superseded as of Phase 3 NORMALIZATION step 2 (same day, user rulings 2026-12-18) -- the kind x2 renames landed as the normalization's indexed-value reference, not a naming-pass rename: `reblade_kinds.kind` -> `reblade_kind`, `reblades.kind` -> `reblade_kind_ordinal` (FK to the register's ordinal), + the self-contained sidecar register `historical_reblade_kinds` -- see the §2 normalization note; the API / response vocabulary stays `kind` on values]; `deflected_writes` remains OFF-LIMITS until its own pass. The API pass (response keys -> the actual types) remains deferred to its own pass. PASS 0 (user rulings 2026-12-19): the `v<Table>` VIEW convention (the home this paragraph is pointed at by the §2 Pass 0 prose) — the views denormalize an ordinal reference back to its register's TEXT for the CHECK/REVIEW surfaces, and expose the register's DISAMBIGUATED column name AS-IS: NO stripping aliases (user correction 2026-12-19, verbatim: "Don't strip away the type label in the view. That completely defeats the renames we did" — `vReblades` / `vHistorical_reblades` expose `reblade_kind`, never `kind`; the rule generalizes: the future passes' state views expose `open_item_state` / `ruling_state`, never bare `state`). Production rendering keeps the register-JOIN shape and its `AS` aliases (the API vocabulary is unchanged). PASS 1 (user rulings 2026-12-19) indexed the open_item state leg: `open_items.state` -> `open_item_state_ordinal` (FK to the register's ordinal) + the self-contained sidecar register `historical_open_item_states` (the same 3 seeds / ordinals, seeded at bootstrap) + `historical_open_items`' state slot now the ordinal (FK onto the sidecar register) + the resolver `_open_item_state_ordinal` (register-specific, per-vambrace cache -- no generic funnel); the views `vOpen_items` / `vHistorical_open_items` expose `open_item_state` AS-IS (the NO-stripping rule travels); the API boundary is UNCHANGED (the response key `state`, the tool param `state=` on values, the mint default `open`, the not-clearable guard -- value-level). PASS 2 (user rulings 2026-12-19) indexed the ruling state leg — `rulings.state`
+response), and the `deflected_write` tool's `id` parameter is unchanged — its `id` key genuinely stays (the API pass, built 2026-12-20, ruled deflected writes OUT of its scope; §3.20). Entity-PK stage (same day, user rulings 2026-12-18, under the same governing convention + the incremental directive -- one rename per checkpointed commit, each gated by the full suite + stress seeds): the five entity tables' UUIDv7 PK columns were renamed to their `<thing>_id` monikers -- `open_items.open_item_id`, `rulings.ruling_id`, `chain_intentions.intention_id`, `chain_blades.blade_id`, `chain_headers.chain_id`. The API surface is UNCHANGED: the render boundaries keep the `id` response key (the `_oi_render` / `_ruling_response` / `_intention_rec` / snapshot remaps, the autolink-registry + autoexport-stack `AS id` aliases, the get/list/search idcol maps), the tool parameters stay `id`, the error text stays. The FK/slot columns that already carried the names (`chain_blades.chain_id`, `chain_intention_map.intention_id`, `blade_order.blade_id`, `ruling_order.ruling_id`) kept theirs; after the hub rename `chain_headers.chain_id` (PK) shares its name with those FK/slot columns -- the joining SQL is alias-qualified. [EXECUTED 2026-12-20 — the API pass RAN; the closing API-pass clause below records the live shape.] POS family (same day, user ruling 2026-12-18 -- "change blade_order.pos to blade_order.blade_pos / change rulings.pos to rulings.ruling_pos / apply to both dbs" -- partially revising the companion ruling "pos can stay as-is" for the COLUMN NAMES): the two ordering tables' duplicate `pos` columns were disambiguated per table -- `blade_order.pos` -> `blade_pos`, `ruling_order.pos` -> `ruling_pos`, in BOTH dbs (main + the sidecar twins `historical_blade_order` / `historical_ruling_order`). The response keys stay `pos`: the blade-side render boundaries alias `blade_pos AS pos` (the chain composite, the autoexport stack signature, the mythos codec); the ruling side renders no pos at all (`ruling_order` is absent from mythos + autoexport). [EXECUTED 2026-12-20 — see the closing API-pass clause below.] Table renames (same day, user ruling 2026-12-18 -- "Let's adjust the table names. 1) chain_blades = blades 2) chain_headers = chains 3) chain_intentions = intentions / apply to both dbs"): the three entity tables were renamed to their space/stack vocabulary -- `chain_headers` -> `chains`, `chain_blades` -> `blades`, `chain_intentions` -> `intentions` -- with the sidecar twins: `historical_chain_headers` -> `historical_chains`, `historical_chain_blades` -> `historical_blades`, `historical_chain_intentions` -> `historical_intentions`. The mythos SPACES already carried these names -- the rename aligns the TABLES with the existing space/stack vocabulary; no file-format or space-key change. The FK clauses retargeted (blades.chain_id / chain_intention_map.chain_id / blade_order.chain_id -> REFERENCES chains(chain_id); chain_intention_map.intention_id -> REFERENCES intentions(intention_id)); `chain_intention_map` / `historical_chain_intention_map` / `historical_chain_merges` keep their names (not on the ruling's list). Checkpoints `9f0a48b` / `66b6aa6` / `61c3fad`; the API surface is UNCHANGED (the response keys / params stay; the API pass ran 2026-12-20 — see the closing clause below). NAME FAMILY (same day, user rulings 2026-12-18 -- "chains.name = chain_name / intentions.name = intention_name / open_item_states.name = open_item_state / open_items.name = open_item_name / ruling_states.name = ruling_state / rulings.name = ruling_name"): the six generic `name` columns were disambiguated per table -- the four entity tables' name columns to their `<thing>_name` monikers and the two state registers' PK columns to `open_item_state` / `ruling_state`, the FK clauses retargeted (`open_items.state REFERENCES open_item_states(open_item_state)`, `rulings.state REFERENCES ruling_states(ruling_state)`). STANDING RULE (user ruling 2026-12-18, verbatim): "unless explicitly mentioned for whatever reason, the column renames apply to their live AND historical tables." -- the four twins (`historical_chains` / `historical_intentions` / `historical_open_items` / `historical_rulings`) renamed with their live tables; this generalizes the Stage 1b surface-first rule for all future renames. Checkpoints `e1eada9` / `6fcdac4` / `74e7a36` / `674b73c`. The API surface is UNCHANGED: response keys stay `name` / `state` -- the render-boundary remaps (`_oi_render` / `_ruling_response` / `_intention_rec` / the snapshot remaps) and the select / registry / autoexport `AS` aliases carry them; `deflected_writes` is OFF-LIMITS until its own pass (user ruling 2026-12-18). [EXECUTED 2026-12-20 — see the closing API-pass clause below.] BODY FAMILY (same day, user rulings 2026-12-18 -- "blades.text = blade_body / open_items.text = open_item_body / rulings.body = ruling_body"): the three generic content columns were disambiguated per table -- `blades.text` -> `blade_body`, `open_items.text` -> `open_item_body`, `rulings.body` -> `ruling_body` -- in BOTH dbs under the STANDING RULE. The `historical_blades` twin's column was `blade_text`, an exact-NAME mismatch that surfaced the surface-first question; the user verified and ruled: "I believe blade_text was an early disambiguation that we're resolving now. Double check that it does in fact mirror the current blades.text field. If so, then blade_body would be the appropriate rename." -- VERIFIED: the three family captures (`_h_blade_insert` / `_h_blade_edit` / `_h_blade_delete`) feed the twin the blade's text value; the twin renamed `blade_body`. Checkpoints `3d5cab1` / `51de42c` / `6e21b22`, each gated by the full suite + stress seeds 999 / 862065475. The API surface is UNCHANGED: response keys stay `text` / `body` -- the render-boundary remaps (`_oi_render` / `_ruling_response` / the snapshot remaps) and the select `AS` aliases carry them; the tool parameters stay `text=` / `body=`; the `_rev` field token `text` (history vocabulary) stays. `created` / `updated` are ruled OUT of the naming pass (row-local timestamps); `reblade_kinds.kind` + `reblades.kind` stay NOT on the list [ANNOTATED: superseded as of Phase 3 NORMALIZATION step 2 (same day, user rulings 2026-12-18) -- the kind x2 renames landed as the normalization's indexed-value reference, not a naming-pass rename: `reblade_kinds.kind` -> `reblade_kind`, `reblades.kind` -> `reblade_kind_ordinal` (FK to the register's ordinal), + the self-contained sidecar register `historical_reblade_kinds` -- see the §2 normalization note; the API / response vocabulary stays `kind` on values]; `deflected_writes` remains OFF-LIMITS until its own pass. [EXECUTED 2026-12-20 — see the closing API-pass clause below.] PASS 0 (user rulings 2026-12-19): the `v<Table>` VIEW convention (the home this paragraph is pointed at by the §2 Pass 0 prose) — the views denormalize an ordinal reference back to its register's TEXT for the CHECK/REVIEW surfaces, and expose the register's DISAMBIGUATED column name AS-IS: NO stripping aliases (user correction 2026-12-19, verbatim: "Don't strip away the type label in the view. That completely defeats the renames we did" — `vReblades` / `vHistorical_reblades` expose `reblade_kind`, never `kind`; the rule generalizes: the future passes' state views expose `open_item_state` / `ruling_state`, never bare `state`). Production rendering keeps the register-JOIN shape and its `AS` aliases (the API vocabulary is unchanged). PASS 1 (user rulings 2026-12-19) indexed the open_item state leg: `open_items.state` -> `open_item_state_ordinal` (FK to the register's ordinal) + the self-contained sidecar register `historical_open_item_states` (the same 3 seeds / ordinals, seeded at bootstrap) + `historical_open_items`' state slot now the ordinal (FK onto the sidecar register) + the resolver `_open_item_state_ordinal` (register-specific, per-vambrace cache -- no generic funnel); the views `vOpen_items` / `vHistorical_open_items` expose `open_item_state` AS-IS (the NO-stripping rule travels); the API boundary is UNCHANGED (the response key `state`, the tool param `state=` on values, the mint default `open`, the not-clearable guard -- value-level). PASS 2 (user rulings 2026-12-19) indexed the ruling state leg — `rulings.state`
 -> `ruling_state_ordinal` (FK to the register's ordinal) + the self-contained sidecar
 register `historical_ruling_states` (the same 4 seeds / ordinals, seeded at bootstrap)
 + `historical_rulings`' state slot now the ordinal (FK onto the sidecar register) + the
@@ -2466,6 +2497,23 @@ was re-cut — `historical_ruling_admin` (the parentage-transfer log) + the
 twin's TWO styles + the `historical_reblades` retirement (§3.17); the API
 surface is UNCHANGED (the ruling tool's schemas / responses / description
 untouched — a historical-recording change, not an API change).
+
+**API pass — BUILT (2026-12-20).** The pass this note's stage records kept deferring
+has RUN: Qatena tracks entities by type-specific ids, so the client receives
+`<type>_id` — a bare `id` is type-ambiguous. Write verbs take and return
+`chain_id` / `blade_id` / `intention_id` / `open_item_id` / `ruling_id` in BOTH params
+and responses (§3.1–§3.8, §3.19, §3.21, §3.22's embedded schemas are the live
+contract); `get` is the investigatory probe across the uuid space — its record keeps
+the bare `id` and ALWAYS carries a top-level `space` naming the resolved type; `list`
+is input-scoped (the caller supplies the space), so its items carry `<type>_id` with
+no space key; nested `blades[]` carry `blade_id`. Ruled to stay: reblades'
+`src` / `dst` / `kind` / `note` (polymorphic endpoints), search hits
+`{space, id, name, context}`, the history / timeline vocabulary, `deflected_write`'s
+`id`, the semantic params (`chain` / `to_chain` / `source` / `into` / `fold` /
+`to_intention` / `to_parent` / `parents`), and the mythos + autoexport payload keys
+(file-format contracts, a separate consumer). The "remains deferred" / "API surface
+is UNCHANGED" clauses in the stage records above are the record as of each stage;
+this clause is the live shape.
 
 **Timeline access.** The timeline stays system-minted (§1.5): `history`'s
 trace is the deepened per-entity read; `list` (space `log` — the legacy name
@@ -2568,14 +2616,14 @@ rejects `duplicate_name` naming the offending key; (5) mint a NEW UUIDv7 + boots
 reblades and the graph land intact; reblade endpoints NOT resolved (polymorphic by
 design); value registers `reblade_kinds` / `open_item_states` / `ruling_states` upserted from
 imported rows (import extends a register, never fails on an unknown value). Then the **birth
-frame** in the same tx: the birth `history` event under the new key (`op` `vambrace / acquire`,
-the value slots Phase 2 visit 1–stamped) + its `history_refs` mirror + the genesis row
+frame** in the same tx: the birth `history` event under the new key (`op` `vambrace / acquire`)
++ its `history_refs` mirror + the genesis row
 (`kind` `acquire`, `detail` = the source path) + the `historical_vambrace_ops` family row
 (`source_uuid` = the SOURCE vambrace's uuid — the mythos payload carries the
 exported key) — one `write_id`. The import mints NO per-entity rows and NO
 saga row: the export already exists and the import itself is a new timeline — nothing
 changed in the acquired vambrace, so nothing is recorded beyond the birth; subsequent
-rows read their `old_val` from the imported state. The source's own timeline is NOT
+writes replay against the imported state. The source's own timeline is NOT
 imported — the mythos payload carries no history layer; it is provenance of the source
 file. The effective saga (when any) is written to meta — it rides the carry-over set, not
 the timeline (the first `saga` set mints the first `saga` row). A failed import removes
@@ -2646,7 +2694,8 @@ exactly once (under its `src` owner), never duplicated into the block.
 - `reblade_fidelity` (optional) — one of `none` | `in` | `out` | `both`
   (`validation_failed` otherwise); see the reblade layer above. **Presence-masked**: omitted
   at creation → `out`; omitted on re-register → keep the stored value.
-- Upsert on identity `(root_uuid, emit_path)`: re-registering the same root + path with a
+- Upsert on identity `(root_uuid, emit_path)` (stored as `(root_uuid_ordinal,
+  emit_path)` — §2; the conceptual identity is unchanged): re-registering the same root + path with a
   different format **or** fidelity REPLACES it (`replaced: true` in the response).
 - **Synchronous first export** at registration (the response reports the initial write):
   `exported: false` + `export_error` on failure — the register row is kept with
@@ -2816,29 +2865,29 @@ agent interpretation. The table below explains this verb’s divergent behaviors
 | rule | behavior |
 |---|---|
 | name | an open item must have a human-readable name to even exist: creation always goes through a non-empty name — a nameless item can never be minted |
-| minimal call | `vambrace` + `action` + `id` on an existing item (routing key, operation, target); on a **mint** `name` takes `id`’s place — the name is the creation key, `id` is minted |
-| addressing | `id` (uuid, shape-checked) takes precedence over `name`; neither supplied → `validation_failed` |
+| minimal call | `vambrace` + `action` + `open_item_id` on an existing item (routing key, operation, target); on a **mint** `name` takes `open_item_id`’s place — the name is the creation key, the item's id is minted |
+| addressing | `open_item_id` (uuid, shape-checked) takes precedence over `name`; neither supplied → `validation_failed` |
 | repeated name | idempotent: supplied fields apply as an update of the found item — repeated names are lookups, not faults; the response is the full row, all non-null fields (NULLs omitted, not zero-filled; a sparse row comes back sparse) — no clobber, no error |
 | `created` marker | always on the name-addressed response (`true` fresh mint / `false` found); it takes the `created` key slot there, so the row’s created timestamp is omitted (recoverable via `get`); id-addressed responses render `created` as the ISO timestamp, no marker |
 | no-op put | a zero-event write: the `write_id` is minted but unrecorded (no `history` row, no refs); does not bump `updated` |
-| rename | `id` + a differing `name` on `put` (as `chain_put` is); a rename onto another item’s name fails `duplicate_name` |
+| rename | `open_item_id` + a differing `name` on `put` (as `chain_put` is); a rename onto another item’s name fails `duplicate_name` |
 | presence-mask | `name`, `state`, body, all seven freeform — all OPTIONAL; an explicit `null` clears a stored field, an absent one leaves it unchanged; `state` defaults to `open` on creation |
 | state | validates against the `open_item_states` register (`validation_failed` otherwise); not clearable; defaults to `open` on mint -- all VALUE-level; stored as the register's ORDINAL (`open_item_state_ordinal`, normalization pass 1, user rulings 2026-12-19) |
 | response | the row’s non-null fields (NULLs omitted, not zero-filled), `created`/`updated` as iso, plus `write_id` |
-| addressing guard | missing/empty `name` is checked against `id` first: resolvable → update of it; unresolvable → `not_found`. Hard guard, not a convention: this is the human-driven space, and it must not get mangled by the agent |
+| addressing guard | missing/empty `name` is checked against `open_item_id` first: resolvable → update of it; unresolvable → `not_found`. Hard guard, not a convention: this is the human-driven space, and it must not get mangled by the agent |
 | surface shape | one `action`-driven verb (`put` \| `delete`), not a set of verbs — the surface stays under the ~25 enabled-tools threshold where goose degrades; no separate rename or state actions (`state` is a field); reads stay on the generic `get` / `list` / `search` |
 | batch exclusion | `open_item` ops are deliberately **not** `batch` ops — freeform items are too easy to co-mangle by a bad prompt into one all-or-nothing transaction; the human-driven surface stays one call per item |
 
 `put` — create-or-update, presence-masked; the table above is the contract. An optional `rulings` array rides the put: entries upserted by name, each fresh entry minting its `ruling / put` ride-along row following the primary row (§3.17, §3.22).
 
-`delete` — by `id` or `name` (an `id` + `name` mismatch is `validation_failed`; neither or
+`delete` — by `open_item_id` or `name` (an `open_item_id` + `name` mismatch is `validation_failed`; neither or
 unresolvable is `not_found`). The row is deleted; its **outgoing** reblades are
 cascade-deleted (no dangling endpoints) and its **incoming** reblades are preserved and
-reported, as `chain_delete` reports them. Response: `{id, name, incoming: [...], killed_rulings}` + `write_id` — `killed_rulings` reports the child rulings left parentless by the death (one of the three cascade sites, §3.17 / §3.22).
+reported, as `chain_delete` reports them. Response: `{open_item_id, name, incoming: [...], killed_rulings}` + `write_id` — `killed_rulings` reports the child rulings left parentless by the death (one of the three cascade sites, §3.17 / §3.22).
 
 Both actions join the routed write path (one `write_id` per request, §1.5): a `put` that
-modifies the row claims exactly one `history` row (the identity field `name` — mint
-∅→name, rename old→new, a non-rename update old==new, §3.17), a no-op put claims none,
+modifies the row claims exactly one `history` row (identity-only since the Phase-3
+condensation, §3.17), a no-op put claims none,
 and a `delete` claims its one forensic row — and the post-commit autoexport check runs
 (an open item can never be an autoexport root, so the check is a no-op for them).
 
@@ -2927,7 +2976,7 @@ satisfying write's own rows already record the op.
 bare — NULLs omitted, ns rendered ISO, `args` re-parsed from canonical JSON to an object
 — `ORDER BY deflected_write_ordinal`, standard `limit` / `offset`. The row RENDERS
 under its `id` key: the record mapper maps the storage column back to the API's
-term (the API pass is deferred — §3.17's "Response keys vs storage columns").
+term (the API pass — built 2026-12-20 — ruled this verb's `id` term out of its scope; §3.17's "Response keys vs storage columns").
 
 **Erase** — this verb, `action: "clear"`, the only v1 action (action-driven, open_item
 pattern — growth slot). **Exactly one of `id` / `group_id`** (both or neither →
@@ -2938,7 +2987,7 @@ Flips `pending` → `cleared` + `cleared_at`; one small RW transaction; no `hist
 <rows addressed>, "write_id": … }` — `count` is rows addressed, including rows an
 auto-clear already flipped. The `id` parameter and the error text keep the API's
 term — they address the row's `deflected_write_ordinal` storage column (Stage 2
-renamed the column only; the API pass is deferred).
+renamed the column only; the API pass ran 2026-12-20 and left this term as ruled).
 
 **`replay` is REJECTED** (user-directed; a standing invariant, not a deferred item).
 Blind re-drive of stored ops risks semantic mangling: creative work is not financial
@@ -2982,17 +3031,14 @@ re-validated against the current state).
 address existing intentions (a fresh `move` destination is the exception: an unresolvable
 `to_intention` NAME is minted via an `intention / put` ride-along). Every call mints a `write_id` (row or not, §1.5); the
 per-action `history` rows follow the one-verb mint map (§3.17): `put` claims the
-entity row (a no-op upsert claims none), `rename` claims the `name` row, `detach`
+entity row (a no-op upsert claims none), `rename` claims one row, `detach`
 claims the membership-event row UNDER THE INTENTION (the subject, ruling
 2026-12-06), `attach` claims its MIRROR membership-event row, `move` claims ONE
 membership-event row per moved chain UNDER THE SOURCE intention, and `delete` claims the forensic row. A no-op action is a
 zero-event write: no `history` row, no refs, no bump. The visit-3 spin-out
 (put + delete + rename + detach + attach, ruled 2026-12-06; move joined as
-the visit-3 extension): the
-put/rename/detach/attach/move/delete rows carry the stamp in their value slots
-(now `[PHASE 2][COMPLETE]` — the family CONFIRMED by the user
-2026-12-06) — the
-put's AND the rename's payload ride 1:1 in `historical_intentions`
+the visit-3 extension):
+the put's AND the rename's payload ride 1:1 in `historical_intentions`
 (the wide snapshot: the name + no_autolink -- the entity's entire content surface (the
 name slot is `intention_name_ordinal` since walk 1, pass 3, user rulings
 2026-12-19); the subject is derived from the anchor, so the table carries no
@@ -3005,10 +3051,10 @@ endpoints (the mover + the destination) ride `historical_intention_moves`
 (the subject is the SOURCE intention), and the delete mints NO
 family row (replay re-fires delete by uuid off the anchor).
 
-- `put` — open_item-style presence-masked upsert by name. `id` takes precedence and must
+- `put` — open_item-style presence-masked upsert by name. `intention_id` takes precedence and must
   agree with a supplied `name` (an id-addressed put is not a rename — rename is the
   name-change path; disagreement is `validation_failed`). A missing/empty name plus an
-  id that does not resolve is `not_found`: a nameless put can never mint. A
+  `intention_id` that does not resolve is `not_found`: a nameless put can never mint. A
   name-addressed put whose name already resolves is idempotent (no clobber, no error)
   and its response ALWAYS carries the `created` marker (true on a fresh mint, false on a
   found one). Fields, presence-masked: `no_autolink` (0|1, default 0 on mint). A minted or renamed no_autolink=0 intention
@@ -3016,29 +3062,30 @@ family row (replay re-fires delete by uuid off the anchor).
   no_autolink=1 intention is excluded entirely (exact-mint and candidate both silenced —
   1.6). Returns the intention record + the minted write id.
 
-- `rename` — address by `id` (takes precedence) or `name`; `new_name` required; mints
+- `rename` — address by `intention_id` (takes precedence) or `name`; `new_name` required; mints
   the `name` row (old→new, §3.17). Case-insensitive collision with ANOTHER intention
   is `duplicate_name` (self excluded — a rename onto the current name is a zero-event
   write). Only the name column (`intention_name`) changes: the membership rows and the `no_autolink` flag
   travel (membership is keyed by intention id); a no_autolink=0 intention aliases under
   the new name automatically. Returns the record + write id.
 
-- `detach` — required `chain` (id or name string) + the intention addressed by `id` /
+- `detach` — required `chain` (id or name string) + the intention addressed by `intention_id` /
   `name`. Deletes the membership row if present. Idempotent: the response carries
   `detached: true|false`; a no-op is a zero-event write (the `write_id` is minted but
   unrecorded — no `history` row, no refs). An actual removal moves the owning chain's
   `updated` and mints ONE membership-event row on the INTENTION (the subject —
-  user ruling 2026-12-06; field `intention`, the chain's name→NULL,
-  `op` `intention / detach`, per §3.17) — the intention's entity row is untouched. Unknown
+  user ruling 2026-12-06;
+  `op` `intention / detach`, the moved chain riding `historical_chain_intention_map`,
+  per §3.17) — the intention's entity row is untouched. Unknown
   intention or unresolvable chain is `not_found`. Returns the intention record + write id.
 
-- `attach` — required `chain` (id or name string) + the intention addressed by `id` /
+- `attach` — required `chain` (id or name string) + the intention addressed by `intention_id` /
   `name`. Adds the membership row if absent. Idempotent: the response carries
   `attached: true|false`; a no-op is a zero-event write (the `write_id` is minted but
   unrecorded — no `history` row, no refs). An actual addition moves the owning chain's
   `updated` and mints ONE membership-event row on the INTENTION (the subject —
-  user ruling 2026-12-06, symmetric with detach; field `intention`, NULL→the
-  chain's name, `op` `intention / attach`, per §3.17) — the intention's entity row is
+  user ruling 2026-12-06, symmetric with detach; `op` `intention / attach`, the
+  added chain riding `historical_chain_intention_map`, per §3.17) — the intention's entity row is
   untouched. Unknown intention or unresolvable chain is `not_found`. Returns the
   intention record + write id. (User ruling 2026-12-06: any recorded op needs a
   visible tool surface — attach is the standalone surface; the chain_put
@@ -3056,9 +3103,7 @@ family row (replay re-fires delete by uuid off the anchor).
   an `intention / put` ride-along emitted BEFORE the move rows (payload →
   `historical_intentions`); an unresolvable `to_intention` ID (uuid format) stays
   `not_found`. Each moved chain mints ONE `intention / move` history row UNDER THE SOURCE
-  intention (the subject — the membership being popped; field/old_val/new_val ALL stamped
-  `[PHASE 2][COMPLETE]` — the visit-3 family, CONFIRMED by the user
-  2026-12-06), the two NON-subject endpoints
+  intention (the subject — the membership being popped), the two NON-subject endpoints
   riding `historical_intention_moves` (`chain_uuid_ordinal` = the mover, `to_intention_uuid_ordinal` = the
   destination; NO `history_refs` mirror — outside the full-bijection subject set). A batch
   of N chains = N move rows under ONE `write_id`, `write_rank_ordinal` spanning them (the one-verb
@@ -3069,7 +3114,7 @@ family row (replay re-fires delete by uuid off the anchor).
   preservation, not relocation). Returns the intention record + write id, with `moved`
   (int: 0 for to == from, N otherwise).
 
-- `delete` — address by `id` or `name`. While member chains exist OR ruling parents exist (the ruling-parents gate
+- `delete` — address by `intention_id` or `name`. While member chains exist OR ruling parents exist (the ruling-parents gate
   checks SECOND — user ruling 2026-12-18), reject `not_empty`
   (the message carries the member count + a few names) and delete nothing — emptiness
   must be established by prior detaches, never asserted; there is no one-call path from
@@ -3077,7 +3122,7 @@ family row (replay re-fires delete by uuid off the anchor).
   then ruling parents (a gated intention never dies by delete — its rulings
   must be detached or moved off first; the cascade trigger set stays EXACTLY
   the three delete verbs). Otherwise delete the row, claiming its one forensic `history` row
-  (`name` v→NULL, `op` `intention / delete`, per §3.17); returns the deleted record + write id.
+  (`op` `intention / delete`, per §3.17); returns the deleted record + write id.
 
 The tool never touches any chain's content (blades, name); membership is its only
 chain-side effect.
@@ -3085,7 +3130,7 @@ chain-side effect.
 ```json
 {
   "name": "intention",
-  "description": "The write surface for the intention space. Actions: put (presence-masked upsert by name; intention_id takes precedence and must agree with a supplied name; a nameless put with an unresolvable intention_id is not_found and can never mint; the name-addressed response carries the created marker; no_autolink 0|1 default 0 on mint; put mints the entity row on the intention's own uuid - field name NULL->name on a fresh mint (a first appearance is a change), ONE row for an existing entity whose refining variables change (the identity field, old == new - the open_item O1 shape; the refining values mint no dedicated field rows), a no-op put mints nothing), rename (intention_id/name + required new_name; case-insensitive collision with another intention is duplicate_name, self excluded; mints the field-name old->new row; a rename onto the own name is a no-op write without a row; membership rows and the no_autolink flag travel), detach (required chain by id or name; deletes the membership row if present; idempotent - the response carries detached true|false and a no-op still occupies its write id; an actual removal moves the owning chain's updated and mints the membership-event row UNDER THE INTENTION - the subject, ruling 2026-12-06 - field `intention`, the chain's name->NULL; the intention's entity row is untouched; unknown intention or unresolvable chain is not_found), attach (required chain by id or name; adds the membership row if absent; idempotent - the response carries attached true|false and a no-op still occupies its write id; an actual addition moves the owning chain's updated and mints the membership-event row UNDER THE INTENTION - the subject, ruling 2026-12-06, symmetric with detach - field `intention`, NULL->the chain's name; the intention's entity row is untouched; unknown intention or unresolvable chain is not_found), move (REQUIRED chain by id or name, or an ARRAY of them for a batch move; the SOURCE intention is addressed by intention_id/name -- the membership being popped; to_intention is the destination by id or name; relocates chain membership(s) from the source to the destination - the membership-side mirror of blade_move; ONE row mints per moved chain, subject = the source intention, the two non-subject endpoints (the chain + the destination) ride historical_intention_moves; a to_intention NAME that does not resolve is MINTED (an intention / put ride-along, emitted BEFORE the move rows), an unresolvable ID is not_found; to == from is a true no-op (moved: 0, nothing bumped); a chain NOT under the source deflects not_found (ATOMIC - one bad chain fails the whole batched call, no partial success); a chain ALREADY under the destination is a non-blocking dedupe (the detach leg runs, the attach leg no-ops, the row still mints); the response carries moved), delete (rejects not_empty while member chains OR ruling parents exist; nothing is deleted -- intentions are valid ruling carriers, user ruling 2026-12-18). Only put mints the entity row (move's fresh-destination mint is a put ride-along). Returns the intention record and the minted write id.",
+  "description": "The write surface for the intention space. Actions: put (presence-masked upsert by name; intention_id takes precedence and must agree with a supplied name; a nameless put with an unresolvable intention_id is not_found and can never mint; the name-addressed response carries the created marker; no_autolink 0|1 default 0 on mint; put mints ONE history row on the intention's own uuid (a fresh mint always - a first appearance is a change; an existing entity whose refining variables change claims one O1 row, the open_item shape), a no-op put mints nothing), rename (intention_id/name + required new_name; case-insensitive collision with another intention is duplicate_name, self excluded; mints its one history row; a rename onto the own name is a no-op write without a row; membership rows and the no_autolink flag travel), detach (required chain by id or name; deletes the membership row if present; idempotent - the response carries detached true|false and a no-op still occupies its write id; an actual removal moves the owning chain's updated and mints the membership-event row UNDER THE INTENTION - the subject, ruling 2026-12-06 - op `intention / detach`, the moved chain riding the family table; the intention's entity row is untouched; unknown intention or unresolvable chain is not_found), attach (required chain by id or name; adds the membership row if absent; idempotent - the response carries attached true|false and a no-op still occupies its write id; an actual addition moves the owning chain's updated and mints the membership-event row UNDER THE INTENTION - the subject, ruling 2026-12-06, symmetric with detach - op `intention / attach`, the added chain riding the family table; the intention's entity row is untouched; unknown intention or unresolvable chain is not_found), move (REQUIRED chain by id or name, or an ARRAY of them for a batch move; the SOURCE intention is addressed by intention_id/name -- the membership being popped; to_intention is the destination by id or name; relocates chain membership(s) from the source to the destination - the membership-side mirror of blade_move; ONE row mints per moved chain, subject = the source intention, the two non-subject endpoints (the chain + the destination) ride historical_intention_moves; a to_intention NAME that does not resolve is MINTED (an intention / put ride-along, emitted BEFORE the move rows), an unresolvable ID is not_found; to == from is a true no-op (moved: 0, nothing bumped); a chain NOT under the source deflects not_found (ATOMIC - one bad chain fails the whole batched call, no partial success); a chain ALREADY under the destination is a non-blocking dedupe (the detach leg runs, the attach leg no-ops, the row still mints); the response carries moved), delete (rejects not_empty while member chains OR ruling parents exist; nothing is deleted -- intentions are valid ruling carriers, user ruling 2026-12-18). Only put mints the entity row (move's fresh-destination mint is a put ride-along). Returns the intention record and the minted write id.",
   "inputSchema": {
     "type": "object",
     "properties": {
@@ -3129,12 +3174,12 @@ below + the split's clone / move rows + the merge's relink.
 `unsupported_action`):
 
 - **`put`** — `{name, state?, body?, parents[]}`: presence-masked upsert by name
-  (`id` takes precedence and must agree with a supplied name; a nameless put can
+  (`ruling_id` takes precedence and must agree with a supplied name; a nameless put can
   never mint). `parents` = UUID array, deduped silently — **REQUIRED on a fresh
   mint** (a free-floating ruling cannot exist), **optional on an update** (a found
   ruling already has at least one parent: supplied = upserts fresh edges, absent =
   no parentage change). A fresh mint = ONE primary row; a row-changing update (a
-  content column OR a gained parent) = ONE O1 row (`name` old == new); a no-op =
+  content column OR a gained parent) = ONE O1 row; a no-op =
   ZERO rows. Parent edges are disk-only `ruled-at` reblades (unclaimed — replay
   re-fires the put); a gained parent appends a `ruling_order` slot. Recording (redesign
   2026-12-20): the put's face splits across tables — the BODY (name/state/body)
@@ -3146,7 +3191,7 @@ below + the split's clone / move rows + the merge's relink.
   only on an actual content change (parentage is not content). Response: the record
   (non-null fields), its post-verb live `parents`, the `created` marker on the
   name-addressed path, and the minted `write_id`.
-- **`move`** — `{id/name, to_parent}`: the 1:1 parentage transfer — requires
+- **`move`** — `{ruling_id/name, to_parent}`: the 1:1 parentage transfer — requires
   **EXACTLY one** live parent (multi → `validation_failed`; the batch
   remove-then-add footgun on the public surface is gone with the closure), ONE row
   (`ruled-at` old→new, `op` `ruling / move`); a move onto the current parent is a
@@ -3157,7 +3202,7 @@ below + the split's clone / move rows + the merge's relink.
   parent ONLY when reordered=1 (the moved-to parent is a tail append —
   never reorders). The `rulings` row is unmodified (no `updated` bump).
   Response: the record, its post-verb live `parents`, and the minted `write_id`.
-- **`detach`** — `{id/name, parents[]}`: pops the ruling off the listed parents
+- **`detach`** — `{ruling_id/name, parents[]}`: pops the ruling off the listed parents
   **without destroying the ruling itself**; ONE history row (the per-parent fan-out moved OUT — redesign
   2026-12-20: N `historical_ruling_admin` rows, one per popped parent —
   `parent` = popped, `extra` NULL, `reordered` per the pre-detach list —
@@ -3185,7 +3230,7 @@ below + the split's clone / move rows + the merge's relink.
   `delete` `force1` is the verb that finishes the job (the drain). Response: the
   record, its post-verb live `parents`, an `orphaned` marker naming the pen when
   the rescue fired, and the minted `write_id`.
-- **`delete`** — `{id/name, force1?}`: the **default REJECTS** `not_empty`,
+- **`delete`** — `{ruling_id/name, force1?}`: the **default REJECTS** `not_empty`,
   returning ALL live parent UUIDs (refusals are deflected; the list is the
   information). `force1` succeeds iff **exactly one** live parent — the ruling +
   its last edge die (the edge removal is verb-inherent, disk-only), exactly ONE
