@@ -99,7 +99,7 @@ independently describe a discrete, unrelated action (`saga` on `equip`,
 `intentions` on `chain_put` / `chain_split`, the host-side `rulings` array on
 `chain_put` / `blade_insert` / `open_item` `put`), each in its own family `op` under its
 own entity as its `subject_uuid_ordinal`. EVERYTHING INHERENT to the verb mints no row: it is
-re-derived when the recorded verb is re-fired on replay (§3.17 mint map). A
+re-derived when the recorded verb is re-fired on replay (§3.17). A
 request that modifies no in-scope row mints no row — a true no-op is not an event;
 its `write_id` is minted but unrecorded.
 
@@ -925,7 +925,7 @@ chain as a live parent: the default is to CLONE (the ruling keeps the source and
 the new chain — one `ruling / put` row each), `move_rulings` transfers (one
 `ruling / move` row each), and `stay_rulings` leaves them under the source (zero rows).
 A split never cascade-kills a ruling. Response: the two chain composites + the
-`cloned` / `moved` lists (the mint map, §3.17).
+`cloned` / `moved` lists (§3.17).
 
 ```json
 {
@@ -2141,18 +2141,16 @@ replay unit is the verb itself, a full automatic append deterministic
 from into/fold); both bypass the blade table entirely.
 
 **Stamp state** (all user-worded 2026-12-06): `chain / put`
-AND `chain / delete` carry `[PHASE 2][COMPLETE]` (rows 1-6 + 52 OK'd;
-the cascade functionally verified 15/15; put's earlier hold — the
+AND `chain / delete` carry `[PHASE 2][COMPLETE]` (the cascade
+functionally verified 15/15; put's earlier hold — the
 per-token stamp vs the same-token DEFERRED pen-birth site — resolved:
-the pen birth's ruling behavior is recorded and mint-map row 66 stands
-as the reminder; the DEFERRED state lived on row 59 until the pen MIGRATED
-to an intention carrier (user ruling + built 2026-12-18), and row 59 was
-re-pointed to the migrated shape).
+the pen birth's ruling behavior is recorded; the DEFERRED state ended
+when the pen MIGRATED to an intention carrier, ruled + built
+2026-12-18).
 
 `chain / split`
 carries `[PHASE 2][COMPLETE]` — CONFIRMED by the user 2026-12-06 after
-the on-disk verification of the attach-is-intrinsic build (rows 7/8/9
-OK; the driver's placeholder field + the new chain's uuid still do not
+the on-disk verification of the attach-is-intrinsic build (the driver's placeholder field + the new chain's uuid still do not
 ride the row's value slots);
 `chain / merge` carries `[PHASE 2][COMPLETE]` — CONFIRMED by the user
 2026-12-07 after the visit's intent pass settled the row set + the
@@ -2320,7 +2318,7 @@ condensation):
   2026-12-06): the row is STAMPED (ruled 2026-12-05, the visit-2 #5
   precedent: a family's delete token joins the stamping lifecycle) —
   the value slots carry `[PHASE 2][COMPLETE]` (CONFIRMED by the user
-  2026-12-06; rows 5/6 OK; the cascade functionally verified 15/15), op +
+  2026-12-06; the cascade functionally verified 15/15), op +
   uuid only; the forensic name no longer rides the row; ZERO family
   rows (replay walks the main `history` as the source of truth — the
   delete re-fired by uuid, the name derivable from the last
@@ -3230,7 +3228,7 @@ address existing intentions (a fresh `move` destination is the exception: an unr
 `to_intention` NAME is minted via an `intention / put` ride-along).
 
 Every call mints a `write_id` (row or not, §1.5); the
-per-action `history` rows follow the one-verb mint map (§3.17): `put` claims the
+per-action `history` rows follow the one-verb mint law (§3.17): `put` claims the
 entity row (a no-op upsert claims none), `rename` claims one row, `detach`
 claims the membership-event row UNDER THE INTENTION (the subject, ruling
 2026-12-06), `attach` claims its MIRROR membership-event row, `move` claims ONE
