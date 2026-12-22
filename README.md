@@ -1,5 +1,5 @@
 # Qatena
-SQLite-based note storage for local AI agents, tailored to complex personal projects.
+SQLite-based note storage for local AI agents, tailored to the freeform needs of complex personal creative projects.
 
 ## What it is
 
