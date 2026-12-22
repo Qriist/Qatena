@@ -1096,9 +1096,10 @@ class SidecarDdl(unittest.TestCase):
         # as a verb-aware ordinal (NO FKs, the history-car rule); state
         # keeps its seeded-register ordinal (pass 1). history_ordinal is
         # the PK (1:1 with the claiming put row); the DDL carries the FK
-        # onto the states register; the PK carries NO FK onto history
-        # (the user-ruled asymmetry, 2026-12-18 -- correspondence by
-        # value, "yeah that's fine").
+        # onto the states register; the PK carries REFERENCES history
+        # like every sibling family table (added 2026-12-22 -- the
+        # 2026-12-18 ruling CORRECTED: "yeah that's fine" intended the
+        # FK to be ADDED; the original record took the negative read).
         cols = {r["name"]: r["type"] for r in self.conn.execute(
             "PRAGMA table_info(historical_open_items)")}
         self.assertEqual(
@@ -1120,7 +1121,7 @@ class SidecarDdl(unittest.TestCase):
         sql = self.conn.execute(
             "SELECT sql FROM sqlite_master WHERE type = 'table' "
             "AND name = 'historical_open_items'").fetchone()["sql"]
-        self.assertNotIn("REFERENCES history(", sql)
+        self.assertIn("REFERENCES history(history_ordinal)", sql)
         self.assertIn(
             "REFERENCES historical_open_item_states(open_item_state_ordinal)",
             sql)

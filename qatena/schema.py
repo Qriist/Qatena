@@ -729,7 +729,11 @@ LEFT JOIN historical_uuids e ON e.uuid_ordinal = f.extra_uuid_ordinal""",
     # truth; the delete's single identity-only row is the record --
     # ruled 2026-12-05). Rows mint NO history_refs mirror (the anchor
     # is a pointer, not a claim); the table sits outside the
-    # full-bijection subject set (the visit-1 precedent).
+    # full-bijection subject set (the visit-1 precedent). The PK
+    # carries REFERENCES history(history_ordinal) like every sibling
+    # family table (added 2026-12-22: the 2026-12-18 ruling "yeah
+    # that's fine" CORRECTED -- its intent was to ADD the FK; the
+    # original record took the negative read).
     # The nine content columns EXCEPT state ordinalized (content-
     # normalization walk 1, pass 5, ruled 2026-12-19): every row is the
     # COMPLETE POST-PUT SNAPSHOT of the live row, now normalized -- each
@@ -746,7 +750,7 @@ LEFT JOIN historical_uuids e ON e.uuid_ordinal = f.extra_uuid_ordinal""",
     # (the history-car rule). The view (vHistorical_open_items)
     # denormalizes all nine back to text.
     """CREATE TABLE IF NOT EXISTS historical_open_items (
-    history_ordinal INTEGER PRIMARY KEY,
+    history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
     write_uuid_ordinal INTEGER,
     open_item_name_ordinal      INTEGER,
     open_item_state_ordinal INTEGER REFERENCES historical_open_item_states(open_item_state_ordinal),
