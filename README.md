@@ -163,6 +163,7 @@ extensions:
   qatena:
     name: Qatena
     cmd: qatena
+    args: []
     enabled: true
     type: stdio
     timeout: 300
