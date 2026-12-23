@@ -473,6 +473,37 @@ def clear_waylaid(armory_dir, key):
         "WHERE vambrace_id = ?", (key,))
 
 
+def set_path(armory_dir, key, path):
+    """Relocate the row (move): path = ``path`` (an absolute location).
+    Returns a warning string on failure, never raises."""
+    return _simple_update(
+        armory_dir, key,
+        "UPDATE vambraces SET path = ? WHERE vambrace_id = ?", (path, key))
+
+
+def find_path_owner(armory_dir, path, exclude_key=None):
+    """The key of ANOTHER registry row already carrying ``path`` (the move
+    collision pre-check), or None. Read-only; a missing/corrupt registry
+    returns None (the registry path UNIQUE constraint is the backstop at
+    write time)."""
+    try:
+        conn = _connect_registry(armory_dir)
+    except (sqlite3.Error, OSError):
+        return None
+    row = None
+    try:
+        row = conn.execute(
+            "SELECT vambrace_id FROM vambraces WHERE path = ?",
+            (path,)).fetchone()
+    except sqlite3.Error:
+        row = None
+    finally:
+        conn.close()
+    if row is not None and row["vambrace_id"] != exclude_key:
+        return row["vambrace_id"]
+    return None
+
+
 def bump_dismantle_count(armory_dir, key, anomalous=False):
     """(count, warning): dismantle_count += 1, returning the new count.
     ``anomalous`` zeroes fail-closed instead: the tampered count is

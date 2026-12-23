@@ -200,7 +200,7 @@ class ServerSmoke(unittest.TestCase):
                         props["action"]["enum"],
                         ["equip", "inventory", "status", "saga", "acquire",
                          "register_autoexport", "deregister_autoexport",
-                         "furnish", "waylay", "recover", "dismantle"])
+                         "furnish", "waylay", "recover", "dismantle", "move"])
                     self.assertEqual(props.get("label", {}).get("type"), "string")
                     self.assertEqual(props.get("saga", {}).get("type"), "string")
                     # the path property serves BOTH meanings: acquire's

@@ -1318,6 +1318,153 @@ class Dismantle(Base):
             self.assertEqual(payload["error"]["code"], code, repr(args))
 
 
+class Move(Base):
+    """move (ruled 2026-12-23): relocates an existing vambrace's files
+    (main db + history sidecar) to a new absolute location -- or back to
+    the default via the 'armory' sentinel -- and updates the registry row.
+    Acts on BOTH populations. Closes the db first (SQLite drops the WAL of
+    its own accord) and REJECTS the move if -wal/-shm survive the close (the
+    db is open elsewhere). Moves ONLY main.db + sidecar.db (the WAL files
+    are never hand-moved). No history row. No-op on the current path."""
+
+    def move(self, key, **extra):
+        return self.call(dict({"action": "move", "vambrace": key}, **extra))
+
+    def sidecar_event_count(self, side_path):
+        conn = sqlite3.connect(side_path)
+        try:
+            return conn.execute("SELECT COUNT(*) FROM history").fetchone()[0]
+        finally:
+            conn.close()
+
+    def test_happy_path_moves_files_and_updates_row(self):
+        key = self.make(saga="The Forge")
+        elsewhere = tempfile.mkdtemp(prefix="qatena-move-")
+        self.addCleanup(shutil.rmtree, elsewhere, ignore_errors=True)
+        dest = os.path.join(elsewhere, "moved.db")
+        before_events = self.sidecar_event_count(self.sidecar_path(key))
+        payload, is_error = self.move(key, path=dest)
+        self.assertFalse(is_error, repr(payload))
+        self.assertEqual(payload, {"key": key,
+                                   "path": os.path.normpath(dest)})
+        # the file unit moved; the old location is empty
+        self.assertTrue(os.path.isfile(dest))
+        self.assertTrue(os.path.isfile(dest[:-3] + ".history.db"))
+        self.assertFalse(os.path.exists(self.live_path(key)))
+        self.assertFalse(os.path.exists(self.sidecar_path(key)))
+        # the registry row points at the new location
+        self.assertEqual(self.read_registry()[key]["path"],
+                         os.path.normpath(dest))
+        # NO history row minted: the sidecar event count is unchanged
+        self.assertEqual(
+            self.sidecar_event_count(dest[:-3] + ".history.db"),
+            before_events)
+
+    def test_sentinel_moves_back_to_default(self):
+        key = self.make()
+        elsewhere = tempfile.mkdtemp(prefix="qatena-move-")
+        self.addCleanup(shutil.rmtree, elsewhere, ignore_errors=True)
+        dest = os.path.join(elsewhere, "x.db")
+        self.assertFalse(self.move(key, path=dest)[1], "move out failed")
+        self.assertTrue(os.path.isfile(dest))
+        payload, is_error = self.move(key, path="armory")
+        self.assertFalse(is_error, repr(payload))
+        self.assertEqual(payload["path"], self.live_path(key))
+        self.assertTrue(os.path.isfile(self.live_path(key)))
+        self.assertFalse(os.path.exists(dest))
+        self.assertEqual(self.read_registry()[key]["path"],
+                         self.live_path(key))
+
+    def test_noop_on_current_path(self):
+        key = self.make()
+        payload, is_error = self.move(key, path=self.live_path(key))
+        self.assertFalse(is_error, repr(payload))
+        self.assertEqual(payload, {"key": key, "path": self.live_path(key)})
+        self.assertTrue(os.path.isfile(self.live_path(key)))
+
+    def test_waylaid_vambrace_can_move(self):
+        key = self.make()
+        self.waylaid(key)
+        elsewhere = tempfile.mkdtemp(prefix="qatena-move-")
+        self.addCleanup(shutil.rmtree, elsewhere, ignore_errors=True)
+        dest = os.path.join(elsewhere, "w.db")
+        payload, is_error = self.move(key, path=dest)
+        self.assertFalse(is_error, repr(payload))
+        self.assertTrue(os.path.isfile(dest))
+        row = self.read_registry()[key]
+        self.assertEqual(row["path"], os.path.normpath(dest))
+        self.assertRegex(row["waylaid"], ISO_RE)  # still waylaid
+
+    def test_wal_survival_rejects(self):
+        key = self.make()
+        elsewhere = tempfile.mkdtemp(prefix="qatena-move-")
+        self.addCleanup(shutil.rmtree, elsewhere, ignore_errors=True)
+        # hold an external writer open with a pending WAL
+        ext = sqlite3.connect(self.live_path(key))
+        self.addCleanup(ext.close)
+        ext.execute("PRAGMA journal_mode=WAL")
+        ext.execute("CREATE TABLE IF NOT EXISTS z(a)")
+        ext.execute("INSERT INTO z VALUES(1)")
+        ext.commit()
+        payload, is_error = self.move(key,
+                                      path=os.path.join(elsewhere, "x.db"))
+        self.assertTrue(is_error, repr(payload))
+        self.assertEqual(payload["error"]["code"], "db_error")
+        self.assertIn("WAL", payload["error"]["message"])
+        # the file did NOT move
+        self.assertTrue(os.path.isfile(self.live_path(key)))
+        self.assertFalse(os.path.exists(os.path.join(elsewhere, "x.db")))
+
+    def test_validation(self):
+        key = self.make()
+        elsewhere = tempfile.mkdtemp(prefix="qatena-move-")
+        self.addCleanup(shutil.rmtree, elsewhere, ignore_errors=True)
+        for args in (
+                {"path": "relative.db"},          # not absolute
+                {},                                # missing path
+                {"path": ""},                      # empty path
+                {"path": 42},                      # non-string
+                {"path": os.path.join(elsewhere, "no", "dir", "x.db")}):
+            payload, is_error = self.move(key, **args)
+            self.assertTrue(is_error, repr(args))
+            self.assertEqual(payload["error"]["code"], "validation_failed",
+                             repr(args))
+        # destination file already exists
+        occupied = os.path.join(elsewhere, "occupied.db")
+        with open(occupied, "w") as f:
+            f.write("x")
+        payload, is_error = self.move(key, path=occupied)
+        self.assertTrue(is_error, repr(payload))
+        self.assertEqual(payload["error"]["code"], "validation_failed")
+        self.assertIn("already exists", payload["error"]["message"])
+
+    def test_destination_owned_by_another_row(self):
+        # the registry pre-check catches a row that points at the dest even
+        # when the file is absent there (registry/disk disagreement)
+        key_a = self.make()
+        key_b = self.make()
+        b_path = self.live_path(key_b)
+        os.remove(b_path)  # b's file is gone but its row still points there
+        payload, is_error = self.move(key_a, path=b_path)
+        self.assertTrue(is_error, repr(payload))
+        self.assertEqual(payload["error"]["code"], "validation_failed")
+        self.assertIn("already belongs", payload["error"]["message"])
+
+    def test_unknown_and_malformed_keys(self):
+        for args, code in (
+                ({"vambrace": "not-a-uuid"}, "malformed_vambrace"),
+                ({"vambrace": ""}, "missing_vambrace")):
+            payload, is_error = self.call(
+                dict({"action": "move", "path": "armory"}, **args))
+            self.assertTrue(is_error, repr(args))
+            self.assertEqual(payload["error"]["code"], code, repr(args))
+        # a well-formed UUIDv7 that is not in the registry -> not_found
+        payload, is_error = self.call(
+            {"action": "move", "vambrace": new_uuid7(), "path": "armory"})
+        self.assertTrue(is_error, repr(payload))
+        self.assertEqual(payload["error"]["code"], "not_found")
+
+
 class LifecycleInventory(Base):
     """The inventory action reflects every lifecycle transition."""
 
