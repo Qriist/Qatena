@@ -16,20 +16,24 @@ call — with every invariant enforced server-side. Every call is routed by a **
 key (a vambrace's UUIDv7 identity) to its project's vambrace.
 
 The `vambrace` verb creates vambraces and runs their lifecycle: `inventory` (both
-populations), `saga` (the human-facing name), `furnish` (one-shot export; the `mythos`
-root snapshots the whole vambrace), `acquire` (import a snapshot as a new vambrace), and
-`waylay` / `recover` / `dismantle` (suspend in the server-controlled waylay dir; a
-three-step destroy) — the file location is the state.
+populations), `status` (the running server's version and armory dir), `saga` (the
+human-facing name), `furnish` (one-shot export; the `mythos` root snapshots the whole
+vambrace), `acquire` (import a snapshot as a new vambrace), `move` (relocate a vambrace's
+files), and `waylay` / `recover` / `dismantle` (suspend / resume / a three-step destroy —
+flag-only, recorded in the armory registry; nothing moves).
 
 ## One armory, many vambraces
 
 - Every project is its own **vambrace** — a single self-contained database file in one shared
   **armory** dir, addressed by a minted UUIDv7 key; every call lands on exactly that file.
+- The armory's bookkeeping is a small SQLite registry, `<armory>/armory.db`: identity, saga,
+  lifecycle flags, and file path — the record of which vambraces exist and where their files live.
 - Projects are born with `equip`, and a **saga** gives each one a human-facing name that
   travels with the file.
-- A project's lifecycle is a location, not a flag: **live** at the armory top, **waylaid**
-  (suspended — not routable, exports inert), or gone after `dismantle`.
-- A whole project moves as one file: `furnish` snapshots the entire vambrace (a **mythos**),
+- A project's lifecycle is a flag in the registry, not a location: **live**, **waylaid**
+  (suspended — not routable, exports inert), or gone after `dismantle`; `move` relocates a
+  vambrace's files without disturbing its lifecycle.
+- A whole project travels as one unit: `furnish` snapshots the entire vambrace (a **mythos**),
   and `acquire` imports that snapshot as a *new* vambrace — notes and links arrive intact.
 
 ## Malleable notes
@@ -42,12 +46,12 @@ three-step destroy) — the file location is the state.
   link travels with its note.
 - **Intentions** are views, not folders: a chain can belong to any number of them at once
   (including zero), and an intention any number of chains — overlapping is the design.
-- **Reblades** are typed cross-references between entities — the vault's link graph, followable
+- **Reblades** are typed cross-references between entities — the link graph, followable
   hop by hop; a new blade that names an existing entity links itself on arrival.
 
 ## Summoning
 
-- The point of the vault is in-scope context: an agent summons the slice it needs — one note or
+- The point of the system is in-scope context: an agent summons the slice it needs — one note or
   bullet by address, a filtered population, or every place a phrase appears — not the whole
   project.
 - Retrieval runs three ways: **precise** (fetch any entity by its UUID with `get`), **browsed**
@@ -77,7 +81,7 @@ three-step destroy) — the file location is the state.
 ## Furnish and autoexport
 
 - Any part of the project — an intention, a single note, or one bullet — renders to a file on
-  demand with `furnish`: one call, one file, the vault untouched, and you choose which layer
+  demand with `furnish`: one call, one file, the vambrace untouched, and you choose which layer
   of the link graph travels with it. The whole vambrace renders as a **mythos** snapshot —
   the shape `acquire` imports.
 - `register_autoexport` makes a render live: it re-lands exactly when the stack changes and
@@ -100,33 +104,44 @@ three-step destroy) — the file location is the state.
 - The human-driven open-items space is one item per call: a nameless write can never mint a
   new item, and a repeated name returns the existing one instead of duplicating it.
 - Destructive paths carry escape hatches: a live vambrace cannot be dismantled directly — it
-  must be waylaid first, and waylaying requires a complete **mythos** snapshot before
-  anything moves; the dismantle itself runs three escalating steps, each naming `recover` as
-  the way back; and uncertainty never destroys — a corrupt ledger defers the destroy, it
-  doesn't take the chance.
+  must be waylaid first, and waylaying requires a complete **mythos** snapshot, emitted and
+  verified before the flag is set; the dismantle itself runs three escalating steps, each
+  naming `recover` as the way back; and uncertainty never destroys — a missing or unreadable
+  registry defers the destroy, it doesn't take the chance.
 
 ## Repo layout
 
 - `qatena/` — the package: `server.py` (stdio MCP loop + the 22 tool definitions),
   `verbs.py` (the 21 routed verbs), `schema.py` (DDL + seeded registers), `autolink.py`
   (auto-linking), `db.py` (connection + timestamp helpers), `armory.py` (the armory
-  ledger, inventory, and saga management), `snapshot.py` (the mythos whole-vambrace
-  snapshot codec), `autoexport.py` (register rendering + the child process), `uuid7.py`,
-  `__main__.py`.
+  registry `<armory>/armory.db`: inventory, saga, lifecycle flags, and file paths),
+  `snapshot.py` (the mythos whole-vambrace snapshot codec), `autoexport.py` (register
+  rendering + the child process), `uuid7.py`, `__main__.py`.
+- `pyproject.toml` — packaging: setuptools flat layout, the `qatena` console script,
+  dynamic version from `qatena.__version__`.
 - `tests/` — stdlib `unittest` suite (no third-party dependencies).
 - `SPEC.md` — the contract: conventions, DDL, the 22 tool schemas, error codes.
   `DESIGN.md` — the settled design it implements. `AGENTS.md` — local agent orientation
   (gitignored).
 
+## Installing
+
+```
+pip install git+https://github.com/Qriist/Qatena.git@master
+```
+
+(or `pip install .` from a checkout). The install puts the `qatena` console script on PATH.
+
 ## Running the server
 
 ```
-python -m qatena
+qatena
 ```
 
-The armory dir comes from the `QATENA_ARMORY` environment variable (default `./.qatena`);
-the directory is auto-created at start, and each vambrace is a file `<key>.db` inside it,
-created by the `vambrace` verb. The server speaks newline-delimited JSON-RPC 2.0 (MCP) on stdin/stdout until
+(or `python -m qatena`). The armory dir defaults to `%LOCALAPPDATA%\Qatena` (falling back to
+`./.qatena` when `LOCALAPPDATA` is unset) and `QATENA_ARMORY` overrides it; the directory is
+auto-created at start, and each vambrace is a file `<key>.db` inside it (relocatable with the
+`move` action), created by the `vambrace` verb. The server speaks newline-delimited JSON-RPC 2.0 (MCP) on stdin/stdout until
 stdin closes; all diagnostics go to stderr, never stdout.
 
 ## Running the tests
@@ -141,21 +156,21 @@ Stdlib only — no pytest, no new dependencies.
 
 ## Using it in goose
 
-Add to `~/.config/goose/config.yaml`:
+Add to the goose config (`~/.config/goose/config.yaml`):
 
 ```yaml
 extensions:
   qatena:
     name: Qatena
-    cmd: python
-    args: ["-m", "qatena"]
+    cmd: qatena
     enabled: true
-    envs:
-      PYTHONPATH: "F:/Projects/Qatena"
-      QATENA_ARMORY: "F:/Projects/Qatena/.qatena"
     type: stdio
     timeout: 300
 ```
+
+The console script carries the entry point; no environment variables are needed.
+`QATENA_ARMORY` remains available as an optional override when the armory should live
+somewhere other than the default.
 
 ## Write surface
 

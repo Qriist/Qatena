@@ -12,7 +12,8 @@ schema (SPEC §2, §3.17) and against the behavior contract (SPEC §3.1–§3.22
 
 ## The two files
 
-Every vambrace is two SQLite files in the armory dir:
+Every vambrace is two SQLite files (in the armory dir by default; the `move` action
+relocates the pair — the registry row's `path` is the record of location):
 
 - **the main db** (`<key>.db`) — the live data: entities, links, ordering, registers,
   the autoexport register, the deflected-write cache, and `history_refs` (the timeline's
@@ -66,7 +67,7 @@ FILE, never a database row).
 
 ## `vambrace` — the armory verb
 
-Ten actions. The armory actions act on FILES and the ledger (`armory.json`), not on
+Twelve actions. The armory actions act on FILES and the registry (`<armory>/armory.db`), not on
 vambrace contents — most mint no history rows at all.
 
 ### `equip` — create a vambrace
@@ -84,7 +85,7 @@ optionally names the vambrace.
 | `<key>.db` | the file, bootstrapped: empty entity tables, seeded registers, empty `autoexport_registers` / `deflected_writes` | always |
 | `<key>.history.db` | the sidecar, bootstrapped with its seeded registers | always |
 | `<key>.db` `meta` | the `saga` row (key `saga`, the given name) | when a saga is supplied |
-| `armory.json` | the ledger entry (a failed ledger mirror never fails the equip — the db is truth) | always |
+| `armory.db` | the registry row (inserted AFTER the birth tx; a failed registry insert deletes the fresh files — a failed saga MIRROR never fails the equip, the db is truth) | always |
 
 **History writes**
 
@@ -110,7 +111,7 @@ values. The source's own timeline is NOT imported: the mythos carries no history
 | `<newkey>.db` | the new file, bootstrapped; then the imported entities: `chains`, `blades`, `blade_order`, `intentions`, `chain_intention_map`, `open_items`, `rulings`, `reblades` — every imported uuid registered in `uuids`. Ruling parentage arrives as its `ruled-at` reblade rows (the snapshot carries no `ruling_order` — the ordering axis rebuilds as the ruling verbs touch the imported rulings) | always |
 | registers | `reblade_kinds` / `open_item_states` / `ruling_states` upserted from the imported rows (an import extends a register; it never fails on an unknown value) | per imported value |
 | `meta` | the effective saga (supplied > file-carried > none) | when any |
-| `armory.json` | the ledger entry | always |
+| `armory.db` | the registry row (the DEFAULT path — acquire's `path` argument is the source file; inserted after the import tx) | always |
 
 **History writes**
 
@@ -131,7 +132,7 @@ change writes; a saga can never be cleared (`null` / `""` are rejected).
 | where | what lands | when |
 |---|---|---|
 | `meta` | the `saga` row set / changed (case-insensitive conflict-checked against the other known sags first) | when the label is supplied and differs |
-| `armory.json` | the ledger mirror (display cache; a failed mirror warns, never fails) | on a set/change |
+| `armory.db` | the registry mirror (the db is truth; a failed mirror warns, never fails) | on a set/change |
 
 **History writes**
 
@@ -143,8 +144,16 @@ change writes; a saga can never be cleared (`null` / `""` are rejected).
 
 ### `inventory` — list the armory
 
-A read: scans the armory dir, reports live + waylaid vambraces. Mints nothing. (A
-corrupt ledger is rebuilt from the dbs as a side effect of the read — ledger file only.)
+A read: registry-driven — reports live + waylaid vambraces from `<armory>/armory.db` (no
+directory scan; strays are invisible). Mints nothing. (A missing/corrupt registry triggers a
+fail-closed best-effort rebuild — the armory TOP LEVEL only: `<uuidv7>.db` files, each db's meta
+saga, default paths; the waylay flags and dismantle counts strand on rebuild, accepted exposure —
+and the response flags `registry_rebuilt`.)
+
+### `status` — server-status window
+
+A read: returns `{version, armory_dir}` — the running server's version and the resolved armory
+dir. Mints nothing, touches no files.
 
 ### `furnish` — one-shot export
 
@@ -168,15 +177,28 @@ user files. EMPTY write, like registration: no history row.
 
 ### `waylay` / `recover` / `dismantle` — the lifecycle
 
-These act on the FILE LOCATION, which is the state — no state column exists anywhere.
+These are FLAG-ONLY in the registry (`<armory>/armory.db`) — the file never moves.
 
 | action | what happens | db rows |
 |---|---|---|
-| `waylay` | writes the required inline `mythos` snapshot to `emit_path` (verified non-empty), THEN moves `<key>.db` (+ sidecar) to the waylay dir; the ledger records the waylay | none — the files move, they are not written |
-| `recover` | moves the db back to the armory top; the ledger's dismantle count resets | none |
-| `dismantle` | requests 1–2 only WARN (nothing is destroyed); request 3 deletes the waylaid db + sidecar and drops the ledger entries. Registered export files on disk are orphaned, never deleted | none — the files die |
+| `waylay` | writes the required inline `mythos` snapshot to `emit_path` (verified non-empty), THEN flags the registry row waylaid (the dismantle count resets to 0 — a fresh suspension); NO file movement | none — the db is never written |
+| `recover` | clears the registry row's waylaid flag; the dismantle count resets (NO file movement) | none |
+| `dismantle` | requests 1–2 only WARN (nothing is destroyed; the count bumps); request 3 deletes the registry row ALWAYS, and the vambrace files (the main db + sidecar, each with its `-wal`/`-shm`) only when the row's path is inside the armory folder — a relocated vambrace keeps its files as intentional orphans. Registered export files on disk are orphaned, never deleted | none — the files die |
 
 No history rows from any of the three: a vambrace's timeline ends with its file.
+
+### `move` — relocate a vambrace
+
+Key-bearing, acts on BOTH populations (live and waylaid — the lifecycle is flag-only, so
+relocating disturbs no state). Moves the file pair (the main db + the sidecar; WAL files are
+never hand-moved) to a new location and updates the registry row's `path`. `path` = the
+sentinel `armory` (move back to the default) or an absolute destination (parent must exist,
+destination must be free). The db is closed first (open-and-close forces the WAL checkpoint);
+the move is REJECTED with `db_error` if any `-wal`/`-shm` survive the close (the db is open
+elsewhere). If the registry row update fails after the files moved, the files are moved back
+best-effort; a failed move-back surfaces as a `registry_warning` naming the STRANDED state.
+Moving to the current path is a true no-op. No db rows, no history rows — the registry + the
+file location are armory-level state, outside the history layer.
 
 ---
 

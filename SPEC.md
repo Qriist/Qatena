@@ -160,9 +160,11 @@ to drive the timeline at all — the system's own footprint.
 
 ### 1.9 Vambrace routing (multi-vambrace)
 
-- Every entity lives in a **vambrace** — one Qatena database file. The armory dir comes from the
-  `QATENA_ARMORY` environment variable (default `./.qatena`); the server creates it at startup.
-  A vambrace file is `<armory_dir>/<key>.db`.
+- Every entity lives in a **vambrace** — one Qatena database file. The armory dir defaults to
+  `%LOCALAPPDATA%\Qatena` (falling back to `./.qatena` when `LOCALAPPDATA` is unset);
+  `QATENA_ARMORY` is an optional override; the server creates it at startup.
+  A vambrace file is `<armory_dir>/<key>.db` by default (the `move` action relocates the file
+  pair; the registry row's `path` is the record of location, §3.18).
 - A vambrace is created only by the `vambrace` verb (§3.18), on two paths: `action: "equip"`
   mints a UUIDv7, instantiates `<key>.db` fresh and empty, bootstraps its schema, and returns
   exactly `{"vambrace": "<UUIDv7>"}`; `action: "acquire"` imports a mythos snapshot (a
@@ -175,12 +177,11 @@ to drive the timeline at all — the system's own footprint.
 - **Fail closed; no default vambrace, ever.** Missing key → `missing_vambrace`; malformed key →
   `malformed_vambrace`; well-formed key with no file in the armory dir → `unknown_vambrace`.
   The server never silently creates a vambrace or falls back to another.
-- Routing state is the files themselves — a scan / existence check in the armory dir. No in-memory
+- Routing state is the files themselves — an existence check in the armory dir. No in-memory
   registry: routing survives server restart. Each call opens a fresh connection to its vambrace.
-  There are two locations: the armory top level (`<armory>/<key>.db`, LIVE — routable) and the
-  `<armory>/waylay/` subdir (`<armory>/waylay/<key>.db`, WAYLAID — suspended: not routable by
-  routed verbs, exports inert; managed by the key-bearing `waylay` / `recover` / `dismantle`
-  actions, §3.18). No state column anywhere — the location IS the state.
+  The lifecycle state is NOT the file location — the `<armory>/waylay/` subdir is RETIRED: the
+  waylaid flag lives in the armory registry's row (`<armory>/armory.db`, §3.18), set by the
+  key-bearing `waylay` / `recover` / `dismantle` actions; the file never moves.
 - `QATENA_DB` (the old single-database env var, default `./.qatena/qatena.db`) is **retired** —
   replaced by `QATENA_ARMORY`.
 
@@ -386,14 +387,15 @@ JOIN uuids d ON d.uuid_ordinal = r.dst_uuid_ordinal;
 
 ```sql
 CREATE TABLE IF NOT EXISTS meta (
-  k TEXT PRIMARY KEY,   -- armory-level key (k='saga' = the human-facing name; the in-db copy is the source of truth, the armory ledger is a display cache)
+  k TEXT PRIMARY KEY,   -- armory-level key (k='saga' = the human-facing name; the in-db copy is the source of truth, the armory registry mirrors it)
   v TEXT NOT NULL
 )
 ```
 
 In `schema.STATEMENTS`, so `schema.bootstrap` (idempotent, runs on every routed open) applies it to
 whatever db files are present — no separate migration code. v1 has exactly one key: `k='saga'`. The in-db copy
-is the source of truth; the armory ledger is a display cache (§3.18).
+is the source of truth; the armory registry mirrors it and is the record of the vambrace's LOCATION + the
+saga-conflict ground truth (§3.18).
 
 ### Non-core (creative-project tracking)
 
@@ -2698,7 +2700,7 @@ this clause is the live shape.
 
 **Timeline access.** The timeline stays system-minted (§1.5): `history`'s
 trace is the deepened per-entity read; `list` (space `log` — the legacy name
-for the write timeline) stays the vault-wide view: one entry per REQUEST, keyed
+for the write timeline) stays the vambrace-wide view: one entry per REQUEST, keyed
 by the request's `write_id` (a UUIDv7; entries carry `write_id` · `ops` ·
 `created` · `events`), filters `uuid` (the request touched that entity, via
 `history_refs`) / `since` / `until` (a zero-event request occupies no entry —
@@ -2741,51 +2743,56 @@ the tool surface stays 22.
 ### 3.18 `vambrace`
 
 Create and route vambraces. `action: "equip"` mints a UUIDv7, instantiates an empty Qatena database
-file named `<UUIDv7>.db` in the armory dir, bootstraps its schema, and returns exactly
-`{"vambrace": "<UUIDv7>"}` — that UUIDv7 is the vambrace's key, the required `vambrace`
+file named `<UUIDv7>.db` in the armory dir (or at an optional absolute `path` — the user's VCS
+location; the path is NOT recorded in the vambrace's history), bootstraps its schema, and returns
+exactly `{"vambrace": "<UUIDv7>"}` — that UUIDv7 is the vambrace's key, the required `vambrace`
 argument of every other verb. `equip` takes an optional `saga` (the human-facing name,
-conflict-checked case-insensitively against the known sags before anything is minted;
+conflict-checked case-insensitively against the registry's known sags before anything is minted;
 omitted = no saga).
 
-Ten actions, in enum order: `equip`, `inventory`, `saga`, `acquire`, `register_autoexport`,
-`deregister_autoexport`, `furnish`, `waylay`, `recover`, `dismantle`. Any other action fails
-with `unsupported_action`. Three are **key-less**: `equip` (mint a new one), `inventory`
-(list both populations), and `acquire` (import a mythos snapshot as a new one). The other
-seven are **key-bearing**: alongside `action` they take the vambrace's key as the `vambrace`
+Twelve actions, in enum order: `equip`, `inventory`, `status`, `saga`, `acquire`,
+`register_autoexport`, `deregister_autoexport`, `furnish`, `waylay`, `recover`, `dismantle`,
+`move`. Any other action fails with `unsupported_action`. Four are **key-less**: `equip` (mint a
+new one), `inventory` (list both populations), `status` (the server-status window:
+`{version, armory_dir}`), and `acquire` (import a mythos snapshot as a new one). The other
+eight are **key-bearing**: alongside `action` they take the vambrace's key as the `vambrace`
 argument, validated fail-closed exactly like a routed verb (§1.9 — `missing_vambrace` /
 `malformed_vambrace` / `unknown_vambrace`), plus the fields below.
 
-The lifecycle actions manage the file **location**, and the location IS the state (§1.9):
-live at the armory top (`<armory>/<key>.db`), waylaid in `<armory>/waylay/<key>.db>` —
-`saga` accepts a live or waylaid key, `waylay` takes live keys only, `recover` / `dismantle`
-take waylaid keys only, and `register_autoexport` / `deregister_autoexport` / `furnish` take
-live keys only (the routed-verb validation). Armory-level actions mint **no `history` rows** —
-the armory ledger and the responses are their record; the exceptions are the
+The lifecycle actions (`waylay` / `recover` / `dismantle`) are **flag-only** in the armory
+registry (§1.9): the file never moves; the registry row carries the waylaid flag. `saga` accepts a
+live or waylaid key, `waylay` takes live keys only, `recover` / `dismantle` take waylaid keys
+only, `move` acts on BOTH populations, and `register_autoexport` / `deregister_autoexport` /
+`furnish` take live keys only (the routed-verb validation). Armory-level actions mint **no
+`history` rows** — the armory registry and the responses are their record; the exceptions are the
 birth frames (`equip` / `acquire` — the birth event + the genesis row, one
 `write_id`, §3.17) and `saga` set/change (one row under the vambrace's own key
 — the saga is state, §3.17).
 
-`inventory` (key-less, no parameters): both populations — live and waylaid. Live entries
+`inventory` (key-less, no parameters): both populations — live and waylaid, **registry-driven**
+(no directory scan; strays are invisible). Live entries
 `{key, saga, size_bytes, modified}`; waylaid entries add `waylaid_at`, `dismantle_requests` (the
-count), and `dismantles_until_destroy` (3 − the count). Strays (`armory.json`, non-key-shaped `.db`
-names, WAL sidecars, other files) skipped silently. Sagas come from the ledger (a display cache); a
-missing or corrupt ledger REBUILDS the sagas from the dbs (the db is truth), zeroes the waylay
-counts (fail-closed), rewrites the ledger, and flags `ledger_rebuilt: true`. Response:
-`{"live": [...], "waylaid": [...]}` + `ledger_rebuilt?`.
+count), and `dismantles_until_destroy` (3 − the count). `size` / `modified` read from the file at
+the row's path. A missing or corrupt registry is fail-closed: empty + warning + a best-effort
+REBUILD (the armory TOP LEVEL only — `<uuidv7>.db` files, each db's meta saga, default paths;
+rebuilt rows carry the waylay flag NULL and count 0 — the waylay flags and dismantle counts strand
+on rebuild, accepted exposure), and flags `registry_rebuilt: true`; a failed registry write rides
+`registry_warning`. Response:
+`{"live": [...], "waylaid": [...]}` + `registry_rebuilt?` + `registry_warning?`.
 
 `saga` (key-bearing; live or waylaid; unknown key → `not_found`, not `unknown_vambrace`): `label`
 presence-masked — omitted = no-change (a READ, not a write: returns the current value, no
 `write_id`), `null` or `""` is rejected `validation_failed` (a saga can NEVER be cleared — a
 saga existing at all implies a human who cared to set it), a non-empty name = set/change. The
 set path runs a case-insensitive conflict check against the OTHER known sags (self excluded,
-live + waylaid; the dbs are truth, not the ledger); a conflict rejects `duplicate_name` naming
+live + waylaid — the registry IS the conflict ground truth); a conflict rejects `duplicate_name` naming
 the offending key.
 
 One small RW tx on the db (upsert the meta `saga` row + the `history` row
 under the vambrace's own key — field `saga`, NULL→name on first set, name→name' on change,
-§3.17), then the ledger mirror. A label equal to the current value is a ZERO-EVENT write
+§3.17), then the registry mirror. A label equal to the current value is a ZERO-EVENT write
 (the `write_id` is minted but unrecorded). Response: `{"key", "saga": <effective>}` +
-`write_id` when `label` was supplied + `ledger_warning?`.
+`write_id` when `label` was supplied + `registry_warning?`.
 
 `acquire` (key-less; import): REQUIRED `path` (non-empty source file path) + `format`
 (`md`|`csv`|`json`|`ndjson` — the same codec as `furnish`). Strictly ordered, pre-mint pipeline:
@@ -2819,9 +2826,10 @@ the timeline (the first `saga` set mints the first `saga` row).
 
 A failed import removes
 the new `<key>.db` + sidecars (zero file litter) → `validation_failed` or `db_error`;
-then a best-effort ledger mirror (failure → `ledger_warning`; never fails the action —
-the in-db saga is truth). Response:
-`{"key", "saga"?, "imported": {chains, blades, reblades, intentions, open_items, rulings — each a count}, "write_id"}` + `ledger_warning?`.
+then the registry row (the DEFAULT path — acquire's `path` argument is the SOURCE file and is
+never repurposed as a destination) and a best-effort saga mirror (failure → `registry_warning`;
+never fails the action — the in-db saga is truth). Response:
+`{"key", "saga"?, "imported": {chains, blades, reblades, intentions, open_items, rulings — each a count}, "write_id"}` + `registry_warning?`.
 
 **Autoexport.** A register names a *stack* — root + descendants, over intention → chain → blade
 only — and a destination file + format:
@@ -2963,76 +2971,99 @@ never reused. Any db file lacking the column gets it added by `schema.bootstrap`
 on next open, with default `out`, idempotently.
 
 **Waylay lifecycle.** The `waylay` / `recover` / `dismantle` actions suspend and end a
-vambrace. They act on the file location, which IS the state (§1.9), and mint no `history` rows.
+vambrace. They are **flag-only** in the armory registry (§1.9) — the file never moves — and
+mint no `history` rows.
 
 `waylay` (key-bearing, **live keys only**): suspends the vambrace. REQUIRED `emit_path`
 (non-empty, parent directory must exist) + `emit_format` (`md`|`csv`|`json`|`ndjson`) — an
 inline whole-vambrace snapshot (root = `'mythos'`) lands at `emit_path` and is verified
-**non-empty**, and only then does the db move to the server-controlled waylay dir
-(`<armory>/waylay/<key>.db`; `os.replace` — this move alone creates the dir).
-All-or-nothing against the armory: any rejection before the move leaves the live file
-untouched (a successful snapshot may remain on disk — a valid snapshot, kept; the server
+**non-empty**, and only then does the registry row get flagged waylaid
+(`waylaid = <iso timestamp>`; `dismantle_count` resets to 0 — a fresh suspension) —
+**NO file movement**.
+All-or-nothing against the armory: any rejection before the flag leaves the row untouched
+(a successful snapshot may remain on disk — a valid snapshot, kept; the server
 never deletes user files). A waylaid key → `validation_failed` (already waylaid: `recover`
-it or continue with `dismantle`); no live or waylaid file → `not_found`. The ledger records
-`waylays[key] = {waylaid_at, dismantle_requests: []}` — a failed mirror never fails the
-action (the file location is truth; `ledger_warning`). The suspended autoexport register
-count is **info, not rejection**: the registers ride with the file, inert while waylaid,
+it or continue with `dismantle`); no live or waylaid vambrace → `not_found`. A failed
+registry write never fails the action (the registry row is the record;
+`registry_warning`). The suspended autoexport register
+count is **info, not rejection**: the registers ride with the vambrace, inert while waylaid,
 resuming on the next relevant write after `recover` (deregistering requires `recover`
 first — it is a routed action). Response: `{key, waylaid: true, export: {path, bytes},
-suspended_autoexport_registers}` + `note?` (when registers) + `ledger_warning?`.
+suspended_autoexport_registers}` + `note?` (when registers) + `registry_warning?`.
 
-`recover` (key-bearing, **waylaid keys only**): moves the db back from the waylay dir to
-the armory top level (`os.replace`; the armory location must be unoccupied — refusing to
-overwrite). The ledger deletes `waylays[key]`: the dismantle count **RESETS** (the intent
-chain broke; a later re-waylay starts fresh at 0). A missing ledger entry never blocks the
-move — the file location is truth. No `history` row minted. The autoexport register count is info:
-the registers ride back, exports resume on the next relevant write. No waylaid db for the
+`recover` (key-bearing, **waylaid keys only**): clears the registry row's waylay flag:
+the dismantle count **RESETS** (the intent
+chain broke; a later re-waylay starts fresh at 0) — **NO file movement**. No `history` row
+minted. The autoexport register count is info:
+the registers ride back, exports resume on the next relevant write. No waylaid vambrace for the
 key → `not_found` (waylay a live key first). Response: `{key, recovered: true,
-count_reset}` + `note?` (when registers) + `ledger_warning?`.
+count_reset}` + `note?` (when registers) + `registry_warning?`.
 
 `dismantle` (key-bearing, **waylaid keys only**): ends a waylaid vambrace. A **live** key is
 rejected `validation_failed` — waylay it first. Requests 1-2 **succeed** (not errors) with
 escalating warnings naming the saga (or the key), what the next request does, and
-`recover` as the escape hatch; nothing is destroyed. Request 3 destroys: the waylaid db is
-deleted and the ledger loses `waylays[key]` + `sagas[key]` (a ghost saga would reject
-future `acquire`s of the same name); registered emit files on disk are orphaned — the
-server never deletes them. The request count N reads `waylays[key].dismantle_requests`
-strictly (a list of non-empty ISO timestamps): any malformed shape, and a tampered list of
-3 or more entries, zero out **fail-closed** — uncertainty never destroys, it only delays;
-a tampered count is surfaced as `ledger_warning`. Responses: requests 1-2 →
-`{key, dismantled: false, request, of: 3, warning}`; request 3 → `{key, dismantled:
-true}` — each + `ledger_warning?`.
+`recover` as the escape hatch; nothing is destroyed (`dismantle_count` increments).
+Request 3 destroys: the registry row is deleted **ALWAYS**, and the vambrace files are
+deleted only when the row's path is **inside** the armory folder — a relocated vambrace
+(path outside the armory) keeps its files as intentional orphans (ruled). Deletion covers
+the whole file unit: the main db + its `-wal`/`-shm` + the sidecar + the sidecar's
+`-wal`/`-shm` (absent is fine). Registered emit files on disk are orphaned — the
+server never deletes them. The request count reads the row's `dismantle_count`
+strictly: an anomalous count (not an int in 0..2) zeroes **fail-closed** — uncertainty never
+destroys, it only delays; a tampered count is surfaced as `registry_warning`. Responses:
+requests 1-2 → `{key, dismantled: false, request, of: 3, warning}`; request 3 → `{key,
+dismantled: true}` — each + `registry_warning?`.
 
-**Armory ledger (contract).** `<armory>/armory.json` is a deliberately non-hidden,
-human-facing, server-managed file, written atomically (temp file + `os.replace`, `sort_keys`,
-indented — a crash never leaves a torn ledger). Shape:
-`{"sagas": {key: saga}, "waylays": {key: {waylaid_at, dismantle_requests: [iso]}}}`. The
-sagas map is a **display cache** — derivable from the dbs (each db's `meta 'saga'` row is
-the source of truth, and the conflict checks never consult the ledger). The waylays
-bookkeeping is deliberately **not** derivable — kept out of the candidate db so a corrupt
-or vanished candidate cannot fake its own dismantle count. Fail-closed: a missing or
-corrupt ledger never blocks an action; count uncertainty never destroys, it only delays.
-`inventory` is the only action that rebuilds it: a missing/corrupt ledger rebuilds the
-sagas from the dbs, zeroes the waylay counts, rewrites the ledger, and flags
-`ledger_rebuilt` (a fresh empty armory stays file-free). A failed mirror never fails the
-action — the in-db saga stays truth, and the response carries `ledger_warning`.
+`status` (key-less, no parameters): a window into server status — returns
+`{version, armory_dir}`: the running server's version and the resolved armory dir.
+Read-only; mints nothing.
+
+`move` (key-bearing, **live AND waylaid keys** — the lifecycle is flag-only, so
+relocating disturbs no state): relocates the vambrace's files (the main db + the history
+sidecar) and updates the registry row's `path`. `path` is either the literal sentinel
+`'armory'` (move back to the default `<armory>/<key>.db`) or an absolute destination
+(parent must exist; the destination must be free — no file there, no other registry row).
+Sequence: validate → the db is closed first (open-and-close forces the WAL checkpoint, so
+SQLite drops `-wal`/`-shm` of its own accord) → the move is REJECTED with `db_error` if any
+`-wal`/`-shm` survive the close (the db is open elsewhere) → move ONLY main.db + sidecar.db
+(the WAL files are never hand-moved) → update the registry row. If the row update fails
+after the files moved, the files are moved back best-effort; a failed move-back surfaces as
+a `registry_warning` naming the STRANDED state — never a silent split-brain. NO `history`
+row is minted (registry + file location are armory-level state, outside the history layer).
+Moving to the current path is a true no-op. Response: `{key, path}`.
+
+**Armory registry (contract).** `<armory>/armory.db` is the armory's SQLite registry — the
+record of every vambrace's LOCATION and lifecycle state. Shape:
+`vambraces (vambrace_id TEXT PRIMARY KEY, saga TEXT, waylaid TEXT NULL = live / ISO timestamp,
+dismantle_count INTEGER NOT NULL DEFAULT 0, path TEXT NOT NULL UNIQUE)` + a unique index on
+`lower(saga)` (the case-insensitive saga-conflict semantics; multiple NULL sagas are legal). The
+registry is the record of **location** — each row's absolute `path` is where the vambrace's main
+db lives (a relocated vambrace's row points outside the armory) — and the **saga-conflict ground
+truth** (the conflict checks consult the registry, every row counting); the in-db `meta 'saga'`
+row remains the in-db source of truth (the registry mirrors it). The registry db is created on
+first write, never on a read. Fail-closed: a missing or corrupt registry never blocks an action —
+empty + warning + a best-effort rebuild (the armory TOP LEVEL only: `<uuidv7>.db` files, each
+db's meta saga, default paths; the waylay flags and dismantle counts strand on rebuild —
+accepted exposure); count uncertainty never destroys, it only delays. `inventory` is
+registry-driven (no stray-file scan; strays are invisible). A failed registry write never fails
+the action — the response carries `registry_warning`.
 
 ```json
 {
   "name": "vambrace",
-  "description": "Armory control. action=equip mints a UUIDv7, instantiates an empty Qatena database file named <UUIDv7>.db in the armory dir, bootstraps its schema, and returns exactly {\"vambrace\": \"<UUIDv7>\"} — the vambrace's key, required on every other verb's call; it takes an optional 'saga' (the human-facing name), conflict-checked case-insensitively against the known sags before anything is minted. inventory is key-less with no parameters: both populations (live and waylaid) with saga, size, mtime, and the waylay dismantle counts. saga is key-bearing (live or waylaid keys; an unknown key is not_found): 'label' is presence-masked — omitted = no-change, a non-empty name = set/change; null or \"\" is rejected (validation_failed) - a saga can never be cleared. A supplied label that changes the stored saga mints one field-`saga` event under the vambrace's own key (NULL->name on first set, name->name' on change), carrying the write id in the response; a label equal to the current value is a zero-event write (the id is minted but unrecorded); an omitted label is not a write. acquire is key-less: REQUIRED 'path' (an existing readable file) + 'format' (md|csv|json|ndjson) import a whole-vambrace snapshot as a NEW vambrace - the mythos shape is required (stack-shaped files are rejected), entity UUIDs are preserved verbatim (reblades and the graph land intact; the source's timeline is NOT imported — the mythos carries no history layer), value registers are upserted from the imported rows, the birth frame is minted (the birth event under the new key + the genesis row, one write_id, riding the import's one spanning tx), and the effective saga (supplied > file-carried > none) conflict-checks before the mint. register_autoexport, deregister_autoexport, and furnish are key-bearing vambrace actions: alongside 'action' they take the vambrace's key as the 'vambrace' argument (validated fail-closed exactly like every routed verb — missing_vambrace / malformed_vambrace / unknown_vambrace), plus 'root' and 'emit_path', and 'emit_format' for register and furnish. register and deregister mint NO timeline event (ruled 2026-12-04: out of history tracking — not relevant to rebuilding a vambrace, and a replay would harm the user-facing tracking of desired exports; the autoexport_registers row is the record); a same-path format/fidelity replace, a sig-gated re-export, and furnish likewise mint no event. furnish is one-shot: root = a live intention/chain/blade uuid exports that stack to emit_path immediately; root = the literal 'mythos' snapshots the whole vambrace (all six spaces + meta). Both are read-only against the vambrace (no register row, no timeline row, no stored signature). The lifecycle actions manage the file location, which IS the state: waylay is key-bearing, live keys only, with REQUIRED emit_path + emit_format — an inline whole-vambrace snapshot (root = 'mythos') to emit_path, verified non-empty, before the db moves to the server-controlled waylay dir; recover is key-bearing, waylaid keys only — moves the file back and resets the dismantle count; dismantle is key-bearing, waylaid keys only — requests 1-2 warn (dismantled: false) and request 3 destroys (a live key is rejected with 'waylay first'). equip and acquire each mint the birth frame (the birth event + the genesis row, one write_id, one spanning tx). The saga set/change joins the timeline (SPEC 3.17); the other armory actions (incl. register/deregister) mint nothing. See SPEC 3.18.",
+  "description": "Armory control. action=equip mints a UUIDv7, instantiates an empty Qatena database file named <UUIDv7>.db in the armory dir (or at an optional absolute 'path' — the user's VCS location; default <armory>/<key>.db; the path is NOT recorded in the vambrace's history), bootstraps its schema, and returns exactly {\"vambrace\": \"<UUIDv7>\"} — the vambrace's key, required on every other verb's call; it takes an optional 'saga' (the human-facing name), conflict-checked case-insensitively against the known sags before anything is minted. inventory is key-less with no parameters: both populations (live and waylaid) with saga, size, mtime, and the waylay dismantle counts. status is key-less with no parameters: returns {version, armory_dir} — the running server's version and the resolved armory dir, a window into server status; read-only, mints nothing. saga is key-bearing (live or waylaid keys; an unknown key is not_found): 'label' is presence-masked — omitted = no-change, a non-empty name = set/change; null or \"\" is rejected (validation_failed) - a saga can never be cleared. A supplied label that changes the stored saga mints one field-`saga` event under the vambrace's own key (NULL->name on first set, name->name' on change), carrying the write id in the response; a label equal to the current value is a zero-event write (the id is minted but unrecorded); an omitted label is not a write. acquire is key-less: REQUIRED 'path' (an existing readable file) + 'format' (md|csv|json|ndjson) import a whole-vambrace snapshot as a NEW vambrace - the mythos shape is required (stack-shaped files are rejected), entity UUIDs are preserved verbatim (reblades and the graph land intact; the source's timeline is NOT imported — the mythos carries no history layer), value registers are upserted from the imported rows, the birth frame is minted (the birth event under the new key + the genesis row, one write_id, riding the import's one spanning tx), and the effective saga (supplied > file-carried > none) conflict-checks before the mint. register_autoexport, deregister_autoexport, and furnish are key-bearing vambrace actions: alongside 'action' they take the vambrace's key as the 'vambrace' argument (validated fail-closed exactly like every routed verb — missing_vambrace / malformed_vambrace / unknown_vambrace), plus 'root' and 'emit_path', and 'emit_format' for register and furnish. register and deregister mint NO timeline event (ruled 2026-12-04: out of history tracking — not relevant to rebuilding a vambrace, and a replay would harm the user-facing tracking of desired exports; the autoexport_registers row is the record); a same-path format/fidelity replace, a sig-gated re-export, and furnish likewise mint no event. furnish is one-shot: root = a live intention/chain/blade uuid exports that stack to emit_path immediately; root = the literal 'mythos' snapshots the whole vambrace (all six spaces + meta). Both are read-only against the vambrace (no register row, no timeline row, no stored signature). The lifecycle actions are flag-only in the armory registry (NO file movement): waylay is key-bearing, live keys only, with REQUIRED emit_path + emit_format — an inline whole-vambrace snapshot (root = 'mythos') to emit_path, verified non-empty, before the registry row is flagged waylaid; recover is key-bearing, waylaid keys only — clears the waylay flag and resets the dismantle count; dismantle is key-bearing, waylaid keys only — requests 1-2 warn (dismantled: false) and request 3 destroys: the registry row is always deleted, and the vambrace files are deleted only when the row's path is inside the armory folder (a relocated vambrace keeps its files as intentional orphans); a live key is rejected with 'waylay first'. move is key-bearing, live AND waylaid keys — the relocation action (the lifecycle trio above are flag-only; move DOES move files): relocates the vambrace's files (main db + history sidecar) to a new location and updates the registry row; 'path' is the sentinel 'armory' (move back to the default <armory>/<key>.db) or an absolute destination (parent must exist, destination must be free); the db is closed first (SQLite drops the WAL of its own accord) and the move is REJECTED if -wal/-shm survive the close (the db is open elsewhere); only main.db + sidecar.db are moved (WAL files are never hand-moved); no history row; moving to the current path is a no-op. equip and acquire each mint the birth frame (the birth event + the genesis row, one write_id, one spanning tx). The saga set/change joins the timeline (SPEC 3.17); the other armory actions (incl. register/deregister) mint nothing. See SPEC 3.18.",
   "inputSchema": {
     "type": "object",
     "properties": {
-      "action": {"type": "string", "enum": ["equip", "inventory", "saga", "acquire", "register_autoexport", "deregister_autoexport", "furnish", "waylay", "recover", "dismantle"], "description": "equip: key-less — mints a new vambrace (optional 'saga'). inventory: key-less, no other parameters — lists both populations (live and waylaid). saga: key-bearing (live or waylaid key; unknown key -> not_found) — 'label' presence-masked: omitted = no-change, a name = set/change; null or \"\" is rejected (a saga can never be cleared). acquire: key-less - REQUIRED 'path' + 'format', imports a whole-vambrace snapshot (the mythos shape; stack-shaped rejected) as a new vambrace with the birth frame (the birth event under the new key + the genesis row, one write_id; the source's timeline is not imported); the effective saga (supplied > file-carried > none) conflict-checks pre-mint. register_autoexport / deregister_autoexport / furnish: key-bearing — also pass 'vambrace' (the vambrace's key), 'root', and 'emit_path'; register_autoexport and furnish additionally require 'emit_format'. furnish is one-shot: root = a live intention/chain/blade uuid exports that stack to emit_path immediately, read-only against the vambrace (no register row, no log, no signature; reblade_fidelity selects the reblade layer for this render, default out); root = the literal 'mythos' snapshots the whole vambrace (reblade_fidelity is rejected if supplied). waylay: key-bearing, live keys only, REQUIRED 'emit_path' + 'emit_format' — the inline whole-vambrace snapshot (root = 'mythos') to emit_path, verified non-empty, before the db moves to the server-controlled waylay dir (the suspended autoexport register count is info, not rejection). recover: key-bearing, waylaid keys only — moves the file back and resets the dismantle count (the intent chain broke). dismantle: key-bearing, waylaid keys only — requests 1-2 succeed with escalating warnings (dismantled: false) naming recover as the escape hatch; request 3 destroys the waylaid database and its ledger entries (a live key is rejected with 'waylay first'). equip and acquire each mint the birth frame (the birth event + the genesis row, one write_id, one spanning tx)."},
+      "action": {"type": "string", "enum": ["equip", "inventory", "status", "saga", "acquire", "register_autoexport", "deregister_autoexport", "furnish", "waylay", "recover", "dismantle", "move"], "description": "equip: key-less — mints a new vambrace (optional 'saga'; optional 'path' (absolute) places the vambrace files elsewhere (user VCS); default <armory>/<key>.db; not recorded in vambrace history). inventory: key-less, no other parameters — lists both populations (live and waylaid). status: key-less, no other parameters — returns {version, armory_dir}, a window into server status. saga: key-bearing (live or waylaid key; unknown key -> not_found) — 'label' presence-masked: omitted = no-change, a name = set/change; null or \"\" is rejected (a saga can never be cleared). acquire: key-less - REQUIRED 'path' + 'format', imports a whole-vambrace snapshot (the mythos shape; stack-shaped rejected) as a new vambrace with the birth frame (the birth event under the new key + the genesis row, one write_id; the source's timeline is not imported); the effective saga (supplied > file-carried > none) conflict-checks pre-mint. register_autoexport / deregister_autoexport / furnish: key-bearing — also pass 'vambrace' (the vambrace's key), 'root', and 'emit_path'; register_autoexport and furnish additionally require 'emit_format'. furnish is one-shot: root = a live intention/chain/blade uuid exports that stack to emit_path immediately, read-only against the vambrace (no register row, no log, no signature; reblade_fidelity selects the reblade layer for this render, default out); root = the literal 'mythos' snapshots the whole vambrace (reblade_fidelity is rejected if supplied). waylay: key-bearing, live keys only, REQUIRED 'emit_path' + 'emit_format' — the inline whole-vambrace snapshot (root = 'mythos') to emit_path, verified non-empty, before the registry row is flagged waylaid (flag-only: NO file movement; the suspended autoexport register count is info, not rejection). recover: key-bearing, waylaid keys only — flag-only: clears the waylay flag and resets the dismantle count (the intent chain broke; NO file movement). dismantle: key-bearing, waylaid keys only — requests 1-2 succeed with escalating warnings (dismantled: false) naming recover as the escape hatch; request 3 destroys: the registry row is always deleted, and the vambrace files are deleted only when the row's path is inside the armory folder (a live key is rejected with 'waylay first'). move: key-bearing, live AND waylaid keys — relocates the vambrace's files (main db + history sidecar) to a new location and updates the registry row; 'path' is the sentinel 'armory' (move back to the default <armory>/<key>.db) or an absolute destination (parent must exist, destination must be free); the db is closed first (SQLite drops the WAL of its own accord) and the move is REJECTED if -wal/-shm survive the close (the db is open elsewhere); only main.db + sidecar.db are moved (WAL files are never hand-moved); no history row; moving to the current path is a no-op. equip and acquire each mint the birth frame (the birth event + the genesis row, one write_id, one spanning tx)."},
       "vambrace": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$", "description": "For the key-bearing actions (register_autoexport / deregister_autoexport / furnish / saga / waylay / recover / dismantle): the vambrace's key (returned by action=equip; saga accepts live or waylaid keys; waylay takes live keys only; recover and dismantle take waylaid keys only). Not used by equip or inventory."},
       "root": {"type": "string", "description": "The stack root. furnish: the UUID of a live intention/chain/blade, or the literal 'mythos' (the whole-vambrace snapshot). register_autoexport: a LIVE intention, chain, or blade (the literal 'mythos' is rejected). deregister_autoexport: the registered root. Not used by equip, inventory, or saga."},
       "emit_path": {"type": "string", "minLength": 1, "description": "For register_autoexport / deregister_autoexport / furnish / waylay: destination file path, used exactly as given; the parent directory must exist. Not used by equip, inventory, saga, recover, or dismantle."},
       "emit_format": {"type": "string", "enum": ["md", "csv", "json", "ndjson"], "description": "For register_autoexport, furnish, and waylay: export format. register: re-registering the same root+path with a different format replaces it. Not used by equip or deregister."},
       "reblade_fidelity": {"type": "string", "enum": ["none", "in", "out", "both"], "description": "For register_autoexport and furnish only: reblade layer (none|in|out|both). register: 'out' at creation, presence-masked on re-register, signed into the stack signature. furnish: the mode for this one-off stack render; omitted = 'out'; rejected if supplied with the mythos root. Not used by equip or deregister."},
       "label": {"type": "string", "description": "For action=saga only: the saga (the human-facing name of the vambrace), presence-masked — omitted = no-change, a non-empty name = set/change; null or \"\" is rejected (validation_failed) - a saga can never be cleared. A set runs a case-insensitive conflict check against the OTHER known sags (self excluded, live + waylaid). Not used by any other action."},
-      "saga": {"type": "string", "description": "For action=equip or acquire: the human-facing name of the vambrace - stored in the database itself (meta 'saga'; it travels with the file) and mirrored in the armory ledger. equip: omitted = no saga. acquire: omitted = the file-carried saga (or none); '' = deliberate none (beats file-carried); a conflicting name (case-insensitive, across live and waylaid) rejects before anything is minted. Not used by any other action."},
-      "path": {"type": "string", "minLength": 1, "description": "For action=acquire only: source file path of the whole-vambrace (mythos) snapshot to import, used exactly as given; the file must exist and be readable. acquire mints a NEW vambrace key - the key carried by the file is provenance, not identity. Not used by any other action."},
+      "saga": {"type": "string", "description": "For action=equip or acquire: the human-facing name of the vambrace - stored in the database itself (meta 'saga'; it travels with the file) and mirrored in the armory registry. equip: omitted = no saga. acquire: omitted = the file-carried saga (or none); '' = deliberate none (beats file-carried); a conflicting name (case-insensitive, across live and waylaid) rejects before anything is minted. Not used by any other action."},
+      "path": {"type": "string", "minLength": 1, "description": "For action=acquire: the SOURCE file path of the whole-vambrace (mythos) snapshot to import, used exactly as given; the file must exist and be readable (acquire mints a NEW vambrace key - the key carried by the file is provenance, not identity; acquire's registry row always uses the default <armory>/<key>.db destination). For action=equip: an OPTIONAL ABSOLUTE destination path placing the new vambrace's files elsewhere (the user's VCS); the parent directory must exist and the path must not already exist; default <armory>/<key>.db; never recorded in the vambrace's history. For action=move: the DESTINATION - either the sentinel 'armory' (move back to the default <armory>/<key>.db) or an ABSOLUTE path (parent must exist, destination must be free); relocates an existing vambrace's files and updates the registry row. Not used by any other action."},
       "format": {"type": "string", "enum": ["md", "csv", "json", "ndjson"], "description": "For action=acquire only: the snapshot format (the same codec as furnish: md|csv|json|ndjson). Not used by any other action."}
     },
     "required": ["action"]
@@ -3041,12 +3072,12 @@ action — the in-db saga stays truth, and the response carries `ledger_warning`
 ```
 
 The key-bearing actions' (`register_autoexport` / `deregister_autoexport` / `furnish` /
-`saga` / `waylay` / `recover` / `dismantle`) `vambrace` argument is the routing key itself
+`saga` / `waylay` / `recover` / `dismantle` / `move`) `vambrace` argument is the routing key itself
 (§1.9); the schema carries it as an optional property (UUIDv7 pattern) — `equip`,
-`inventory`, and `acquire` take no key, so it is omitted there — and it is validated
-fail-closed exactly like every routed verb (with the key-location rules above: `saga`
+`inventory`, `status`, and `acquire` take no key, so it is omitted there — and it is validated
+fail-closed exactly like every routed verb (with the key rules above: `saga`
 accepts a live or waylaid key, `waylay` a live key only, `recover` / `dismantle` a
-waylaid key only).
+waylaid key only, `move` BOTH populations).
 
 ### 3.19 `open_item`
 
