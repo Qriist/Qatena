@@ -1029,8 +1029,13 @@ class AutoexportServerTests(unittest.TestCase):
              "register_autoexport", "deregister_autoexport",
              "furnish", "waylay", "recover", "dismantle"})
         self.assertEqual(t["inputSchema"]["required"], ["action"])
-        for prop in ("root", "emit_path", "emit_format", "label", "saga"):
+        for prop in ("root", "emit_path", "emit_format", "label", "saga",
+                     "path"):
             self.assertIn(prop, props)
+        # the path property covers BOTH meanings (acquire source /
+        # equip destination)
+        self.assertIn("equip", props["path"]["description"])
+        self.assertIn("acquire", props["path"]["description"])
         self.assertEqual(
             set(props["emit_format"]["enum"]), {"md", "csv", "json", "ndjson"})
         # equip stays key-less: the key is an OPTIONAL schema property, never required

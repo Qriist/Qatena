@@ -335,7 +335,7 @@ JOIN uuids u ON u.uuid_ordinal = r.root_uuid_ordinal""",
 )""",
     "CREATE INDEX IF NOT EXISTS idx_deflected_writes_state ON deflected_writes (state)",
     """CREATE TABLE IF NOT EXISTS meta (
-  k TEXT PRIMARY KEY,   -- armory-level key (k='saga' = the human-facing name; the in-db copy is the source of truth, the armory ledger is a display cache)
+  k TEXT PRIMARY KEY,   -- armory-level key (k='saga' = the human-facing name; the in-db copy is the source of truth, the armory registry mirrors it)
   v TEXT NOT NULL
 )""",
 ]

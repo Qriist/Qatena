@@ -62,8 +62,9 @@ class Equip(VambraceTestCase):
     def test_equip_returns_exact_payload_with_well_formed_uuidv7(self):
         payload, is_error = self.equip()
         self.assertFalse(is_error)
-        self.assertEqual(list(payload), ["vambrace"],
-                         "equip returns exactly the routing key: %r" % payload)
+        self.assertEqual(list(payload), ["vambrace", "path"],
+                         "equip returns the routing key + the file path: %r"
+                         % payload)
         key = payload["vambrace"]
         self.assertEqual(len(key), 36)
         self.assertRegex(key, KEY_RE)

@@ -4,8 +4,9 @@ acquire seed their one-row genesis frame; a pre-build vambrace gets the
 sidecar at its next routed open with NO genesis row), ATTACHed at every
 routed open so event rows and the writes they record land or roll back
 in ONE spanning BEGIN IMMEDIATE..COMMIT, and travels as a unit through
-the waylay / recover / dismantle lifecycle pair (state IS file
-location). The armory scan stays structurally blind to it. The event
+flag-only waylay / recover lifecycle never moves it; dismantle request
+3 deletes it with the main db (inside the armory). The registry stays
+structurally blind to it. The event
 minting map of SPEC 3.17 — which writes mint which (subject_uuid,
 field, old, new) rows, and what never mints. The {genesis, history, trace}
 response shape / read-surface keys build on this file.
@@ -70,9 +71,6 @@ class Base(unittest.TestCase):
 
     def sidecar_path(self, key):
         return os.path.join(self.armory, key + ".history.db")
-
-    def waylay_sidecar(self, key):
-        return os.path.join(self.armory, armory.WAYLAY_DIR, key + ".history.db")
 
     # -- direct sidecar reads (storage-level assertions only) ----------------
     def genesis_rows(self, path):
@@ -573,51 +571,52 @@ class AcquireGenesis(Base):
 
 
 class Lifecycle(Base):
-    """The sidecar travels as a unit with the main db: waylay moves
-    both, recover restores both, dismantle request 3 deletes both.
-    The armory scan stays structurally blind to the sidecar file."""
+    """Flag-only lifecycle (registry era): waylay / recover never move
+    files; dismantle request 3 deletes the pair only when the row's path
+    is inside the armory. The registry stays structurally blind to the
+    sidecar file."""
 
-    def test_armory_scan_ignores_the_sidecar(self):
+    def test_inventory_ignores_the_sidecar(self):
         key = self.make()
         payload, is_error = server._call_routed(
             self.armory, "chain_put", {"vambrace": key, "name": "A"})
         self.assertFalse(is_error, repr(payload))
         self.assertTrue(os.path.isfile(self.sidecar_path(key)))
-        live, waylaid = armory.list_vambraces(self.armory)
-        self.assertEqual(live, [key])
-        self.assertEqual(waylaid, [])
+        payload, is_error = self.call({"action": "inventory"})
+        self.assertFalse(is_error, repr(payload))
+        self.assertEqual([e["key"] for e in payload["live"]], [key])
+        self.assertEqual(payload["waylaid"], [])
 
-    def test_waylay_moves_the_pair(self):
+    def test_waylay_flags_without_moving(self):
         key = self.make()
         payload, is_error = self.waylay(key)
         self.assertFalse(is_error, repr(payload))
-        self.assertFalse(os.path.exists(self.live_path(key)))
-        self.assertFalse(os.path.exists(self.sidecar_path(key)))
-        self.assertTrue(os.path.isfile(
-            os.path.join(self.armory, armory.WAYLAY_DIR, key + ".db")))
-        self.assertTrue(os.path.isfile(self.waylay_sidecar(key)))
-        # the genesis frame survives the move intact
-        rows = self.genesis_rows(self.waylay_sidecar(key))
+        # the pair NEVER moves: both stay at the armory top level
+        self.assertTrue(os.path.isfile(self.live_path(key)))
+        self.assertTrue(os.path.isfile(self.sidecar_path(key)))
+        # the genesis frame survives intact
+        rows = self.genesis_rows(self.sidecar_path(key))
         self.assertEqual((rows[0][0], rows[0][1], rows[0][2]),
                          ("equip", None, 1))  # the birth event
-        live, waylaid = armory.list_vambraces(self.armory)
-        self.assertEqual(live, [])
-        self.assertEqual(waylaid, [key])
+        payload, is_error = self.call({"action": "inventory"})
+        self.assertFalse(is_error, repr(payload))
+        self.assertEqual(payload["live"], [])
+        self.assertEqual([e["key"] for e in payload["waylaid"]], [key])
 
-    def test_recover_restores_the_pair(self):
+    def test_recover_clears_the_flag(self):
         key = self.make()
         self.assertFalse(self.waylay(key)[1])
         payload, is_error = self.recover(key)
         self.assertFalse(is_error, repr(payload))
         self.assertTrue(os.path.isfile(self.live_path(key)))
         self.assertTrue(os.path.isfile(self.sidecar_path(key)))
-        self.assertFalse(os.path.exists(self.waylay_sidecar(key)))
         rows = self.genesis_rows(self.sidecar_path(key))
         self.assertEqual((rows[0][0], rows[0][1], rows[0][2]),
                          ("equip", None, 1))  # the birth event
-        live, waylaid = armory.list_vambraces(self.armory)
-        self.assertEqual(live, [key])
-        self.assertEqual(waylaid, [])
+        payload, is_error = self.call({"action": "inventory"})
+        self.assertFalse(is_error, repr(payload))
+        self.assertEqual([e["key"] for e in payload["live"]], [key])
+        self.assertEqual(payload["waylaid"], [])
 
     def test_dismantle_request_three_deletes_the_pair(self):
         key = self.make(saga="The Forge")
@@ -626,21 +625,20 @@ class Lifecycle(Base):
             payload, is_error = self.dismantle(key)
             self.assertFalse(is_error, repr(payload))
             self.assertEqual(payload["dismantled"], i == 3)
-        self.assertFalse(os.path.exists(
-            os.path.join(self.armory, armory.WAYLAY_DIR, key + ".db")))
-        self.assertFalse(os.path.exists(self.waylay_sidecar(key)))
-        ledger = armory.read_ledger(self.armory)[0]
-        self.assertEqual(ledger["waylays"], {})
-        self.assertEqual(ledger["sagas"], {})
+        # inside the armory: the pair goes with the registry row
+        self.assertFalse(os.path.exists(self.live_path(key)))
+        self.assertFalse(os.path.exists(self.sidecar_path(key)))
+        rows, warning = armory.read_rows(self.armory)
+        self.assertIsNone(warning)
+        self.assertEqual(rows, [])  # the row is gone (no ghost saga)
 
-    def test_waylay_without_sidecar_moves_only_the_main(self):
+    def test_waylay_without_sidecar_flags_only_the_main(self):
         key = self.make()
-        os.remove(self.sidecar_path(key))  # pre-build waylay: none yet
+        os.remove(self.sidecar_path(key))  # pre-build vambrace: none yet
         payload, is_error = self.waylay(key)
         self.assertFalse(is_error, repr(payload))
-        self.assertTrue(os.path.isfile(
-            os.path.join(self.armory, armory.WAYLAY_DIR, key + ".db")))
-        self.assertFalse(os.path.exists(self.waylay_sidecar(key)))
+        self.assertTrue(os.path.isfile(self.live_path(key)))
+        self.assertFalse(os.path.exists(self.sidecar_path(key)))
         self.assertFalse(self.recover(key)[1])
         # back to life as a pre-build vambrace: the next open recreates it
         payload, is_error = server._call_routed(
