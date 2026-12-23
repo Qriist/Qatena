@@ -198,7 +198,7 @@ class ServerSmoke(unittest.TestCase):
                     # drives the saga action, saga names an equip
                     self.assertEqual(
                         props["action"]["enum"],
-                        ["equip", "inventory", "saga", "acquire",
+                        ["equip", "inventory", "status", "saga", "acquire",
                          "register_autoexport", "deregister_autoexport",
                          "furnish", "waylay", "recover", "dismantle"])
                     self.assertEqual(props.get("label", {}).get("type"), "string")

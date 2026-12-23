@@ -1025,7 +1025,7 @@ class AutoexportServerTests(unittest.TestCase):
         props = t["inputSchema"]["properties"]
         self.assertEqual(
             set(props["action"]["enum"]),
-            {"equip", "inventory", "saga", "acquire",
+            {"equip", "inventory", "status", "saga", "acquire",
              "register_autoexport", "deregister_autoexport",
              "furnish", "waylay", "recover", "dismantle"})
         self.assertEqual(t["inputSchema"]["required"], ["action"])
