@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "qatena"
+dynamic = ["version"]
+description = "SQLite-based note storage for local AI agents, tailored to the freeform needs of complex personal creative projects."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+qatena = "qatena.__main__:main"
+
+[tool.setuptools]
+packages = ["qatena"]
+
+[tool.setuptools.dynamic]
+version = {attr = "qatena.__version__"}
