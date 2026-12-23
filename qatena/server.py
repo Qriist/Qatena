@@ -1488,7 +1488,7 @@ TOOLS = [
                 "vambrace": {
                     "type": "string",
                     "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$",
-                    "description": "For the key-bearing actions (register_autoexport / deregister_autoexport / furnish / saga / waylay / recover / dismantle): the vambrace's key (returned by action=equip; saga accepts live or waylaid keys; waylay takes live keys only; recover and dismantle take waylaid keys only). Not used by equip or inventory."
+                    "description": "For the key-bearing actions (register_autoexport / deregister_autoexport / furnish / saga / waylay / recover / dismantle / move): the vambrace's key (returned by action=equip; saga and move accept live or waylaid keys; waylay takes live keys only; recover and dismantle take waylaid keys only). Not used by equip, inventory, or status."
                 },
                 "root": {
                     "type": "string",
@@ -2070,7 +2070,11 @@ def _call_saga(armory_dir, arguments):
 
 def _validate_routing_key(key, armory_dir):
     """Shared fail-closed key check: routed verbs and key-bearing vambrace
-    actions (SPEC 1.9). Returns (path, None) or (None, (payload, True))."""
+    actions (SPEC 1.9). The REGISTRY is the ground truth: the row must
+    exist (an unregistered stray file is not a vambrace), a waylaid key is
+    not routable, and the row's path column resolves the db file -- a
+    relocated vambrace routes to its actual location. Returns (path, None)
+    or (None, (payload, True))."""
     if not isinstance(key, str) or not key:
         return None, (_tool_error("missing_vambrace",
                                   "vambrace routing key is required — create a vambrace with the "
@@ -2078,10 +2082,20 @@ def _validate_routing_key(key, armory_dir):
     if not _VAMBRACE_KEY_RE.match(key):
         return None, (_tool_error("malformed_vambrace",
                                   f"vambrace key must be a UUIDv7 (36-char lowercase, version 7): got {key!r}"), True)
-    path = os.path.join(armory_dir, key + ".db")
-    if not os.path.exists(path):
+    row, _warn = armory.get_row(armory_dir, key)
+    if row is None:
         return None, (_tool_error("unknown_vambrace",
                                   f"unknown vambrace '{key}': no such vambrace (create one with the vambrace verb)"), True)
+    if row["waylaid"] is not None:
+        return None, (_tool_error("unknown_vambrace",
+                                  f"unknown vambrace '{key}': the vambrace is waylaid "
+                                  f"(suspended, not routable) -- recover it first "
+                                  f"(vambrace action=recover)"), True)
+    path = row["path"]
+    if not os.path.isfile(path):
+        return None, (_tool_error("unknown_vambrace",
+                                  f"unknown vambrace '{key}': the registry row points "
+                                  f"at {path!r}, but the file is gone"), True)
     return path, None
 
 

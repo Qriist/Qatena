@@ -12,7 +12,7 @@ Reads go through the generic list verb (space deflected_write).
 import json
 import os
 
-from qatena import db, schema, server
+from qatena import armory, db, schema, server
 from qatena.verbs import canon_args
 from qatena.uuid7 import new_uuid7
 from helpers import QatenaTestCase, ISO_RE, UUID7_RE, register_uuid
@@ -139,8 +139,10 @@ class NoDeflection(DeflectedTestCase):
         payload, is_err = self.route("chain_put", vambrace=new_uuid7(), name="X")
         self.assertEqual(payload["error"]["code"], "unknown_vambrace")
         self.assertEqual(len(self.rows()), 0)
-        # the unknown key never minted a file
-        self.assertEqual(len([f for f in os.listdir(self.armory) if f.endswith(".db")]), 1)
+        # the unknown key never minted a vambrace file (the registry itself
+        # is expected: the routing check rebuilds it fail-closed)
+        self.assertEqual(len([f for f in os.listdir(self.armory)
+                              if f.endswith(".db") and f != armory.REGISTRY_NAME]), 1)
 
     def test_deflected_write_failure_not_cached(self):
         payload, is_err = self.route("deflected_write", action="clear")  # neither id nor group

@@ -117,18 +117,21 @@ argument, and the server routes the call to the right file. `action: "acquire"` 
 second creation path: it imports a mythos snapshot (a whole-vambrace snapshot file) as a NEW
 vambrace — the minted key is the armory's; the file's carried key is provenance.
 
-Routing state is the files themselves — an existence check in the armory dir — so routing
-survives server restarts. The armory registry (`<armory>/armory.db`) is the record of each
-vambrace's location and lifecycle flag: the lifecycle is FLAG-ONLY (the `<armory>/waylay/`
-subdir is retired — `waylay` / `recover` / `dismantle` flip registry flags; the file never
-moves), and the `move` action relocates a vambrace's files, updating the registry row's path. The key rules:
+Routing state is the ARMORY REGISTRY (`<armory>/armory.db`) — the ground truth for vambrace
+behavior — so routing survives server restarts: a key routes only when its row exists and is
+LIVE (a waylaid vambrace is NOT routable), and the row's `path` column resolves the db file,
+so a relocated vambrace routes to its actual location. An unregistered stray file is not a
+vambrace; a row whose file is gone fails closed. The lifecycle is FLAG-ONLY (the
+`<armory>/waylay/` subdir is retired — `waylay` / `recover` / `dismantle` flip registry flags;
+the file never moves), and the `move` action relocates a vambrace's files, updating the
+registry row's path. The key rules:
 
 - **Strict vambrace-or-nothing** — every call is routed by an explicit key.
 - **No default vambrace, ever** — a default would let an un-oriented agent land in the wrong
   project's data.
 - **Fail closed** — missing key → `missing_vambrace`; malformed key → `malformed_vambrace`;
-  well-formed key with no file → `unknown_vambrace`. The server never silently creates or
-  falls back.
+  key with no registry row (or a waylaid row) → `unknown_vambrace`. The server never silently
+  creates or falls back.
 
 ## Furnish
 
