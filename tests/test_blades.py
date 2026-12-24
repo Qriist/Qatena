@@ -4,8 +4,10 @@ from qatena.uuid7 import new_uuid7
 from helpers import QatenaTestCase, UUID_RE
 
 # Phase 3 condensation: the history rows are IDENTITY-ONLY (op +
-# subject); the payload (chain_id + blade_id + blade_body +
-# reordered) rides historical_blades, 1:1 with the claiming row.
+# subject); the payload (chain_id + blade_id + blade_body) rides
+# historical_blades, 1:1 with the claiming row. The `reordered` flag
+# retired (op-qualifier phase 4): the twin-firing variance rides the
+# op token.
 
 
 def insert(case, chain, text, index=None):
@@ -120,8 +122,10 @@ class Move(QatenaTestCase):
         self.assert_gapless(cid)
         # same-chain reposition: the blade row claims ONE stamped row
         # (visit 5 -- the O1 shape's value slots no longer ride the row;
-        # the payload -- destination chain, blade, text, reordered=1 for
-        # every same-chain move -- rides historical_blades), and
+        # the payload -- destination chain, blade, text -- rides
+        # historical_blades, and every same-chain move mints
+        # `blade / move / reordered` -- phase 4: the shift-gate
+        # aggregate rides the token), and
         # the order change itself is recorded by the historical_blade_order
         # snapshot (a genuine rebuild: the post-verb slot list, anchored
         # on the move row)
@@ -130,12 +134,12 @@ class Move(QatenaTestCase):
         self.assertEqual([(r[2], r[3]) for r in rows], [(1, c)])
         self.assertEqual(
             self.sidecar_rev_rows(c)[-1],
-            ("blade / move", c))
+            ("blade / move / reordered", c))
         self.assertEqual(self.log_count(), n + 1)
         anchor = rows[0][0]
         self.assertEqual(
             self.blade_family_rows(history_id=anchor),
-            [(anchor, cid, c, "third line", 1)])
+            [(anchor, cid, c, "third line")])
         self.assertEqual(
             self.blade_family_write_ids(history_id=anchor),
             [res["write_id"]])
@@ -202,8 +206,9 @@ class Delete(QatenaTestCase):
         # blade_delete claims the SUBJECT ROW ONLY (ruling 2026-12-01
         # 18:11, "cascades ride on the verb") -- ONE stamped row for the
         # deleted blade (visit 5: the forensic text no longer rides the
-        # row; the DYING text rides historical_blades with the
-        # reorder flag). The blade was NOT at its chain's tail ([a, b,
+        # row; the DYING text rides historical_blades -- phase 4: the
+        # reorder flag retired, the token carries `blade / delete /
+        # reordered`). The blade was NOT at its chain's tail ([a, b,
         # c], a at 0) -- a genuine rebuild: the twin carries the
         # post-verb slot list, anchored on the delete row. The
         # cascade-deleted OUTGOING reblade (a -> b, kind see) is
@@ -211,14 +216,14 @@ class Delete(QatenaTestCase):
         # subject + state. Incoming (tid -> a) is preserved, no row.
         self.assertEqual(
             self.sidecar_rev_rows(uuid=a)[-1:],
-            [("blade / delete", a)])
+            [("blade / delete / reordered", a)])
         self.assertEqual(
             [(r[2], r[3]) for r in self.history_ref_rows(res["write_id"])],
             [(1, a)])
         anchor = self.history_ref_rows(res["write_id"])[0][0]
         self.assertEqual(
             self.blade_family_rows(history_id=anchor),
-            [(anchor, cid, a, "first line", 1)])
+            [(anchor, cid, a, "first line")])
         self.assertEqual(
             self.blade_family_write_ids(history_id=anchor),
             [res["write_id"]])
@@ -283,11 +288,11 @@ class AutoLink(QatenaTestCase):
         # the first-class path)
         self.assertEqual(
             self.sidecar_rev_rows(uuid=bid),
-            [("blade / insert", bid)])
+            [("blade / insert / simple", bid)])
         anchor = self.sidecar_history_rows(uuid=bid)[0][0]
         self.assertEqual(
             self.blade_family_rows(history_id=anchor),
-            [(anchor, cid, bid, "the anvil glows", 0)])
+            [(anchor, cid, bid, "the anvil glows")])
         self.assertEqual(
             self.blade_family_write_ids(history_id=anchor),
             [self.sidecar_history_rows(uuid=bid)[0][1]])
@@ -302,7 +307,7 @@ class AutoLink(QatenaTestCase):
         anchor = self.sidecar_history_rows(uuid=bid)[-1][0]
         self.assertEqual(
             self.blade_family_rows(history_id=anchor),
-            [(anchor, cid, bid, "the hammer glows", 0)])
+            [(anchor, cid, bid, "the hammer glows")])
         # a match reappears -> ref minted again (disk only; NO row)
         res = self.verb("blade_edit", blade_id=bid, text="anvil again")
         self.assertEqual(res["minted"],
@@ -314,7 +319,7 @@ class AutoLink(QatenaTestCase):
         anchor = self.sidecar_history_rows(uuid=bid)[-1][0]
         self.assertEqual(
             self.blade_family_rows(history_id=anchor),
-            [(anchor, cid, bid, "anvil again", 0)])
+            [(anchor, cid, bid, "anvil again")])
 
     def test_edit_same_text_keeps_ref_without_remint(self):
         self.attach_sidecar()

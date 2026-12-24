@@ -61,7 +61,8 @@ Per write the test asserts:
       verb): the ruling put/move/detach/delete edges, the split's
       clone/move edges, the merge's relink pair, the host-side `rulings`
       array's edges, and the cascade's. Every removed rulings row WITHOUT
-      a `ruling / delete` row of its own is a cascade kill (unclaimed,
+      a `ruling / delete` row (qualified since phase 4) of its own is a
+      cascade kill (unclaimed,
       re-derived) -- the killed ruling's outgoing reblades ride with it.
       Ruling-verb rows that carry no row modification of their own are
       the ruled extras (the mirror of the split driver): a ruling move
@@ -107,8 +108,9 @@ Per write the test asserts:
       anchored on the put's own row; a clone's placement rides the
       clone's row; a rescue's preemptive put anchors the pen placement)
       and (b) move/detach REORDER SETS (the departing parent's new full
-      post list, ONLY when reordered=1 -- the shift gate: a tail
-      departure gaps nothing; a move's destination is always a tail
+      post list, ONLY for a reordered departure -- the shift gate: a
+      tail departure gaps nothing; phase 4: the verb-level aggregate
+      rides the op token; a move's destination is always a tail
       append and never reorders; chain_merge is ruling-TWIN-EXEMPT --
       the relink only ever tail-appends). historical_ruling_admin logs
       the transfers (move = 1 row; detach = 1 row per popped parent,
@@ -604,10 +606,13 @@ class StressBijection(unittest.TestCase):
     def _hra_rows(self, wid):
         # the ruling recording redesign (2026-12-20): the admin log --
         # ordinal storage + registry resolution (the _hro_rows
-        # precedent); extra is NULLable (a detach's extra is NULL)
+        # precedent); extra is NULLable (a detach's extra is NULL).
+        # Phase 4: no reordered column -- the verb-level aggregate
+        # rides the op token; per-parent variance lives in the
+        # reorder-set PRESENCE
         return [dict(r) for r in self.hist.execute(
             "SELECT t.history_ordinal, p.uuid AS parent_id, "
-            "e.uuid AS extra_id, t.reordered "
+            "e.uuid AS extra_id "
             "FROM historical_ruling_admin t "
             "JOIN historical_uuids u "
             "ON u.uuid_ordinal = t.write_uuid_ordinal "
@@ -633,9 +638,11 @@ class StressBijection(unittest.TestCase):
             for r in rows:  # emission order: the first of the op's own
                 # family token is its anchor -- a put row carries its
                 # call shape as the qualified token (op-qualifier phase
-                # 1), so the put match is the QUALIFIED FAMILY; the
-                # other ruling actions stay two-component
+                # 1), and phase 4 qualified the ordering actions
+                # (move/detach/delete x simple/reordered), so every
+                # ruling action matches its QUALIFIED FAMILY
                 if ((r["op"] == f"ruling / {action}"
+                     or r["op"].startswith(f"ruling / {action} / ")
                      or (action == "put"
                          and r["op"] in RULING_PUT_FAMILY))
                         and ("ruling_id" not in oa
@@ -643,13 +650,18 @@ class StressBijection(unittest.TestCase):
                     return r["history_ordinal"]
         for r in rows:  # emission order: the first match is the op's
             # (Phase 3 condensation: history is IDENTITY-ONLY -- the
-            # matchers are the OP column + subject_uuid)
-            if ov == "blade_insert" and r["op"] == "blade / insert":
+            # matchers are the OP column + subject_uuid; phase 4: the
+            # blade ordering verbs' tokens are qualified --
+            # startswith covers simple/reordered)
+            if ov == "blade_insert" \
+                    and r["op"].startswith("blade / insert"):
                 return r["history_ordinal"]
-            if ov == "blade_move" and r["op"] == "blade / move" \
+            if ov == "blade_move" \
+                    and r["op"].startswith("blade / move") \
                     and r["subject_uuid"] == oa["blade_id"]:
                 return r["history_ordinal"]
-            if ov == "blade_delete" and r["op"] == "blade / delete" \
+            if ov == "blade_delete" \
+                    and r["op"].startswith("blade / delete") \
                     and r["subject_uuid"] == oa["blade_id"]:
                 return r["history_ordinal"]
             if ov == "chain_split" and r["op"] == "chain / split":
@@ -716,7 +728,7 @@ class StressBijection(unittest.TestCase):
             # killed ruling's outgoing reblades ride with it (the
             # ruled-at ones above already accounted).
             deleted_rulings = {r["subject_uuid"] for r in rows
-                               if r["op"] == "ruling / delete"}
+                               if r["op"].startswith("ruling / delete")}
             for k in list(removed["rulings"]):
                 rid = k[0]
                 for e in [e for e in removed["reblades"] if e[0] == rid]:
@@ -905,7 +917,7 @@ class StressBijection(unittest.TestCase):
             # ruling_order + the disk-only edges).
             extra += sum(
                 1 for r in rows
-                if r["op"] in ("ruling / move", "ruling / detach")
+                if r["op"].startswith(("ruling / move", "ruling / detach"))
                 or (r["op"] in RULING_PUT_FAMILY
                     and r["subject_uuid"]
                     not in {k[0] for k in added["rulings"]}
@@ -1050,8 +1062,8 @@ class StressBijection(unittest.TestCase):
                 # latest-equals-post check): every expected anchor group
                 # equals the SIMULATED post-op slot list for its chain --
                 # the recorded outcome carries the positions (the
-                # reordered=1 twin copy resolves the unrecorded mid-chain
-                # index)
+                # `reordered` twin copy resolves the unrecorded
+                # mid-chain index; phase 4: the token carries it)
                 expect_tagged = {}
                 for pos_i, ((ov, t), (_ov, oa, _om)) in enumerate(
                         zip(resolved, ops)):
@@ -1098,8 +1110,9 @@ class StressBijection(unittest.TestCase):
             # SUPPLIED parent, the ruling's slot under it, NOT the full
             # list, anchored on the put's own row) and (b) move/detach
             # REORDER SETS (the departing parent's new full post list,
-            # ONLY when reordered=1 -- the shift gate: a tail departure
-            # gaps nothing; a move's destination is always a tail append
+            # ONLY for a reordered departure -- the shift gate: a tail
+            # departure gaps nothing; phase 4: the aggregate rides the
+            # op token; a move's destination is always a tail append
             # and never reorders). historical_ruling_admin logs the
             # parentage TRANSFERS (move = 1 row; detach = 1 row per
             # popped parent; the split's move dispositions anchor on
@@ -1126,7 +1139,9 @@ class StressBijection(unittest.TestCase):
                     f"parent {r_changed - r_touched_all}")
                 # structural: anchors are this write's rows; every twin
                 # row references a (parent, ruling) pair that EXISTS in
-                # the post state; the reorder flag is 0/1
+                # the post state. Phase 4: the admin rows carry NO flag
+                # -- per-parent variance lives in the reorder-set
+                # PRESENCE (the coverage derivation below)
                 hids_in_write = {r["history_ordinal"] for r in rows}
                 op_by_hid = {r["history_ordinal"]: r["op"] for r in rows}
                 post_pairs = {(p, rid) for p, l in post_ro.items()
@@ -1143,8 +1158,6 @@ class StressBijection(unittest.TestCase):
                     self.assertIn(
                         a["history_ordinal"], hids_in_write,
                         f"{label}: admin row {a} anchors outside the write")
-                    self.assertIn(a["reordered"], (0, 1),
-                                  f"{label}: admin row {a} reordered")
                 # the exhaustive accounting: expected admin rows +
                 # reorder sets + placement coverage, derived from the
                 # pre/post ruled-at edges and the op args
@@ -1152,13 +1165,13 @@ class StressBijection(unittest.TestCase):
                           if k[2] == "ruled-at"}
                 post_ra = {(k[0], k[1]) for k in post_t["reblades"]
                            if k[2] == "ruled-at"}
-                exp_admin = []   # (parent, extra, reordered)
+                exp_admin = []   # (parent, extra) -- phase 4: no flag
                 covered = set()  # (hid, parent, ruling, pos) twin rows
                 for (ov, oa, om), (_rov, rch) in zip(ops, resolved):
                     if ov == "ruling" and oa.get("action") == "move":
                         rid = oa.get("ruling_id") or next(
                             r["subject_uuid"] for r in rows
-                            if r["op"] == "ruling / move")
+                            if r["op"].startswith("ruling / move"))
                         srcs = sorted(p for (p, d) in pre_ra if d == rid)
                         self.assertEqual(
                             len(srcs), 1,
@@ -1167,7 +1180,7 @@ class StressBijection(unittest.TestCase):
                         src = srcs[0]
                         pre_l = pre_ro.get(src, [])
                         reordered = pre_l.index(rid) < len(pre_l) - 1
-                        exp_admin.append((src, oa["to_parent"], reordered))
+                        exp_admin.append((src, oa["to_parent"]))
                         hid = self._anchor_hid(rows, ov, oa, om)
                         if reordered and post_ro.get(src):
                             for pos, rid2 in enumerate(post_ro[src]):
@@ -1177,9 +1190,7 @@ class StressBijection(unittest.TestCase):
                         popped = sorted(p for (p, d) in pre_ra
                                         if d == rid and (p, d) not in post_ra)
                         for p in popped:
-                            pre_l = pre_ro.get(p, [])
-                            reordered = pre_l.index(rid) < len(pre_l) - 1
-                            exp_admin.append((p, None, reordered))
+                            exp_admin.append((p, None))
                         hid = self._anchor_hid(rows, ov, oa, om)
                         for p in popped:
                             pre_l = pre_ro.get(p, [])
@@ -1212,9 +1223,7 @@ class StressBijection(unittest.TestCase):
                         stayed = oa.get("stay_rulings") or []
                         driver = self._anchor_hid(rows, ov, oa, om)
                         for rid in moved:
-                            pre_l = pre_ro.get(src, [])
-                            reordered = pre_l.index(rid) < len(pre_l) - 1
-                            exp_admin.append((src, new_c, reordered))
+                            exp_admin.append((src, new_c))
                         if moved and any(
                                 pre_ro.get(src, []).index(rid)
                                 < len(pre_ro.get(src, [])) - 1
@@ -1244,7 +1253,7 @@ class StressBijection(unittest.TestCase):
                         # verbs) mint nothing -- the handler never runs.
                         rid = oa.get("ruling_id") or next(
                             r["subject_uuid"] for r in rows
-                            if r["op"] == "ruling / delete")
+                            if r["op"].startswith("ruling / delete"))
                         sole = sorted(p for (p, d) in pre_ra if d == rid)
                         self.assertEqual(len(sole), 1)
                         hid = self._anchor_hid(rows, ov, oa, om)
@@ -1268,20 +1277,22 @@ class StressBijection(unittest.TestCase):
                                 covered.add((hid, p, rid,
                                              post_ro.get(p, []).index(rid)))
                 # the admin accounting: the multiset matches, and every
-                # admin row anchors on a transfer-carrying op
-                act_admin = sorted((a["parent_id"], a["extra_id"],
-                                    a["reordered"]) for a in hra)
+                # admin row anchors on a transfer-carrying op (phase 4:
+                # the move/detach tokens are qualified)
+                act_admin = sorted((a["parent_id"], a["extra_id"])
+                                   for a in hra)
                 self.assertEqual(
                     act_admin, sorted(exp_admin),
                     f"{label}: admin rows {act_admin} != expected "
                     f"{sorted(exp_admin)}")
                 for a in hra:
-                    self.assertIn(
-                        op_by_hid[a["history_ordinal"]],
-                        ("ruling / move", "ruling / detach",
-                         "chain / split"),
+                    op = op_by_hid[a["history_ordinal"]]
+                    self.assertTrue(
+                        op == "chain / split"
+                        or op.startswith(("ruling / move",
+                                          "ruling / detach")),
                         f"{label}: admin row {a} anchors on a "
-                        f"{op_by_hid[a['history_ordinal']]} row")
+                        f"{op} row")
                 # the twin completeness: every twin row is a covered
                 # placement / reorder-set row, or a host-side placement
                 # (the host-side `rulings` arrays mint placements the

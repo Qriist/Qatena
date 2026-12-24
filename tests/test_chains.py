@@ -148,11 +148,11 @@ class Delete(QatenaTestCase):
         # historical_blades, not the row's value slots
         self.assertEqual(
             self.sidecar_rev_rows(uuid=a),
-            [("blade / insert", a),
+            [("blade / insert / simple", a),
              ("reblade / put", a)])
         self.assertEqual(
             self.sidecar_rev_rows(uuid=b),
-            [("blade / insert", b)])
+            [("blade / insert / simple", b)])
         # exactly one mirror row: the subject header, write_rank_ordinal 1
         refs = self.history_ref_rows(res["write_id"])
         self.assertEqual([(r[2], r[3]) for r in refs], [(1, cid)])

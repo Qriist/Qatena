@@ -736,12 +736,14 @@ class SidecarDdl(unittest.TestCase):
 
     def test_historical_blades_columns(self):
         # the blade family table (Phase 2 visit 5, ruled 2026-12-07):
-        # the live blades value-address mirror -- the endpoints +
-        # the reordered flag; every claiming blade history row gets
+        # the live blades value-address mirror -- the endpoints; every
+        # claiming blade history row gets
         # exactly one family row. The body moved to an ordinal
         # (content normalization walk 1, pass 2, ruled 2026-12-19):
         # blade_body -> blade_body_ordinal riding the existing
-        # historical_freeform register; NO FK -- the history-car rule
+        # historical_freeform register; NO FK -- the history-car rule.
+        # The `reordered` flag is RETIRED (op-qualifier phase 4, ruled
+        # 2026-12-24): the twin-firing variance rides the op token.
         cols = {r["name"]: r["type"] for r in self.conn.execute(
             "PRAGMA table_info(historical_blades)")}
         # walk-2 op 4: the write anchor is write_uuid_ordinal (INTEGER,
@@ -752,7 +754,7 @@ class SidecarDdl(unittest.TestCase):
             list(cols),
             ["history_ordinal", "write_uuid_ordinal", "chain_uuid_ordinal",
              "blade_uuid_ordinal",
-             "blade_body_ordinal", "reordered"])
+             "blade_body_ordinal"])
         self.assertEqual(cols["write_uuid_ordinal"], "INTEGER")
         self.assertEqual(cols["chain_uuid_ordinal"], "INTEGER")
         self.assertEqual(cols["blade_uuid_ordinal"], "INTEGER")
@@ -763,7 +765,6 @@ class SidecarDdl(unittest.TestCase):
         self.assertEqual(notnull["chain_uuid_ordinal"], 1)
         self.assertEqual(notnull["blade_uuid_ordinal"], 1)
         self.assertEqual(notnull["blade_body_ordinal"], 1)
-        self.assertEqual(notnull["reordered"], 1)
         # blade_body_ordinal carries NO FK (verb-aware -- the
         # history-car rule); write_uuid_ordinal carries NO FK either
         # (op 4: ordinal without FK by design)
@@ -969,31 +970,50 @@ class SidecarDdl(unittest.TestCase):
         self.assertIn("UNIQUE (op_class, op_action, op_qualifier)", sql)
         n = self.conn.execute(
             "SELECT COUNT(*) FROM historical_ops").fetchone()[0]
-        self.assertEqual(n, 27)
+        self.assertEqual(n, 33)
         # known pairs (statement order, auto-numbered: blade/delete
-        # leads at 1; vambrace/saga is the 27th)
+        # leads at 1 -- reordered, the sorted-first qualifier;
+        # vambrace/saga is the 33rd)
         got = [(r["op_class"], r["op_action"]) for r in self.conn.execute(
             "SELECT op_class, op_action FROM historical_ops "
-            "WHERE op_id IN (1, 27) ORDER BY op_id")]
+            "WHERE op_id IN (1, 33) ORDER BY op_id")]
         self.assertEqual(got, [("blade", "delete"), ("vambrace", "saga")])
-        # the qualified rows (op-qualifier, 2026-12-24): in SORTED
-        # position within the block -- 22 body, 23 full, 24 parent
-        # (phase 3: the base `ruling / put` row is DROPPED -- dead under
-        # the shape rule; the qualified set is exhaustive)
+        # the qualified rows (op-qualifier phases 1+4, 2026-12-24): in
+        # SORTED position within the block -- the six ordering verbs'
+        # simple/reordered pairs (blade delete 1-2, insert 4-5, move
+        # 6-7; ruling delete 22-23, detach 24-25, move 26-27) + the
+        # ruling/put trio (28 body, 29 full, 30 parent)
         got = [(r["op_id"], r["op_class"], r["op_action"], r["op_qualifier"])
                for r in self.conn.execute(
                    "SELECT op_id, op_class, op_action, op_qualifier "
                    "FROM historical_ops WHERE op_qualifier <> '' "
                    "ORDER BY op_id")]
         self.assertEqual(got, [
-            (22, "ruling", "put", "body"),
-            (23, "ruling", "put", "full"),
-            (24, "ruling", "put", "parent")])
-        # the base ruling/put row is gone (phase 3 surgery)
+            (1, "blade", "delete", "reordered"),
+            (2, "blade", "delete", "simple"),
+            (4, "blade", "insert", "reordered"),
+            (5, "blade", "insert", "simple"),
+            (6, "blade", "move", "reordered"),
+            (7, "blade", "move", "simple"),
+            (22, "ruling", "delete", "reordered"),
+            (23, "ruling", "delete", "simple"),
+            (24, "ruling", "detach", "reordered"),
+            (25, "ruling", "detach", "simple"),
+            (26, "ruling", "move", "reordered"),
+            (27, "ruling", "move", "simple"),
+            (28, "ruling", "put", "body"),
+            (29, "ruling", "put", "full"),
+            (30, "ruling", "put", "parent")])
+        # the dropped base rows (phase 3 + phase 4 surgeries): dead
+        # under the shape rule -- neither recorded NOR seeded
         gone = self.conn.execute(
             "SELECT COUNT(*) FROM historical_ops "
-            "WHERE op_class = 'ruling' AND op_action = 'put' "
-            "AND op_qualifier = ''").fetchone()[0]
+            "WHERE op_qualifier = '' "
+            "AND ((op_class = 'ruling' AND op_action = 'put') "
+            "OR (op_class = 'blade' AND op_action IN "
+            "('delete', 'insert', 'move')) "
+            "OR (op_class = 'ruling' AND op_action IN "
+            "('delete', 'detach', 'move')))").fetchone()[0]
         self.assertEqual(gone, 0)
 
     def test_historical_reblades_pk_and_fk(self):

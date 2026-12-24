@@ -1369,7 +1369,12 @@ CREATE TABLE IF NOT EXISTS genesis (
 -- renumbered lists is eliminated; INSERT OR IGNORE dedupes on the VALUE
 -- triple -- existing sidecars append safely). The base `ruling / put` row
 -- is DROPPED -- dead under the op-token SHAPE rule (the qualified set is
--- exhaustive). The register is seeded at every sidecar bootstrap and FROZEN
+-- exhaustive). Phase 4 (the reorder fold, ruled 2026-12-24) drops the
+-- SIX base rows of the ordering verbs (blade delete/insert/move, ruling
+-- delete/detach/move -- dead under the shape rule: their footprints
+-- vary) and seeds each verb's qualified pair -- `simple` (no twin: the
+-- shift gate did not gap) and `reordered` (the twin fires) -- 33 rows
+-- total. The register is seeded at every sidecar bootstrap and FROZEN
 -- per vambrace; the op value is SEEDED, not verb-aware. Old-shape sidecars
 -- are NOT altered by CREATE IF NOT EXISTS -- per the no-installed-base
 -- ruling the fix is direct (re-equip/rewrite); no migration machinery.
@@ -1381,17 +1386,24 @@ CREATE TABLE IF NOT EXISTS historical_ops (
   UNIQUE (op_class, op_action, op_qualifier)
 );
 INSERT OR IGNORE INTO historical_ops (op_class, op_action, op_qualifier) VALUES
-  ('blade', 'delete', ''), ('blade', 'edit', ''), ('blade', 'insert', ''),
-  ('blade', 'move', ''), ('chain', 'delete', ''), ('chain', 'merge', ''),
-  ('chain', 'put', ''), ('chain', 'split', ''), ('intention', 'attach', ''),
-  ('intention', 'delete', ''), ('intention', 'detach', ''),
-  ('intention', 'move', ''), ('intention', 'put', ''),
-  ('intention', 'rename', ''), ('open_item', 'delete', ''),
-  ('open_item', 'put', ''), ('reblade', 'delete', ''), ('reblade', 'put', ''),
-  ('ruling', 'delete', ''), ('ruling', 'detach', ''), ('ruling', 'move', ''),
+  ('blade', 'delete', 'reordered'), ('blade', 'delete', 'simple'),
+  ('blade', 'edit', ''),
+  ('blade', 'insert', 'reordered'), ('blade', 'insert', 'simple'),
+  ('blade', 'move', 'reordered'), ('blade', 'move', 'simple'),
+  ('chain', 'delete', ''), ('chain', 'merge', ''),
+  ('chain', 'put', ''), ('chain', 'split', ''),
+  ('intention', 'attach', ''), ('intention', 'delete', ''),
+  ('intention', 'detach', ''), ('intention', 'move', ''),
+  ('intention', 'put', ''), ('intention', 'rename', ''),
+  ('open_item', 'delete', ''), ('open_item', 'put', ''),
+  ('reblade', 'delete', ''), ('reblade', 'put', ''),
+  ('ruling', 'delete', 'reordered'), ('ruling', 'delete', 'simple'),
+  ('ruling', 'detach', 'reordered'), ('ruling', 'detach', 'simple'),
+  ('ruling', 'move', 'reordered'), ('ruling', 'move', 'simple'),
   ('ruling', 'put', 'body'), ('ruling', 'put', 'full'),
   ('ruling', 'put', 'parent'),
-  ('vambrace', 'acquire', ''), ('vambrace', 'equip', ''), ('vambrace', 'saga', '');
+  ('vambrace', 'acquire', ''), ('vambrace', 'equip', ''),
+  ('vambrace', 'saga', '');
 
 -- IDENTITY-ONLY since the Phase-3 condensation (built 2026-12-20): the
 -- field / old_val / new_val value-slot columns dropped and the Phase-2 stamp
@@ -1484,7 +1496,10 @@ CREATE TABLE IF NOT EXISTS historical_blade_order (
 --     (the parent + ruling + its slot pos), anchored on the put's OWN row (a
 --     standalone / ride-along / clone row, or the rescue's preemptive put);
 -- (b) move / detach / DELETE reorder sets -- the departing parent's NEW full
---     gapless list, fired ONLY when reordered=1 (the reorder gate: rulings
+--     gapless list, fired ONLY for a reordered departure (phase 4, ruled
+--     2026-12-24: the verb-level any-shifted aggregate rides the op token
+--     -- `simple` / `reordered` -- and per-parent variance lives in the
+--     reorder-set PRESENCE; the reorder gate: rulings
 --     only ever LEAVE one side -- tail-append landings never gap -- so a tail
 --     departure or a TAIL death changes no remaining positions and writes
 --     nothing), anchored on the verb's block anchor (move = the move row,
@@ -1738,18 +1753,22 @@ JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal;
 -- 2026-12-07): mirrors the live `blades` row -- a VALUE ADDRESS
 -- table "just like in the live db" (membership and the text value are
 -- distinct axes; their coexistence here is MIRRORING the live db with
--- deference to reconstruction needs, not conflation) -- plus the
--- `reordered` flag. Every claiming blade op's history_ordinal gets exactly ONE
+-- deference to reconstruction needs, not conflation). Every claiming
+-- blade op's history_ordinal gets exactly ONE
 -- family row (PK 1:1): insert (the new text), edit (the post-text -- the
 -- identical-text stale-ref reconciliation included), move (the post-chain
--- + the text + whether
--- the twin carries this HID's order snapshot), delete (the DYING text --
--- the row is minted for the reorder flag; the lossless text copy stands in
--- the blade's own insert/edit rows). `reordered` = 1 iff the twin
--- (historical_blade_order) carries the post-verb slot list for this HID
--- (genuine rebuild); replay branches on it -- 0 = naive execution is
--- safe, 1 = wipe the mid-rebuild target chains/blades and copy from this
--- HID's twin rows (PENDING 7, recording side only here). chain_split /
+-- + the text), delete (the DYING text --
+-- the lossless text copy stands in
+-- the blade's own insert/edit rows). The `reordered` flag column is RETIRED
+-- (op-qualifier phase 4, ruled 2026-12-24): the twin-firing variance
+-- rides the op token -- blade insert/move/delete mint `blade / <verb> /
+-- simple` (the shift gate did not gap; NO twin rows) or
+-- `blade / <verb> / reordered` (genuine rebuild: mid-chain insert,
+-- mid-chain delete, an order-shifting move; the twin
+-- (historical_blade_order) carries the post-verb slot list for this
+-- HID), so replay branches on the token (PENDING 7, recording side
+-- only here; the full replay-consequence examination is reserved for
+-- the replay branch). chain_split /
 -- chain_merge bypass this table entirely (replay-side: split = full
 -- automatic rewrite, merge = full automatic append). No history_refs
 -- mirror; outside the full-bijection subject set.
@@ -1758,8 +1777,8 @@ JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal;
 -- `blade_body_ordinal INTEGER NOT NULL`, NO FK (the history-car
 -- rule; the reblade pass's `note_ordinal` precedent). The blade
 -- family's freeform content surface is EXACTLY the body: chain_uuid_ordinal /
--- blade_uuid_ordinal are entity references (walk 2 passes C/D), `reordered` is
--- a 0/1 flag. PK0 lives in the convention (a cleared value would
+-- blade_uuid_ordinal are entity references (walk 2 passes C/D). PK0 lives in
+-- the convention (a cleared value would
 -- mint ordinal 0) but blade text has no clear path, so the register
 -- always holds a real value. Captures: insert / edit (the
 -- post-image) / move (both branches, the post-move body) / delete
@@ -1770,8 +1789,7 @@ CREATE TABLE IF NOT EXISTS historical_blades (
   write_uuid_ordinal INTEGER NOT NULL,
   chain_uuid_ordinal INTEGER NOT NULL,
   blade_uuid_ordinal INTEGER NOT NULL,
-  blade_body_ordinal INTEGER NOT NULL,
-  reordered  INTEGER NOT NULL DEFAULT 0
+  blade_body_ordinal INTEGER NOT NULL
 );
 
 -- The view convention (user ruling 2026-12-19) extends to the blade
@@ -1783,7 +1801,7 @@ CREATE TABLE IF NOT EXISTS historical_blades (
 -- production rendering keeps the register JOIN shape.
 CREATE VIEW IF NOT EXISTS vHistorical_blades AS
 SELECT f.history_ordinal, w.uuid AS write_id, c.uuid AS chain_id, g.uuid AS blade_id,
-  fr.freeform_value AS blade_body, f.reordered
+  fr.freeform_value AS blade_body
 FROM historical_blades f
 LEFT JOIN historical_freeform fr ON fr.freeform_ordinal = f.blade_body_ordinal
 JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal
@@ -2002,12 +2020,12 @@ JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal;
 -- sidecar-space historical_uuids ordinals (the history-car rule). parent = the
 -- DEPARTING parent (moved-from / detaching); extra is NULLable -- a move
 -- carries the moved-to parent, a detach NULL (deliberately generic -- reserved
--- for a future op that needs a third id); reordered tracks the departing
--- parent's gap (1 = the ruling sat mid-list and its departure shifts the
--- remaining slots, so the twin re-records that parent's new full gapless list;
--- 0 = tail, no reorder). The single flag's blade contrast: blades can insert
--- at a chosen index so a blade move can gap on BOTH sides (per-side
--- tracking); rulings only ever leave one side. Rows mint NO history_refs row
+-- for a future op that needs a third id). The `reordered` flag is RETIRED
+-- (op-qualifier phase 4, ruled 2026-12-24): the per-parent departure
+-- variance lives in the reorder-set PRESENCE (the twin fires for
+-- reordered departures only -- rulings only ever leave one side) and the
+-- verb-level any-shifted aggregate rides the op token
+-- (`ruling / move / simple|reordered` etc.). Rows mint NO history_refs row
 -- -- the anchor is a pointer, not a claim; the table sits outside the
 -- full-bijection subject set. The ruling family mints ZERO historical_reblades
 -- rows under this design (the F5-UNIFIED borrowing is retired).
@@ -2020,7 +2038,6 @@ CREATE TABLE IF NOT EXISTS historical_ruling_admin (
                                           -- detaching; NO FK)
   extra_uuid_ordinal INTEGER,             -- move: the moved-to parent; detach:
                                           -- NULL (NO FK; deliberately generic)
-  reordered INTEGER NOT NULL              -- 1 iff the departing parent gapped
 );
 -- the view convention (user rulings 2026-12-19): `v<Table>` -- the denormalized
 -- CHECK/REVIEW surface; the registry references render as uuid strings under
@@ -2028,7 +2045,7 @@ CREATE TABLE IF NOT EXISTS historical_ruling_admin (
 -- LEFT join (a detach's extra is NULL).
 CREATE VIEW IF NOT EXISTS vHistorical_ruling_admin AS
 SELECT f.history_ordinal, w.uuid AS write_id, p.uuid AS parent_id,
-       e.uuid AS extra_id, f.reordered
+       e.uuid AS extra_id
 FROM historical_ruling_admin f
 JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal
 JOIN historical_uuids p ON p.uuid_ordinal = f.parent_uuid_ordinal
