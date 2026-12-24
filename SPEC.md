@@ -721,7 +721,7 @@ Five ops, each checkpointed + gated (suite 618 OK; stress 999 / 862065475 PASS; 
 **WALK 2 BATCH COMPLETE — the entity passes + the subject_uuid + the op-token passes BUILT (user rulings 2026-12-19; commits `10b6329` / `466e5d2` / `9e55dce` / `78ebe31` / `8cf6480` / `dc2c4b1` / `409dd24` / `974892b`). THE NORMALIZATION BATCH IS COMPLETE. In brief (per-pass detail lives in AGENTS.md):**
 - **Entity passes A-F** (open_item → intention → chain → blade → ruling → reblade): every entity PK + entity-reference uuid column became `<thing>_uuid_ordinal` (FK onto `uuids` live / `historical_uuids` sidecar; lockstep registration at mints) — entity PKs in BOTH dbs; the sidecar family-car columns carry NO FK (the history-car rule); `chain_intention_map`'s intention side FKs `uuids` (the CASCADE intent covered by the delete GATE); `ruling_order`'s parent side is polymorphic (NO FK — the uuids registry is the shared namespace) and its ruling side bare-FKs `rulings` (NO ACTION: the verbs sweep slots before a ruling dies) [ANNOTATED: superseded 2026-12-20 — the FK is now ON DELETE CASCADE, item 16; §2]; `reblades` endpoints both ordinalize (the LAST entity pass).
 - **Pass G** (the history-layer subject): `history.subject_uuid` + `history_refs.subject_uuid` → `subject_uuid_ordinal` WITH FKs (the timeline tables carry FKs — the op-3 shape); the vambrace's own key registers on-demand through the resolvers; `genesis` + `historical_vambrace_ops.source_uuid` UNTOUCHED (the vambrace-family exception).
-- **Pass H** (the op tokens): the sidecar register `historical_ops (op_id, op_class, op_action, UNIQUE (op_class, op_action))` seeded at every bootstrap with 25 explicit dense pairs (the closed vocabulary); `history.op` → `op_id INTEGER NOT NULL REFERENCES historical_ops(op_id)` (SEEDED, not verb-aware); the fail-closed resolver `_op_id`; the rendered vocabulary stays the `class / action` token string (all five read renders JOIN back).
+- **Pass H** (the op tokens): the sidecar register `historical_ops (op_id, op_class, op_action, UNIQUE (op_class, op_action))` seeded at every bootstrap with 25 explicit dense pairs (the closed vocabulary); `history.op` → `op_id INTEGER NOT NULL REFERENCES historical_ops(op_id)` (SEEDED, not verb-aware); the fail-closed resolver `_op_id`; the rendered vocabulary stays the `class / action` token string (all five read renders JOIN back). [ANNOTATED: superseded by op-qualifier phase 1 (2026-12-24) — the register is now (op_id, op_class, op_action, op_qualifier, UNIQUE (op_class, op_action, op_qualifier)) with 28 seeds (25 base pairs + 3 qualified `ruling / put` variants); the resolver accepts two-or-three-component tokens; the rendered vocabulary appends ` / qualifier` when non-empty — live form: §3.17's sidecar DDL.]
 - **THE PATTERN** (the x_id ruling — "retain rendering as x_id where it already exists. That's the actual key that's being interacted with from the outside"): storage columns disambiguated (`<thing>_uuid_ordinal`); VIEWS + render boundaries keep the EXISTING external keys rendering uuid STRINGS via registry JOINs; uuid-addressed WHEREs are side-effect-free uuid-gated subselects; renderers skip the ordinal key; handler variables hold uuid strings (ordinals resolve at storage boundaries). The resolvers: `_main_uuid_ordinal` / `_history_uuid_ordinal` (the db-alias naming), register-on-demand. The API surface is UNCHANGED throughout [ANNOTATED: the API-returns-actual-type pass RAN 2026-12-20 — §3.17's closing API-pass clause; the record as of the pass].
 - Gates at every pass: suite + stress seeds 999 / 862065475 + battery 88/88 zero drift + ref suite 81.
 
@@ -1362,11 +1362,21 @@ CREATE TABLE IF NOT EXISTS genesis (
 -- dense ordinals in (op_class, op_action) sorted order (the historical_reblade_kinds
 -- seeded-register pattern); the register is seeded at every sidecar bootstrap and
 -- FROZEN per vambrace; the op value is SEEDED, not verb-aware.
+-- The op-qualifier ruling (2026-12-24, phase 1) adds a THIRD axis:
+-- op_qualifier TEXT NOT NULL DEFAULT '' -- base tokens carry '',
+-- qualified tokens carry their value (the vocabulary grows
+-- explicit, never defaults at mint time); qualified rows APPEND
+-- after the base block (new dense ordinals -- the base block stays
+-- untouched: pinned history FKs, per-connection caches, the frozen
+-- register). Old-shape sidecars (pre-2026-12-24) are NOT altered by
+-- CREATE IF NOT EXISTS -- per the no-installed-base ruling the fix
+-- is direct (re-equip/rewrite); no migration machinery.
 CREATE TABLE IF NOT EXISTS historical_ops (
-  op_id     INTEGER PRIMARY KEY,  -- rowid alias, dense
-  op_class  TEXT NOT NULL,
-  op_action TEXT NOT NULL,
-  UNIQUE (op_class, op_action)
+  op_id        INTEGER PRIMARY KEY,  -- rowid alias, dense
+  op_class     TEXT NOT NULL,
+  op_action    TEXT NOT NULL,
+  op_qualifier TEXT NOT NULL DEFAULT '',
+  UNIQUE (op_class, op_action, op_qualifier)
 );
 INSERT OR IGNORE INTO historical_ops (op_id, op_class, op_action) VALUES
   (1, 'blade', 'delete'), (2, 'blade', 'edit'), (3, 'blade', 'insert'),
@@ -1379,6 +1389,13 @@ INSERT OR IGNORE INTO historical_ops (op_id, op_class, op_action) VALUES
   (19, 'ruling', 'delete'), (20, 'ruling', 'detach'), (21, 'ruling', 'move'),
   (22, 'ruling', 'put'), (23, 'vambrace', 'acquire'),
   (24, 'vambrace', 'equip'), (25, 'vambrace', 'saga');
+-- the qualified rows (op-qualifier phase 1, ruled 2026-12-24): APPENDED
+-- after the frozen base block -- the INSERT above stays untouched (its
+-- rows take op_qualifier '' via the column DEFAULT), the appended block
+-- is qualifier-sorted within (class, action).
+INSERT OR IGNORE INTO historical_ops (op_id, op_class, op_action, op_qualifier) VALUES
+  (26, 'ruling', 'put', 'body'), (27, 'ruling', 'put', 'full'),
+  (28, 'ruling', 'put', 'parent');
 
 -- IDENTITY-ONLY since the Phase-3 condensation (built 2026-12-20): the
 -- field / old_val / new_val value-slot columns dropped and the Phase-2 stamp
@@ -1400,8 +1417,10 @@ CREATE TABLE IF NOT EXISTS history (
                                      -- the event's op token as its register ordinal
                                      -- (walk 2 pass H; the timeline table carries FKs --
                                      -- the op-3 shape; the register is SEEDED, not
-                                     -- verb-aware). The rendered vocabulary stays
-                                     -- `class / action`.
+                                     -- verb-aware). The rendered vocabulary is
+                                     -- `class / action` with ` / qualifier`
+                                     -- appended when non-empty (op-qualifier
+                                     -- phase 1, ruled 2026-12-24).
   subject_uuid_ordinal INTEGER NOT NULL
     REFERENCES historical_uuids(uuid_ordinal),
                                       -- the SUBJECT entity as a registry ordinal
@@ -1419,7 +1438,7 @@ CREATE INDEX IF NOT EXISTS idx_history_subject_uuid ON history (subject_uuid_ord
 -- their strings + the op token)
 CREATE VIEW IF NOT EXISTS vHistory AS
 SELECT h.history_ordinal, w.uuid AS write_id, h.write_rank_ordinal,
-       o.op_class || ' / ' || o.op_action AS op,
+       o.op_class || ' / ' || o.op_action || CASE WHEN o.op_qualifier <> '' THEN ' / ' || o.op_qualifier ELSE '' END AS op,
        s.uuid AS subject_uuid,
        h.timestamp
 FROM history h

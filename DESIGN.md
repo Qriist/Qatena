@@ -79,7 +79,8 @@ Themed after a chain weapon system in the project that prompted this design. The
   lockstep registration at mints; the resolvers `_main_uuid_ordinal` /
   `_history_uuid_ordinal`); the sidecar family-car columns carry NO FK (the history-car
   rule) while the TIMELINE tables (`history` / `history_refs`) carry FKs (the op-3
-  shape); the sidecar carries `historical_ops` (the seeded op-token register, 25 pairs;
+  shape); the sidecar carries `historical_ops` (the seeded op-token register: 25 base
+  pairs + 3 qualified `ruling / put` variants, op-qualifier phase 1, ruled 2026-12-24;
   `history.op_id`).
 - THE PATTERN (the x_id ruling -- "retain rendering as x_id where it already exists.
   That's the actual key that's being interacted with from the outside"): VIEWS + render
