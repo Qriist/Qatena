@@ -2112,19 +2112,22 @@ def _main_uuid_ordinal(conn, value):
 
 # The op-token resolver (walk 2 pass H, user rulings 2026-12-19): stage 2
 # of the two-stage op-token ruling -- history.op records the register
-# ORDINAL of the event's `class / action` token. Register-specific (the
-# resolver discipline: no generic funnel). The register is SEEDED at
-# sidecar bootstrap and FROZEN per vambrace -- the vocabulary is CLOSED
+# ORDINAL of the event's op token. Register-specific (the resolver
+# discipline: no generic funnel). The register is SEEDED at sidecar
+# bootstrap and FROZEN per vambrace -- the vocabulary is CLOSED
 # (2026-12-01 ruling), so unlike the value registers' validation_failed
 # a miss is a CODE BUG and RAISES fail-closed; there is NO verb-aware
 # registration here. The token STRING remains the vocabulary source:
 # _OP_TOKENS / _OP_CLASSES stay.
-# The op-qualifier ruling (2026-12-24, phase 1): tokens gain an OPTIONAL
-# third component -- `class / action / qualifier`. The resolver accepts
-# both forms while the foundation builds (phase 2 tightens to
-# three-only); rendering appends ` / qualifier` when non-empty. The
-# closed-vocabulary guard is UNCHANGED: qualified tokens are seeded
-# rows, and a miss is still a code bug.
+# The op-qualifier rulings (2026-12-24): phase 1 gave tokens a THIRD
+# component -- `class / action / qualifier`; phase 2 made the
+# vocabulary UNIFORM -- every token is three-component, every op passes
+# all three parameters explicitly (the base form carries an EMPTY
+# qualifier: explicit, never assumed), and the resolver is THREE-ONLY
+# (two-component tokens are form errors). Rendering appends
+# ` / qualifier` when non-empty, so base tokens render exactly as
+# before. The closed-vocabulary guard is UNCHANGED: seeded rows only,
+# a miss is still a code bug.
 _OP_CACHE = {}
 
 
@@ -2136,17 +2139,16 @@ def _op_id(conn, token):
     ordinal = cache.get(token)
     if ordinal is None:
         parts = token.split(" / ")
-        # phase 2 (ruled 2026-12-24): every op passes three parameters --
-        # the base form carries an EMPTY qualifier, so parts[2] may be
-        # ''; class and action are never empty. (P2-2 tightens to
-        # three-only.)
-        if len(parts) not in (2, 3) or not parts[0] or not parts[1]:
+        # phase 2 (ruled 2026-12-24): THREE-ONLY -- every op passes all
+        # three parameters; the base form carries an EMPTY qualifier, so
+        # parts[2] may be ''; class and action are never empty.
+        # Two-component tokens are FORM ERRORS.
+        if len(parts) != 3 or not parts[0] or not parts[1]:
             raise RuntimeError(
-                f"op token {token!r} is not `class / action` or "
-                "`class / action / qualifier` form -- tokens are minted "
-                "by _OP_TOKENS / _op_token")
-        cls, action = parts[0], parts[1]
-        qualifier = parts[2] if len(parts) == 3 else ""
+                f"op token {token!r} is not `class / action / qualifier` "
+                "form (three-only, phase 2) -- tokens are minted by "
+                "_op_token")
+        cls, action, qualifier = parts
         row = conn.execute(
             "SELECT op_id FROM hist.historical_ops "
             "WHERE op_class = ? AND op_action = ? AND op_qualifier = ?",

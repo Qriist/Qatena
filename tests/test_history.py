@@ -2057,9 +2057,10 @@ class FamilyDispatch(Base):
 
 
 class OpQualifier(Base):
-    """op-qualifier phase 1 (ruled 2026-12-24): the register's THIRD
-    component -- the resolver's two-or-three-component form matrix
-    (closed vocabulary unchanged) and the canonical qualified
+    """op-qualifier phases 1-2 (ruled 2026-12-24): the register's THIRD
+    component -- the resolver's THREE-ONLY form matrix (phase 2: every
+    op passes three parameters; the base form carries the empty
+    qualifier; closed vocabulary unchanged) and the canonical qualified
     rendering (base rows render `class / action` exactly as before;
     qualified rows render three-part)."""
 
@@ -2076,10 +2077,11 @@ class OpQualifier(Base):
         key = self.make()
         conn = self._resolver_conn(key)
         try:
-            # two-component tokens resolve against the frozen base
-            # block (qualifier '' -- the three-column lookup)
-            self.assertEqual(verbs._op_id(conn, "chain / put"), 7)
-            self.assertEqual(verbs._op_id(conn, "ruling / put"), 22)
+            # phase 2: THREE-ONLY -- the BASE form carries the empty
+            # qualifier and resolves against the frozen base block
+            # (the three-column lookup)
+            self.assertEqual(verbs._op_id(conn, "chain / put / "), 7)
+            self.assertEqual(verbs._op_id(conn, "ruling / put / "), 22)
             # three-component qualified tokens resolve against the
             # appended rows (qualifier-sorted within class/action)
             self.assertEqual(verbs._op_id(conn, "ruling / put / body"), 26)
@@ -2095,17 +2097,21 @@ class OpQualifier(Base):
         key = self.make()
         conn = self._resolver_conn(key)
         try:
-            # bad forms RAISE (fail-closed): single part, an empty
-            # part anywhere, four parts
-            for bad in ("ruling", "a / ", " / b", "a / b / ",
-                        "a / b / c / d"):
+            # bad forms RAISE (fail-closed): phase 2 is THREE-ONLY --
+            # two-component tokens are form errors, alongside the
+            # single part, an empty class/action, and four parts
+            for bad in ("ruling", "chain / put", "ruling / put",
+                        "a / ", " / b", "a / b / c / d"):
                 with self.assertRaises(RuntimeError):
                     verbs._op_id(conn, bad)
-            # closed vocabulary: a WELL-FORMED but unseeded qualified
-            # token raises like any unknown token (the guard is
-            # unchanged -- never inserts, never defaults)
-            with self.assertRaises(RuntimeError):
-                verbs._op_id(conn, "ruling / put / archive")
+            # closed vocabulary: a WELL-FORMED (three-component) but
+            # unseeded token raises absent like any unknown token --
+            # including the empty-qualifier form on a bogus class
+            # (legal FORM, absent VALUE; the guard is unchanged --
+            # never inserts, never defaults)
+            for absent in ("a / b / ", "ruling / put / archive"):
+                with self.assertRaises(RuntimeError):
+                    verbs._op_id(conn, absent)
         finally:
             conn.close()
 
