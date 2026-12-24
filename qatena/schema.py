@@ -578,14 +578,16 @@ SIDECAR_STATEMENTS = [
     # 2026-12-19): the view convention applied to the history table --
     # every registry reference renders back to its value: write_uuid_ordinal
     # -> the uuid under the EXISTING external key write_id (the x_id
-    # ruling), op_id -> the `class / action` token string (the rendered
-    # vocabulary), subject_uuid_ordinal -> the uuid under subject_uuid.
+    # ruling), op_id -> the token string (the rendered vocabulary:
+    # `class / action`, with ` / qualifier` appended when non-empty --
+    # op-qualifier phase 1), subject_uuid_ordinal -> the uuid under
+    # subject_uuid.
     # The dense integers render as-is (they ARE the values). The
     # Phase-3 condensation dropped the field / old_val / new_val value
     # slots from the table -- the view renders identity only.
     """CREATE VIEW IF NOT EXISTS vHistory AS
 SELECT h.history_ordinal, w.uuid AS write_id, h.write_rank_ordinal,
-       o.op_class || ' / ' || o.op_action AS op,
+       o.op_class || ' / ' || o.op_action || CASE WHEN o.op_qualifier <> '' THEN ' / ' || o.op_qualifier ELSE '' END AS op,
        s.uuid AS subject_uuid,
        h.timestamp
 FROM history h

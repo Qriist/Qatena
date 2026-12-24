@@ -2881,9 +2881,10 @@ def _search_rows(conn, space, probes):
             return {}
         out = {}
         # walk 2 pass H: the op column renders through the register --
-        # the probe hits the `class / action` TOKEN STRING (the
-        # pre-normalization probe semantics), never the ordinal.
-        op_expr = "o.op_class || ' / ' || o.op_action"
+        # the probe hits the rendered TOKEN STRING (the
+        # pre-normalization probe semantics; `class / action` with
+        # ` / qualifier` appended when non-empty), never the ordinal.
+        op_expr = "o.op_class || ' / ' || o.op_action || CASE WHEN o.op_qualifier <> '' THEN ' / ' || o.op_qualifier ELSE '' END"
         for probe in probes:
             for r in conn.execute(
                 "SELECT u.uuid AS id, (" + op_expr + ") AS v, (" + op_expr + ") AS n "
@@ -3207,7 +3208,7 @@ def _h_list(conn, args):
                     }
                     for e in conn.execute(
                         "SELECT s.uuid AS uuid, "
-                        "o.op_class || ' / ' || o.op_action AS op, "
+                        "o.op_class || ' / ' || o.op_action || CASE WHEN o.op_qualifier <> '' THEN ' / ' || o.op_qualifier ELSE '' END AS op, "
                         "r.timestamp AS created "
                         "FROM hist.history r "
                         "JOIN hist.historical_ops o ON o.op_id = r.op_id "
@@ -3456,7 +3457,7 @@ def _h_history(conn, args):
         if not attached:
             return []
         sql = (
-            "SELECT o.op_class || ' / ' || o.op_action AS op, "
+            "SELECT o.op_class || ' / ' || o.op_action || CASE WHEN o.op_qualifier <> '' THEN ' / ' || o.op_qualifier ELSE '' END AS op, "
             "u.uuid AS write_id, r.write_rank_ordinal AS write_index, "
             "r.history_ordinal AS history_id, r.timestamp AS created "
             "FROM hist.history r "
@@ -3487,7 +3488,7 @@ def _h_history(conn, args):
             return [], None
         ops = []
         for r in conn.execute(
-                "SELECT o.op_class || ' / ' || o.op_action AS op "
+                "SELECT o.op_class || ' / ' || o.op_action || CASE WHEN o.op_qualifier <> '' THEN ' / ' || o.op_qualifier ELSE '' END AS op "
                 "FROM hist.history h "
                 "JOIN hist.historical_ops o ON o.op_id = h.op_id "
                 "WHERE h.write_uuid_ordinal = ? "
@@ -3509,7 +3510,7 @@ def _h_history(conn, args):
             }
             for r in conn.execute(
                 "SELECT s.uuid AS uuid, "
-                "o.op_class || ' / ' || o.op_action AS op, "
+                "o.op_class || ' / ' || o.op_action || CASE WHEN o.op_qualifier <> '' THEN ' / ' || o.op_qualifier ELSE '' END AS op, "
                 "r.timestamp AS created "
                 "FROM hist.history r "
                 "JOIN hist.historical_ops o ON o.op_id = r.op_id "
