@@ -533,6 +533,13 @@ SIDECAR_STATEMENTS = [
   (19, 'ruling', 'delete'), (20, 'ruling', 'detach'), (21, 'ruling', 'move'),
   (22, 'ruling', 'put'), (23, 'vambrace', 'acquire'),
   (24, 'vambrace', 'equip'), (25, 'vambrace', 'saga')""",
+    # the qualified rows (op-qualifier phase 1, ruled 2026-12-24): APPENDED
+    # after the frozen base block -- the INSERT above stays untouched (its
+    # rows take op_qualifier '' via the column DEFAULT), the appended block
+    # is qualifier-sorted within (class, action).
+    """INSERT OR IGNORE INTO historical_ops (op_id, op_class, op_action, op_qualifier) VALUES
+  (26, 'ruling', 'put', 'body'), (27, 'ruling', 'put', 'full'),
+  (28, 'ruling', 'put', 'parent')""",
     """CREATE TABLE IF NOT EXISTS history (
   history_ordinal INTEGER PRIMARY KEY, -- dense per-event ordinal, append-only, global emission order
   write_uuid_ordinal INTEGER NOT NULL REFERENCES historical_uuids(uuid_ordinal),
