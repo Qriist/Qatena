@@ -32,14 +32,14 @@ Everything else peculiar to the project: the armory and its lifecycle (saga, way
 | Term | Meaning |
 |---|---|
 | **acquire** | the key-less second creation path: imports a mythos snapshot file as a NEW vambrace - the minted key is the armory's, the file's carried key is provenance; entity UUIDs preserved, the birth frame (the birth event + the genesis row, one `write_id`) lands in the sidecar (§3.17) |
-| **armory** | the storage dir for vambraces (env `QATENA_ARMORY`, default `./.qatena`): live `<key>.db` files at the top, the `<armory>/waylay/` subdir for waylaid ones, and `armory.json` - the sagas + waylays ledger (a rebuildable display cache; conflict checks never consult it); the `vambrace` tool is "the armory verb" - its 10 actions govern the dir |
+| **armory** | the storage dir for vambraces (default `%LOCALAPPDATA%\Qatena`, falling back to `./.qatena` when `LOCALAPPDATA` is unset; env `QATENA_ARMORY` is an optional override): the `<key>.db` file pairs (relocatable via the `move` action) and `armory.db` - the registry (each vambrace's path + saga + waylay flag + dismantle count; the record of location and the saga-conflict ground truth); the `vambrace` tool is "the armory verb" - its 12 actions govern the dir |
 | **deflected write** | a failed content-write call parked in the per-vambrace `deflected_writes` cache (verb + canonical args + error): memory for the next session, not an execution queue - `replay` is rejected; an identical successful write auto-clears its rows in-transaction; read via `list` (space `deflected_write`), erased by the `deflected_write` tool |
 | **equip** | the key-less `vambrace` action that births a vambrace: mints a UUIDv7, instantiates `<key>.db` in the armory dir, bootstraps the schema, and returns the key; optional `saga` names it at birth |
 | **furnish** | the one-shot export action: renders an export to a file immediately (one call, one file, no bookkeeping), opening the vambrace **read-only** - no register row, no `history` row, no stored signature; `root` selects the scope (a live stack root, or the literal `mythos`) |
 | **mythos** | a whole-vambrace snapshot: all six entity spaces + meta (saga when set), in the furnish/acquire codec (md/csv/json/ndjson); the special `furnish` root and the only shape `acquire` imports; deliberately excludes deflected_writes (memory, not truth), autoexport_registers (machine-local config), and the history layer (the timeline is provenance of its file, not snapshot data) |
-| **saga** | the human-facing name of a vambrace; stored in the database itself (the meta `saga` row) — the source of truth, travels with the file; mirrored in the armory ledger as a display cache; conflict-checked case-insensitively across live + waylaid |
+| **saga** | the human-facing name of a vambrace; stored in the database itself (the meta `saga` row) — the source of truth, travels with the file; mirrored in the armory registry, which is the saga-conflict ground truth; conflict-checked case-insensitively across live + waylaid |
 | **stack** | the downward closure of a live root over intention → chain → blade - the unit `furnish` exports and `register_autoexport` watches; its **endpoint set** `E` = the root UUID + every chain UUID + every blade UUID in the stack, the filter set for the reblade layer |
-| **waylaid** | a vambrace suspended in the server-controlled `<armory>/waylay/` dir: not routable by routed verbs, exports inert; the file location IS the lifecycle state — live (armory top) / waylaid / gone (dismantle request 3) |
+| **waylaid** | a vambrace suspended via its armory-registry flag (`waylay` is flag-only — the file never moves; the `<armory>/waylay/` subdir is retired): exports inert; the lifecycle state lives in the registry row's `waylaid` flag — live (NULL) / waylaid (timestamp) / gone (dismantle request 3) |
 
 Themed after a chain weapon system in the project that prompted this design. The relational model (overlapping intentions, first-class blades, UUID reblades) intentionally goes beyond what the old markdown/filesystem system could express.
 
@@ -110,24 +110,28 @@ write surface (SPEC §3.22), and the `deflected_write` cache eraser (SPEC §3.20
 
 One server process, many vambraces: each project gets its own Qatena database file. The armory verb,
 `vambrace` (`action: "equip"`), mints a UUIDv7, instantiates `<key>.db` in the armory dir
-(env `QATENA_ARMORY`, default `./.qatena`), bootstraps its schema, and returns that UUIDv7 as the
+(default `%LOCALAPPDATA%\Qatena`, fallback `./.qatena`; env `QATENA_ARMORY` overrides),
+bootstraps its schema, and returns that UUIDv7 as the
 vambrace's **key** — every other verb call carries that key in a required `vambrace`
 argument, and the server routes the call to the right file. `action: "acquire"` is the
 second creation path: it imports a mythos snapshot (a whole-vambrace snapshot file) as a NEW
 vambrace — the minted key is the armory's; the file's carried key is provenance.
 
-Routing state is the files themselves — an existence check in the armory dir — so there is no
-registry to persist and routing survives server restarts. There are two locations, and the
-location IS the state: the armory top level (LIVE, routable) and the `<armory>/waylay/` subdir
-(WAYLAID: suspended — not routable by routed verbs, exports inert), managed by `waylay` /
-`recover` / `dismantle`; no state column anywhere. The key rules:
+Routing state is the ARMORY REGISTRY (`<armory>/armory.db`) — the ground truth for vambrace
+behavior — so routing survives server restarts: a key routes only when its row exists and is
+LIVE (a waylaid vambrace is NOT routable), and the row's `path` column resolves the db file,
+so a relocated vambrace routes to its actual location. An unregistered stray file is not a
+vambrace; a row whose file is gone fails closed. The lifecycle is FLAG-ONLY (the
+`<armory>/waylay/` subdir is retired — `waylay` / `recover` / `dismantle` flip registry flags;
+the file never moves), and the `move` action relocates a vambrace's files, updating the
+registry row's path. The key rules:
 
 - **Strict vambrace-or-nothing** — every call is routed by an explicit key.
 - **No default vambrace, ever** — a default would let an un-oriented agent land in the wrong
   project's data.
 - **Fail closed** — missing key → `missing_vambrace`; malformed key → `malformed_vambrace`;
-  well-formed key with no file → `unknown_vambrace`. The server never silently creates or
-  falls back.
+  key with no registry row (or a waylaid row) → `unknown_vambrace`. The server never silently
+  creates or falls back.
 
 ## Furnish
 
@@ -611,23 +615,26 @@ The row SET is unchanged; split stays twin-DEPENDENT (its new-chain uuid rides t
 
 **Armory**
 
-The armory verb `vambrace` (multi-vambrace routing, above) hosts **10 actions**:
+The armory verb `vambrace` (multi-vambrace routing, above) hosts **12 actions**:
 
 | action | key? | what it does |
 | --- | --- | --- |
-| `equip` | — | mint + optional `saga` |
+| `equip` | — | mint + optional `saga` (+ optional absolute `path` destination) |
 | `acquire` | — | import a mythos snapshot as a NEW vambrace |
 | `saga` | live or waylaid | the human-addressable name |
-| `inventory` | — | reports all existing vambraces, including waylaid |
+| `inventory` | — | reports all existing vambraces, including waylaid (registry-driven) |
+| `status` | — | server-status window: `{version, armory_dir}`; read-only |
 | `furnish` | live | one-shot: a live root's stack, or root `mythos` = whole-vambrace snapshot; read-only |
-| `waylay` | live | stages an active vambrace for dismantling; **requires** an inline `mythos` snapshot before the move happens |
-| `recover` | waylaid | moves a waylaid vambrace back into active use; resets the `dismantle` countdown |
-| `dismantle` | waylaid | requests 1-2 warn, request 3 destroys |
+| `waylay` | live | stages an active vambrace for dismantling; **requires** an inline `mythos` snapshot before the registry row is flagged waylaid (flag-only — no file movement) |
+| `recover` | waylaid | clears the waylaid flag, back into active use (flag-only — no file movement); resets the `dismantle` countdown |
+| `dismantle` | waylaid | requests 1-2 warn, request 3 destroys (registry row always; the files only when the path is inside the armory folder) |
+| `move` | live or waylaid | relocates the vambrace's files (main db + sidecar) and updates the registry row's path; `path` = the sentinel `armory` or an absolute destination |
 | `register_autoexport` | live | register a live stack root for autoexport; kept current by every signature-changing write |
 | `deregister_autoexport` | live | remove a registered autoexport; the exported file is left on disk |
 
-- Armory-level invariants: the file location IS the lifecycle state (live at the armory top /
-  waylaid / gone). Actions mint no `history` rows (the armory ledger, `armory.json`, + the
+- Armory-level invariants: the lifecycle state lives in the armory registry (live /
+  waylaid flag / gone); the file never moves except via `move`. Actions mint no `history`
+  rows (the armory registry, `armory.db`, + the
   responses are their record), except the birth frames:
   `equip` / `acquire` each mint the birth frame (the birth event + the genesis row, one
   `write_id`); `saga` set/change mints one row under the vambrace's own key;
@@ -736,6 +743,6 @@ The armory verb `vambrace` (multi-vambrace routing, above) hosts **10 actions**:
 - Seeding agent-specific intentions — RESOLVED, amended (2026-11-30): the `seed` parameter is REMOVED — stratum seeding is server DEFAULT behavior (a constant set minted at `equip`, each with `no_autolink=1`; SPEC 5 item 2). The constant-set minting is the open follow-up; `equip` currently mints no stratum rows.
 - Autoexport root clarification (docs): state explicitly that `register_autoexport` / `furnish` may be rooted at any part of the stack — a live intention, a chain within it, or a single blade — with the exported stack extending downward from the root (currently only implicit: SPEC 3.18 names the validation rule, the DESIGN autoexport intro just says "rooted at a live UUID").
 - Autoexport use case example (docs): add a use case example to the Autoexport section — core worldbuilding information kept up to date via a register, immediately available for agent orientation.
-- Make setup pip-able: package Qatena so it installs via pip (no `setup.py`/`pyproject.toml` yet — it currently runs as `python -m qatena` from the repo checkout).
-- Make Qatena available to goose with a sensible default `QATENA_ARMORY` (same pass as make setup pip-able): a goose extension setup where Qatena works out of the box — with no env set, `qatena/__main__.py` falls back to CWD-relative `./.qatena`, so the default must be stable/absolute. (PYTHONPATH probably stops mattering once pip-able.)
+- Make setup pip-able — RESOLVED (2026-12-23, packaging branch): root `pyproject.toml` (setuptools, flat layout, dynamic version, console script `qatena`); installed via pip from the branch.
+- Make Qatena available to goose with a sensible default `QATENA_ARMORY` — RESOLVED (2026-12-23, packaging branch): the armory default is now stable/absolute (`%LOCALAPPDATA%\Qatena`, `./.qatena` fallback when `LOCALAPPDATA` is unset), `QATENA_ARMORY` is an optional override, and the goose extension config is decoupled (PYTHONPATH dropped; installed package on PATH).
 - Sensible filters: the notes-as-blades pattern (agent notes under a designated intention) has no time-window query today — chain-list filters are `intention`/`name_prefix` only. Settle which list/search filters make on-demand in-scope summoning practical (e.g. `since`/`until` over `created`).

@@ -10,6 +10,7 @@ until stdin EOF; ``serve(armory_dir) -> 0``.
 import json
 import os
 import re
+import shutil
 import sqlite3
 import sys
 
@@ -1462,7 +1463,7 @@ TOOLS = [
     },
     {
         "name": "vambrace",
-        "description": "Armory control. action=equip mints a UUIDv7, instantiates an empty Qatena database file named <UUIDv7>.db in the armory dir, bootstraps its schema, and returns exactly {\"vambrace\": \"<UUIDv7>\"} — the vambrace's key, required on every other verb's call; it takes an optional 'saga' (the human-facing name), conflict-checked case-insensitively against the known sags before anything is minted. inventory is key-less with no parameters: both populations (live and waylaid) with saga, size, mtime, and the waylay dismantle counts. saga is key-bearing (live or waylaid keys; an unknown key is not_found): 'label' is presence-masked — omitted = no-change, a non-empty name = set/change; null or \"\" is rejected (validation_failed) - a saga can never be cleared. A supplied label that changes the stored saga mints one field-`saga` event under the vambrace's own key (NULL->name on first set, name->name' on change), carrying the write id in the response; a label equal to the current value is a zero-event write (the id is minted but unrecorded); an omitted label is not a write. acquire is key-less: REQUIRED 'path' (an existing readable file) + 'format' (md|csv|json|ndjson) import a whole-vambrace snapshot as a NEW vambrace - the mythos shape is required (stack-shaped files are rejected), entity UUIDs are preserved verbatim (reblades and the graph land intact; the source's timeline is NOT imported — the mythos carries no history layer), value registers are upserted from the imported rows, the birth frame is minted (the birth event under the new key + the genesis row, one write_id, riding the import's one spanning tx), and the effective saga (supplied > file-carried > none) conflict-checks before the mint. register_autoexport, deregister_autoexport, and furnish are key-bearing vambrace actions: alongside 'action' they take the vambrace's key as the 'vambrace' argument (validated fail-closed exactly like every routed verb — missing_vambrace / malformed_vambrace / unknown_vambrace), plus 'root' and 'emit_path', and 'emit_format' for register and furnish. register and deregister mint NO timeline event (ruled 2026-12-04: out of history tracking — not relevant to rebuilding a vambrace, and a replay would harm the user-facing tracking of desired exports; the autoexport_registers row is the record); a same-path format/fidelity replace, a sig-gated re-export, and furnish likewise mint no event. furnish is one-shot: root = a live intention/chain/blade uuid exports that stack to emit_path immediately; root = the literal 'mythos' snapshots the whole vambrace (all six spaces + meta). Both are read-only against the vambrace (no register row, no timeline row, no stored signature). The lifecycle actions manage the file location, which IS the state: waylay is key-bearing, live keys only, with REQUIRED emit_path + emit_format — an inline whole-vambrace snapshot (root = 'mythos') to emit_path, verified non-empty, before the db moves to the server-controlled waylay dir; recover is key-bearing, waylaid keys only — moves the file back and resets the dismantle count; dismantle is key-bearing, waylaid keys only — requests 1-2 warn (dismantled: false) and request 3 destroys (a live key is rejected with 'waylay first'). equip and acquire each mint the birth frame (the birth event + the genesis row, one write_id, one spanning tx). The saga set/change joins the timeline (SPEC 3.17); the other armory actions (incl. register/deregister) mint nothing. See SPEC 3.18.",
+        "description": "Armory control. action=equip mints a UUIDv7, instantiates an empty Qatena database file named <UUIDv7>.db in the armory dir (or at an optional absolute 'path' — the user's VCS location; default <armory>/<key>.db; the path is NOT recorded in the vambrace's history), bootstraps its schema, and returns exactly {\"vambrace\": \"<UUIDv7>\"} — the vambrace's key, required on every other verb's call; it takes an optional 'saga' (the human-facing name), conflict-checked case-insensitively against the known sags before anything is minted. inventory is key-less with no parameters: both populations (live and waylaid) with saga, size, mtime, and the waylay dismantle counts. status is key-less with no parameters: returns {version, armory_dir} — the running server's version and the resolved armory dir, a window into server status; read-only, mints nothing. saga is key-bearing (live or waylaid keys; an unknown key is not_found): 'label' is presence-masked — omitted = no-change, a non-empty name = set/change; null or \"\" is rejected (validation_failed) - a saga can never be cleared. A supplied label that changes the stored saga mints one field-`saga` event under the vambrace's own key (NULL->name on first set, name->name' on change), carrying the write id in the response; a label equal to the current value is a zero-event write (the id is minted but unrecorded); an omitted label is not a write. acquire is key-less: REQUIRED 'path' (an existing readable file) + 'format' (md|csv|json|ndjson) import a whole-vambrace snapshot as a NEW vambrace - the mythos shape is required (stack-shaped files are rejected), entity UUIDs are preserved verbatim (reblades and the graph land intact; the source's timeline is NOT imported — the mythos carries no history layer), value registers are upserted from the imported rows, the birth frame is minted (the birth event under the new key + the genesis row, one write_id, riding the import's one spanning tx), and the effective saga (supplied > file-carried > none) conflict-checks before the mint. register_autoexport, deregister_autoexport, and furnish are key-bearing vambrace actions: alongside 'action' they take the vambrace's key as the 'vambrace' argument (validated fail-closed exactly like every routed verb — missing_vambrace / malformed_vambrace / unknown_vambrace), plus 'root' and 'emit_path', and 'emit_format' for register and furnish. register and deregister mint NO timeline event (ruled 2026-12-04: out of history tracking — not relevant to rebuilding a vambrace, and a replay would harm the user-facing tracking of desired exports; the autoexport_registers row is the record); a same-path format/fidelity replace, a sig-gated re-export, and furnish likewise mint no event. furnish is one-shot: root = a live intention/chain/blade uuid exports that stack to emit_path immediately; root = the literal 'mythos' snapshots the whole vambrace (all six spaces + meta). Both are read-only against the vambrace (no register row, no timeline row, no stored signature). The lifecycle actions are flag-only in the armory registry (NO file movement): waylay is key-bearing, live keys only, with REQUIRED emit_path + emit_format — an inline whole-vambrace snapshot (root = 'mythos') to emit_path, verified non-empty, before the registry row is flagged waylaid; recover is key-bearing, waylaid keys only — clears the waylay flag and resets the dismantle count; dismantle is key-bearing, waylaid keys only — requests 1-2 warn (dismantled: false) and request 3 destroys: the registry row is always deleted, and the vambrace files are deleted only when the row's path is inside the armory folder (a relocated vambrace keeps its files as intentional orphans); a live key is rejected with 'waylay first'. move is key-bearing, live AND waylaid keys — the relocation action (the lifecycle trio above are flag-only; move DOES move files): relocates the vambrace's files (main db + history sidecar) to a new location and updates the registry row; 'path' is the sentinel 'armory' (move back to the default <armory>/<key>.db) or an absolute destination (parent must exist, destination must be free); the db is closed first (SQLite drops the WAL of its own accord) and the move is REJECTED if -wal/-shm survive the close (the db is open elsewhere); only main.db + sidecar.db are moved (WAL files are never hand-moved); no history row; moving to the current path is a no-op. equip and acquire each mint the birth frame (the birth event + the genesis row, one write_id, one spanning tx). The saga set/change joins the timeline (SPEC 3.17); the other armory actions (incl. register/deregister) mint nothing. See SPEC 3.18.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -1471,6 +1472,7 @@ TOOLS = [
                     "enum": [
                         "equip",
                         "inventory",
+                        "status",
                         "saga",
                         "acquire",
                         "register_autoexport",
@@ -1478,14 +1480,15 @@ TOOLS = [
                         "furnish",
                         "waylay",
                         "recover",
-                        "dismantle"
+                        "dismantle",
+                        "move"
                     ],
-                    "description": "equip: key-less — mints a new vambrace (optional 'saga'). inventory: key-less, no other parameters — lists both populations (live and waylaid). saga: key-bearing (live or waylaid key; unknown key -> not_found) — 'label' presence-masked: omitted = no-change, a name = set/change; null or \"\" is rejected (a saga can never be cleared). acquire: key-less - REQUIRED 'path' + 'format', imports a whole-vambrace snapshot (the mythos shape; stack-shaped rejected) as a new vambrace with the birth frame (the birth event under the new key + the genesis row, one write_id; the source's timeline is not imported); the effective saga (supplied > file-carried > none) conflict-checks pre-mint. register_autoexport / deregister_autoexport / furnish: key-bearing — also pass 'vambrace' (the vambrace's key), 'root', and 'emit_path'; register_autoexport and furnish additionally require 'emit_format'. furnish is one-shot: root = a live intention/chain/blade uuid exports that stack to emit_path immediately, read-only against the vambrace (no register row, no log, no signature; reblade_fidelity selects the reblade layer for this render, default out); root = the literal 'mythos' snapshots the whole vambrace (reblade_fidelity is rejected if supplied). waylay: key-bearing, live keys only, REQUIRED 'emit_path' + 'emit_format' — the inline whole-vambrace snapshot (root = 'mythos') to emit_path, verified non-empty, before the db moves to the server-controlled waylay dir (the suspended autoexport register count is info, not rejection). recover: key-bearing, waylaid keys only — moves the file back and resets the dismantle count (the intent chain broke). dismantle: key-bearing, waylaid keys only — requests 1-2 succeed with escalating warnings (dismantled: false) naming recover as the escape hatch; request 3 destroys the waylaid database and its ledger entries (a live key is rejected with 'waylay first'). equip and acquire each mint the birth frame (the birth event + the genesis row, one write_id, one spanning tx)."
+                    "description": "equip: key-less — mints a new vambrace (optional 'saga'; optional 'path' (absolute) places the vambrace files elsewhere (user VCS); default <armory>/<key>.db; not recorded in vambrace history). inventory: key-less, no other parameters — lists both populations (live and waylaid). status: key-less, no other parameters — returns {version, armory_dir}, a window into server status. saga: key-bearing (live or waylaid key; unknown key -> not_found) — 'label' presence-masked: omitted = no-change, a name = set/change; null or \"\" is rejected (a saga can never be cleared). acquire: key-less - REQUIRED 'path' + 'format', imports a whole-vambrace snapshot (the mythos shape; stack-shaped rejected) as a new vambrace with the birth frame (the birth event under the new key + the genesis row, one write_id; the source's timeline is not imported); the effective saga (supplied > file-carried > none) conflict-checks pre-mint. register_autoexport / deregister_autoexport / furnish: key-bearing — also pass 'vambrace' (the vambrace's key), 'root', and 'emit_path'; register_autoexport and furnish additionally require 'emit_format'. furnish is one-shot: root = a live intention/chain/blade uuid exports that stack to emit_path immediately, read-only against the vambrace (no register row, no log, no signature; reblade_fidelity selects the reblade layer for this render, default out); root = the literal 'mythos' snapshots the whole vambrace (reblade_fidelity is rejected if supplied). waylay: key-bearing, live keys only, REQUIRED 'emit_path' + 'emit_format' — the inline whole-vambrace snapshot (root = 'mythos') to emit_path, verified non-empty, before the registry row is flagged waylaid (flag-only: NO file movement; the suspended autoexport register count is info, not rejection). recover: key-bearing, waylaid keys only — flag-only: clears the waylay flag and resets the dismantle count (the intent chain broke; NO file movement). dismantle: key-bearing, waylaid keys only — requests 1-2 succeed with escalating warnings (dismantled: false) naming recover as the escape hatch; request 3 destroys: the registry row is always deleted, and the vambrace files are deleted only when the row's path is inside the armory folder (a live key is rejected with 'waylay first'). move: key-bearing, live AND waylaid keys — relocates the vambrace's files (main db + history sidecar) to a new location and updates the registry row; 'path' is the sentinel 'armory' (move back to the default <armory>/<key>.db) or an absolute destination (parent must exist, destination must be free); the db is closed first (SQLite drops the WAL of its own accord) and the move is REJECTED if -wal/-shm survive the close (the db is open elsewhere); only main.db + sidecar.db are moved (WAL files are never hand-moved); no history row; moving to the current path is a no-op. equip and acquire each mint the birth frame (the birth event + the genesis row, one write_id, one spanning tx)."
                 },
                 "vambrace": {
                     "type": "string",
                     "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$",
-                    "description": "For the key-bearing actions (register_autoexport / deregister_autoexport / furnish / saga / waylay / recover / dismantle): the vambrace's key (returned by action=equip; saga accepts live or waylaid keys; waylay takes live keys only; recover and dismantle take waylaid keys only). Not used by equip or inventory."
+                    "description": "For the key-bearing actions (register_autoexport / deregister_autoexport / furnish / saga / waylay / recover / dismantle / move): the vambrace's key (returned by action=equip; saga and move accept live or waylaid keys; waylay takes live keys only; recover and dismantle take waylaid keys only). Not used by equip, inventory, or status."
                 },
                 "root": {
                     "type": "string",
@@ -1522,12 +1525,12 @@ TOOLS = [
                 },
                 "saga": {
                     "type": "string",
-                    "description": "For action=equip or acquire: the human-facing name of the vambrace - stored in the database itself (meta 'saga'; it travels with the file) and mirrored in the armory ledger. equip: omitted = no saga. acquire: omitted = the file-carried saga (or none); '' = deliberate none (beats file-carried); a conflicting name (case-insensitive, across live and waylaid) rejects before anything is minted. Not used by any other action."
+                    "description": "For action=equip or acquire: the human-facing name of the vambrace - stored in the database itself (meta 'saga'; it travels with the file) and mirrored in the armory registry. equip: omitted = no saga. acquire: omitted = the file-carried saga (or none); '' = deliberate none (beats file-carried); a conflicting name (case-insensitive, across live and waylaid) rejects before anything is minted. Not used by any other action."
                 },
                 "path": {
                     "type": "string",
                     "minLength": 1,
-                    "description": "For action=acquire only: source file path of the whole-vambrace (mythos) snapshot to import, used exactly as given; the file must exist and be readable. acquire mints a NEW vambrace key - the key carried by the file is provenance, not identity. Not used by any other action."
+                    "description": "For action=acquire: the SOURCE file path of the whole-vambrace (mythos) snapshot to import, used exactly as given; the file must exist and be readable (acquire mints a NEW vambrace key - the key carried by the file is provenance, not identity; acquire's registry row always uses the default <armory>/<key>.db destination). For action=equip: an OPTIONAL ABSOLUTE destination path placing the new vambrace's files elsewhere (the user's VCS); the parent directory must exist and the path must not already exist; default <armory>/<key>.db; never recorded in the vambrace's history. For action=move: the DESTINATION - either the sentinel 'armory' (move back to the default <armory>/<key>.db) or an ABSOLUTE path (parent must exist, destination must be free); relocates an existing vambrace's files and updates the registry row. Not used by any other action."
                 },
                 "format": {
                     "type": "string",
@@ -1622,12 +1625,12 @@ def _call_vambrace(armory_dir, arguments):
     root = a live uuid renders that stack, root = 'mythos' snapshots the
     whole vambrace; read-only against the vambrace -- no register row, no
     timeline row, no stored signature), and the lifecycle actions -- ``waylay`` (live
-    keys only: snapshot, verify, move the db to the waylay dir),
-    ``recover`` (waylaid keys only: move it back; the dismantle count
-    resets), ``dismantle`` (waylaid keys only: requests 1-2 warn, request 3
-    destroys). equip and acquire each mint the birth frame (the birth event
+    keys only: snapshot, verify, then flag the registry row waylaid -- no
+    file movement), ``recover`` (waylaid keys only: clear the flag; the
+    dismantle count resets), ``dismantle`` (waylaid keys only: requests
+    1-2 warn, request 3 destroys). equip and acquire each mint the birth frame (the birth event
     + the genesis row, one write_id, one spanning tx); for the other armory
-    actions the ledger and the responses are the record (draft, ratified
+    actions the registry and the responses are the record (draft, ratified
     10.8); the sole timeline exception is the saga set/change (one
     field-`saga` event under the vambrace's own key when the value
     changes); register / deregister mint NO timeline event (ruled
@@ -1638,6 +1641,8 @@ def _call_vambrace(armory_dir, arguments):
         return _call_equip(armory_dir, arguments)
     if action == "inventory":
         return _call_inventory(armory_dir, arguments)
+    if action == "status":
+        return _call_status(armory_dir, arguments)
     if action == "saga":
         return _call_saga(armory_dir, arguments)
     if action == "acquire":
@@ -1654,28 +1659,55 @@ def _call_vambrace(armory_dir, arguments):
         return _call_recover(armory_dir, arguments)
     if action == "dismantle":
         return _call_dismantle(armory_dir, arguments)
+    if action == "move":
+        return _call_move(armory_dir, arguments)
     return _tool_error(
         "unsupported_action",
         f"unsupported vambrace action {action!r} — v1 supports: equip, "
-        "inventory, saga, acquire, register_autoexport, deregister_autoexport, "
-        "furnish, waylay, recover, dismantle"), True
+        "inventory, status, saga, acquire, register_autoexport, "
+        "deregister_autoexport, furnish, waylay, recover, dismantle, move"), True
 
 
 def _call_equip(armory_dir, arguments):
     """equip (SPEC 1.9, draft 5.1): key-less. The optional ``saga`` (the
-    human-facing name) conflict-checks case-insensitively against the known
-    sags -- the meta 'saga' row of every live and waylaid db -- BEFORE
-    minting, so a conflict rejects with no file litter and no ledger entry.
+    human-facing name) conflict-checks case-insensitively against the
+    registry's known sags -- the registry IS the conflict ground truth --
+    BEFORE minting, so a conflict rejects with no file litter and no
+    registry entry. The optional ``path`` (absolute) places the vambrace
+    files elsewhere (the user's VCS); the default is
+    <armory>/<key>.db; the path NEVER mints into the vambrace's history
+    (the registry lives outside the history layer).
     Success: mint, bootstrap, the history sidecar with the birth frame (the
     first request: the birth event + the saga event when supplied + the
-    genesis row, one write_id, one spanning tx), then the ledger mirror (a
-    failed mirror never fails the action -- the db is truth)."""
+    genesis row, one write_id, one spanning tx), then the registry row
+    insert AFTER the birth tx commits -- a failed registry insert deletes
+    the freshly minted files (equip's no-file-litter pattern) and returns
+    db_error; a failed saga MIRROR never fails the action (the db is
+    truth) -- the response carries registry_warning instead."""
     saga = arguments.get("saga")
     if saga is not None:
         if not isinstance(saga, str):
             return _tool_error("validation_failed",
                                "saga must be a string: omitted = no saga"), True
         saga = saga or None  # "" on a fresh db clears nothing: no saga
+    dest = arguments.get("path")
+    if dest is not None:
+        if not isinstance(dest, str):
+            return _tool_error("validation_failed",
+                               "path must be a string: omitted = the default "
+                               "<armory>/<key>.db"), True
+        if not os.path.isabs(dest):
+            return _tool_error("validation_failed",
+                               f"equip path must be absolute: {dest!r}"), True
+        parent = os.path.dirname(dest)
+        if not os.path.isdir(parent):
+            return _tool_error("validation_failed",
+                               f"equip path parent directory does not exist: "
+                               f"{parent!r}"), True
+        if os.path.exists(dest):
+            return _tool_error("validation_failed",
+                               f"equip path already exists: {dest!r} (no "
+                               "litter: refusing to overwrite)"), True
     if saga:
         offender = armory.find_saga_conflict(armory_dir, saga)
         if offender is not None:
@@ -1683,7 +1715,8 @@ def _call_equip(armory_dir, arguments):
                                f"saga {saga!r} already belongs to vambrace "
                                f"{offender}"), True
     key = uuid7.new_uuid7()
-    path = os.path.join(armory_dir, key + ".db")
+    path = dest if dest is not None else os.path.abspath(
+        os.path.join(armory_dir, key + ".db"))
     conn = db.connect(path)
     try:
         schema.bootstrap(conn)
@@ -1756,12 +1789,26 @@ def _call_equip(armory_dir, arguments):
         return _tool_error("db_error", str(e)), True
     finally:
         conn.close()
+    # the registry row lands AFTER the birth tx commits; the path is the
+    # record of location and NEVER mints into the vambrace's history
+    code, msg = armory.insert_row(armory_dir, key, saga or None, path)
+    if code is not None:
+        # no file litter: a failed registry insert leaves no orphan db
+        for name in _vambrace_files(path):
+            try:
+                os.remove(name)
+            except OSError:
+                pass
+        if code == "duplicate_name":
+            return _tool_error("duplicate_name", msg), True
+        return _tool_error("db_error", msg), True
     payload = {"vambrace": key}
     if saga:
         payload["saga"] = saga
         warning = armory.mirror_saga(armory_dir, key, saga)
         if warning:
-            payload["ledger_warning"] = warning
+            payload["registry_warning"] = warning
+    payload["path"] = path
     return payload, False
 
 
@@ -1777,9 +1824,12 @@ def _call_acquire(armory_dir, arguments):
     source's timeline is NOT imported -- the mythos carries no history
     layer; the history sidecar is created eagerly in the same tx, with
     the birth frame (the birth event under the new key + the genesis row,
-    one write_id) riding the same commit; the ledger and the response
-    carry the rest). A rejected or
-    failed acquire leaves nothing behind (equip's no-file-litter pattern)."""
+    one write_id) riding the same commit; the registry and the response
+    carry the rest). The registry row uses the DEFAULT path
+    (<armory>/<key>.db) -- acquire's 'path' argument is the SOURCE file
+    and is never repurposed as a destination. A rejected or
+    failed acquire leaves nothing behind (equip's no-file-litter pattern,
+    extended to a failed registry insert)."""
     path = arguments.get("path")
     if not isinstance(path, str) or not path:
         return _tool_error(
@@ -1826,7 +1876,7 @@ def _call_acquire(armory_dir, arguments):
                 "duplicate_name",
                 f"saga {saga!r} already belongs to vambrace {offender}"), True
     key = uuid7.new_uuid7()
-    db_path = os.path.join(armory_dir, key + ".db")
+    db_path = os.path.abspath(os.path.join(armory_dir, key + ".db"))
     try:
         result = snapshot.import_mythos(db_path, key, payload, path, saga)
     except ValueError as e:
@@ -1844,6 +1894,18 @@ def _call_acquire(armory_dir, arguments):
             except OSError:
                 pass
         return _tool_error("db_error", str(e)), True
+    # the registry row lands AFTER the import tx commits (default path --
+    # acquire takes no destination argument)
+    code, msg = armory.insert_row(armory_dir, key, saga or None, db_path)
+    if code is not None:
+        for name in _vambrace_files(db_path):
+            try:
+                os.remove(name)
+            except OSError:
+                pass
+        if code == "duplicate_name":
+            return _tool_error("duplicate_name", msg), True
+        return _tool_error("db_error", msg), True
     response = {"key": key}
     if saga:
         response["saga"] = saga
@@ -1852,24 +1914,33 @@ def _call_acquire(armory_dir, arguments):
     if saga:
         warning = armory.mirror_saga(armory_dir, key, saga)
         if warning:
-            response["ledger_warning"] = warning
+            response["registry_warning"] = warning
     return response, False
 
 
 def _call_inventory(armory_dir, arguments):
-    """inventory (draft 5.2): key-less, no parameters. Both populations --
-    live and waylaid -- with saga/size/mtime and the waylay dismantle
-    counts; strays skipped silently. A missing/corrupt ledger rebuilds the
-    sagas from the dbs (the db is truth), zeroes the counts (fail-closed),
-    and flags ledger_rebuilt."""
+    """inventory (draft 5.2): key-less, no parameters. Registry-driven:
+    both populations -- live (waylaid NULL) and waylaid -- with saga/
+    size/mtime and the dismantle counts; size/modified read from the
+    file at each row's path. NO directory scan for stray reporting. A
+    missing/corrupt registry triggers the fail-closed rebuild (best-
+    effort) and flags registry_rebuilt."""
     return armory.inventory(armory_dir), False
+
+
+def _call_status(armory_dir, arguments):
+    """status: key-less, no parameters. A window into server status -- the
+    running server's version (__version__) and the armory dir this server
+    instance resolved. Read-only; mints nothing."""
+    return {"version": __version__, "armory_dir": armory_dir}, False
 
 
 def _resolve_saga_target(armory_dir, key):
     """Key check for the saga action: the same fail-closed missing/malformed
-    codes as the routed verbs, but an unknown key (neither live nor waylaid)
-    is not_found -- an armory-level action, not a routed verb. Returns
-    (path, None) or (None, (payload, True))."""
+    codes as the routed verbs, but an unknown key (no registry row) is
+    not_found -- an armory-level action, not a routed verb. The REGISTRY is
+    the record of location: the row's path resolves the db file (live and
+    waylaid alike). Returns (path, None) or (None, (payload, True))."""
     if not isinstance(key, str) or not key:
         return None, (_tool_error("missing_vambrace",
                                   "vambrace routing key is required — create a vambrace with the "
@@ -1877,12 +1948,9 @@ def _resolve_saga_target(armory_dir, key):
     if not _VAMBRACE_KEY_RE.match(key):
         return None, (_tool_error("malformed_vambrace",
                                   f"vambrace key must be a UUIDv7 (36-char lowercase, version 7): got {key!r}"), True)
-    path = os.path.join(armory_dir, key + ".db")
-    if os.path.exists(path):
-        return path, None
-    path = os.path.join(armory_dir, armory.WAYLAY_DIR, key + ".db")
-    if os.path.exists(path):
-        return path, None
+    row, _warn = armory.get_row(armory_dir, key)
+    if row is not None:
+        return row["path"], None
     return None, (_tool_error("not_found",
                               f"unknown vambrace '{key}': no live or waylaid "
                               "database in the armory"), True)
@@ -1954,8 +2022,8 @@ def _call_saga(armory_dir, arguments):
     the field-`saga` event under the vambrace's own key + its 1:1
     history_refs mirror + the write id; a label equal to the current
     value is a zero-event write -- the id is minted but unrecorded) ->
-    ledger mirror; a failed mirror does not fail the action (the db is the
-    source of truth) -- the response carries ledger_warning instead. The
+    registry mirror; a failed mirror does not fail the action (the db is the
+    source of truth) -- the response carries registry_warning instead. The
     response carries the write id whenever a label was supplied (SPEC
     3.18)."""
     key = arguments.get("vambrace")
@@ -1996,13 +2064,17 @@ def _call_saga(armory_dir, arguments):
         payload["write_id"] = write_id
         warning = armory.mirror_saga(armory_dir, key, saga)
         if warning:
-            payload["ledger_warning"] = warning
+            payload["registry_warning"] = warning
     return payload, False
 
 
 def _validate_routing_key(key, armory_dir):
     """Shared fail-closed key check: routed verbs and key-bearing vambrace
-    actions (SPEC 1.9). Returns (path, None) or (None, (payload, True))."""
+    actions (SPEC 1.9). The REGISTRY is the ground truth: the row must
+    exist (an unregistered stray file is not a vambrace), a waylaid key is
+    not routable, and the row's path column resolves the db file -- a
+    relocated vambrace routes to its actual location. Returns (path, None)
+    or (None, (payload, True))."""
     if not isinstance(key, str) or not key:
         return None, (_tool_error("missing_vambrace",
                                   "vambrace routing key is required — create a vambrace with the "
@@ -2010,10 +2082,20 @@ def _validate_routing_key(key, armory_dir):
     if not _VAMBRACE_KEY_RE.match(key):
         return None, (_tool_error("malformed_vambrace",
                                   f"vambrace key must be a UUIDv7 (36-char lowercase, version 7): got {key!r}"), True)
-    path = os.path.join(armory_dir, key + ".db")
-    if not os.path.exists(path):
+    row, _warn = armory.get_row(armory_dir, key)
+    if row is None:
         return None, (_tool_error("unknown_vambrace",
                                   f"unknown vambrace '{key}': no such vambrace (create one with the vambrace verb)"), True)
+    if row["waylaid"] is not None:
+        return None, (_tool_error("unknown_vambrace",
+                                  f"unknown vambrace '{key}': the vambrace is waylaid "
+                                  f"(suspended, not routable) -- recover it first "
+                                  f"(vambrace action=recover)"), True)
+    path = row["path"]
+    if not os.path.isfile(path):
+        return None, (_tool_error("unknown_vambrace",
+                                  f"unknown vambrace '{key}': the registry row points "
+                                  f"at {path!r}, but the file is gone"), True)
     return path, None
 
 
@@ -2062,21 +2144,6 @@ def _attach_history(conn, main_path):
     # open (bootstrap_sidecar only fires on a MISSING sidecar, so a legacy
     # one would never see it otherwise); no-op on fresh sidecars
     schema.migrate_history_timestamp(conn, "hist")
-
-
-def _move_vambrace_pair(src_main, dst_main):
-    """Move a vambrace as a unit into the destination dir of
-    ``dst_main`` (state IS file location): the main db, then its history
-    sidecar (when present -- a pre-build waylay has none yet), each with
-    its -wal / -shm side file when present. Sequential os.replace on the
-    same volume; the pre-move checks are the all-or-nothing gate."""
-    dst_dir = os.path.dirname(dst_main)
-    for base in (src_main,) + tuple(_sidecar_files(src_main)):
-        for name in (base, base + "-wal", base + "-shm"):
-            if os.path.exists(name):
-                os.replace(name, os.path.join(dst_dir, os.path.basename(name)))
-
-
 
 
 # A stack is defined over intention -> chain -> blade only (SPEC 3.18).
@@ -2433,41 +2500,39 @@ def _register_count(path):
 
 
 def _call_waylay(armory_dir, arguments):
-    """waylay (draft 5.6): key-bearing, LIVE keys only. Suspends the
-    vambrace: an inline whole-vambrace snapshot (root='mythos') lands at
-    emit_path and is verified non-empty, and only then does the db move to
-    the server-controlled waylay dir with its history sidecar (the move
-    alone creates the dir; the sidecar travels as a unit -- state IS file
-    location). All-or-nothing against the armory: any rejection before the
-    move leaves the live file untouched (a successful snapshot may remain
-    on disk — a valid snapshot, kept; the server never deletes user files).
-    The ledger records waylays[key] = {waylaid_at, dismantle_requests: []}
-    (a failed mirror never fails the action — the file location is truth).
-    No db timeline row (the db is never written). The suspended autoexport
-    register count is info, not rejection: the registers ride with the
-    file, inert while waylaid, resuming on the next relevant write after
-    recover (deregistering requires recover first — it is a routed action).
+    """waylay (draft 5.6): key-bearing, LIVE keys only. FLAG-ONLY in the
+    registry: an inline whole-vambrace snapshot (root='mythos') lands at
+    emit_path and is verified non-empty, and only then does the registry
+    row get flagged waylaid -- NO file movement (the registry row is the
+    record; the db never moves). All-or-nothing against the armory: any
+    rejection before the flag leaves the row untouched (a successful
+    snapshot may remain on disk — a valid snapshot, kept; the server
+    never deletes user files). No db timeline row (the db is never
+    written). The suspended autoexport register count is info, not
+    rejection: the registers ride with the vambrace, inert while waylaid,
+    resuming on the next relevant write after recover (deregistering
+    requires recover first — it is a routed action).
     """
     key = arguments.get("vambrace")
     err = _lifecycle_key_check(key)
     if err is not None:
         return err
-    live_path = os.path.join(armory_dir, key + ".db")
-    waylaid_path = os.path.join(armory_dir, armory.WAYLAY_DIR, key + ".db")
-    if not os.path.isfile(live_path):
-        if os.path.isfile(waylaid_path):
-            return _tool_error("validation_failed",
-                               f"vambrace '{key}' is already waylaid: recover it "
-                               "(action=recover) or continue dismantling "
-                               "(action=dismantle)"), True
+    row, _warn = armory.get_row(armory_dir, key)
+    if row is None:
         return _tool_error("not_found",
                            f"unknown vambrace '{key}': no live or waylaid "
                            "database in the armory"), True
+    if row["waylaid"] is not None:
+        return _tool_error("validation_failed",
+                           f"vambrace '{key}' is already waylaid: recover it "
+                           "(action=recover) or continue dismantling "
+                           "(action=dismantle)"), True
     emit_path = arguments.get("emit_path")
     if not isinstance(emit_path, str) or not emit_path:
         return _tool_error("validation_failed",
                            "emit_path is required for waylay: a non-empty "
-                           "destination file path for the pre-move snapshot"), True
+                           "destination file path for the pre-suspension "
+                           "snapshot"), True
     parent = os.path.dirname(emit_path)
     if parent and not os.path.isdir(parent):
         return _tool_error("validation_failed",
@@ -2478,7 +2543,7 @@ def _call_waylay(armory_dir, arguments):
                            f"emit_format for waylay must be one of "
                            f"{list(autoexport.ALLOWED_FORMATS)}: got {emit_format!r}"), True
     try:
-        written = snapshot.write_mythos(live_path, key, emit_path, emit_format)
+        written = snapshot.write_mythos(row["path"], key, emit_path, emit_format)
     except sqlite3.Error as e:
         return _tool_error("db_error", str(e)), True
     except Exception as e:
@@ -2492,22 +2557,11 @@ def _call_waylay(armory_dir, arguments):
         return _tool_error("export_failed",
                            f"waylay verification failed: the snapshot did not land "
                            f"non-empty at {emit_path!r}; the vambrace stays live"), True
-    registers, err_msg = _register_count(live_path)
+    registers, err_msg = _register_count(row["path"])
     if err_msg is not None:
         return _tool_error("db_error", err_msg), True
-    if os.path.exists(waylaid_path):
-        return _tool_error("validation_failed",
-                           f"waylay target occupied: {waylaid_path!r} already "
-                           "exists (impossible state; refusing)"), True
-    try:
-        os.makedirs(os.path.dirname(waylaid_path), exist_ok=True)
-        _move_vambrace_pair(live_path, waylaid_path)
-    except OSError as e:
-        return _tool_error("db_error",
-                           f"waylay move failed: {type(e).__name__}: {e}"), True
     now = db.ns_to_iso(db.now_ns())
-    ledger, _ = armory.read_ledger(armory_dir)
-    ledger["waylays"][key] = {"waylaid_at": now, "dismantle_requests": []}
+    warning = armory.set_waylaid(armory_dir, key, now)
     payload = {
         "key": key,
         "waylaid": True,
@@ -2516,65 +2570,46 @@ def _call_waylay(armory_dir, arguments):
     }
     if registers:
         payload["note"] = (
-            f"{registers} autoexport register(s) ride with the vambrace "
-            "into the waylay dir: they will not update while waylaid and "
-            "resume on the next relevant write after recover. Nothing was "
-            "deleted.")
-    warning = armory.write_ledger(armory_dir, ledger)
+            f"{registers} autoexport register(s) ride with the vambrace: "
+            "they will not update while waylaid and resume on the next "
+            "relevant write after recover. Nothing was deleted.")
     if warning:
-        payload["ledger_warning"] = warning
+        payload["registry_warning"] = warning
     return payload, False
 
 
 def _call_recover(armory_dir, arguments):
-    """recover (draft 5.7): key-bearing, WAYLAID keys only. Moves the db and
-    its history sidecar back from the waylay dir to the armory top level
-    (os.replace; the
-    armory location must be unoccupied — refusing to overwrite). The
-    ledger deletes waylays[key]: the dismantle count RESETS (the intent
-    chain broke; a later re-waylay starts fresh at 0). No db timeline row. The
-    autoexport register count is info: the registers ride back, exports
-    resume on the next relevant write. A missing ledger entry never blocks
-    the move — the file location is truth."""
+    """recover (draft 5.7): key-bearing, WAYLAID keys only. FLAG-ONLY: the
+    registry row's waylay flag clears and the dismantle count RESETS (the
+    intent chain broke; a later re-waylay starts fresh at 0) -- NO file
+    movement. No db timeline row. The autoexport register count is info:
+    the registers ride with the vambrace, exports resume on the next
+    relevant write."""
     key = arguments.get("vambrace")
     err = _lifecycle_key_check(key)
     if err is not None:
         return err
-    live_path = os.path.join(armory_dir, key + ".db")
-    waylaid_path = os.path.join(armory_dir, armory.WAYLAY_DIR, key + ".db")
-    if not os.path.isfile(waylaid_path):
+    row, _warn = armory.get_row(armory_dir, key)
+    if row is None or row["waylaid"] is None:
         return _tool_error("not_found",
-                           f"unknown waylaid vambrace '{key}': no database in "
-                           "the waylay dir (waylay a live key first)"), True
-    if os.path.exists(live_path):
-        return _tool_error("validation_failed",
-                           f"armory location occupied: {live_path!r} already "
-                           "exists; refusing to overwrite (remove the live "
-                           "file by hand, then recover)"), True
-    registers, err_msg = _register_count(waylaid_path)
+                           f"unknown waylaid vambrace '{key}': no waylaid "
+                           "database for this key (waylay a live key first)"), True
+    registers, err_msg = _register_count(row["path"])
     if err_msg is not None:
         return _tool_error("db_error", err_msg), True
-    try:
-        _move_vambrace_pair(waylaid_path, live_path)
-    except OSError as e:
-        return _tool_error("db_error",
-                           f"recover move failed: {type(e).__name__}: {e}"), True
-    ledger, _ = armory.read_ledger(armory_dir)
-    entry = ledger["waylays"].pop(key, None)
-    warning = None
-    if entry is not None:
-        warning = armory.write_ledger(armory_dir, ledger)
+    count_reset = row["dismantle_count"] > 0
+    warning = armory.clear_waylaid(armory_dir, key)
     payload = {
         "key": key,
         "recovered": True,
-        "count_reset": bool(entry and entry.get("dismantle_requests")),
+        "count_reset": count_reset,
     }
     if registers:
         payload["note"] = (
-            f"{registers} autoexport register(s) ride back with the "
-            "vambrace: exports resume on the next relevant write.")
+            f"{registers} autoexport register(s) ride with the vambrace: "
+            "exports resume on the next relevant write.")
     if warning:
-        payload["ledger_warning"] = warning
+        payload["registry_warning"] = warning
     return payload, False
 
 
@@ -2583,74 +2618,70 @@ def _call_dismantle(armory_dir, arguments):
     is rejected with 'waylay first' — the multi-step enforcement lives
     here). Requests 1-2 SUCCEED (not errors) with escalating warnings
     naming the saga, what the next request does, and recover <key> as the
-    escape hatch; nothing is destroyed. Request 3 destroys: the waylaid db
-    and its history sidecar are deleted and the ledger loses waylays[key] + sagas[key] (a ghost
-    saga would reject future acquires of the same name). Registered emit
-    files on disk are orphaned — the server never deletes them. The count
-    N reads waylays[key].dismantle_requests STRICTLY (a list of non-empty
-    strings); any malformed shape, and a tampered list of >=
-    DISMANTLE_TOTAL, zero out fail-closed — uncertainty never destroys, it
-    only delays. No db timeline row."""
+    escape hatch; nothing is destroyed (dismantle_count increments).
+    Request 3 destroys: the registry row is deleted ALWAYS; the vambrace
+    FILES are deleted only when the row's path is inside the armory
+    folder -- a relocated vambrace (path outside the armory) keeps its
+    files as intentional orphans (ruled). Registered emit files on disk
+    are orphaned — the server never deletes them. The count reads the
+    row's dismantle_count STRICTLY; an anomalous count (not an int in
+    0..DISMANTLE_TOTAL-1) zeroes fail-closed — uncertainty never
+    destroys, it only delays. No db timeline row."""
     key = arguments.get("vambrace")
     err = _lifecycle_key_check(key)
     if err is not None:
         return err
-    live_path = os.path.join(armory_dir, key + ".db")
-    waylaid_path = os.path.join(armory_dir, armory.WAYLAY_DIR, key + ".db")
-    if not os.path.isfile(waylaid_path):
-        if os.path.isfile(live_path):
-            return _tool_error("validation_failed",
-                               f"vambrace '{key}' is LIVE: waylay it first "
-                               "(action=waylay) — dismantle only acts on "
-                               "waylaid vambraces"), True
+    row, _warn = armory.get_row(armory_dir, key)
+    if row is None:
         return _tool_error("not_found",
-                           f"unknown waylaid vambrace '{key}': no database in "
-                           "the waylay dir"), True
-    ledger, _ = armory.read_ledger(armory_dir)
-    entry = ledger["waylays"].get(key)
-    n, clean_requests, anomalous = 0, [], False
-    if isinstance(entry, dict):
-        requests = entry.get("dismantle_requests")
-        if isinstance(requests, list) and all(
-                isinstance(t, str) and t for t in requests):
-            if len(requests) < armory.DISMANTLE_TOTAL:
-                n = len(requests)
-                clean_requests = list(requests)
-            else:
-                anomalous = True
+                           f"unknown waylaid vambrace '{key}': no database "
+                           "for this key in the armory"), True
+    if row["waylaid"] is None:
+        return _tool_error("validation_failed",
+                           f"vambrace '{key}' is LIVE: waylay it first "
+                           "(action=waylay) — dismantle only acts on "
+                           "waylaid vambraces"), True
+    n = row["dismantle_count"]
+    anomalous = not isinstance(n, int) or not (0 <= n < armory.DISMANTLE_TOTAL)
+    if anomalous:
+        n = 0
     if n == armory.DISMANTLE_TOTAL - 1:
         # the third request: the only destructive path
-        try:
-            os.remove(waylaid_path)
-        except OSError as e:
-            return _tool_error("db_error",
-                               f"dismantle failed: {type(e).__name__}: {e}"), True
-        # the sidecar travels with the db: gone with it (absent is fine)
-        for name in _sidecar_files(waylaid_path):
+        path = row["path"]
+        inside = (os.path.normcase(os.path.normpath(os.path.dirname(path)))
+                  == os.path.normcase(
+                      os.path.normpath(os.path.abspath(armory_dir))))
+        if inside:
             try:
-                os.remove(name)
-            except OSError:
-                pass
-        ledger["waylays"].pop(key, None)
-        ledger["sagas"].pop(key, None)
-        warning = armory.write_ledger(armory_dir, ledger)
+                os.remove(path)
+            except OSError as e:
+                return _tool_error("db_error",
+                                   f"dismantle failed: {type(e).__name__}: {e}"), True
+            # the sidecar + the main db's WAL side files travel with the db:
+            # gone with it (absent is fine) -- _vambrace_files is the unit
+            for name in _vambrace_files(path)[1:]:
+                try:
+                    os.remove(name)
+                except OSError:
+                    pass
+        # relocated vambraces (path outside the armory): the row dies, the
+        # files remain -- intentional orphans (ruled)
+        warning = armory.delete_row(armory_dir, key)
         payload = {"key": key, "dismantled": True}
         if warning:
-            payload["ledger_warning"] = warning
+            payload["registry_warning"] = warning
         return payload, False
     now = db.ns_to_iso(db.now_ns())
-    saga, _ = armory.read_db_saga(waylaid_path)
+    saga = row["saga"]
     subject = f"'{saga}'" if saga else f"key {key}"
-    waylaid_at = entry.get("waylaid_at") if isinstance(entry, dict) else None
-    ledger["waylays"][key] = {
-        "waylaid_at": waylaid_at if isinstance(waylaid_at, str) else now,
-        "dismantle_requests": clean_requests + [now],
-    }
-    warning = armory.write_ledger(armory_dir, ledger)
+    count, warn = armory.bump_dismantle_count(armory_dir, key,
+                                              anomalous=anomalous)
+    if count is None:
+        return _tool_error("db_error", warn), True
     if anomalous:
         note = ("the recorded dismantle request count was anomalous; it was "
                 "zeroed fail-closed")
-        warning = f"{warning}; {note}" if warning else note
+        warn = f"{warn}; {note}" if warn else note
     if n == 0:
         msg = (f"request 1 of 3 for {subject}: nothing destroyed. The next "
                "request will still only warn; the THIRD request destroys the "
@@ -2658,14 +2689,143 @@ def _call_dismantle(armory_dir, arguments):
                f"vambrace (action=recover, vambrace={key}).")
     else:
         msg = (f"request 2 of 3 for {subject}: nothing destroyed yet. The "
-               "NEXT request will destroy the waylaid database PERMANENTLY. "
+               f"NEXT request will destroy the waylaid database PERMANENTLY. "
                f"To stop, recover this vambrace (action=recover, "
                f"vambrace={key}).")
     payload = {"key": key, "dismantled": False, "request": n + 1,
                "of": armory.DISMANTLE_TOTAL, "warning": msg}
-    if warning:
-        payload["ledger_warning"] = warning
+    if warn:
+        payload["registry_warning"] = warn
     return payload, False
+
+
+def _call_move(armory_dir, arguments):
+    """move: key-bearing, acts on BOTH populations (live and waylaid -- the
+    lifecycle is flag-only, so relocating disturbs no state). Relocates the
+    vambrace's files (the main db + its history sidecar) to a new absolute
+    location and updates the registry row's path. The ``path`` argument is
+    either the literal sentinel 'armory' (move back to the default
+    <armory>/<key>.db) or an absolute destination path.
+
+    Sequence (ruled 2026-12-23): validate -> open-and-close the db to force
+    the WAL checkpoint -> REJECT the move if any -wal/-shm survive the close
+    (the db is still open elsewhere) -> move ONLY main.db + sidecar.db (the
+    WAL files are SQLite's to drop, never hand-moved) -> update the registry
+    row. If the row update fails after the files moved, best-effort move the
+    files back; a failed move-back surfaces as a registry_warning naming the
+    stranded state -- never a silent split-brain. NEVER mints a history row
+    (registry + file location are armory-level state, outside the history
+    layer). Moving to the current path is a true no-op success."""
+    key = arguments.get("vambrace")
+    err = _lifecycle_key_check(key)
+    if err is not None:
+        return err
+    row, _warn = armory.get_row(armory_dir, key)
+    if row is None:
+        return _tool_error("not_found",
+                           f"unknown vambrace '{key}': no database for this "
+                           "key in the armory"), True
+    current = row["path"]
+    # -- resolve the destination: the 'armory' sentinel or an absolute path
+    path_arg = arguments.get("path")
+    if path_arg == "armory":
+        dest = os.path.abspath(os.path.join(armory_dir, key + ".db"))
+    elif isinstance(path_arg, str) and path_arg:
+        if not os.path.isabs(path_arg):
+            return _tool_error("validation_failed",
+                               "move path must be the sentinel 'armory' or an "
+                               f"absolute path: got {path_arg!r}"), True
+        dest = os.path.normpath(os.path.abspath(path_arg))
+    else:
+        return _tool_error("validation_failed",
+                           "move requires 'path': the sentinel 'armory' "
+                           "(move back to the default) or an absolute "
+                           "destination path"), True
+    # -- no-op: already at the destination (compare normalized, so a raw
+    #    stored path and an equivalent normalized dest still match)
+    if os.path.normcase(os.path.normpath(dest)) == \
+            os.path.normcase(os.path.normpath(current)):
+        return {"key": key, "path": current}, False
+    # -- the destination must be free: parent dir exists, no file there, no
+    #    other registry row there
+    parent = os.path.dirname(dest)
+    if not os.path.isdir(parent):
+        return _tool_error("validation_failed",
+                           f"move destination directory does not exist: "
+                           f"{parent!r}"), True
+    if os.path.exists(dest):
+        return _tool_error("validation_failed",
+                           f"move destination already exists: {dest!r}"), True
+    owner = armory.find_path_owner(armory_dir, dest, exclude_key=key)
+    if owner is not None:
+        return _tool_error("validation_failed",
+                           f"move destination {dest!r} already belongs to "
+                           f"vambrace {owner}"), True
+    # -- the source main db must exist (registry/disk agreement)
+    if not os.path.isfile(current):
+        return _tool_error("db_error",
+                           f"move failed: the vambrace db is missing at "
+                           f"{current!r} (registry and disk disagree)"), True
+    sidecar = _sidecar_path(current)
+    sidecar_exists = os.path.isfile(sidecar)
+    targets = [current] + ([sidecar] if sidecar_exists else [])
+    # -- close the db first: open-and-close forces the WAL checkpoint, so
+    #    SQLite drops the -wal/-shm of its own accord (never hand-moved)
+    for f in targets:
+        try:
+            conn = db.connect(f)
+            conn.close()
+        except sqlite3.Error:
+            pass  # cannot force a checkpoint; the WAL check below is the gate
+    # -- REJECT if any WAL side file survived the close (db open elsewhere)
+    survivors = [f + suffix for f in targets
+                 for suffix in ("-wal", "-shm") if os.path.exists(f + suffix)]
+    if survivors:
+        return _tool_error("db_error",
+                           "move rejected: WAL side files still present after "
+                           "closing the db -- the database may be open in "
+                           "another process; close it and retry: "
+                           + ", ".join(os.path.basename(s) for s in survivors)), True
+    # -- move the file unit (main + sidecar); the WAL files stay behind for
+    #    SQLite to drop, never hand-moved
+    sidecar_dest = _sidecar_path(dest)
+    moved = []
+    try:
+        if sidecar_exists:
+            shutil.move(sidecar, sidecar_dest)
+            moved.append((sidecar, sidecar_dest))
+        shutil.move(current, dest)
+        moved.append((current, dest))
+    except OSError as e:
+        for src, dst in reversed(moved):
+            try:
+                shutil.move(dst, src)
+            except OSError:
+                pass
+        return _tool_error("db_error",
+                           f"move failed: {type(e).__name__}: {e}; any moved "
+                           "files were moved back"), True
+    # -- update the registry row; on failure, move the files back
+    warn = armory.set_path(armory_dir, key, dest)
+    if warn is not None:
+        stranded = False
+        for src, dst in reversed(moved):
+            try:
+                shutil.move(dst, src)
+            except OSError:
+                stranded = True
+        if stranded:
+            return {"key": key,
+                    "registry_warning": (
+                        f"move failed to update the registry row ({warn}); "
+                        "moving the files back also failed -- the vambrace "
+                        f"is STRANDED: files at {dest!r}, registry row still "
+                        f"points at {current!r}")}, True
+        return _tool_error("db_error",
+                           f"move failed: registry row update failed ({warn}); "
+                           f"the files were moved back to {current!r} -- no "
+                           "change"), True
+    return {"key": key, "path": dest}, False
 
 
 def _cache_deflection(path, name, verb_args, code, message, op_index=None):
@@ -2850,8 +3010,8 @@ def _handle(armory_dir, msg):
 def serve(armory_dir: str) -> int:
     """Serial MCP stdio loop until stdin EOF. Returns 0.
 
-    armory_dir: directory holding the vambrace files (<key>.db). The server keeps
-    no routing state — routing is the files themselves, so it survives restart.
+    armory_dir: directory holding the vambrace files (<key>.db) and the armory
+    registry (armory.db). The server keeps no routing state beyond the registry and the files themselves, so it survives restart.
     """
     for stream in (sys.stdin, sys.stdout):
         try:

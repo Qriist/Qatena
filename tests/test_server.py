@@ -198,21 +198,25 @@ class ServerSmoke(unittest.TestCase):
                     # drives the saga action, saga names an equip
                     self.assertEqual(
                         props["action"]["enum"],
-                        ["equip", "inventory", "saga", "acquire",
+                        ["equip", "inventory", "status", "saga", "acquire",
                          "register_autoexport", "deregister_autoexport",
-                         "furnish", "waylay", "recover", "dismantle"])
+                         "furnish", "waylay", "recover", "dismantle", "move"])
                     self.assertEqual(props.get("label", {}).get("type"), "string")
                     self.assertEqual(props.get("saga", {}).get("type"), "string")
+                    # the path property serves BOTH meanings: acquire's
+                    # SOURCE file and equip's optional ABSOLUTE destination
+                    self.assertEqual(props.get("path", {}).get("type"), "string")
+                    self.assertIn("equip", props["path"]["description"])
                 else:
                     self.assertEqual(props.get("vambrace", {}).get("type"), "string")
                     self.assertIn("vambrace", t["inputSchema"]["required"])
 
-        with self.subTest("vambrace equip -> exactly {'vambrace': uuid7} + bootstrapped file"):
+        with self.subTest("vambrace equip -> {'vambrace': uuid7, 'path': ...} + bootstrapped file"):
             r = self._call_tool("vambrace", {"action": "equip"})
             self.assertFalse(r["isError"], "vambrace equip failed: %r" % r)
             body = json.loads(r["content"][0]["text"])
-            self.assertEqual(list(body), ["vambrace"],
-                             "equip returns exactly the routing key: %r" % body)
+            self.assertEqual(list(body), ["vambrace", "path"],
+                             "equip returns the routing key + path: %r" % body)
             key = body["vambrace"]
             self.assertRegex(key, UUID7_RE)
             self.assertEqual(key[14], "7")

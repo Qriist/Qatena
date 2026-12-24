@@ -62,8 +62,9 @@ class Equip(VambraceTestCase):
     def test_equip_returns_exact_payload_with_well_formed_uuidv7(self):
         payload, is_error = self.equip()
         self.assertFalse(is_error)
-        self.assertEqual(list(payload), ["vambrace"],
-                         "equip returns exactly the routing key: %r" % payload)
+        self.assertEqual(list(payload), ["vambrace", "path"],
+                         "equip returns the routing key + the file path: %r"
+                         % payload)
         key = payload["vambrace"]
         self.assertEqual(len(key), 36)
         self.assertRegex(key, KEY_RE)
@@ -215,6 +216,58 @@ class FailClosed(VambraceTestCase):
         # with a valid key, routing passes and the verb layer rejects
         key = self.make_vambrace()
         self.expect_routed_error("not_found", "definitely_not_a_verb",
+                                 {"vambrace": key})
+
+
+class RegistryRouting(VambraceTestCase):
+    """The registry is the routing ground truth (ruled 2026-12-23): the row
+    must exist, a waylaid key is not routable, and the row's path column
+    resolves the db file -- a relocated vambrace routes to its location."""
+
+    def test_waylaid_key_not_routable(self):
+        key = self.make_vambrace()
+        snap = os.path.join(self.armory, "waylay-snapshot.json")
+        payload, is_error = self.equip({"action": "waylay", "vambrace": key,
+                                        "emit_path": snap, "emit_format": "json"})
+        self.assertFalse(is_error, repr(payload))
+        self.expect_routed_error("unknown_vambrace", "chain_put",
+                                 {"vambrace": key})
+
+    def test_relocated_vambrace_routes_to_registry_path(self):
+        key = self.make_vambrace()
+        elsewhere = tempfile.mkdtemp(prefix="qatena-route-")
+        self.addCleanup(shutil.rmtree, elsewhere, ignore_errors=True)
+        dest = os.path.join(elsewhere, "moved.db")
+        payload, is_error = self.equip({"action": "move", "vambrace": key,
+                                        "path": dest})
+        self.assertFalse(is_error, repr(payload))
+        result, is_error = self.routed("chain_put",
+                                       {"vambrace": key, "name": "The Forge"})
+        self.assertFalse(is_error, repr(result))
+        self.assertEqual(result["name"], "The Forge")
+        # the write landed in the relocated db; no default-path file exists
+        self.assertFalse(os.path.exists(os.path.join(self.armory, key + ".db")))
+
+    def test_unregistered_stray_file_is_not_routable(self):
+        self.make_vambrace()  # ensures the registry exists (no rebuild)
+        ghost = uuid7.new_uuid7()
+        stray = os.path.join(self.armory, ghost + ".db")
+        with open(stray, "wb"):
+            pass
+        # no cleanup needed: tearDown rmtree's the whole armory dir
+        self.expect_routed_error("unknown_vambrace", "chain_put",
+                                 {"vambrace": ghost})
+
+    def test_row_without_file_is_not_routable(self):
+        key = self.make_vambrace()
+        elsewhere = tempfile.mkdtemp(prefix="qatena-route-")
+        self.addCleanup(shutil.rmtree, elsewhere, ignore_errors=True)
+        moved = os.path.join(elsewhere, "m.db")
+        payload, is_error = self.equip({"action": "move", "vambrace": key,
+                                        "path": moved})
+        self.assertFalse(is_error, repr(payload))
+        os.remove(moved)
+        self.expect_routed_error("unknown_vambrace", "chain_put",
                                  {"vambrace": key})
 
 
