@@ -142,8 +142,13 @@ class QatenaTestCase(unittest.TestCase):
         # walk-2 pass H: history stores op_id (INTEGER, FK onto the
         # seeded historical_ops register); JOIN-RENDER the token string
         # under the op position -- the pins stay VALUE-shaped.
+        # op-qualifier phase 1 (2026-12-24): the qualified rendering --
+        # ` / qualifier` appended when non-empty (base tokens render
+        # exactly as before; qualified rows render three-part).
         sql = ("SELECT h.history_ordinal, u.uuid, h.write_rank_ordinal, "
-               "o.op_class || ' / ' || o.op_action, "
+               "o.op_class || ' / ' || o.op_action || "
+               "CASE WHEN o.op_qualifier <> '' "
+               "THEN ' / ' || o.op_qualifier ELSE '' END, "
                "s.uuid, h.timestamp "
                "FROM hist.history h "
                "JOIN hist.historical_uuids u "

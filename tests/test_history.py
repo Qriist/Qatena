@@ -100,11 +100,15 @@ class Base(unittest.TestCase):
             # string under the subject_uuid position (sidecar registry).
             # walk-2 pass H: op_id (FK onto the seeded historical_ops
             # register) -- JOIN-RENDER the token string under the op
-            # position (value-shaped pins hold).
+            # position (value-shaped pins hold). op-qualifier phase 1
+            # (2026-12-24): the qualified rendering -- ` / qualifier`
+            # appended when non-empty.
             return [tuple(r) for r in conn.execute(
                 "SELECT s.uuid, h.history_ordinal, "
                 "u.uuid, h.write_rank_ordinal, "
-                "o.op_class || ' / ' || o.op_action, h.timestamp "
+                "o.op_class || ' / ' || o.op_action || "
+                "CASE WHEN o.op_qualifier <> '' "
+                "THEN ' / ' || o.op_qualifier ELSE '' END, h.timestamp "
                 "FROM history h "
                 "JOIN historical_uuids u "
                 "ON u.uuid_ordinal = h.write_uuid_ordinal "
@@ -2050,6 +2054,76 @@ class FamilyDispatch(Base):
         # the raise left nothing behind: no history row for the uuid
         self.assertEqual(
             self.rows_for(key, "00000000-0000-7000-8000-000000000001"), [])
+
+
+class OpQualifier(Base):
+    """op-qualifier phase 1 (ruled 2026-12-24): the register's THIRD
+    component -- the resolver's two-or-three-component form matrix
+    (closed vocabulary unchanged) and the canonical qualified
+    rendering (base rows render `class / action` exactly as before;
+    qualified rows render three-part)."""
+
+    def _resolver_conn(self, key):
+        """A live conn with the sidecar ATTACHed -- the resolver's
+        routed-open precondition (_hist_attached) + the register it
+        queries lives in the sidecar."""
+        conn = db.connect(self.live_path(key))
+        conn.execute("ATTACH DATABASE ? AS hist",
+                     (self.sidecar_path(key),))
+        return conn
+
+    def test_resolver_form_matrix(self):
+        key = self.make()
+        conn = self._resolver_conn(key)
+        try:
+            # two-component tokens resolve against the frozen base
+            # block (qualifier '' -- the three-column lookup)
+            self.assertEqual(verbs._op_id(conn, "chain / put"), 7)
+            self.assertEqual(verbs._op_id(conn, "ruling / put"), 22)
+            # three-component qualified tokens resolve against the
+            # appended rows (qualifier-sorted within class/action)
+            self.assertEqual(verbs._op_id(conn, "ruling / put / body"), 26)
+            self.assertEqual(verbs._op_id(conn, "ruling / put / full"), 27)
+            self.assertEqual(verbs._op_id(conn, "ruling / put / parent"), 28)
+            # the helper mints the token form
+            self.assertEqual(
+                verbs._ruling_put_token("full"), "ruling / put / full")
+        finally:
+            conn.close()
+
+    def test_resolver_form_errors_raise(self):
+        key = self.make()
+        conn = self._resolver_conn(key)
+        try:
+            # bad forms RAISE (fail-closed): single part, an empty
+            # part anywhere, four parts
+            for bad in ("ruling", "a / ", " / b", "a / b / ",
+                        "a / b / c / d"):
+                with self.assertRaises(RuntimeError):
+                    verbs._op_id(conn, bad)
+            # closed vocabulary: a WELL-FORMED but unseeded qualified
+            # token raises like any unknown token (the guard is
+            # unchanged -- never inserts, never defaults)
+            with self.assertRaises(RuntimeError):
+                verbs._op_id(conn, "ruling / put / archive")
+        finally:
+            conn.close()
+
+    def test_vhistory_renders_qualified_and_base_tokens(self):
+        key = self.make()
+        cid = self.w(key, "chain_put", name="A")["chain_id"]
+        self.w(key, "ruling", action="put", name="R", parents=[cid])
+        sconn = db.connect(self.sidecar_path(key))
+        try:
+            ops = [r["op"] for r in sconn.execute(
+                "SELECT op FROM vHistory ORDER BY history_ordinal")]
+        finally:
+            sconn.close()
+        # the base rows render EXACTLY as before (two components);
+        # the qualified row renders three-part (the equip birth row
+        # leads -- the sidecar is born with it)
+        self.assertEqual(ops, ["vambrace / equip", "chain / put",
+                               "ruling / put / full"])
 
 
 if __name__ == "__main__":

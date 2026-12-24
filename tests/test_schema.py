@@ -952,27 +952,41 @@ class SidecarDdl(unittest.TestCase):
         cols = {r["name"]: r["type"] for r in self.conn.execute(
             "PRAGMA table_info(historical_ops)")}
         self.assertEqual(list(cols),
-                         ["op_id", "op_class", "op_action"])
+                         ["op_id", "op_class", "op_action", "op_qualifier"])
         notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
             "PRAGMA table_info(historical_ops)")}
         self.assertEqual(notnull["op_class"], 1)
         self.assertEqual(notnull["op_action"], 1)
+        self.assertEqual(notnull["op_qualifier"], 1)
         pk = [r["name"] for r in self.conn.execute(
             "PRAGMA table_info(historical_ops)") if r["pk"]]
         self.assertEqual(pk, ["op_id"])
         sql = self.conn.execute(
             "SELECT sql FROM sqlite_master WHERE type = 'table' "
             "AND name = 'historical_ops'").fetchone()["sql"]
-        self.assertIn("UNIQUE (op_class, op_action)", sql)
+        self.assertIn("UNIQUE (op_class, op_action, op_qualifier)", sql)
         n = self.conn.execute(
             "SELECT COUNT(*) FROM historical_ops").fetchone()[0]
-        self.assertEqual(n, 25)
+        self.assertEqual(n, 28)
         # known pairs (the register seeds sorted by (op_class,
         # op_action): blade/delete leads; vambrace/saga is the 25th)
         got = [(r["op_class"], r["op_action"]) for r in self.conn.execute(
             "SELECT op_class, op_action FROM historical_ops "
             "WHERE op_id IN (1, 25) ORDER BY op_id")]
         self.assertEqual(got, [("blade", "delete"), ("vambrace", "saga")])
+        # the qualified rows (op-qualifier phase 1, 2026-12-24): appended
+        # AFTER the frozen base block (base rows keep op_qualifier '');
+        # qualifier-sorted within (class, action) -- 26 body, 27 full,
+        # 28 parent
+        got = [(r["op_id"], r["op_class"], r["op_action"], r["op_qualifier"])
+               for r in self.conn.execute(
+                   "SELECT op_id, op_class, op_action, op_qualifier "
+                   "FROM historical_ops WHERE op_qualifier <> '' "
+                   "ORDER BY op_id")]
+        self.assertEqual(got, [
+            (26, "ruling", "put", "body"),
+            (27, "ruling", "put", "full"),
+            (28, "ruling", "put", "parent")])
 
     def test_historical_reblades_pk_and_fk(self):
         # history_ordinal is the PK (1:1 with the claiming history row) and

@@ -179,6 +179,14 @@ SNAP_VERBS = ("blade_insert", "blade_move", "blade_delete",
               "chain_split", "chain_merge", "ruling")
 UUID7_RE = re.compile(
     r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
+# the qualified ruling/put family (op-qualifier phase 1, 2026-12-24): a
+# put row carries its call shape as the third component (`ruling / put /
+# <variant>` -- full = fresh mint, body = content change, parent =
+# parents-only gain). Classifiers that used to match `ruling / put`
+# match the QUALIFIED FAMILY -- the step can fire any shape, and the
+# check's semantics are shape-agnostic.
+RULING_PUT_FAMILY = ("ruling / put / full", "ruling / put / body",
+                     "ruling / put / parent")
 
 
 class StressBijection(unittest.TestCase):
@@ -539,9 +547,14 @@ class StressBijection(unittest.TestCase):
         # walk-2 pass H: op_id (FK onto the seeded historical_ops) --
         # JOIN-RENDER the token string under the op key; the model's
         # matchers keep seeing the `class / action` tokens.
+        # op-qualifier phase 1 (2026-12-24): the qualified rendering --
+        # ` / qualifier` appended when non-empty (base tokens render
+        # exactly as before).
         return [dict(r) for r in self.hist.execute(
             "SELECT h.history_ordinal, h.write_rank_ordinal, "
-            "o.op_class || ' / ' || o.op_action AS op, "
+            "o.op_class || ' / ' || o.op_action || "
+            "CASE WHEN o.op_qualifier <> '' "
+            "THEN ' / ' || o.op_qualifier ELSE '' END AS op, "
             "s.uuid AS subject_uuid "
             "FROM history h "
             "JOIN historical_uuids u "
@@ -616,10 +629,17 @@ class StressBijection(unittest.TestCase):
         a host-side `rulings` array's placements ride the entry's own
         row (or the block anchor for an unchanged entry's fresh edge)."""
         if ov == "ruling":
-            op_tok = f"ruling / {oa.get('action')}"
+            action = oa.get("action")
             for r in rows:  # emission order: the first of the op's own
-                if r["op"] == op_tok and (  # family token is its anchor
-                        "ruling_id" not in oa or r["subject_uuid"] == oa["ruling_id"]):
+                # family token is its anchor -- a put row carries its
+                # call shape as the qualified token (op-qualifier phase
+                # 1), so the put match is the QUALIFIED FAMILY; the
+                # other ruling actions stay two-component
+                if ((r["op"] == f"ruling / {action}"
+                     or (action == "put"
+                         and r["op"] in RULING_PUT_FAMILY))
+                        and ("ruling_id" not in oa
+                             or r["subject_uuid"] == oa["ruling_id"])):
                     return r["history_ordinal"]
         for r in rows:  # emission order: the first match is the op's
             # (Phase 3 condensation: history is IDENTITY-ONLY -- the
@@ -643,9 +663,11 @@ class StressBijection(unittest.TestCase):
                 return r["history_ordinal"]
         if ov in ("chain_put", "blade_insert", "open_item"):
             # a no-op host: the default anchor position is the first
-            # ruling ride-along the block mints (the OP column stands)
+            # ruling ride-along the block mints (the OP column stands;
+            # a ride-along mints only on a fresh/change entry -- the
+            # qualified family covers full and body)
             for r in rows:
-                if r["op"] == "ruling / put":
+                if r["op"] in RULING_PUT_FAMILY:
                     return r["history_ordinal"]
         self.fail(f"anchor row for {ov} not found among the write's rows")
 
@@ -884,7 +906,8 @@ class StressBijection(unittest.TestCase):
             extra += sum(
                 1 for r in rows
                 if r["op"] in ("ruling / move", "ruling / detach")
-                or (r["op"] == "ruling / put" and r["subject_uuid"]
+                or (r["op"] in RULING_PUT_FAMILY
+                    and r["subject_uuid"]
                     not in {k[0] for k in added["rulings"]}
                     and r["subject_uuid"] not in {k[0] for k
                                                   in changed["rulings"]}))
@@ -1170,7 +1193,7 @@ class StressBijection(unittest.TestCase):
                         gained = sorted(p for (p, d) in post_ra
                                         if d == rid and (p, d) not in pre_ra)
                         put_rows = [r["history_ordinal"] for r in rows
-                                    if r["op"] == "ruling / put"
+                                    if r["op"] in RULING_PUT_FAMILY
                                     and r["subject_uuid"] == rid]
                         if gained:
                             self.assertEqual(
@@ -1203,11 +1226,11 @@ class StressBijection(unittest.TestCase):
                         # gains the new chain (a put -> ONE placement on
                         # the clone's OWN row)
                         for rid in [r["subject_uuid"] for r in rows
-                                    if r["op"] == "ruling / put"]:
+                                    if r["op"] in RULING_PUT_FAMILY]:
                             if rid in moved or rid in stayed:
                                 continue
                             clone_hid = [r["history_ordinal"] for r in rows
-                                         if r["op"] == "ruling / put"
+                                         if r["op"] in RULING_PUT_FAMILY
                                          and r["subject_uuid"] == rid][0]
                             covered.add((clone_hid, new_c, rid,
                                          post_ro[new_c].index(rid)))
@@ -1237,7 +1260,7 @@ class StressBijection(unittest.TestCase):
                         # write (gated on verb == "ruling"; a batch's
                         # later ops could move the list).
                         put_rows = [r for r in rows
-                                    if r["op"] == "ruling / put"]
+                                    if r["op"] in RULING_PUT_FAMILY]
                         if put_rows:
                             rid = put_rows[0]["subject_uuid"]
                             hid = put_rows[0]["history_ordinal"]
@@ -1269,8 +1292,9 @@ class StressBijection(unittest.TestCase):
                            r["ruling_id"], r["ruling_pos"])
                     if key in covered:
                         continue
-                    self.assertEqual(
-                        op_by_hid[r["history_ordinal"]], "ruling / put",
+                    self.assertIn(
+                        op_by_hid[r["history_ordinal"]],
+                        RULING_PUT_FAMILY,
                         f"{label}: stray twin row {r} under a "
                         f"{op_by_hid[r['history_ordinal']]} anchor")
 
