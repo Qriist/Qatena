@@ -506,11 +506,21 @@ SIDECAR_STATEMENTS = [
     # historical_reblade_kinds seeded-register pattern -- the register
     # is seeded at every sidecar bootstrap and FROZEN per vambrace;
     # the op value is SEEDED, not verb-aware).
+    # The op-qualifier ruling (2026-12-24, phase 1) adds a THIRD axis:
+    # op_qualifier TEXT NOT NULL DEFAULT '' -- base tokens carry '',
+    # qualified tokens carry their value (the vocabulary grows
+    # explicit, never defaults at mint time); qualified rows APPEND
+    # after the base block (new dense ordinals -- the base block stays
+    # untouched: pinned history FKs, per-connection caches, the frozen
+    # register). Old-shape sidecars (pre-2026-12-24) are NOT altered by
+    # CREATE IF NOT EXISTS -- per the no-installed-base ruling the fix
+    # is direct (re-equip/rewrite); no migration machinery.
     """CREATE TABLE IF NOT EXISTS historical_ops (
-  op_id     INTEGER PRIMARY KEY,  -- rowid alias, dense
-  op_class  TEXT NOT NULL,
-  op_action TEXT NOT NULL,
-  UNIQUE (op_class, op_action)
+  op_id        INTEGER PRIMARY KEY,  -- rowid alias, dense
+  op_class     TEXT NOT NULL,
+  op_action    TEXT NOT NULL,
+  op_qualifier TEXT NOT NULL DEFAULT '',
+  UNIQUE (op_class, op_action, op_qualifier)
 )""",
     """INSERT OR IGNORE INTO historical_ops (op_id, op_class, op_action) VALUES
   (1, 'blade', 'delete'), (2, 'blade', 'edit'), (3, 'blade', 'insert'),
