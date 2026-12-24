@@ -237,14 +237,15 @@ class RulingPut(QatenaTestCase):
         self.assertEqual(self.ruling_admin_rows(write_id=res["write_id"]), [])
 
     def test_call_shape_matrix_qualified_tokens(self):
-        # op-qualifier phase 1 (ruled 2026-12-24): the EXHAUSTIVE shape
-        # mapping -- every ruling/put call shape records exactly one
-        # qualified token: full = a fresh mint; body = a content change
-        # (a BOTH call is body -- the family row is the row's claim,
-        # full stays reserved for the fresh mint); parent = a
-        # parents-only gain. Family presence follows the CLAIM: the
-        # content shapes claim ONE historical_rulings row; a
-        # parents-only put claims NONE (its face rides the twin).
+        # op-qualifier phase 1 (ruled 2026-12-24; mapping restated by
+        # the user's SHAPE ruling the same day): every ruling/put call
+        # shape records exactly one qualified token -- the token IS the
+        # recording footprint: FULL = content + parentage (history +
+        # family + twin: a fresh mint -- parents REQUIRED -- AND a
+        # BOTH call); BODY = content only; PARENT = parentage-gain
+        # only. Family presence follows the content: the content
+        # shapes claim ONE historical_rulings row; a parents-only put
+        # claims NONE (its face rides the twin).
         c1, c2 = self._chain("Alpha"), self._chain("Beta")
         # (1) fresh mint -> full + the family row
         rid = self.verb("ruling", action="put", name="Rule",
@@ -268,12 +269,15 @@ class RulingPut(QatenaTestCase):
                          ("ruling / put / parent", rid))
         hid = self.sidecar_history_rows(rid)[-1][0]
         self.assertEqual(self.ruling_family_rows(hid), [])
-        # (4) BOTH (content + parent-gain) -> body + the family row
+        # (4) BOTH (content + parent-gain) -> FULL + the family row
+        # (footprint = history + family + twin -- the same shape as
+        # the fresh mint; the shape rule maps identical footprints to
+        # one token)
         c3 = self._chain("Gamma")
         self.verb("ruling", action="put", name="Rule", body="b2",
                   parents=[c1, c2, c3])
         self.assertEqual(self.sidecar_rev_rows(rid)[-1],
-                         ("ruling / put / body", rid))
+                         ("ruling / put / full", rid))
         hid = self.sidecar_history_rows(rid)[-1][0]
         self.assertEqual(self.ruling_family_rows(hid),
                          [(hid, "Rule", "active", "b2")])

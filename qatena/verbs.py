@@ -797,12 +797,17 @@ def _op_token(verb, action=None):
 
 def _ruling_put_token(variant):
     """The qualified `ruling / put` token (op-qualifier phase 1, ruled
-    2026-12-24): `ruling / put / <variant>` -- the variant IS the call
-    shape: full = a fresh mint, body = a content change on a found
-    ruling, parent = a parents-only gain (no content claim). A BOTH
-    call (content + parent-gain) is BODY: the family row is the row's
-    claim and full stays reserved for the fresh mint. The set is
-    EXHAUSTIVE -- every ruling/put row site records its shape; the base
+    2026-12-24; the mapping restated by the user's SHAPE ruling the
+    same day): `ruling / put / <variant>` -- the variant IS the
+    recording FOOTPRINT (the op-token shape rule): the specific set of
+    sidecar history tables the op's rows write beyond the history row.
+    FULL = content AND parentage (history + historical_rulings +
+    ruling_order twin) -- a fresh mint (parents are REQUIRED, so a
+    mint is always whole-shape) AND a content-change-with-parent-gain
+    call; BODY = content only (history + historical_rulings); PARENT =
+    a parentage-gain only (history + twin). EXACT match: the footprint
+    IS the token -- call surface (standalone vs ride-along) and
+    parameter names are irrelevant. The set is EXHAUSTIVE -- the base
     `ruling / put` token stops being recorded (it stays seeded for
     history continuity -- the migration-route pending item is the
     eventual cleanup)."""
@@ -4430,9 +4435,20 @@ def _host_rulings(conn, tx, host_id, entries):
                     [v for _, v in changed] + [tx.now, rid])
                 # the modified row claims its ONE history row
                 # (identity-only: op + subject -- the payload rides
-                # the family row)
+                # the family row). The SHAPE (op-token shape rule):
+                # the host edge below is FRESH (a parent-gain) when it
+                # does not pre-exist -> content + parentage -> FULL;
+                # the edge pre-exists -> content only -> BODY.
+                edge_pre_exists = conn.execute(
+                    "SELECT 1 FROM reblades WHERE src_uuid_ordinal = ? "
+                    "AND dst_uuid_ordinal = ? AND reblade_kind_ordinal = ?",
+                    (_main_uuid_ordinal(conn, host_id),
+                     _main_uuid_ordinal(conn, rid),
+                     _kind_ordinal(conn, RULED_AT))).fetchone() is not None
                 entry_idx = len(tx.revisions)
-                tx.revisions.append((_ruling_put_token("body"), rid))
+                tx.revisions.append(
+                    (_ruling_put_token("body" if edge_pre_exists else "full"),
+                     rid))
                 tx.families[entry_idx] = _ruling_family_row(conn, conn.execute(
                     "SELECT * FROM rulings WHERE ruling_uuid_ordinal = "
                     "(SELECT uuid_ordinal FROM uuids WHERE uuid = ?)",
@@ -4610,8 +4626,10 @@ def _h_ruling_put(conn, args, tx):
             "VALUES (?, ?, ?, ?, ?, ?)",
             (rid_ord, name, _ruling_state_ordinal(conn, final_state), body, tx.now, tx.now))
         fresh_idx = len(tx.revisions)
-        # the qualified token (op-qualifier phase 1): a fresh mint is
-        # the FULL shape -- recorded explicitly, not via tx.op
+        # the qualified token (op-qualifier phase 1, shape rule): a
+        # fresh mint provides content + the REQUIRED parents -> the
+        # footprint is history + family + twin = FULL. Recorded
+        # explicitly, not via tx.op.
         _rev(tx, rid, op=_ruling_put_token("full"))
         created, row_changed = True, False
     else:
@@ -4645,12 +4663,17 @@ def _h_ruling_put(conn, args, tx):
     o1_idx = None
     if not created and (row_changed or fresh_parents):
         o1_idx = len(tx.revisions)
-        # the qualified token follows the CLAIM: a content change carries
-        # the family row (BODY); parents-only claims none (PARENT). A
-        # BOTH call is body -- the family row is the row's claim, and the
-        # placement face rides the twin regardless.
-        tx.revisions.append(
-            (_ruling_put_token("body" if row_changed else "parent"), rid))
+        # the qualified token follows the SHAPE (op-token shape rule:
+        # the token IS the recording footprint): content + parent-gain
+        # -> history + family + twin = FULL; content only -> history +
+        # family = BODY; parent-gain only -> history + twin = PARENT.
+        if row_changed and fresh_parents:
+            variant = "full"
+        elif row_changed:
+            variant = "body"
+        else:
+            variant = "parent"
+        tx.revisions.append((_ruling_put_token(variant), rid))
 
     fresh = conn.execute(
         "SELECT r.*, g.uuid AS ruling_id FROM rulings r "
