@@ -587,8 +587,7 @@ def _mint_events(conn, write_id, tx):
                     # uuid string (pass C precedent)
                     (hid, hist_ord, family[0],
                      _history_uuid_ordinal(conn, family[1]), family[2]))
-            elif op in (_op_token("ruling", "put", ""),
-                        _ruling_put_token("full"),
+            elif op in (_ruling_put_token("full"),
                         _ruling_put_token("body"),
                         _ruling_put_token("parent")):
                 # (the qualified variants route as ONE family -- the
@@ -815,9 +814,8 @@ def _ruling_put_token(variant):
     a parentage-gain only (history + twin). EXACT match: the footprint
     IS the token -- call surface (standalone vs ride-along) and
     parameter names are irrelevant. The set is EXHAUSTIVE -- the base
-    `ruling / put` token stops being recorded (it stays seeded for
-    history continuity -- the migration-route pending item is the
-    eventual cleanup)."""
+    `ruling / put` token is neither recorded NOR seeded (phase 3
+    dropped its row; the register carries the qualified set only)."""
     return _op_token("ruling", "put", variant)
 
 

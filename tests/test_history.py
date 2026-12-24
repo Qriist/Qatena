@@ -2079,14 +2079,15 @@ class OpQualifier(Base):
         try:
             # phase 2: THREE-ONLY -- the BASE form carries the empty
             # qualifier and resolves against the frozen base block
-            # (the three-column lookup)
+            # (the three-column lookup). Phase 3 dropped the base
+            # `ruling / put` row -- its empty-qualifier form is absent
+            # now (pinned in the form-errors test below)
             self.assertEqual(verbs._op_id(conn, "chain / put / "), 7)
-            self.assertEqual(verbs._op_id(conn, "ruling / put / "), 22)
-            # three-component qualified tokens resolve against the
-            # appended rows (qualifier-sorted within class/action)
-            self.assertEqual(verbs._op_id(conn, "ruling / put / body"), 26)
-            self.assertEqual(verbs._op_id(conn, "ruling / put / full"), 27)
-            self.assertEqual(verbs._op_id(conn, "ruling / put / parent"), 28)
+            # three-component qualified tokens resolve in SORTED
+            # position (phase 3: 22 body, 23 full, 24 parent)
+            self.assertEqual(verbs._op_id(conn, "ruling / put / body"), 22)
+            self.assertEqual(verbs._op_id(conn, "ruling / put / full"), 23)
+            self.assertEqual(verbs._op_id(conn, "ruling / put / parent"), 24)
             # the helper mints the token form
             self.assertEqual(
                 verbs._ruling_put_token("full"), "ruling / put / full")
@@ -2106,10 +2107,12 @@ class OpQualifier(Base):
                     verbs._op_id(conn, bad)
             # closed vocabulary: a WELL-FORMED (three-component) but
             # unseeded token raises absent like any unknown token --
-            # including the empty-qualifier form on a bogus class
-            # (legal FORM, absent VALUE; the guard is unchanged --
-            # never inserts, never defaults)
-            for absent in ("a / b / ", "ruling / put / archive"):
+            # including the empty-qualifier form on a bogus class AND
+            # the dropped base ruling/put form (legal FORM, absent
+            # VALUE; the guard is unchanged -- never inserts, never
+            # defaults)
+            for absent in ("a / b / ", "ruling / put / ",
+                           "ruling / put / archive"):
                 with self.assertRaises(RuntimeError):
                     verbs._op_id(conn, absent)
         finally:

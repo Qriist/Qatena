@@ -947,8 +947,10 @@ class SidecarDdl(unittest.TestCase):
 
     def test_historical_ops_columns_and_seed(self):
         # the sidecar's self-contained op register (walk-2 pass H):
-        # seeded at bootstrap with explicit dense ordinals over the
-        # CLOSED verb vocabulary; history.op_id FKs onto it
+        # seeded at bootstrap over the CLOSED verb vocabulary with
+        # AUTO-ASSIGNED dense ordinals (phase 3 seed surgery: the INSERT
+        # carries values only -- the rowid numbers in statement order);
+        # history.op_id FKs onto it
         cols = {r["name"]: r["type"] for r in self.conn.execute(
             "PRAGMA table_info(historical_ops)")}
         self.assertEqual(list(cols),
@@ -967,26 +969,32 @@ class SidecarDdl(unittest.TestCase):
         self.assertIn("UNIQUE (op_class, op_action, op_qualifier)", sql)
         n = self.conn.execute(
             "SELECT COUNT(*) FROM historical_ops").fetchone()[0]
-        self.assertEqual(n, 28)
-        # known pairs (the register seeds sorted by (op_class,
-        # op_action): blade/delete leads; vambrace/saga is the 25th)
+        self.assertEqual(n, 27)
+        # known pairs (statement order, auto-numbered: blade/delete
+        # leads at 1; vambrace/saga is the 27th)
         got = [(r["op_class"], r["op_action"]) for r in self.conn.execute(
             "SELECT op_class, op_action FROM historical_ops "
-            "WHERE op_id IN (1, 25) ORDER BY op_id")]
+            "WHERE op_id IN (1, 27) ORDER BY op_id")]
         self.assertEqual(got, [("blade", "delete"), ("vambrace", "saga")])
-        # the qualified rows (op-qualifier phase 1, 2026-12-24): appended
-        # AFTER the frozen base block (base rows keep op_qualifier '');
-        # qualifier-sorted within (class, action) -- 26 body, 27 full,
-        # 28 parent
+        # the qualified rows (op-qualifier, 2026-12-24): in SORTED
+        # position within the block -- 22 body, 23 full, 24 parent
+        # (phase 3: the base `ruling / put` row is DROPPED -- dead under
+        # the shape rule; the qualified set is exhaustive)
         got = [(r["op_id"], r["op_class"], r["op_action"], r["op_qualifier"])
                for r in self.conn.execute(
                    "SELECT op_id, op_class, op_action, op_qualifier "
                    "FROM historical_ops WHERE op_qualifier <> '' "
                    "ORDER BY op_id")]
         self.assertEqual(got, [
-            (26, "ruling", "put", "body"),
-            (27, "ruling", "put", "full"),
-            (28, "ruling", "put", "parent")])
+            (22, "ruling", "put", "body"),
+            (23, "ruling", "put", "full"),
+            (24, "ruling", "put", "parent")])
+        # the base ruling/put row is gone (phase 3 surgery)
+        gone = self.conn.execute(
+            "SELECT COUNT(*) FROM historical_ops "
+            "WHERE op_class = 'ruling' AND op_action = 'put' "
+            "AND op_qualifier = ''").fetchone()[0]
+        self.assertEqual(gone, 0)
 
     def test_historical_reblades_pk_and_fk(self):
         # history_ordinal is the PK (1:1 with the claiming history row) and

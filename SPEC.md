@@ -1358,44 +1358,40 @@ CREATE TABLE IF NOT EXISTS genesis (
 
 -- the op-token register (walk 2 pass H, user rulings 2026-12-19): stage 2 of the
 -- two-stage op-token ruling (2026-12-03) -- the lookup register with DISTINCT class /
--- action fields; history.op_id records the normalized lookup index. Seeds are EXPLICIT
--- dense ordinals in (op_class, op_action) sorted order (the historical_reblade_kinds
--- seeded-register pattern); the register is seeded at every sidecar bootstrap and
--- FROZEN per vambrace; the op value is SEEDED, not verb-aware.
--- The op-qualifier ruling (2026-12-24, phase 1) adds a THIRD axis:
--- op_qualifier TEXT NOT NULL DEFAULT '' -- base tokens carry '',
--- qualified tokens carry their value (the vocabulary grows
--- explicit, never defaults at mint time); qualified rows APPEND
--- after the base block (new dense ordinals -- the base block stays
--- untouched: pinned history FKs, per-connection caches, the frozen
--- register). Old-shape sidecars (pre-2026-12-24) are NOT altered by
--- CREATE IF NOT EXISTS -- per the no-installed-base ruling the fix
--- is direct (re-equip/rewrite); no migration machinery.
+-- action fields; history.op_id records the normalized lookup index. The
+-- (class, action, qualifier) triples mirror verbs.py's CLOSED vocabulary. The
+-- op-qualifier rulings (2026-12-24): phase 1 added the THIRD axis --
+-- op_qualifier TEXT NOT NULL DEFAULT ''; phase 2 made every minted token
+-- three-component (the base form's qualifier is an explicit ''); phase 3
+-- (seed surgery) made the seeds ORDINAL-FREE -- the INSERT carries
+-- (op_class, op_action, op_qualifier) only and the rowid auto-assigns DENSE
+-- ordinals in statement order (sorted; the PK-collision hazard with
+-- renumbered lists is eliminated; INSERT OR IGNORE dedupes on the VALUE
+-- triple -- existing sidecars append safely). The base `ruling / put` row
+-- is DROPPED -- dead under the op-token SHAPE rule (the qualified set is
+-- exhaustive). The register is seeded at every sidecar bootstrap and FROZEN
+-- per vambrace; the op value is SEEDED, not verb-aware. Old-shape sidecars
+-- are NOT altered by CREATE IF NOT EXISTS -- per the no-installed-base
+-- ruling the fix is direct (re-equip/rewrite); no migration machinery.
 CREATE TABLE IF NOT EXISTS historical_ops (
-  op_id        INTEGER PRIMARY KEY,  -- rowid alias, dense
+  op_id        INTEGER PRIMARY KEY,  -- rowid alias, dense (auto-assigned)
   op_class     TEXT NOT NULL,
   op_action    TEXT NOT NULL,
   op_qualifier TEXT NOT NULL DEFAULT '',
   UNIQUE (op_class, op_action, op_qualifier)
 );
-INSERT OR IGNORE INTO historical_ops (op_id, op_class, op_action) VALUES
-  (1, 'blade', 'delete'), (2, 'blade', 'edit'), (3, 'blade', 'insert'),
-  (4, 'blade', 'move'), (5, 'chain', 'delete'), (6, 'chain', 'merge'),
-  (7, 'chain', 'put'), (8, 'chain', 'split'), (9, 'intention', 'attach'),
-  (10, 'intention', 'delete'), (11, 'intention', 'detach'),
-  (12, 'intention', 'move'), (13, 'intention', 'put'),
-  (14, 'intention', 'rename'), (15, 'open_item', 'delete'),
-  (16, 'open_item', 'put'), (17, 'reblade', 'delete'), (18, 'reblade', 'put'),
-  (19, 'ruling', 'delete'), (20, 'ruling', 'detach'), (21, 'ruling', 'move'),
-  (22, 'ruling', 'put'), (23, 'vambrace', 'acquire'),
-  (24, 'vambrace', 'equip'), (25, 'vambrace', 'saga');
--- the qualified rows (op-qualifier phase 1, ruled 2026-12-24): APPENDED
--- after the frozen base block -- the INSERT above stays untouched (its
--- rows take op_qualifier '' via the column DEFAULT), the appended block
--- is qualifier-sorted within (class, action).
-INSERT OR IGNORE INTO historical_ops (op_id, op_class, op_action, op_qualifier) VALUES
-  (26, 'ruling', 'put', 'body'), (27, 'ruling', 'put', 'full'),
-  (28, 'ruling', 'put', 'parent');
+INSERT OR IGNORE INTO historical_ops (op_class, op_action, op_qualifier) VALUES
+  ('blade', 'delete', ''), ('blade', 'edit', ''), ('blade', 'insert', ''),
+  ('blade', 'move', ''), ('chain', 'delete', ''), ('chain', 'merge', ''),
+  ('chain', 'put', ''), ('chain', 'split', ''), ('intention', 'attach', ''),
+  ('intention', 'delete', ''), ('intention', 'detach', ''),
+  ('intention', 'move', ''), ('intention', 'put', ''),
+  ('intention', 'rename', ''), ('open_item', 'delete', ''),
+  ('open_item', 'put', ''), ('reblade', 'delete', ''), ('reblade', 'put', ''),
+  ('ruling', 'delete', ''), ('ruling', 'detach', ''), ('ruling', 'move', ''),
+  ('ruling', 'put', 'body'), ('ruling', 'put', 'full'),
+  ('ruling', 'put', 'parent'),
+  ('vambrace', 'acquire', ''), ('vambrace', 'equip', ''), ('vambrace', 'saga', '');
 
 -- IDENTITY-ONLY since the Phase-3 condensation (built 2026-12-20): the
 -- field / old_val / new_val value-slot columns dropped and the Phase-2 stamp
