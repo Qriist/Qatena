@@ -586,7 +586,12 @@ def _mint_events(conn, write_id, tx):
                     # uuid string (pass C precedent)
                     (hid, hist_ord, family[0],
                      _history_uuid_ordinal(conn, family[1]), family[2]))
-            elif op == _op_token("ruling", "put"):
+            elif op in (_op_token("ruling", "put"),
+                        _ruling_put_token("full"),
+                        _ruling_put_token("body"),
+                        _ruling_put_token("parent")):
+                # (the qualified variants route as ONE family -- the
+                # payload only ever arrives on the content variants)
                 # the recording redesign (2026-12-20): a put is
                 # CONTENT-ONLY -- historical_rulings (the wide snapshot)
                 # + the twin placement rows (landed in the block loop
@@ -788,6 +793,20 @@ def _op_token(verb, action=None):
         cls = _OP_CLASSES[verb]
         return f"{cls} / {action}" if action is not None else cls
     return verb
+
+
+def _ruling_put_token(variant):
+    """The qualified `ruling / put` token (op-qualifier phase 1, ruled
+    2026-12-24): `ruling / put / <variant>` -- the variant IS the call
+    shape: full = a fresh mint, body = a content change on a found
+    ruling, parent = a parents-only gain (no content claim). A BOTH
+    call (content + parent-gain) is BODY: the family row is the row's
+    claim and full stays reserved for the fresh mint. The set is
+    EXHAUSTIVE -- every ruling/put row site records its shape; the base
+    `ruling / put` token stops being recorded (it stays seeded for
+    history continuity -- the migration-route pending item is the
+    eventual cleanup)."""
+    return f"{_op_token('ruling', 'put')} / {variant}"
 
 
 def _rev(tx, uuid, op=None):
@@ -1224,7 +1243,7 @@ def _h_chain_split(conn, args, tx):
     # the rulings carrying the SOURCE chain as a live parent (the source
     # parentage specifically; a ruling's other parents are untouched).
     # Default = automatic duplication (clone: keeps S, gains S', one
-    # `ruling / put` row); move_rulings = a parentage transfer S -> S'
+    # `ruling / put / parent` row); move_rulings = a parentage transfer S -> S'
     # (one `ruling / move` row); stay_rulings = zero rows (stays under S
     # only). A split NEVER cascade-kills a ruling (every path ends with
     # >= 1 parent).
@@ -1322,7 +1341,7 @@ def _h_chain_split(conn, args, tx):
     # order: the source's slot list) then the move rows (param order);
     # stay rulings mint nothing. The edges + slots are disk work; the
     # rows are the CLAIMED events (the clone's parent-gain =
-    # `ruling / put`; the transfer = `ruling / move` -- they do not join
+    # `ruling / put / parent`; the transfer = `ruling / move` -- they do not join
     # the unclaimed set). The recording redesign (2026-12-20): the
     # clone's twin face is ONE placement row for the new chain (anchored
     # on the clone's own row); the move's twin face is ONE admin row per
@@ -1334,7 +1353,7 @@ def _h_chain_split(conn, args, tx):
     ruled_ord = _kind_ordinal(conn, RULED_AT)
     for r in clones:
         idx = len(tx.revisions)
-        _rev(tx, r, op=_op_token("ruling", "put"))
+        _rev(tx, r, op=_ruling_put_token("parent"))
         _ruled_at_edge(conn, nid, r, tx.now)
         _rebuild_ruling_order(conn, nid, _parent_list(conn, nid) + [r])
         tx.record_ruling_placement(conn, nid, r, anchor_idx=idx)
@@ -4345,7 +4364,7 @@ def _host_rulings(conn, tx, host_id, entries):
     chain_put / blade_insert / open_item put: entries upserted by NAME
     (the put side: rulings are created by name; the ruling put's
     `parents` array is the UUID side). Each FRESH entry = one
-    `ruling / put` ride-along row (identity-only: op + subject; the
+    `ruling / put / full` ride-along row (identity-only: op + subject; the
     content rides the family row) FOLLOWING the host's primary row
     (array order) + a disk-only host -> ruling
     ruled-at edge + a host ruling_order slot. An EXISTING entry's
@@ -4386,7 +4405,7 @@ def _host_rulings(conn, tx, host_id, entries):
                  body, tx.now, tx.now))
             # the ride-along: a first appearance is a change (array order)
             idx = len(tx.revisions)
-            _rev(tx, rid, op=_op_token("ruling", "put"))
+            _rev(tx, rid, op=_ruling_put_token("full"))
             tx.families[idx] = _ruling_family_row(conn, conn.execute(
                 "SELECT * FROM rulings WHERE ruling_uuid_ordinal = ?",
                 (rid_ord,)).fetchone())
@@ -4412,7 +4431,7 @@ def _host_rulings(conn, tx, host_id, entries):
                 # (identity-only: op + subject -- the payload rides
                 # the family row)
                 entry_idx = len(tx.revisions)
-                tx.revisions.append((_op_token("ruling", "put"), rid))
+                tx.revisions.append((_ruling_put_token("body"), rid))
                 tx.families[entry_idx] = _ruling_family_row(conn, conn.execute(
                     "SELECT * FROM rulings WHERE ruling_uuid_ordinal = "
                     "(SELECT uuid_ordinal FROM uuids WHERE uuid = ?)",
@@ -4525,7 +4544,10 @@ def _h_ruling_put(conn, args, tx):
     NOT the parent's full list), anchored on the put's own history row;
     the historical_rulings family payload is set ONLY when the body is
     involved (a fresh mint always; a content change) -- a parents-only
-    put's history row claims NO family row. `updated` bumps only on an
+    put's history row claims NO family row. Each row records its
+    QUALIFIED token (op-qualifier phase 1, ruled 2026-12-24): full =
+    the fresh mint, body = a content change, parent = a parents-only
+    gain. `updated` bumps only on an
     actual content change (parentage is not content). No state-machine
     logic: state is a plain value against the ruling_states register,
     default active on mint."""
@@ -4587,7 +4609,9 @@ def _h_ruling_put(conn, args, tx):
             "VALUES (?, ?, ?, ?, ?, ?)",
             (rid_ord, name, _ruling_state_ordinal(conn, final_state), body, tx.now, tx.now))
         fresh_idx = len(tx.revisions)
-        _rev(tx, rid)
+        # the qualified token (op-qualifier phase 1): a fresh mint is
+        # the FULL shape -- recorded explicitly, not via tx.op
+        _rev(tx, rid, op=_ruling_put_token("full"))
         created, row_changed = True, False
     else:
         rid = row["ruling_id"]
@@ -4620,7 +4644,12 @@ def _h_ruling_put(conn, args, tx):
     o1_idx = None
     if not created and (row_changed or fresh_parents):
         o1_idx = len(tx.revisions)
-        tx.revisions.append((tx.op, rid))
+        # the qualified token follows the CLAIM: a content change carries
+        # the family row (BODY); parents-only claims none (PARENT). A
+        # BOTH call is body -- the family row is the row's claim, and the
+        # placement face rides the twin regardless.
+        tx.revisions.append(
+            (_ruling_put_token("body" if row_changed else "parent"), rid))
 
     fresh = conn.execute(
         "SELECT r.*, g.uuid AS ruling_id FROM rulings r "
@@ -4751,7 +4780,7 @@ def _h_ruling_detach(conn, args, tx):
     only on the first-ever orphanage: op `intention / put`, seeded
     no_autolink=1, the name riding the family row; a true no-op
     thereafter; a user intention bearing the name is adopted via the
-    lookup); (2) the PREEMPTIVE put onto the pen (op `ruling / put`
+    lookup); (2) the PREEMPTIVE put onto the pen (op `ruling / put / parent`
     -- a parent-gain, recorded as a put with its own history row + a pen
     placement twin row anchored on it) + the edge + the pen's slot --
     minted ONLY on an actual parent-gain (a fresh pen, or an existing
@@ -4814,7 +4843,7 @@ def _h_ruling_detach(conn, args, tx):
             rescue_row = orphaned_id not in live_set  # already live: no gain
         if rescue_row:
             # (2) the preemptive put (the recording redesign, 2026-12-20):
-            # a parent-gain = `ruling / put` (its OWN history row) + the
+            # a parent-gain = `ruling / put / parent` (its OWN history row) + the
             # disk edge + the pen's slot + the pen PLACEMENT twin row
             # anchored on that put row -- the pen is gained BEFORE any
             # detach is processed (the ruling is never parentless at any
@@ -4822,7 +4851,7 @@ def _h_ruling_detach(conn, args, tx):
             # slot stand, and re-minting them would be a false claim
             # (and a UNIQUE violation in ruling_order).
             idx = len(tx.revisions)
-            _rev(tx, rid, op=_op_token("ruling", "put"))
+            _rev(tx, rid, op=_ruling_put_token("parent"))
             _ruled_at_edge(conn, orphaned_id, rid, tx.now)
             _rebuild_ruling_order(
                 conn, orphaned_id, _parent_list(conn, orphaned_id) + [rid])
