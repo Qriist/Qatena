@@ -2087,8 +2087,13 @@ def _main_uuid_ordinal(conn, value):
 # (2026-12-01 ruling), so unlike the value registers' validation_failed
 # a miss is a CODE BUG and RAISES fail-closed; there is NO verb-aware
 # registration here. The token STRING remains the vocabulary source:
-# _OP_TOKENS / _OP_CLASSES stay; the rendered vocabulary stays
-# `class / action`.
+# _OP_TOKENS / _OP_CLASSES stay.
+# The op-qualifier ruling (2026-12-24, phase 1): tokens gain an OPTIONAL
+# third component -- `class / action / qualifier`. The resolver accepts
+# both forms while the foundation builds (phase 2 tightens to
+# three-only); rendering appends ` / qualifier` when non-empty. The
+# closed-vocabulary guard is UNCHANGED: qualified tokens are seeded
+# rows, and a miss is still a code bug.
 _OP_CACHE = {}
 
 
@@ -2099,14 +2104,18 @@ def _op_id(conn, token):
     cache = _OP_CACHE.setdefault(path, {})
     ordinal = cache.get(token)
     if ordinal is None:
-        cls, sep, action = token.partition(" / ")
-        if not sep or not cls or not action:
+        parts = token.split(" / ")
+        if len(parts) not in (2, 3) or not all(parts):
             raise RuntimeError(
-                f"op token {token!r} is not `class / action` form -- "
-                "tokens are minted by _OP_TOKENS / _op_token")
+                f"op token {token!r} is not `class / action` or "
+                "`class / action / qualifier` form -- tokens are minted "
+                "by _OP_TOKENS / _op_token")
+        cls, action = parts[0], parts[1]
+        qualifier = parts[2] if len(parts) == 3 else ""
         row = conn.execute(
             "SELECT op_id FROM hist.historical_ops "
-            "WHERE op_class = ? AND op_action = ?", (cls, action)).fetchone()
+            "WHERE op_class = ? AND op_action = ? AND op_qualifier = ?",
+            (cls, action, qualifier)).fetchone()
         if row is None:
             raise RuntimeError(
                 f"op token {token!r} is absent from the historical_ops "
