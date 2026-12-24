@@ -17,7 +17,6 @@ import sys
 from . import __version__, armory, autoexport, db, schema, snapshot, uuid7
 from .verbs import (
     VerbError,
-    _OP_TOKENS,
     _WRITE_DISPATCH,
     _hist_attached,
     _history_uuid_ordinal,
@@ -1743,9 +1742,9 @@ def _call_equip(armory_dir, arguments):
             # walk 2 op 2: lockstep birth registration (both registries)
             main_ord, hist_ord = _register_write_id(conn, write_id)
             first = next_history_id(conn)
-            events = [_op_token("equip")]
+            events = [_op_token("equip", None, "")]
             if saga:
-                events.append(_op_token("saga"))
+                events.append(_op_token("saga", None, ""))
             for i, op in enumerate(events, 1):
                 hid = first + i - 1
                 # (walk 2 pass G: the subject is the vambrace's own key --
@@ -1765,9 +1764,9 @@ def _call_equip(armory_dir, arguments):
                 # the family row (1:1 with the claiming history row):
                 # the equip birth is self-identifying (source_uuid =
                 # self); the saga ride-along carries the value only.
-                if op == _OP_TOKENS["equip"]:
+                if op == _op_token("equip", None, ""):
                     _vambrace_op_row(conn, hid, op, source_uuid=key)
-                elif op == _OP_TOKENS["saga"]:
+                elif op == _op_token("saga", None, ""):
                     _vambrace_op_row(conn, hid, op, saga=saga)
             conn.execute(
                 "INSERT INTO hist.genesis (kind, detail, history_ordinal, "
@@ -1983,7 +1982,7 @@ def _saga_tx(conn, key, saga):
             "ON CONFLICT(k) DO UPDATE SET v = excluded.v",
             (armory.SAGA_KEY, saga))
         if current != saga:
-            op = _OP_TOKENS["saga"]
+            op = _op_token("saga", None, "")
             hid = next_history_id(conn)
             # Phase-3 condensation: the row is IDENTITY-ONLY -- the
             # saga value rides historical_vambrace_ops (the family row).

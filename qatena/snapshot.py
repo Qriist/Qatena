@@ -35,7 +35,7 @@ import secrets
 import sqlite3
 
 from . import autoexport, db, schema, uuid7
-from .verbs import (_OP_TOKENS, _bare, _history_uuid_ordinal,
+from .verbs import (_bare, _history_uuid_ordinal,
                     _intention_names, _kind_ordinal,
                     _main_uuid_ordinal, _open_item_state_ordinal,
                     _op_id, _op_token, _register_write_id,
@@ -772,7 +772,7 @@ def import_mythos(vambrace_path, key, payload, source_path, saga=None):
             # the acquire birth rides the import's one spanning tx)
             main_ord, hist_ord = _register_write_id(conn, write_id)
             hid = next_history_id(conn)
-            op = _OP_TOKENS["acquire"]
+            op = _op_token("acquire", None, "")
             # Phase-3 condensation: the row is IDENTITY-ONLY -- the
             # source key rides historical_vambrace_ops (source_uuid =
             # the SOURCE vambrace's uuid -- the mythos payload carries
