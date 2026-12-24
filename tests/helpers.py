@@ -142,8 +142,13 @@ class QatenaTestCase(unittest.TestCase):
         # walk-2 pass H: history stores op_id (INTEGER, FK onto the
         # seeded historical_ops register); JOIN-RENDER the token string
         # under the op position -- the pins stay VALUE-shaped.
+        # op-qualifier phase 1 (2026-12-24): the qualified rendering --
+        # ` / qualifier` appended when non-empty (base tokens render
+        # exactly as before; qualified rows render three-part).
         sql = ("SELECT h.history_ordinal, u.uuid, h.write_rank_ordinal, "
-               "o.op_class || ' / ' || o.op_action, "
+               "o.op_class || ' / ' || o.op_action || "
+               "CASE WHEN o.op_qualifier <> '' "
+               "THEN ' / ' || o.op_qualifier ELSE '' END, "
                "s.uuid, h.timestamp "
                "FROM hist.history h "
                "JOIN hist.historical_uuids u "
@@ -550,10 +555,12 @@ class QatenaTestCase(unittest.TestCase):
 
     def blade_family_rows(self, history_id=None):
         """The sidecar's historical_blades rows as
-        (history_ordinal, chain_id, blade_id, blade_body, reordered) in
+        (history_ordinal, chain_id, blade_id, blade_body) in
         rowid (insertion) order -- the Phase 2 visit 5 family rows
-        (ruled 2026-12-07, the live blades value-address mirror +
-        the reordered flag), 1:1 with the claiming main row via the
+        (ruled 2026-12-07, the live blades value-address mirror; the
+        `reordered` flag retired by op-qualifier phase 4 -- the
+        twin-firing variance rides the op token), 1:1 with the claiming
+        main row via the
         history_ordinal PK. The double anchor's second half (the request's
         write_id) is a regular column, read via
         blade_family_write_ids. Row-level lookups filter on the anchor
@@ -566,8 +573,8 @@ class QatenaTestCase(unittest.TestCase):
         # back to the freeform register's value (freeform_value). Views carry no
         # rowid; the family PK is a rowid alias, so ordering by
         # history_ordinal reproduces insertion order.
-        sql = ("SELECT history_ordinal, chain_id, blade_id, blade_body, "
-               "reordered FROM hist.vHistorical_blades WHERE 1=1")
+        sql = ("SELECT history_ordinal, chain_id, blade_id, blade_body "
+               "FROM hist.vHistorical_blades WHERE 1=1")
         args = []
         if history_id is not None:
             sql += " AND history_ordinal=?"
@@ -696,13 +703,16 @@ class QatenaTestCase(unittest.TestCase):
 
     def ruling_admin_rows(self, history_id=None, write_id=None):
         """The sidecar's historical_ruling_admin rows as
-        (history_ordinal, write_id, parent_id, extra_id, reordered) in
+        (history_ordinal, write_id, parent_id, extra_id) in
         rowid (insertion) order -- the ruling recording redesign's
         parentage-transfer log (ruled 2026-12-20,
         scratch/RULING_RECORDING_SPEC.md): parent = the DEPARTING
         parent (moved-from / detaching), extra = the moved-to parent
-        (move) or None (detach), reordered = the departing parent's gap
-        flag. NOT 1:1 with history rows (a detach fans out to N under
+        (move) or None (detach). The `reordered` flag retired by
+        op-qualifier phase 4 (ruled 2026-12-24): per-parent variance
+        lives in the reorder-set PRESENCE; the verb-level aggregate
+        rides the op token. NOT 1:1 with history rows (a detach fans
+        out to N under
         one anchor); no history_refs mirror -- outside the full-
         bijection subject set. Base-table read with registry
         JOIN-RENDER (the view carries no rowid; ordering by rowid
@@ -710,7 +720,7 @@ class QatenaTestCase(unittest.TestCase):
         if getattr(self, "_sidecar", None) is None:
             return []
         sql = ("SELECT f.history_ordinal, w.uuid, p.uuid AS parent_id, "
-               "e.uuid AS extra_id, f.reordered "
+               "e.uuid AS extra_id "
                "FROM hist.historical_ruling_admin f "
                "JOIN hist.historical_uuids w "
                "ON w.uuid_ordinal = f.write_uuid_ordinal "

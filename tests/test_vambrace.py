@@ -130,10 +130,14 @@ class Equip(VambraceTestCase):
             # walk-2 op 3: JOIN-RENDER via the sidecar registry
             # walk-2 pass H: op_id -- JOIN-RENDER the token string
             # through the seeded register (value-shaped pins hold).
+            # op-qualifier phase 1 (2026-12-24): the qualified
+            # rendering -- ` / qualifier` appended when non-empty.
             rev = sconn.execute(
                 "SELECT h.history_ordinal, u.uuid AS write_id, "
                 "h.write_rank_ordinal, "
-                "o.op_class || ' / ' || o.op_action AS op, "
+                "o.op_class || ' / ' || o.op_action || "
+                "CASE WHEN o.op_qualifier <> '' "
+                "THEN ' / ' || o.op_qualifier ELSE '' END AS op, "
                 "sb.uuid AS subject_uuid FROM history h "
                 "JOIN historical_uuids u "
                 "ON u.uuid_ordinal = h.write_uuid_ordinal "

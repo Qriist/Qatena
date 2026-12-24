@@ -100,11 +100,15 @@ class Base(unittest.TestCase):
             # string under the subject_uuid position (sidecar registry).
             # walk-2 pass H: op_id (FK onto the seeded historical_ops
             # register) -- JOIN-RENDER the token string under the op
-            # position (value-shaped pins hold).
+            # position (value-shaped pins hold). op-qualifier phase 1
+            # (2026-12-24): the qualified rendering -- ` / qualifier`
+            # appended when non-empty.
             return [tuple(r) for r in conn.execute(
                 "SELECT s.uuid, h.history_ordinal, "
                 "u.uuid, h.write_rank_ordinal, "
-                "o.op_class || ' / ' || o.op_action, h.timestamp "
+                "o.op_class || ' / ' || o.op_action || "
+                "CASE WHEN o.op_qualifier <> '' "
+                "THEN ' / ' || o.op_qualifier ELSE '' END, h.timestamp "
                 "FROM history h "
                 "JOIN historical_uuids u "
                 "ON u.uuid_ordinal = h.write_uuid_ordinal "
@@ -241,9 +245,10 @@ class Base(unittest.TestCase):
 
     def blade_family_rows(self, key, history_id=None):
         """The sidecar's historical_blades rows (the visit-5
-        blade family: the live blades value-address mirror + the
-        reordered flag) as (history_ordinal, chain_id, blade_id, blade_body,
-        reordered) in rowid (insertion) order; optionally filtered on
+        blade family: the live blades value-address mirror; the
+        `reordered` flag retired by op-qualifier phase 4) as
+        (history_ordinal, chain_id, blade_id, blade_body) in rowid
+        (insertion) order; optionally filtered on
         the anchor history_ordinal."""
         conn = db.connect(self.sidecar_path(key))
         try:
@@ -253,8 +258,8 @@ class Base(unittest.TestCase):
             # to the freeform register's TEXT value. Views carry no
             # rowid; the family PK is a rowid alias, so ordering by
             # history_ordinal reproduces insertion order.
-            sql = ("SELECT history_ordinal, chain_id, blade_id, blade_body, "
-                   "reordered FROM vHistorical_blades WHERE 1=1")
+            sql = ("SELECT history_ordinal, chain_id, blade_id, blade_body "
+                   "FROM vHistorical_blades WHERE 1=1")
             args = []
             if history_id is not None:
                 sql += " AND history_ordinal=?"
@@ -651,9 +656,11 @@ class Lifecycle(Base):
 class BladeMinting(Base):
     """SPEC 3.17 blade rows (visit 5, ruled 2026-12-07): each of the
     four blade ops claims ONE identity history row (op + subject); the
-    payload (chain, blade, text, reordered) rides historical_blades,
+    payload (chain, blade, text) rides historical_blades,
     1:1 with the claiming row. A no-op edit mints nothing; the twin
-    (historical_blade_order) fires ONLY for genuine rebuilds."""
+    (historical_blade_order) fires ONLY for genuine rebuilds (phase 4:
+    the shift-gate aggregate rides the op token -- `simple` /
+    `reordered`)."""
 
     def test_insert_mints_one_row_and_the_family_row(self):
         key = self.make()
@@ -661,13 +668,13 @@ class BladeMinting(Base):
         bid = self.w(key, "blade_insert", chain=chain, text="one")["blade"]["blade_id"]
         self.assertEqual(
             [(r[0], r[4]) for r in self.rows_for(key, bid)],
-            [(bid, "blade / insert")])
+            [(bid, "blade / insert / simple")])
         # the payload rides the family table (double anchor); the tail
-        # append leaves reordered=0
+        # append mints `simple` (phase 4: no twin fires)
         hid = self.rows_for(key, bid)[0][1]
         self.assertEqual(
             self.blade_family_rows(key, history_id=hid),
-            [(hid, chain, bid, "one", 0)])
+            [(hid, chain, bid, "one")])
         self.assertEqual(self.blade_family_write_ids(key, history_id=hid),
                          [self.rows_for(key, bid)[0][2]])
         # the twin gates on genuine rebuilds: a tail append changes no
@@ -680,15 +687,16 @@ class BladeMinting(Base):
         bid = self.w(key, "blade_insert", chain=chain, text="one")["blade"]["blade_id"]
         self.w(key, "blade_edit", blade_id=bid, text="two")
         # insert + the real text change; the post-texts ride the family
-        # table (both reordered=0 -- neither edit touches the order)
+        # table (neither verb twins -- the insert is a tail append
+        # (`simple`), the edit has no order axis)
         self.assertEqual(
             [(r[0], r[4]) for r in self.rows_for(key, bid)],
-            [(bid, "blade / insert"),
+            [(bid, "blade / insert / simple"),
              (bid, "blade / edit")])
         self.assertEqual(
             self.blade_family_rows(key),
-            [(self.rows_for(key, bid)[0][1], chain, bid, "one", 0),
-             (self.rows_for(key, bid)[1][1], chain, bid, "two", 0)])
+            [(self.rows_for(key, bid)[0][1], chain, bid, "one"),
+             (self.rows_for(key, bid)[1][1], chain, bid, "two")])
         before = self.rev_rows(self.sidecar_path(key))
         self.w(key, "blade_edit", blade_id=bid, text="two")  # no-op write
         self.assertEqual(self.rev_rows(self.sidecar_path(key)), before)
@@ -708,12 +716,12 @@ class BladeMinting(Base):
         # text rides the family table
         self.assertEqual(
             [(r[0], r[4]) for r in self.rows_for(key, bid)],
-            [(bid, "blade / insert"),
-             (bid, "blade / delete")])
+            [(bid, "blade / insert / simple"),
+             (bid, "blade / delete / simple")])
         self.assertEqual(
             self.blade_family_rows(key),
-            [(self.rows_for(key, bid)[0][1], chain, bid, "one", 0),
-             (self.rows_for(key, bid)[1][1], chain, bid, "one", 0)])
+            [(self.rows_for(key, bid)[0][1], chain, bid, "one"),
+             (self.rows_for(key, bid)[1][1], chain, bid, "one")])
         # the blade WAS at its chain's tail -> tail delete changes no
         # order -> ZERO twin rows
         self.assertEqual(self.order_snapshots(key), [])
@@ -724,21 +732,22 @@ class BladeMinting(Base):
         b = self.w(key, "chain_put", name="B")["chain_id"]
         bid = self.w(key, "blade_insert", chain=a, text="one")["blade"]["blade_id"]
         res = self.w(key, "blade_move", blade_id=bid, to_chain=b, index=0)
-        # the travel's payload (DESTINATION chain, blade, text,
-        # reordered) rides the family table. The blade departed from its
+        # the travel's payload (DESTINATION chain, blade, text) rides
+        # the family table. The blade departed from its
         # SOURCE TAIL and landed at index 0 of the EMPTY destination --
-        # tail->tail: no existing blade's slot shifted, so ZERO twin rows
+        # tail->tail: no existing blade's slot shifted, so the token is
+        # `blade / move / simple` and ZERO twin rows
         # (the source ends the verb EMPTY; the emptying is visible in
         # the main history)
         self.assertEqual(
             [(r[0], r[4]) for r in self.rows_for(key, bid)],
-            [(bid, "blade / insert"),
-             (bid, "blade / move")])
+            [(bid, "blade / insert / simple"),
+             (bid, "blade / move / simple")])
         rows = self.rows_for(key, bid)
         anchor = rows[1][1]
         self.assertEqual(
             self.blade_family_rows(key, history_id=anchor),
-            [(anchor, b, bid, "one", 0)])
+            [(anchor, b, bid, "one")])
         self.assertEqual(self.blade_family_write_ids(key, history_id=anchor),
                          [res["write_id"]])
         self.assertEqual(self.order_snapshots(key), [])
@@ -749,17 +758,18 @@ class BladeMinting(Base):
         b = self.w(key, "blade_insert", chain=a, text="one")["blade"]["blade_id"]
         c = self.w(key, "blade_insert", chain=a, text="two")["blade"]["blade_id"]
         res = self.w(key, "blade_move", blade_id=c, index=0)
-        # same-chain reposition: the family payload carries reordered=1
-        # -- every same-chain move is post-J1 a genuine rebuild -- and
-        # is the anchor for the touched chain's snapshot
+        # same-chain reposition: the token carries `blade / move /
+        # reordered` -- every same-chain move is post-J1 a genuine
+        # rebuild (phase 4: the aggregate rides the token) -- and the
+        # move row is the anchor for the touched chain's snapshot
         self.assertEqual(
             [(r[0], r[4]) for r in self.rows_for(key, c)],
-            [(c, "blade / insert"),
-             (c, "blade / move")])
+            [(c, "blade / insert / simple"),
+             (c, "blade / move / reordered")])
         anchor = self.rows_for(key, c)[1][1]
         self.assertEqual(
             self.blade_family_rows(key, history_id=anchor),
-            [(anchor, a, c, "two", 1)])
+            [(anchor, a, c, "two")])
         self.assertEqual(self.blade_family_write_ids(key, history_id=anchor),
                          [res["write_id"]])
         self.assertEqual(
@@ -976,19 +986,20 @@ class ChainMinting(Base):
         # family table -- the split twin stays as-is); the blades'
         # earlier insert rows stand
         self.assertEqual([(r[0], r[4]) for r in self.rows_for(key, b1)],
-                         [(b1, "blade / insert")])
+                         [(b1, "blade / insert / simple")])
         self.assertEqual([(r[0], r[4]) for r in self.rows_for(key, b2)],
-                         [(b2, "blade / insert")])
+                         [(b2, "blade / insert / simple")])
         # the write's ops: the ride-along `intention / put` and the
         # `chain / split` driver (the family-op rows are gone, ruled
         # 2026-12-02; the split's map phase is intrinsic -- NO attach
         # rows, ruled 2026-12-06)
         self.assertEqual([(r[0], r[4]) for r in self.rows_for(key, nid)], [])
         # the traveler claims NO blade / move row (the travel is
-        # disk-only; the filter is op-based)
+        # disk-only; the filter is op-based -- startswith catches the
+        # phase-4 qualified variants)
         self.assertEqual(
             [(r[0], r[4]) for r in self.rows_for(key, b1)
-             if r[4] == "blade / move"],
+             if r[4].startswith("blade / move")],
             [])
         # the snapshot: anchored on the DRIVER row, both touched chains'
         # complete post-verb slot lists (the source lost b1, the new
@@ -1063,10 +1074,10 @@ class ChainMinting(Base):
         # exact row-set pin carries the intent
         self.assertEqual(
             [(r[0], r[4]) for r in self.rows_for(key, b1)],
-            [(b1, "blade / insert")])
+            [(b1, "blade / insert / simple")])
         self.assertEqual(
             [(r[0], r[4]) for r in self.rows_for(key, b2)],
-            [(b2, "blade / insert")])
+            [(b2, "blade / insert / simple")])
         conn = db.connect(self.live_path(key))
         try:
             self.assertEqual(
@@ -1100,7 +1111,7 @@ class ChainMinting(Base):
         # the fold's blade claims no merge row (the travels are
         # disk-only); its earlier insert row stands
         self.assertEqual([(r[0], r[4]) for r in self.rows_for(key, b)],
-                         [(b, "blade / insert")])
+                         [(b, "blade / insert / simple")])
         # MERGE TWIN-EXEMPT (user ruling 2026-12-07): the append is
         # intrinsic -- the replay unit is the verb itself (a full
         # automatic append deterministic from into/fold), so the merge
@@ -1148,9 +1159,9 @@ class ChainMinting(Base):
         # the cascade-deleted blades claim NO rows (cascades ride on
         # the verb); their earlier insert rows stand
         self.assertEqual([(r[0], r[4]) for r in self.rows_for(key, b1)],
-                         [(b1, "blade / insert")])
+                         [(b1, "blade / insert / simple")])
         self.assertEqual([(r[0], r[4]) for r in self.rows_for(key, b2)],
-                         [(b2, "blade / insert")])
+                         [(b2, "blade / insert / simple")])
         conn = db.connect(self.live_path(key))
         try:
             self.assertIsNone(conn.execute(
@@ -1503,7 +1514,7 @@ class BatchMinting(Base):
                 if r[2] == write_id]
         # the payloads ride the family tables; each row is identity
         self.assertEqual(sorted((r[0], r[4]) for r in rows), sorted([
-            (b2, "blade / insert"),
+            (b2, "blade / insert / simple"),
             (bid, "blade / edit"),
             (cid, "chain / put"),
         ]))
@@ -1513,7 +1524,8 @@ class BatchMinting(Base):
         self.assertTrue(all(r[2] == write_id for r in rows))
         self.assertEqual(sorted(r[3] for r in rows), [1, 2, 3])
         self.assertEqual(sorted(r[4] for r in rows),
-                         sorted(["blade / insert", "blade / edit", "chain / put"]))
+                         sorted(["blade / insert / simple", "blade / edit",
+                                 "chain / put"]))
         self._assert_rows_share_the_write_created(key, rows)
 
 
@@ -1683,7 +1695,7 @@ class HistoryResponse(Base):
         self.assertEqual(
             [t["write_id"] for t in payload["trace"]],
             [third["write_id"]])
-        self.assertEqual(payload["trace"][0]["ops"], ["blade / insert"])
+        self.assertEqual(payload["trace"][0]["ops"], ["blade / insert / simple"])
 
     def test_trace_window_follows_the_history_page(self):
         key = self.make()
@@ -2029,13 +2041,15 @@ class FamilyDispatch(Base):
             # ride historical_rulings, the edge rows historical_reblades);
             # reblade / put became ROUTED with visit 6, the blade family
             # with visit 5, chain / put with visit 4. The sample rotates
-            # to `ruling / delete` -- the next token in the same family
-            # that BY DESIGN never routes a family payload (visit-2
+            # to `chain / delete` (phase 4: the base `ruling / delete`
+            # row is dropped -- the qualified set is exhaustive) -- the
+            # next token in the register that BY DESIGN never routes a
+            # family payload (visit-2
             # precedent #5: the delete mints ZERO family rows, so any
             # payload recorded for it is unroutable)
-            tx = verbs._Tx(db.now_ns(), "ruling / delete")
+            tx = verbs._Tx(db.now_ns(), "chain / delete / ")
             tx.revisions.append(
-                ("ruling / delete", "00000000-0000-7000-8000-000000000001"))
+                ("chain / delete / ", "00000000-0000-7000-8000-000000000001"))
             tx.families[0] = ("fake",)
             verbs._begin(conn)
             try:
@@ -2050,6 +2064,99 @@ class FamilyDispatch(Base):
         # the raise left nothing behind: no history row for the uuid
         self.assertEqual(
             self.rows_for(key, "00000000-0000-7000-8000-000000000001"), [])
+
+
+class OpQualifier(Base):
+    """op-qualifier phases 1-4 (ruled 2026-12-24): the register's THIRD
+    component -- the resolver's THREE-ONLY form matrix (phase 2: every
+    op passes three parameters; the base form carries the empty
+    qualifier; closed vocabulary unchanged; phase 4: the six ordering
+    verbs' base rows dropped -- their footprints vary, the qualified
+    simple/reordered set is exhaustive) and the canonical qualified
+    rendering (base rows render `class / action` exactly as before;
+    qualified rows render three-part)."""
+
+    def _resolver_conn(self, key):
+        """A live conn with the sidecar ATTACHed -- the resolver's
+        routed-open precondition (_hist_attached) + the register it
+        queries lives in the sidecar."""
+        conn = db.connect(self.live_path(key))
+        conn.execute("ATTACH DATABASE ? AS hist",
+                     (self.sidecar_path(key),))
+        return conn
+
+    def test_resolver_form_matrix(self):
+        key = self.make()
+        conn = self._resolver_conn(key)
+        try:
+            # phase 2: THREE-ONLY -- the BASE form carries the empty
+            # qualifier and resolves against the frozen base block
+            # (the three-column lookup). Phase 3 dropped the base
+            # `ruling / put` row and phase 4 the six ordering verbs'
+            # base rows -- their empty-qualifier forms are absent
+            # (pinned in the form-errors test below)
+            self.assertEqual(verbs._op_id(conn, "chain / put / "), 10)
+            # three-component qualified tokens resolve in SORTED
+            # position (phase 4: the ordering verbs' pairs lead at
+            # 1-7; the ruling/put trio sits at 28 body, 29 full,
+            # 30 parent)
+            self.assertEqual(verbs._op_id(conn, "ruling / put / body"), 28)
+            self.assertEqual(verbs._op_id(conn, "ruling / put / full"), 29)
+            self.assertEqual(verbs._op_id(conn, "ruling / put / parent"), 30)
+            # the phase-4 qualified pairs resolve too (blade delete
+            # 1-2 leads the register)
+            self.assertEqual(verbs._op_id(conn, "blade / delete / reordered"), 1)
+            self.assertEqual(verbs._op_id(conn, "blade / delete / simple"), 2)
+            self.assertEqual(verbs._op_id(conn, "ruling / move / simple"), 27)
+            # the helper mints the token form
+            self.assertEqual(
+                verbs._ruling_put_token("full"), "ruling / put / full")
+        finally:
+            conn.close()
+
+    def test_resolver_form_errors_raise(self):
+        key = self.make()
+        conn = self._resolver_conn(key)
+        try:
+            # bad forms RAISE (fail-closed): phase 2 is THREE-ONLY --
+            # two-component tokens are form errors, alongside the
+            # single part, an empty class/action, and four parts
+            for bad in ("ruling", "chain / put", "ruling / put",
+                        "a / ", " / b", "a / b / c / d"):
+                with self.assertRaises(RuntimeError):
+                    verbs._op_id(conn, bad)
+            # closed vocabulary: a WELL-FORMED (three-component) but
+            # unseeded token raises absent like any unknown token --
+            # including the empty-qualifier form on a bogus class AND
+            # the dropped base forms (legal FORM, absent
+            # VALUE; the guard is unchanged -- never inserts, never
+            # defaults): ruling/put (phase 3) + the six ordering
+            # verbs' bases (phase 4)
+            for absent in ("a / b / ", "ruling / put / ",
+                           "ruling / put / archive",
+                           "blade / delete / ", "blade / insert / ",
+                           "blade / move / ", "ruling / delete / ",
+                           "ruling / detach / ", "ruling / move / "):
+                with self.assertRaises(RuntimeError):
+                    verbs._op_id(conn, absent)
+        finally:
+            conn.close()
+
+    def test_vhistory_renders_qualified_and_base_tokens(self):
+        key = self.make()
+        cid = self.w(key, "chain_put", name="A")["chain_id"]
+        self.w(key, "ruling", action="put", name="R", parents=[cid])
+        sconn = db.connect(self.sidecar_path(key))
+        try:
+            ops = [r["op"] for r in sconn.execute(
+                "SELECT op FROM vHistory ORDER BY history_ordinal")]
+        finally:
+            sconn.close()
+        # the base rows render EXACTLY as before (two components);
+        # the qualified row renders three-part (the equip birth row
+        # leads -- the sidecar is born with it)
+        self.assertEqual(ops, ["vambrace / equip", "chain / put",
+                               "ruling / put / full"])
 
 
 if __name__ == "__main__":

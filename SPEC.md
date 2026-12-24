@@ -721,7 +721,7 @@ Five ops, each checkpointed + gated (suite 618 OK; stress 999 / 862065475 PASS; 
 **WALK 2 BATCH COMPLETE — the entity passes + the subject_uuid + the op-token passes BUILT (user rulings 2026-12-19; commits `10b6329` / `466e5d2` / `9e55dce` / `78ebe31` / `8cf6480` / `dc2c4b1` / `409dd24` / `974892b`). THE NORMALIZATION BATCH IS COMPLETE. In brief (per-pass detail lives in AGENTS.md):**
 - **Entity passes A-F** (open_item → intention → chain → blade → ruling → reblade): every entity PK + entity-reference uuid column became `<thing>_uuid_ordinal` (FK onto `uuids` live / `historical_uuids` sidecar; lockstep registration at mints) — entity PKs in BOTH dbs; the sidecar family-car columns carry NO FK (the history-car rule); `chain_intention_map`'s intention side FKs `uuids` (the CASCADE intent covered by the delete GATE); `ruling_order`'s parent side is polymorphic (NO FK — the uuids registry is the shared namespace) and its ruling side bare-FKs `rulings` (NO ACTION: the verbs sweep slots before a ruling dies) [ANNOTATED: superseded 2026-12-20 — the FK is now ON DELETE CASCADE, item 16; §2]; `reblades` endpoints both ordinalize (the LAST entity pass).
 - **Pass G** (the history-layer subject): `history.subject_uuid` + `history_refs.subject_uuid` → `subject_uuid_ordinal` WITH FKs (the timeline tables carry FKs — the op-3 shape); the vambrace's own key registers on-demand through the resolvers; `genesis` + `historical_vambrace_ops.source_uuid` UNTOUCHED (the vambrace-family exception).
-- **Pass H** (the op tokens): the sidecar register `historical_ops (op_id, op_class, op_action, UNIQUE (op_class, op_action))` seeded at every bootstrap with 25 explicit dense pairs (the closed vocabulary); `history.op` → `op_id INTEGER NOT NULL REFERENCES historical_ops(op_id)` (SEEDED, not verb-aware); the fail-closed resolver `_op_id`; the rendered vocabulary stays the `class / action` token string (all five read renders JOIN back).
+- **Pass H** (the op tokens): the sidecar register `historical_ops (op_id, op_class, op_action, UNIQUE (op_class, op_action))` seeded at every bootstrap with 25 explicit dense pairs (the closed vocabulary); `history.op` → `op_id INTEGER NOT NULL REFERENCES historical_ops(op_id)` (SEEDED, not verb-aware); the fail-closed resolver `_op_id`; the rendered vocabulary stays the `class / action` token string (all five read renders JOIN back). [ANNOTATED: superseded by op-qualifier phase 1 (2026-12-24) — the register is now (op_id, op_class, op_action, op_qualifier, UNIQUE (op_class, op_action, op_qualifier)) with 28 seeds (25 base pairs + 3 qualified `ruling / put` variants); the resolver accepts two-or-three-component tokens; the rendered vocabulary appends ` / qualifier` when non-empty — live form: §3.17's sidecar DDL.]
 - **THE PATTERN** (the x_id ruling — "retain rendering as x_id where it already exists. That's the actual key that's being interacted with from the outside"): storage columns disambiguated (`<thing>_uuid_ordinal`); VIEWS + render boundaries keep the EXISTING external keys rendering uuid STRINGS via registry JOINs; uuid-addressed WHEREs are side-effect-free uuid-gated subselects; renderers skip the ordinal key; handler variables hold uuid strings (ordinals resolve at storage boundaries). The resolvers: `_main_uuid_ordinal` / `_history_uuid_ordinal` (the db-alias naming), register-on-demand. The API surface is UNCHANGED throughout [ANNOTATED: the API-returns-actual-type pass RAN 2026-12-20 — §3.17's closing API-pass clause; the record as of the pass].
 - Gates at every pass: suite + stress seeds 999 / 862065475 + battery 88/88 zero drift + ref suite 81.
 
@@ -1358,27 +1358,52 @@ CREATE TABLE IF NOT EXISTS genesis (
 
 -- the op-token register (walk 2 pass H, user rulings 2026-12-19): stage 2 of the
 -- two-stage op-token ruling (2026-12-03) -- the lookup register with DISTINCT class /
--- action fields; history.op_id records the normalized lookup index. Seeds are EXPLICIT
--- dense ordinals in (op_class, op_action) sorted order (the historical_reblade_kinds
--- seeded-register pattern); the register is seeded at every sidecar bootstrap and
--- FROZEN per vambrace; the op value is SEEDED, not verb-aware.
+-- action fields; history.op_id records the normalized lookup index. The
+-- (class, action, qualifier) triples mirror verbs.py's CLOSED vocabulary. The
+-- op-qualifier rulings (2026-12-24): phase 1 added the THIRD axis --
+-- op_qualifier TEXT NOT NULL DEFAULT ''; phase 2 made every minted token
+-- three-component (the base form's qualifier is an explicit ''); phase 3
+-- (seed surgery) made the seeds ORDINAL-FREE -- the INSERT carries
+-- (op_class, op_action, op_qualifier) only and the rowid auto-assigns DENSE
+-- ordinals in statement order (sorted; the PK-collision hazard with
+-- renumbered lists is eliminated; INSERT OR IGNORE dedupes on the VALUE
+-- triple -- existing sidecars append safely). The base `ruling / put` row
+-- is DROPPED -- dead under the op-token SHAPE rule (the qualified set is
+-- exhaustive). Phase 4 (the reorder fold, ruled 2026-12-24) drops the
+-- SIX base rows of the ordering verbs (blade delete/insert/move, ruling
+-- delete/detach/move -- dead under the shape rule: their footprints
+-- vary) and seeds each verb's qualified pair -- `simple` (no twin: the
+-- shift gate did not gap) and `reordered` (the twin fires) -- 33 rows
+-- total. The register is seeded at every sidecar bootstrap and FROZEN
+-- per vambrace; the op value is SEEDED, not verb-aware. Old-shape sidecars
+-- are NOT altered by CREATE IF NOT EXISTS -- per the no-installed-base
+-- ruling the fix is direct (re-equip/rewrite); no migration machinery.
 CREATE TABLE IF NOT EXISTS historical_ops (
-  op_id     INTEGER PRIMARY KEY,  -- rowid alias, dense
-  op_class  TEXT NOT NULL,
-  op_action TEXT NOT NULL,
-  UNIQUE (op_class, op_action)
+  op_id        INTEGER PRIMARY KEY,  -- rowid alias, dense (auto-assigned)
+  op_class     TEXT NOT NULL,
+  op_action    TEXT NOT NULL,
+  op_qualifier TEXT NOT NULL DEFAULT '',
+  UNIQUE (op_class, op_action, op_qualifier)
 );
-INSERT OR IGNORE INTO historical_ops (op_id, op_class, op_action) VALUES
-  (1, 'blade', 'delete'), (2, 'blade', 'edit'), (3, 'blade', 'insert'),
-  (4, 'blade', 'move'), (5, 'chain', 'delete'), (6, 'chain', 'merge'),
-  (7, 'chain', 'put'), (8, 'chain', 'split'), (9, 'intention', 'attach'),
-  (10, 'intention', 'delete'), (11, 'intention', 'detach'),
-  (12, 'intention', 'move'), (13, 'intention', 'put'),
-  (14, 'intention', 'rename'), (15, 'open_item', 'delete'),
-  (16, 'open_item', 'put'), (17, 'reblade', 'delete'), (18, 'reblade', 'put'),
-  (19, 'ruling', 'delete'), (20, 'ruling', 'detach'), (21, 'ruling', 'move'),
-  (22, 'ruling', 'put'), (23, 'vambrace', 'acquire'),
-  (24, 'vambrace', 'equip'), (25, 'vambrace', 'saga');
+INSERT OR IGNORE INTO historical_ops (op_class, op_action, op_qualifier) VALUES
+  ('blade', 'delete', 'reordered'), ('blade', 'delete', 'simple'),
+  ('blade', 'edit', ''),
+  ('blade', 'insert', 'reordered'), ('blade', 'insert', 'simple'),
+  ('blade', 'move', 'reordered'), ('blade', 'move', 'simple'),
+  ('chain', 'delete', ''), ('chain', 'merge', ''),
+  ('chain', 'put', ''), ('chain', 'split', ''),
+  ('intention', 'attach', ''), ('intention', 'delete', ''),
+  ('intention', 'detach', ''), ('intention', 'move', ''),
+  ('intention', 'put', ''), ('intention', 'rename', ''),
+  ('open_item', 'delete', ''), ('open_item', 'put', ''),
+  ('reblade', 'delete', ''), ('reblade', 'put', ''),
+  ('ruling', 'delete', 'reordered'), ('ruling', 'delete', 'simple'),
+  ('ruling', 'detach', 'reordered'), ('ruling', 'detach', 'simple'),
+  ('ruling', 'move', 'reordered'), ('ruling', 'move', 'simple'),
+  ('ruling', 'put', 'body'), ('ruling', 'put', 'full'),
+  ('ruling', 'put', 'parent'),
+  ('vambrace', 'acquire', ''), ('vambrace', 'equip', ''),
+  ('vambrace', 'saga', '');
 
 -- IDENTITY-ONLY since the Phase-3 condensation (built 2026-12-20): the
 -- field / old_val / new_val value-slot columns dropped and the Phase-2 stamp
@@ -1400,8 +1425,10 @@ CREATE TABLE IF NOT EXISTS history (
                                      -- the event's op token as its register ordinal
                                      -- (walk 2 pass H; the timeline table carries FKs --
                                      -- the op-3 shape; the register is SEEDED, not
-                                     -- verb-aware). The rendered vocabulary stays
-                                     -- `class / action`.
+                                     -- verb-aware). The rendered vocabulary is
+                                     -- `class / action` with ` / qualifier`
+                                     -- appended when non-empty (op-qualifier
+                                     -- phase 1, ruled 2026-12-24).
   subject_uuid_ordinal INTEGER NOT NULL
     REFERENCES historical_uuids(uuid_ordinal),
                                       -- the SUBJECT entity as a registry ordinal
@@ -1419,7 +1446,7 @@ CREATE INDEX IF NOT EXISTS idx_history_subject_uuid ON history (subject_uuid_ord
 -- their strings + the op token)
 CREATE VIEW IF NOT EXISTS vHistory AS
 SELECT h.history_ordinal, w.uuid AS write_id, h.write_rank_ordinal,
-       o.op_class || ' / ' || o.op_action AS op,
+       o.op_class || ' / ' || o.op_action || CASE WHEN o.op_qualifier <> '' THEN ' / ' || o.op_qualifier ELSE '' END AS op,
        s.uuid AS subject_uuid,
        h.timestamp
 FROM history h
@@ -1469,7 +1496,10 @@ CREATE TABLE IF NOT EXISTS historical_blade_order (
 --     (the parent + ruling + its slot pos), anchored on the put's OWN row (a
 --     standalone / ride-along / clone row, or the rescue's preemptive put);
 -- (b) move / detach / DELETE reorder sets -- the departing parent's NEW full
---     gapless list, fired ONLY when reordered=1 (the reorder gate: rulings
+--     gapless list, fired ONLY for a reordered departure (phase 4, ruled
+--     2026-12-24: the verb-level any-shifted aggregate rides the op token
+--     -- `simple` / `reordered` -- and per-parent variance lives in the
+--     reorder-set PRESENCE; the reorder gate: rulings
 --     only ever LEAVE one side -- tail-append landings never gap -- so a tail
 --     departure or a TAIL death changes no remaining positions and writes
 --     nothing), anchored on the verb's block anchor (move = the move row,
@@ -1723,18 +1753,22 @@ JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal;
 -- 2026-12-07): mirrors the live `blades` row -- a VALUE ADDRESS
 -- table "just like in the live db" (membership and the text value are
 -- distinct axes; their coexistence here is MIRRORING the live db with
--- deference to reconstruction needs, not conflation) -- plus the
--- `reordered` flag. Every claiming blade op's history_ordinal gets exactly ONE
+-- deference to reconstruction needs, not conflation). Every claiming
+-- blade op's history_ordinal gets exactly ONE
 -- family row (PK 1:1): insert (the new text), edit (the post-text -- the
 -- identical-text stale-ref reconciliation included), move (the post-chain
--- + the text + whether
--- the twin carries this HID's order snapshot), delete (the DYING text --
--- the row is minted for the reorder flag; the lossless text copy stands in
--- the blade's own insert/edit rows). `reordered` = 1 iff the twin
--- (historical_blade_order) carries the post-verb slot list for this HID
--- (genuine rebuild); replay branches on it -- 0 = naive execution is
--- safe, 1 = wipe the mid-rebuild target chains/blades and copy from this
--- HID's twin rows (PENDING 7, recording side only here). chain_split /
+-- + the text), delete (the DYING text --
+-- the lossless text copy stands in
+-- the blade's own insert/edit rows). The `reordered` flag column is RETIRED
+-- (op-qualifier phase 4, ruled 2026-12-24): the twin-firing variance
+-- rides the op token -- blade insert/move/delete mint `blade / <verb> /
+-- simple` (the shift gate did not gap; NO twin rows) or
+-- `blade / <verb> / reordered` (genuine rebuild: mid-chain insert,
+-- mid-chain delete, an order-shifting move; the twin
+-- (historical_blade_order) carries the post-verb slot list for this
+-- HID), so replay branches on the token (PENDING 7, recording side
+-- only here; the full replay-consequence examination is reserved for
+-- the replay branch). chain_split /
 -- chain_merge bypass this table entirely (replay-side: split = full
 -- automatic rewrite, merge = full automatic append). No history_refs
 -- mirror; outside the full-bijection subject set.
@@ -1743,8 +1777,8 @@ JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal;
 -- `blade_body_ordinal INTEGER NOT NULL`, NO FK (the history-car
 -- rule; the reblade pass's `note_ordinal` precedent). The blade
 -- family's freeform content surface is EXACTLY the body: chain_uuid_ordinal /
--- blade_uuid_ordinal are entity references (walk 2 passes C/D), `reordered` is
--- a 0/1 flag. PK0 lives in the convention (a cleared value would
+-- blade_uuid_ordinal are entity references (walk 2 passes C/D). PK0 lives in
+-- the convention (a cleared value would
 -- mint ordinal 0) but blade text has no clear path, so the register
 -- always holds a real value. Captures: insert / edit (the
 -- post-image) / move (both branches, the post-move body) / delete
@@ -1755,8 +1789,7 @@ CREATE TABLE IF NOT EXISTS historical_blades (
   write_uuid_ordinal INTEGER NOT NULL,
   chain_uuid_ordinal INTEGER NOT NULL,
   blade_uuid_ordinal INTEGER NOT NULL,
-  blade_body_ordinal INTEGER NOT NULL,
-  reordered  INTEGER NOT NULL DEFAULT 0
+  blade_body_ordinal INTEGER NOT NULL
 );
 
 -- The view convention (user ruling 2026-12-19) extends to the blade
@@ -1768,7 +1801,7 @@ CREATE TABLE IF NOT EXISTS historical_blades (
 -- production rendering keeps the register JOIN shape.
 CREATE VIEW IF NOT EXISTS vHistorical_blades AS
 SELECT f.history_ordinal, w.uuid AS write_id, c.uuid AS chain_id, g.uuid AS blade_id,
-  fr.freeform_value AS blade_body, f.reordered
+  fr.freeform_value AS blade_body
 FROM historical_blades f
 LEFT JOIN historical_freeform fr ON fr.freeform_ordinal = f.blade_body_ordinal
 JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal
@@ -1987,12 +2020,12 @@ JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal;
 -- sidecar-space historical_uuids ordinals (the history-car rule). parent = the
 -- DEPARTING parent (moved-from / detaching); extra is NULLable -- a move
 -- carries the moved-to parent, a detach NULL (deliberately generic -- reserved
--- for a future op that needs a third id); reordered tracks the departing
--- parent's gap (1 = the ruling sat mid-list and its departure shifts the
--- remaining slots, so the twin re-records that parent's new full gapless list;
--- 0 = tail, no reorder). The single flag's blade contrast: blades can insert
--- at a chosen index so a blade move can gap on BOTH sides (per-side
--- tracking); rulings only ever leave one side. Rows mint NO history_refs row
+-- for a future op that needs a third id). The `reordered` flag is RETIRED
+-- (op-qualifier phase 4, ruled 2026-12-24): the per-parent departure
+-- variance lives in the reorder-set PRESENCE (the twin fires for
+-- reordered departures only -- rulings only ever leave one side) and the
+-- verb-level any-shifted aggregate rides the op token
+-- (`ruling / move / simple|reordered` etc.). Rows mint NO history_refs row
 -- -- the anchor is a pointer, not a claim; the table sits outside the
 -- full-bijection subject set. The ruling family mints ZERO historical_reblades
 -- rows under this design (the F5-UNIFIED borrowing is retired).
@@ -2005,7 +2038,6 @@ CREATE TABLE IF NOT EXISTS historical_ruling_admin (
                                           -- detaching; NO FK)
   extra_uuid_ordinal INTEGER,             -- move: the moved-to parent; detach:
                                           -- NULL (NO FK; deliberately generic)
-  reordered INTEGER NOT NULL              -- 1 iff the departing parent gapped
 );
 -- the view convention (user rulings 2026-12-19): `v<Table>` -- the denormalized
 -- CHECK/REVIEW surface; the registry references render as uuid strings under
@@ -2013,7 +2045,7 @@ CREATE TABLE IF NOT EXISTS historical_ruling_admin (
 -- LEFT join (a detach's extra is NULL).
 CREATE VIEW IF NOT EXISTS vHistorical_ruling_admin AS
 SELECT f.history_ordinal, w.uuid AS write_id, p.uuid AS parent_id,
-       e.uuid AS extra_id, f.reordered
+       e.uuid AS extra_id
 FROM historical_ruling_admin f
 JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal
 JOIN historical_uuids p ON p.uuid_ordinal = f.parent_uuid_ordinal

@@ -408,7 +408,7 @@ class Batch(QatenaTestCase):
                     and r[3] == "blade / edit"][0]
         self.assertEqual(
             self.blade_family_rows(history_id=edit_row[0]),
-            [(edit_row[0], cid, bid, "first line edited", 0)])
+            [(edit_row[0], cid, bid, "first line edited")])
         self.assertEqual(
             self.blade_family_write_ids(history_id=edit_row[0]),
             [res["write_id"]])
@@ -456,11 +456,12 @@ class Batch(QatenaTestCase):
         self.assertEqual(res["ops"][0]["blade"]["pos"], 0)
         self.assertEqual(res["ops"][1]["blade"]["pos"], 1)
         # only the real move's O1 row mints (write_rank_ordinal 1); the no-op
-        # move mints nothing
+        # move mints nothing. Phase 4: the real same-chain move's token
+        # carries `reordered` (the shift-gate aggregate)
         self.assertEqual(
             [(r[2], r[4], r[3]) for r in
              self.sidecar_history_rows() if r[1] == res["write_id"]],
-            [(1, b, "blade / move")])
+            [(1, b, "blade / move / reordered")])
         # the snapshot: the touched chain's post-verb slot list,
         # anchored on the real move's row
         rows = self.history_ref_rows(res["write_id"])
@@ -531,7 +532,7 @@ class SystemLogs(QatenaTestCase):
                          [(cid, "reblade / put")])
         # the blade rows: the texts ride historical_blades
         self.assertEqual(per_write[w3],
-                         [(bid, "blade / insert")])
+                         [(bid, "blade / insert / simple")])
         self.assertEqual(per_write[w4],
                          [(bid, "blade / edit")])
 
@@ -565,7 +566,8 @@ class SystemLogs(QatenaTestCase):
         self.verb("blade_insert", chain=cid, text="first line")
         self.verb("reblade_put", src=cid, dst=tid, kind="see")
         for r in self.sidecar_history_rows():
-            self.assertIn(r[3], ("chain / put", "blade / insert", "reblade / put"))
+            self.assertIn(r[3], ("chain / put", "blade / insert / simple",
+                                 "reblade / put"))
         # each of the three writes stored at least one event row
         self.assertEqual(self.log_count(), 3)
 

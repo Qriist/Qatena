@@ -108,6 +108,18 @@ class Search(QatenaTestCase):
         self.assertRegex(log["id"], UUID7_RE)
         self.assertEqual(log["name"], "chain / put")
 
+    def test_log_probe_hits_qualified_op_token(self):
+        # op-qualifier phase 1 (2026-12-24): a ruling put row records
+        # its call shape as the QUALIFIED token -- the probe lands on
+        # the qualified string (the hit's name is the rendered token)
+        self.attach_sidecar()
+        cid = self.verb("chain_put", name="Zephyr")["chain_id"]
+        self.verb("ruling", action="put", name="Rule", parents=[cid])
+        res = self.verb("search", probes=["ruling / put / full"])
+        by_space = {h["space"]: h for h in res["hits"]}
+        self.assertIn("log", by_space)
+        self.assertEqual(by_space["log"]["name"], "ruling / put / full")
+
     def test_case_insensitive_substring(self):
         self.verb("chain_put", name="The Forge")
         self.assertEqual(len(self.verb(
