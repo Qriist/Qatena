@@ -985,20 +985,23 @@ class ChainMinting(Base):
             ).fetchone()["intention_id"]
         finally:
             conn.close()
-        # the ride-along: the supplied intention entity ONLY (family
-        # `intention / put`) under the intention's own uuid. The map
-        # phase is INTRINSIC (user ruling 2026-12-06: the split's
-        # membership duplication is verb-inherent, like chain_merge's
-        # map union -- disk-only, NO attach rows). The new chain's
+        # the ride-along rows: the supplied intention's entity mint
+        # (family `intention / put`, phase 1) AND its membership's
+        # attach ride-along (`intention / attach`, phase 2 -- the
+        # SUPPLIED memberships are parameter-driven, user ruling
+        # 2026-12-25, correcting the 2026-12-06 ruling's scope). The
+        # INHERITED memberships stay intrinsic (disk-only, NO attach
+        # rows). The new chain's
         # header birth mints NO history row (unclaimed), but its name
         # rides the chain-header family table on the driver's
         # history_ordinal (user ruling 2026-12-07: a standard header, no
-        # specialized table); the map inserts, the travel, and the
+        # specialized table); the inherited map inserts, the travel, and the
         # traveler autolinks are disk-only consequences (ruled
         # 2026-12-02: one verb = one history_id; everything inherent to
         # the split mints no row).
         self.assertEqual([(r[0], r[4]) for r in self.rows_for(key, sid)],
-                         [(sid, "intention / put")])
+                         [(sid, "intention / put"),
+                          (sid, "intention / attach")])
         self.assertEqual([(r[0], r[4]) for r in self.rows_for(key, nid)], [])
         self.assertEqual([(r[0], r[4]) for r in self.rows_for(key, cid)],
                          [(cid, "chain / put"),
@@ -1045,11 +1048,14 @@ class ChainMinting(Base):
 
     def test_split_mints_no_rows_for_inherited_memberships(self):
         # 2026-12-01 ruling (inheritance + additions) fixed the map
-        # SHAPE; user ruling 2026-12-06 settled the CLAIM: the split's
-        # intention attaches are INTRINSIC (the membership duplication
-        # is verb-inherent, like chain_merge's map union -- disk-only,
-        # NO attach rows). The new chain claims no rows of its own; the
-        # write's rows are the ride-along puts and the driver.
+        # SHAPE; user ruling 2026-12-06 settled the CLAIM for the
+        # INHERITED memberships: they are intrinsic (the membership
+        # duplication is verb-inherent, like chain_merge's map union --
+        # disk-only, NO attach rows). The SUPPLIED memberships are
+        # parameter-driven (user ruling 2026-12-25): their attach
+        # ride-alongs mint, exactly like chain_put's map phase. The new
+        # chain claims no rows of its own; the write's rows are the
+        # ride-along puts, the supplied attach, and the driver.
         key = self.make()
         cid = self.w(key, "chain_put", name="A",
                      intentions=[{"name": "fruit"}])["chain_id"]
@@ -1058,15 +1064,29 @@ class ChainMinting(Base):
                      blades=[b1], intentions=[{"name": "alpha"}])
         nid = res["new"]["chain_id"]
         sid = self.w(key, "intention", action="put", name="alpha")["intention_id"]
+        conn = db.connect(self.live_path(key))
+        try:
+            fid = conn.execute(
+                "SELECT intention_id FROM vIntentions WHERE intention_name = 'fruit'"
+            ).fetchone()["intention_id"]
+        finally:
+            conn.close()
         # the new chain claims nothing of its own
         self.assertEqual([(r[0], r[4]) for r in self.rows_for(key, nid)], [])
-        # the ride-alongs live under the intention's own uuid -- the
-        # entity put ONLY (the map inserts mint nothing)
+        # the supplied ride-alongs live under the intention's own uuid --
+        # the entity put AND the membership's attach (user ruling
+        # 2026-12-25)
         self.assertEqual([(r[0], r[4]) for r in self.rows_for(key, sid)],
-                         [(sid, "intention / put")])
+                         [(sid, "intention / put"),
+                          (sid, "intention / attach")])
+        # the INHERITED membership mints nothing: fruit's rows are the
+        # chain_put's put + attach, UNCHANGED by the split
+        self.assertEqual([(r[0], r[4]) for r in self.rows_for(key, fid)],
+                         [(fid, "intention / put"),
+                          (fid, "intention / attach")])
         # the source keeps its membership untouched: its own rows are the
-        # header birth plus the split's driver row (the map inserts are
-        # disk-only -- intrinsic, ruled 2026-12-06)
+        # header birth plus the split's driver row (the inherited map
+        # inserts are disk-only -- intrinsic, ruled 2026-12-06)
         self.assertEqual([(r[0], r[4]) for r in self.rows_for(key, cid)],
                          [(cid, "chain / put"),
                           (cid, "chain / split")])

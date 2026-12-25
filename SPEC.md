@@ -2325,22 +2325,25 @@ condensation):
   nothing). Recording (2026-12-20): a clone's twin face is ONE placement row for
   the new chain; a moved ruling records ONE `historical_ruling_admin` row
   (`parent` = the source, `extra` = the new chain) with a source reorder set only
-  when a ruling left mid-list (driver-anchored). A split never cascade-kills a ruling. The map phase is
-  INTRINSIC (user ruling 2026-12-06: the split's intention attaches are
-  verb-inherent -- the membership duplication (inherited source members +
-  supplied additions — J3 map semantics stand) is disk-only, like
+  when a ruling left mid-list (driver-anchored). A split never cascade-kills a ruling. The map phase
+  splits in two (user ruling 2026-12-25, correcting the 2026-12-06 ruling's scope): the INHERITED
+  memberships are verb-inherent — the membership duplication is disk-only, like
   `chain_merge`'s map union; NO attach rows, unclaimed, re-derived on
   replay by re-firing the verb; an already-mapped membership is
-  INSERT OR IGNORE-deduped on disk as before).
-  Emission: [put ride-alongs] → [driver] → [ruling rows].
-  UNCLAIMED (verb-inherent, re-derived on replay): the map rows, the
+  INSERT OR IGNORE-deduped on disk as before. The SUPPLIED memberships are
+  PARAMETER-DRIVEN — each newly inserted supplied membership mints its
+  `intention / attach` ride-along (exactly like chain_put's map phase; a
+  supplied intention the source already holds maps at the inherited slot
+  and mints nothing).
+  Emission: [put ride-alongs] → [supplied attach rows] → [driver] → [ruling rows].
+  UNCLAIMED (verb-inherent, re-derived on replay): the inherited map rows, the
   travels (the moved blades' `chain_id`), and the travelers' new name-refs.
   The header birth is NOT unclaimed — the driver row IS the birth (its NAME
   rides `historical_chains` anchored on the driver's history_ordinal). A
   plain split (no fresh intentions, no rulings) = 1 row; a split of a
-  chain
-  WITH members mints NO attach rows for the inherited memberships
-  (settled at the chain visit, 2026-12-06).
+  chain WITH members mints NO attach rows for the INHERITED memberships
+  (settled at the chain visit, 2026-12-06; scope corrected 2026-12-25: the
+  SUPPLIED memberships mint).
 - **`chain_merge`** — EXACTLY ONE row: the DRIVER `(the fold/dissolving chain,
   'chain_merge', NULL→the survivor's uuid, op chain / merge)`, minted first;
   it claims the dissolved header. TWIN-EXEMPT (user ruling 2026-12-07): the

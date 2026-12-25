@@ -31,11 +31,13 @@ Per write the test asserts:
           (chain_intention_map inserts) are CLAIMED by the attach
           ride-alongs (user ruling 2026-12-06: the intention is a
           ride-along verb, its events not subsumed by the chain action);
-        - chain_split: the new header, the map rows (the split's
-          intention attaches are INTRINSIC -- user ruling 2026-12-06:
-          the membership duplication is verb-inherent, like
-          chain_merge's map union; disk-only, NO rows), the travels,
-          the traveler autolink name-refs (the driver row claims
+        - chain_split: the new header, the INHERITED map rows (the
+          split's inherited memberships are intrinsic -- user ruling
+          2026-12-06, scope corrected 2026-12-25: the duplication is
+          verb-inherent, like chain_merge's map union; disk-only, NO
+          rows -- the SUPPLIED memberships' map inserts are CLAIMED by
+          their attach ride-alongs, user ruling 2026-12-25), the
+          travels, the traveler autolink name-refs (the driver row claims
           the UNMODIFIED source header -- the one ruled extra);
         - chain_merge: the travels, the map union (inserts under the
           survivor, deaths under the fold), the reblade retarget pair,
@@ -758,11 +760,26 @@ class StressBijection(unittest.TestCase):
                               if k[0] == ncid]:
                         added["chains"].remove(k)
                         mod_count -= 1
-                    # the map inserts are intrinsic too (user ruling
-                    # 2026-12-06: the split's intention attaches are
-                    # intrinsic -- disk-only, NO rows)
+                    # the map inserts split by the 2026-12-25 ruling:
+                    # INHERITED memberships are intrinsic (unclaimed,
+                    # disk-only -- user ruling 2026-12-06); SUPPLIED
+                    # memberships are parameter-driven -- their map
+                    # inserts are CLAIMED by the attach ride-alongs
+                    # (counted). Edge: a supplied intention the source
+                    # already holds maps at the inherited slot (INSERT
+                    # OR IGNORE dedupes) -- no attach row mints, so its
+                    # map insert stays UNCLAIMED.
+                    supplied_names = {e.get("name")
+                                      for e in (oa.get("intentions") or [])}
+                    supplied_ids = {k[0] for k, v in post_t["intentions"].items()
+                                    if v[1] in supplied_names}
+                    inherited_ids = {k[1]
+                                     for k in pre_t["chain_intention_map"]
+                                     if k[0] == src}
                     for k in [k for k in added["chain_intention_map"]
-                              if k[0] == ncid]:
+                              if k[0] == ncid
+                              and (k[1] not in supplied_ids
+                                   or k[1] in inherited_ids)]:
                         added["chain_intention_map"].remove(k)
                         mod_count -= 1
                     travelers = [k for k in changed["blades"]

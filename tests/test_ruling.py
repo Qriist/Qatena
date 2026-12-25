@@ -1493,16 +1493,19 @@ class SplitRulings(QatenaTestCase):
         rows = _rows_for_wid(self, res["write_id"])
         self.assertEqual(rows[0],
                          ("intention / put", iid))  # ride-along leads
+        # the supplied membership's attach ride-along (user ruling
+        # 2026-12-25: the SUPPLIED memberships are parameter-driven --
+        # the map phase mints them; the INHERITED ones stay intrinsic)
         self.assertEqual(rows[1],
-                         ("chain / split", sid))  # the driver introduces the new uuid
-        # NO attach rows (user ruling 2026-12-06: the split's intention
-        # attaches are intrinsic -- the map phase is disk-only)
-        # clones (the source's slot-list order) then moves (param order)
+                         ("intention / attach", iid))
         self.assertEqual(rows[2],
-                         ("ruling / put / parent", r_clone))
+                         ("chain / split", sid))  # the driver introduces the new uuid
+        # clones (the source's slot-list order) then moves (param order)
         self.assertEqual(rows[3],
+                         ("ruling / put / parent", r_clone))
+        self.assertEqual(rows[4],
                          ("ruling / move / simple", r_move))
-        self.assertEqual(len(rows), 4)
+        self.assertEqual(len(rows), 5)
         # the redesign (2026-12-20): the clone's twin face is ONE
         # placement row on the clone's OWN row; the move logs ONE
         # admin row on the DRIVER (parent = the source, extra = the

@@ -1070,13 +1070,15 @@ def _map_intentions(conn, tx, chain_id, members, chain_name, mint_rows=True):
     the chain action; emission order: intention exists, chain exists,
     link the two) -- WHEN `mint_rows` (the chain_put path: every
     membership there is caller-supplied, parameter-driven). The
-    chain_split path passes `mint_rows=False` (user ruling
-    2026-12-06: the split's intention attaches are INTRINSIC -- the
-    membership duplication is verb-inherent, like chain_merge's map
-    union; disk-only, unclaimed, re-derived on replay by re-firing
-    the verb). The attach mint is OPTIONAL either way -- the same
-    no-op check everywhere: an already-mapped membership (INSERT OR
-    IGNORE, rowcount 0) mints NOTHING. The row sits UNDER THE
+    chain_split path passes `mint_rows=False` for its INHERITED
+    memberships (user ruling 2026-12-06, scope corrected 2026-12-25:
+    the duplication is verb-inherent -- disk-only, unclaimed,
+    re-derived on replay by re-firing the verb) and `mint_rows=True`
+    for its SUPPLIED memberships (parameter-driven -- the attach
+    ride-alongs mint, exactly like chain_put's). The attach mint is
+    OPTIONAL either way -- the same no-op check everywhere: an
+    already-mapped membership (INSERT OR IGNORE, rowcount 0) mints
+    NOTHING. The row sits UNDER THE
     INTENTION (the subject, the detach mirror); the chain endpoint
     (chain_uuid_ordinal -- the typed
     replay datum) rides historical_chain_intention_map (the visit-3
@@ -1380,12 +1382,14 @@ def _h_chain_split(conn, args, tx):
     # and (user ruling 2026-12-07: the new chain is a standard
     # header) its name rides the chain-header family table on the
     # driver's history_ordinal (historical_chains -- no specialized
-    # table). The map phase is disk-only
-    # too -- the split's intention attaches are INTRINSIC (user ruling
-    # 2026-12-06: the membership duplication is verb-inherent, like
-    # chain_merge's map union; NO attach rows, unclaimed, re-derived
-    # on replay by re-firing the verb). The ride-along entity mints of
-    # phase 1 are the write's other rows.
+    # table). The map phase's RECORDING splits in two (user ruling
+    # 2026-12-25, correcting the 2026-12-06 ruling's scope): the
+    # INHERITED memberships are verb-inherent (the duplication -- NO
+    # attach rows, unclaimed, re-derived on replay by re-firing the
+    # verb, like chain_merge's map union); the SUPPLIED memberships are
+    # PARAMETER-DRIVEN and mint their `intention / attach` ride-alongs
+    # exactly like chain_put's map phase. The ride-along entity mints
+    # of phase 1 are the write's other rows.
     nid = new_uuid7()
     # walk 2 pass C: lockstep registration (the split's new header)
     nid_ord = _main_uuid_ordinal(conn, nid)
@@ -1396,7 +1400,13 @@ def _h_chain_split(conn, args, tx):
     # the name-ref sync (user ruling 2026-12-25): directly after the
     # core mint, before the map phase's row-generating work
     _sync_mint(conn, tx, nid, name)
-    _map_intentions(conn, tx, nid, inherited + members, name, mint_rows=False)
+    # inherited memberships: INTRINSIC -- disk-only, no rows
+    _map_intentions(conn, tx, nid, inherited, name, mint_rows=False)
+    # supplied memberships: PARAMETER-DRIVEN -- the attach ride-alongs
+    # mint (the no-op check holds: a supplied intention already mapped
+    # via inheritance was inserted at the inherited slot and mints
+    # nothing here)
+    _map_intentions(conn, tx, nid, members, name, mint_rows=True)
     # Phase 3: the split proper.
     # 3a: the driver row -- THIS IS THE BIRTH of phase 2's chain: the
     # subject is the source ("it is being split from") and the row is
