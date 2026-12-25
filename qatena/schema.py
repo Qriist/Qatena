@@ -105,9 +105,13 @@ STATEMENTS = [
                                              -- reblades now references the
                                              -- ORDINAL, not the value)
 )""",
-    """INSERT OR IGNORE INTO reblade_kinds (reblade_kind_ordinal, reblade_kind) VALUES
-  (1, 'name-ref'), (2, 'supersedes'), (3, 'part-of'), (4, 'source'), (5, 'see'),
-  (6, 'conflict'), (7, 'depends-on'), (8, 'ruled-at')""",
+    # ordinal-free seed (standing rule 2026-12-24: NEVER hard-code a
+    # seeded ordinal): the rowid auto-assigns dense ordinals in
+    # statement order -- keep the values SORTED (the order is
+    # load-bearing; INSERT OR IGNORE dedupes on the UNIQUE value).
+    """INSERT OR IGNORE INTO reblade_kinds (reblade_kind) VALUES
+  ('name-ref'), ('supersedes'), ('part-of'), ('source'), ('see'),
+  ('conflict'), ('depends-on'), ('ruled-at')""",
     """CREATE TABLE IF NOT EXISTS reblades (
   src_uuid_ordinal INTEGER NOT NULL REFERENCES uuids(uuid_ordinal),
                                              -- endpoint, validated server-side
@@ -229,7 +233,9 @@ JOIN uuids s ON s.uuid_ordinal = r.subject_uuid_ordinal""",
                                              -- rowid alias -- new values auto-assign max+1)
   open_item_state TEXT NOT NULL UNIQUE
 )""",
-    "INSERT OR IGNORE INTO open_item_states (open_item_state_ordinal, open_item_state) VALUES (1, 'open'), (2, 'shelved'), (3, 'resolved')",
+    # ordinal-free seed (standing rule 2026-12-24; sorted order is
+    # load-bearing -- the rowid auto-assigns densely in statement order)
+    "INSERT OR IGNORE INTO open_item_states (open_item_state) VALUES ('open'), ('shelved'), ('resolved')",
     # open_item_uuid_ordinal (walk 2 pass A, user rulings 2026-12-19):
     # the entity PK is the uuid registry's ORDINAL (FK onto `uuids`;
     # lockstep registration at mint). The views + render boundaries
@@ -271,7 +277,9 @@ JOIN uuids u ON u.uuid_ordinal = o.open_item_uuid_ordinal""",
                                              -- rowid alias -- new values auto-assign max+1)
   ruling_state TEXT NOT NULL UNIQUE
 )""",
-    "INSERT OR IGNORE INTO ruling_states (ruling_state_ordinal, ruling_state) VALUES (1, 'active'), (2, 'retracted'), (3, 'corrected'), (4, 'final')",
+    # ordinal-free seed (standing rule 2026-12-24; sorted order is
+    # load-bearing -- the rowid auto-assigns densely in statement order)
+    "INSERT OR IGNORE INTO ruling_states (ruling_state) VALUES ('active'), ('retracted'), ('corrected'), ('final')",
     # ruling_uuid_ordinal (walk 2 pass E, user rulings 2026-12-19):
     # the entity PK is the uuid registry's ORDINAL (FK onto `uuids`;
     # lockstep registration at mint). The ruling_order references
@@ -745,8 +753,11 @@ LEFT JOIN historical_uuids e ON e.uuid_ordinal = f.extra_uuid_ordinal""",
     open_item_state_ordinal INTEGER PRIMARY KEY,
     open_item_state TEXT NOT NULL UNIQUE
 )""",
-    """INSERT OR IGNORE INTO historical_open_item_states (open_item_state_ordinal, open_item_state) VALUES
-  (1, 'open'), (2, 'shelved'), (3, 'resolved')""",
+    # ordinal-free seed (standing rule 2026-12-24; sorted order is
+    # load-bearing -- same seeds, same auto-assigned ordinals as the
+    # live register)
+    """INSERT OR IGNORE INTO historical_open_item_states (open_item_state) VALUES
+  ('open'), ('shelved'), ('resolved')""",
     # the open-items family table (Phase 2 visit 2, ruled 2026-12-05):
     # the COMPLETE POST-PUT image of the open_items row an open_item
     # put claims -- the wide SNAPSHOT shape (the historical_blade_order
@@ -1045,9 +1056,12 @@ JOIN historical_uuids g ON g.uuid_ordinal = f.blade_uuid_ordinal""",
     reblade_kind_ordinal INTEGER PRIMARY KEY,
     reblade_kind  TEXT NOT NULL UNIQUE
 )""",
-    """INSERT OR IGNORE INTO historical_reblade_kinds (reblade_kind_ordinal, reblade_kind) VALUES
-  (1, 'name-ref'), (2, 'supersedes'), (3, 'part-of'), (4, 'source'), (5, 'see'),
-  (6, 'conflict'), (7, 'depends-on'), (8, 'ruled-at')""",
+    # ordinal-free seed (standing rule 2026-12-24; sorted order is
+    # load-bearing -- same seeds, same auto-assigned ordinals as the
+    # live register)
+    """INSERT OR IGNORE INTO historical_reblade_kinds (reblade_kind) VALUES
+  ('name-ref'), ('supersedes'), ('part-of'), ('source'), ('see'),
+  ('conflict'), ('depends-on'), ('ruled-at')""",
     # The freeform register (content-normalization walk 1, pass 1, ruled
     # 2026-12-19): ONE register for everything the user passes (names +
     # bodies + notes + quantities) -- the history db is append-only and
@@ -1145,8 +1159,11 @@ JOIN historical_uuids dd ON dd.uuid_ordinal = f.dst_uuid_ordinal""",
     ruling_state_ordinal INTEGER PRIMARY KEY,
     ruling_state TEXT NOT NULL UNIQUE
 )""",
-    """INSERT OR IGNORE INTO historical_ruling_states (ruling_state_ordinal, ruling_state) VALUES
-  (1, 'active'), (2, 'retracted'), (3, 'corrected'), (4, 'final')""",
+    # ordinal-free seed (standing rule 2026-12-24; sorted order is
+    # load-bearing -- same seeds, same auto-assigned ordinals as the
+    # live register)
+    """INSERT OR IGNORE INTO historical_ruling_states (ruling_state) VALUES
+  ('active'), ('retracted'), ('corrected'), ('final')""",
     # Phase 2 visit 7 (the ruling family, ruled 2026-12-18): the WIDE
     # SNAPSHOT (the open_item precedent) of a ruling's content surface
     # -- ruling_name / state / ruling_body, the COMPLETE POST-PUT image
