@@ -286,7 +286,7 @@ JOIN uuids u ON u.uuid_ordinal = o.open_item_uuid_ordinal""",
     # INTERNAL -- nothing cares about the ordinal or the sort (every
     # consumer resolves value->ordinal); the rowid auto-assigns densely
     # in statement order, sorted here as a housekeeping convention
-    "INSERT OR IGNORE INTO ruling_states (ruling_state) VALUES ('active'), ('corrected'), ('final'), ('retracted')",
+    "INSERT OR IGNORE INTO ruling_states (ruling_state) VALUES ('active'), ('corrected'), ('deferred'), ('final'), ('obsolete'), ('proposed'), ('rejected'), ('retracted'), ('superseded')",
     # ruling_uuid_ordinal (walk 2 pass E, user rulings 2026-12-19):
     # the entity PK is the uuid registry's ORDINAL (FK onto `uuids`;
     # lockstep registration at mint). The ruling_order references
@@ -1176,7 +1176,7 @@ JOIN historical_uuids dd ON dd.uuid_ordinal = f.dst_uuid_ordinal""",
     # live register (each db self-contained), sorted as a housekeeping
     # convention
     """INSERT OR IGNORE INTO historical_ruling_states (ruling_state) VALUES
-  ('active'), ('corrected'), ('final'), ('retracted')""",
+  ('active'), ('corrected'), ('deferred'), ('final'), ('obsolete'), ('proposed'), ('rejected'), ('retracted'), ('superseded')""",
     # Phase 2 visit 7 (the ruling family, ruled 2026-12-18): the WIDE
     # SNAPSHOT (the open_item precedent) of a ruling's content surface
     # -- ruling_name / state / ruling_body, the COMPLETE POST-PUT image

@@ -94,9 +94,14 @@ TOOLS = [
                                 "type": "string",
                                 "enum": [
                                     "active",
-                                    "retracted",
                                     "corrected",
-                                    "final"
+                                    "deferred",
+                                    "final",
+                                    "obsolete",
+                                    "proposed",
+                                    "rejected",
+                                    "retracted",
+                                    "superseded"
                                 ],
                                 "description": "Ruling state; default active on a fresh mint; validated against the ruling_states register."
                             },
@@ -283,9 +288,14 @@ TOOLS = [
                                 "type": "string",
                                 "enum": [
                                     "active",
-                                    "retracted",
                                     "corrected",
-                                    "final"
+                                    "deferred",
+                                    "final",
+                                    "obsolete",
+                                    "proposed",
+                                    "rejected",
+                                    "retracted",
+                                    "superseded"
                                 ],
                                 "description": "Ruling state; default active on a fresh mint; validated against the ruling_states register."
                             },
@@ -475,9 +485,14 @@ TOOLS = [
                                                 "type": "string",
                                                 "enum": [
                                                     "active",
-                                                    "retracted",
                                                     "corrected",
-                                                    "final"
+                                                    "deferred",
+                                                    "final",
+                                                    "obsolete",
+                                                    "proposed",
+                                                    "rejected",
+                                                    "retracted",
+                                                    "superseded"
                                                 ],
                                                 "description": "Ruling state; default active on a fresh mint; validated against the ruling_states register."
                                             },
@@ -610,9 +625,14 @@ TOOLS = [
                                                 "type": "string",
                                                 "enum": [
                                                     "active",
-                                                    "retracted",
                                                     "corrected",
-                                                    "final"
+                                                    "deferred",
+                                                    "final",
+                                                    "obsolete",
+                                                    "proposed",
+                                                    "rejected",
+                                                    "retracted",
+                                                    "superseded"
                                                 ],
                                                 "description": "Ruling state; default active on a fresh mint; validated against the ruling_states register."
                                             },
@@ -939,9 +959,14 @@ TOOLS = [
                                 "type": "string",
                                 "enum": [
                                     "active",
-                                    "retracted",
                                     "corrected",
-                                    "final"
+                                    "deferred",
+                                    "final",
+                                    "obsolete",
+                                    "proposed",
+                                    "rejected",
+                                    "retracted",
+                                    "superseded"
                                 ],
                                 "description": "Ruling state; default active on a fresh mint; validated against the ruling_states register."
                             },
@@ -1071,9 +1096,14 @@ TOOLS = [
                     "type": "string",
                     "enum": [
                         "active",
-                        "retracted",
                         "corrected",
-                        "final"
+                        "deferred",
+                        "final",
+                        "obsolete",
+                        "proposed",
+                        "rejected",
+                        "retracted",
+                        "superseded"
                     ],
                     "description": "put only: presence-masked; default active on mint; validated against the ruling_states register (a plain value - no transition logic)."
                 },

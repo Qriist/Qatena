@@ -479,7 +479,7 @@ CREATE TABLE ruling_states (
                                              -- max+1)
   ruling_state TEXT NOT NULL UNIQUE
 );
-INSERT INTO ruling_states (ruling_state_ordinal, ruling_state) VALUES (1, 'active'), (2, 'retracted'), (3, 'corrected'), (4, 'final');
+INSERT OR IGNORE INTO ruling_states (ruling_state) VALUES ('active'), ('corrected'), ('deferred'), ('final'), ('obsolete'), ('proposed'), ('rejected'), ('retracted'), ('superseded');
 
 CREATE TABLE rulings (
   ruling_uuid_ordinal INTEGER PRIMARY KEY REFERENCES uuids(uuid_ordinal),
@@ -620,7 +620,7 @@ sequence (COMPLETE).** The ruling STATE leg indexed after the open_item leg:
 `ruling_state` (the naming pass already disambiguated it — no rename). The
 self-contained-lookup pattern extends: the sidecar gains its OWN register
 `historical_ruling_states` (ordinal PK + value, seeded directly at bootstrap with
-the same 4 seeds / ordinals — 1 active / 2 retracted / 3 corrected / 4 final;
+the same 9 seeds, ordinal-free and sorted (active / corrected / deferred / final / obsolete / proposed / rejected / retracted / superseded);
 §3.17), and the family snapshot `historical_rulings`' state slot becomes
 `ruling_state_ordinal` (FK -> the sidecar register — the family carries the
 ordinal, mirroring the live table).
@@ -886,7 +886,7 @@ following the primary row (§3.17, §3.22) — the host→ruling edge + the host
           "type": "object",
           "properties": {
             "name": { "type": "string", "minLength": 1, "description": "Ruling name (creation key; upsert key for existing rulings)." },
-            "state": { "type": "string", "enum": ["active", "retracted", "corrected", "final"], "description": "Ruling state; default active on a fresh mint; validated against the ruling_states register." },
+            "state": { "type": "string", "enum": ["active", "corrected", "deferred", "final", "obsolete", "proposed", "rejected", "retracted", "superseded"], "description": "Ruling state; default active on a fresh mint; validated against the ruling_states register." },
             "body": { "type": "string", "description": "Ruling body." }
           },
           "required": ["name"]
@@ -1015,7 +1015,7 @@ An optional `rulings` array rides the insert as on `chain_put` (§3.1, §3.22).
           "type": "object",
           "properties": {
             "name": { "type": "string", "minLength": 1, "description": "Ruling name (creation key; upsert key for existing rulings)." },
-            "state": { "type": "string", "enum": ["active", "retracted", "corrected", "final"], "description": "Ruling state; default active on a fresh mint; validated against the ruling_states register." },
+            "state": { "type": "string", "enum": ["active", "corrected", "deferred", "final", "obsolete", "proposed", "rejected", "retracted", "superseded"], "description": "Ruling state; default active on a fresh mint; validated against the ruling_states register." },
             "body": { "type": "string", "description": "Ruling body." }
           },
           "required": ["name"]
@@ -1985,7 +1985,7 @@ CREATE TABLE IF NOT EXISTS historical_ruling_states (
   ruling_state_ordinal INTEGER PRIMARY KEY,
   ruling_state TEXT NOT NULL UNIQUE
 );
-INSERT INTO historical_ruling_states (ruling_state_ordinal, ruling_state) VALUES (1, 'active'), (2, 'retracted'), (3, 'corrected'), (4, 'final');
+INSERT OR IGNORE INTO historical_ruling_states (ruling_state) VALUES ('active'), ('corrected'), ('deferred'), ('final'), ('obsolete'), ('proposed'), ('rejected'), ('retracted'), ('superseded');
 
 CREATE TABLE IF NOT EXISTS historical_rulings (
   history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
@@ -3179,7 +3179,7 @@ and a `delete` claims its one forensic row — and the post-commit autoexport ch
           "type": "object",
           "properties": {
             "name": { "type": "string", "minLength": 1, "description": "Ruling name (creation key; upsert key for existing rulings)." },
-            "state": { "type": "string", "enum": ["active", "retracted", "corrected", "final"], "description": "Ruling state; default active on a fresh mint; validated against the ruling_states register." },
+            "state": { "type": "string", "enum": ["active", "corrected", "deferred", "final", "obsolete", "proposed", "rejected", "retracted", "superseded"], "description": "Ruling state; default active on a fresh mint; validated against the ruling_states register." },
             "body": { "type": "string", "description": "Ruling body." }
           },
           "required": ["name"]
@@ -3553,7 +3553,7 @@ by name, host side; the `ruling` put's `parents` are parent ENTITIES, by UUID.)
 ```json
 {
   "name": "ruling",
-  "description": "The write surface for the ruling space. A ruling sits under one or more parents (chains / blades / open items / intentions) via `ruled-at` edges, ordered per parent (the fourth ordering axis). Actions: put (upsert by name; parents = UUID array -- REQUIRED on a fresh mint, optional on an update (a found ruling already has a parent), deduped, each a chain / blade / open item / intention; fresh = one primary row, a row-changing update (a content column OR a gained parent) = one row, a no-op = zero rows; parent edges are disk-only and mint nothing), move (the 1:1 parentage transfer: requires EXACTLY one live parent, one history row + one admin row recording the transfer (moved-from -> moved-to); a move onto the current parent is a true no-op; the batch remove-then-add footgun is gone with the reblade closure), detach (pops the listed parents WITHOUT destroying the ruling; one history row per call + one admin row per detached parent, param order; a detach that would leave ZERO live parents is ORPHAN-RESCUED in the same transaction into the server-constant intention 'Orphaned Qatena Rulings' (the pen is born only on the first-ever orphanage; the response carries the orphaned marker); popping the pen as the SOLE live parent is REFUSED not_empty - with exactly one parent, ruling delete force1 is the verb that finishes the job), delete (default REJECTS not_empty returning ALL live parent UUIDs; force1 succeeds iff EXACTLY one live parent, minting exactly one forensic row - the sole death gate). Rulings are never autolink targets, and kind 'ruled-at' is protected on the public reblade surface (reblade_put / reblade_delete with it are rejected protected_kind and deflected). A parent that ends a verb empty contributes no ordering rows. Returns the ruling record, its post-verb live parents, and the minted write id.",
+  "description": "The write surface for the ruling space. A ruling sits under one or more parents (chains / blades / open items / intentions) via `ruled-at` edges, ordered per parent (the fourth ordering axis). Actions: put (upsert by name; parents = UUID array -- REQUIRED on a fresh mint, optional on an update (a found ruling already has a parent), deduped, each a chain / blade / open item / intention; fresh = one primary row, a row-changing update (a content column OR a gained parent) = one row, a no-op = zero rows; parent edges are disk-only and mint nothing), move (the 1:1 parentage transfer: requires EXACTLY one live parent, one history row + one admin row recording the transfer (moved-from -> moved-to); a move onto the current parent is a true no-op; the batch remove-then-add footgun is gone with the reblade closure), detach (pops the listed parents WITHOUT destroying the ruling; one history row per call + one admin row per detached parent, param order; a detach that would leave ZERO live parents is ORPHAN-RESCUED in the same transaction into the server-constant intention '[Qatena] Orphaned Rulings' (the pen is born only on the first-ever orphanage; the response carries the orphaned marker); popping the pen as the SOLE live parent is REFUSED not_empty - with exactly one parent, ruling delete force1 is the verb that finishes the job), delete (default REJECTS not_empty returning ALL live parent UUIDs; force1 succeeds iff EXACTLY one live parent, minting exactly one forensic row - the sole death gate). Rulings are never autolink targets, and kind 'ruled-at' is protected on the public reblade surface (reblade_put / reblade_delete with it are rejected protected_kind and deflected). A parent that ends a verb empty contributes no ordering rows. Returns the ruling record, its post-verb live parents, and the minted write id.",
   "inputSchema": {
     "type": "object",
     "properties": {
@@ -3561,7 +3561,7 @@ by name, host side; the `ruling` put's `parents` are parent ENTITIES, by UUID.)
       "action": {"type": "string", "enum": ["put", "move", "detach", "delete"]},
       "ruling_id": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", "description": "Ruling uuid. Takes precedence over name."},
       "name": {"type": "string", "minLength": 1, "description": "Ruling name (the creation key on a put; addresses the ruling otherwise)."},
-      "state": {"type": "string", "enum": ["active", "retracted", "corrected", "final"], "description": "put only: presence-masked; default active on mint; validated against the ruling_states register (a plain value - no transition logic)."},
+      "state": {"type": "string", "enum": ["active", "corrected", "deferred", "final", "obsolete", "proposed", "rejected", "retracted", "superseded"], "description": "put only: presence-masked; default active on mint; validated against the ruling_states register (a plain value - no transition logic)."},
       "body": {"type": "string", "description": "put only: the ruling's body."},
       "parents": {
         "type": "array",

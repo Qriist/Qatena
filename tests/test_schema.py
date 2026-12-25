@@ -151,7 +151,7 @@ class SeededRegisters(QatenaTestCase):
 
     def test_ruling_states_exact(self):
         got = {r["ruling_state"] for r in self.conn.execute("SELECT ruling_state FROM ruling_states")}
-        self.assertEqual(got, {"active", "retracted", "corrected", "final"})
+        self.assertEqual(got, {"active", "corrected", "deferred", "final", "obsolete", "proposed", "rejected", "retracted", "superseded"})
 
     def test_registers_dense(self):
         # standing rule 2026-12-24 (NEVER hard-code a seeded ordinal):
@@ -1109,7 +1109,7 @@ class SidecarDdl(unittest.TestCase):
         # order-irrelevance clarification: the ordinals are INTERNAL)
         got = {r["ruling_state"] for r in self.conn.execute(
             "SELECT ruling_state FROM historical_ruling_states")}
-        self.assertEqual(got, {"active", "retracted", "corrected", "final"})
+        self.assertEqual(got, {"active", "corrected", "deferred", "final", "obsolete", "proposed", "rejected", "retracted", "superseded"})
 
     def test_historical_rulings_pk_and_fk(self):
         # history_ordinal is the PK (1:1 with the claiming history row) and
