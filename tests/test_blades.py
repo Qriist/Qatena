@@ -398,3 +398,91 @@ class AutoLink(QatenaTestCase):
         self.assertIn({"name": "Vaults", "space": "intention", "token": "vault"},
                       res["candidates"])
         self.assertEqual(self.pkeys(), set())
+
+    # -- the name-ref SYNC (user ruling 2026-12-25) ----------------------
+
+    def test_chain_mint_syncs_existing_blades(self):
+        # a chain minted whose name appears in PRE-EXISTING blade text:
+        # the sync (the same transaction that mints the stratum) mints
+        # the refs at mint time -- blade -> chain, the autolink direction
+        cid = self.verb("chain_put", name="Alpha")["chain_id"]
+        bid = insert(self, cid, "the forge awaits")["blade"]["blade_id"]
+        res = self.verb("chain_put", name="The Forge")
+        self.assertIn((bid, res["chain_id"], "name-ref"), self.pkeys())
+
+    def test_intention_mint_syncs_existing_blades(self):
+        cid = self.verb("chain_put", name="Alpha")["chain_id"]
+        bid = insert(self, cid, "the vault opens")["blade"]["blade_id"]
+        res = self.verb("intention", action="put", name="Vault")
+        self.assertIn((bid, res["intention_id"], "name-ref"), self.pkeys())
+
+    def test_open_item_mint_syncs_existing_blades(self):
+        cid = self.verb("chain_put", name="Alpha")["chain_id"]
+        bid = insert(self, cid, "the anvil glows")["blade"]["blade_id"]
+        res = self.verb("open_item", action="put", name="Anvil")
+        self.assertIn((bid, res["open_item_id"], "name-ref"), self.pkeys())
+
+    def test_sync_mints_no_history_rows(self):
+        # disk-only (the autolink-consequence category, ruled 2026-12-02):
+        # the mint's write carries its OWN row only -- the sync adds NONE
+        self.attach_sidecar()
+        cid = self.verb("chain_put", name="Alpha")["chain_id"]
+        insert(self, cid, "the forge awaits")
+        res = self.verb("chain_put", name="The Forge")
+        self.assertEqual(
+            self.sidecar_rev_rows(uuid=res["chain_id"]),
+            [("chain / put", res["chain_id"])])
+
+    def test_flagged_mint_skips_the_sync(self):
+        # a no_autolink=1 mint is not in the name-ref space at all: the
+        # sync skips it (the registry excludes it)
+        cid = self.verb("chain_put", name="Alpha")["chain_id"]
+        insert(self, cid, "the vault opens")
+        self.verb("intention", action="put", name="Vault", no_autolink=1)
+        self.assertEqual(self.pkeys(), set())
+
+    def test_flip_does_not_re_sync(self):
+        # a later 1->0 flip does NOT re-sync (the flag governs the
+        # registry going forward; the NEXT blade write picks the name up)
+        cid = self.verb("chain_put", name="Alpha")["chain_id"]
+        bid = insert(self, cid, "the vault opens")["blade"]["blade_id"]
+        self.verb("intention", action="put", name="Vault", no_autolink=1)
+        self.verb("intention", action="put", name="Vault", no_autolink=0)
+        # the flip minted no refs -- the OLD blade stays unlinked
+        self.assertEqual(self.pkeys(), set())
+        # the next blade write autolinks it (the registry reads live rows)
+        res = insert(self, cid, "the vault opens wider")
+        sid = self.intention_ids(name="Vault")[0]
+        self.assertEqual(
+            res["minted"],
+            [{"src": res["blade"]["blade_id"], "dst": sid,
+              "kind": "name-ref"}])
+        self.assertNotIn((bid, sid, "name-ref"), self.pkeys())
+
+    def test_explicit_put_onto_a_sync_minted_edge_is_a_no_op(self):
+        # the identical bare re-put claims nothing (a true no-op -- the
+        # 2026-12-09 put semantics)
+        self.attach_sidecar()
+        cid = self.verb("chain_put", name="Alpha")["chain_id"]
+        bid = insert(self, cid, "the forge awaits")["blade"]["blade_id"]
+        res = self.verb("chain_put", name="The Forge")
+        n = self.log_count()
+        self.verb("reblade_put", src=bid, dst=res["chain_id"],
+                  kind="name-ref")
+        self.assertEqual(self.log_count(), n)
+
+    def test_explicit_note_put_claims_the_sync_minted_edge(self):
+        # the note CHANGE modifies the edge row -> claims exactly ONE
+        # row (the 2026-12-09 note rule); subject = the src (the blade)
+        self.attach_sidecar()
+        cid = self.verb("chain_put", name="Alpha")["chain_id"]
+        bid = insert(self, cid, "the forge awaits")["blade"]["blade_id"]
+        res = self.verb("chain_put", name="The Forge")
+        n = self.log_count()
+        self.verb("reblade_put", src=bid, dst=res["chain_id"],
+                  kind="name-ref", note="synced at mint")
+        self.assertEqual(self.log_count(), n + 1)
+        edge = self.reblades(src_uuid=bid, dst_uuid=res["chain_id"])
+        self.assertEqual(len(edge), 1)
+        # the row shape: (src, dst, kind, note, created)
+        self.assertEqual(edge[0][3], "synced at mint")

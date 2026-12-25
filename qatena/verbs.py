@@ -28,7 +28,7 @@ import re
 import secrets
 import sqlite3
 
-from .autolink import load_aliases, analyze, mint_name_refs
+from .autolink import load_aliases, analyze, mint_name_refs, sync_name_refs
 from .db import now_ns, ns_to_iso, iso_to_ns
 from .uuid7 import new_uuid7
 
@@ -1018,6 +1018,10 @@ def _intention_entries(conn, tx, intentions):
                 "VALUES (?, ?, ?, ?, ?)",
                 (sid_ord, name, no_autolink or 0, tx.now, tx.now),
             )
+            # the name-ref sync (user ruling 2026-12-25): directly after
+            # the core mint, before the next row-generating step; a
+            # flagged mint skips (not in the name-ref space)
+            _sync_mint(conn, tx, sid, name, no_autolink or 0)
             # The name always mints (a first appearance is a change),
             # family op `intention / put`; the visit-3 spin-out records
             # the POST-MINT snapshot (intention_name + no_autolink) in
@@ -1119,6 +1123,22 @@ def _autolink(conn, tx, src_blade_id, text):
     return {h["id"] for h in exact}, minted, candidates
 
 
+def _sync_mint(conn, tx, entity_id, name, no_autolink=0):
+    """The name-ref sync for a freshly minted name-ref-space entity
+    (user ruling 2026-12-25): runs DIRECTLY after the core mint operation
+    and before the write moves to the next history-ID-generating
+    operation. A flagged mint (no_autolink=1) is not in the name-ref
+    space -- it skips (the registry excludes it; a later 1->0 flip does
+    NOT re-sync). Disk-only: the sync mints NO history rows (the
+    autolink-consequence category, ruled 2026-12-02 -- replay re-fires
+    the mint verb and the sync re-derives)."""
+    if no_autolink:
+        return []
+    return sync_name_refs(conn, entity_id, name, tx.now,
+                          _kind_ordinal(conn, "name-ref"),
+                          _main_uuid_ordinal)
+
+
 def _h_chain_put(conn, args, tx):
     name = args.get("name")
     if name is not None:
@@ -1162,6 +1182,9 @@ def _h_chain_put(conn, args, tx):
             "INSERT INTO chains (chain_uuid_ordinal, chain_name, created, updated) VALUES (?, ?, ?, ?)",
             (cid_ord, name, tx.now, tx.now),
         )
+        # the name-ref sync (user ruling 2026-12-25): directly after the
+        # core mint, before the next row-generating step
+        _sync_mint(conn, tx, cid, name)
         idx = len(tx.revisions)
         _rev(tx, cid)  # the primary: a first appearance is a change
         # walk 1 pass 4: the name rides historical_freeform
@@ -1370,6 +1393,9 @@ def _h_chain_split(conn, args, tx):
         "INSERT INTO chains (chain_uuid_ordinal, chain_name, created, updated) VALUES (?, ?, ?, ?)",
         (nid_ord, name, tx.now, tx.now),
     )
+    # the name-ref sync (user ruling 2026-12-25): directly after the
+    # core mint, before the map phase's row-generating work
+    _sync_mint(conn, tx, nid, name)
     _map_intentions(conn, tx, nid, inherited + members, name, mint_rows=False)
     # Phase 3: the split proper.
     # 3a: the driver row -- THIS IS THE BIRTH of phase 2's chain: the
@@ -2596,6 +2622,9 @@ def _h_open_item_put(conn, args, tx):
         # modified row -> exactly ONE history_id, whatever the optional
         # fields carry (identity-only: op + subject; the fields ride
         # the family row).
+        # the name-ref sync (user ruling 2026-12-25): directly after the
+        # core mint, before the next row-generating step
+        _sync_mint(conn, tx, oid, name)
         # Phase 2 visit 2 family row (ruled 2026-12-05, wide snapshot):
         # the complete post-put image of the ten content columns,
         # anchored on the primary row (a mint's post-state is the
@@ -3870,6 +3899,10 @@ def _h_intention_put(conn, args, tx):
             "created, updated) VALUES (?, ?, ?, ?, ?)",
             (sid_ord, name, no_autolink or 0, tx.now, tx.now),
         )
+        # the name-ref sync (user ruling 2026-12-25): directly after the
+        # core mint, before the next row-generating step; a flagged mint
+        # skips (not in the name-ref space)
+        _sync_mint(conn, tx, sid, name, no_autolink or 0)
         # The name always mints on a fresh mint (a first appearance is a
         # change); the visit-3 spin-out records the POST-MINT snapshot
         # (intention_name + no_autolink -- the row's entire content surface) in
@@ -4124,6 +4157,9 @@ def _h_intention_move(conn, args, tx):
             "INSERT INTO intentions (intention_uuid_ordinal, intention_name, no_autolink, "
             "created, updated) VALUES (?, ?, ?, ?, ?)",
             (dest_ord, to, 0, tx.now, tx.now))
+        # the name-ref sync (user ruling 2026-12-25): directly after the
+        # core mint, before the next row-generating step
+        _sync_mint(conn, tx, dest_id, to)
         idx = len(tx.revisions)
         _rev(tx, dest_id, op=_op_token("intention", "put", ""))
         # walk 1 pass 3: the fresh destination's name rides historical_freeform

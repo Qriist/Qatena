@@ -144,3 +144,36 @@ def mint_name_refs(conn, src_uuid, exact_hits, now, kind_ordinal,
         if cur.rowcount:
             minted.append({"src": src_uuid, "dst": hit["id"], "kind": "name-ref"})
     return minted
+
+
+def sync_name_refs(conn, entity_id, name, now, kind_ordinal, uuid_ord):
+    """The retroactive leg of SPEC 1.6 (name-ref sync, user ruling
+    2026-12-25): every entity minted in a name-ref space syncs DIRECTLY
+    after its core mint operation and before the write moves to the next
+    history-ID-generating operation. The sync scans the EXISTING blade
+    text for exact word-boundary matches of the entity's name and mints
+    name-ref reblades (blade -> entity) for each hit -- the reverse
+    direction of the autolink leg (entity -> blades instead of
+    blades -> registry).
+
+    Disk-only (the autolink-consequence category, ruled 2026-12-02: NO
+    history rows -- replay re-fires the mint verb and the sync re-derives
+    from the blade state at that point in write order). INSERT OR IGNORE
+    via mint_name_refs keeps it idempotent. Flagged mints are not in the
+    name-ref space at all (load_aliases excludes no_autolink=1) -- the
+    caller skips them. The caller passes the resolved kind ordinal AND
+    the uuid resolver (the circular-import discipline -- autolink cannot
+    import verbs' helpers).
+    """
+    alias = [{"alias": name, "id": entity_id, "space": None}]
+    minted = []
+    rows = conn.execute(
+        "SELECT u.uuid AS blade_id, b.blade_body FROM blades b "
+        "JOIN uuids u ON u.uuid_ordinal = b.blade_uuid_ordinal"
+    ).fetchall()
+    for r in rows:
+        exact, _ = analyze(r["blade_body"], alias)
+        if exact:
+            minted.extend(mint_name_refs(conn, r["blade_id"], exact, now,
+                                         kind_ordinal, uuid_ord))
+    return minted
