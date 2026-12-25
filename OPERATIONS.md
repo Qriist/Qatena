@@ -220,7 +220,7 @@ write (see `ruling` §put for the ride-along's own shape).
 | `chains` | `chain_name` changed, `updated` bumped | on a rename |
 | `intentions` | a new row per supplied intention that doesn't exist yet: its uuid ordinal, `intention_name`, `no_autolink` | per fresh supplied entry |
 | `chain_intention_map` | membership rows linking the chain to its supplied intentions | per membership not already mapped |
-| `reblades` | nothing — auto-linking fires from blade text, not from chain writes (the chain's own name simply joins the alias registry as a future link target) | — |
+| `reblades` | SYNC name-refs (user ruling 2026-12-25): on a FRESH chain, the mint scans existing blade text for the chain's name and mints `name-ref` rows (blade → chain) per exact word-boundary match — disk-only, NO history rows; a fresh UNFLAGGED intention ride-along syncs the same way (a flagged one skips) | per matching pre-existing blade |
 
 **History writes**
 
@@ -278,7 +278,7 @@ Rulings on the moved blades are dispositioned: cloned (default), moved, or left.
 | `blade_order` | both chains' slot lists re-established gapless (the source closes its gaps; the new chain numbers the moved blades) | always |
 | `chain_intention_map` | the new chain's memberships: inherited from the source plus supplied additions | always (the inherited ones are inherent) |
 | `intentions` | rows for any supplied intention that doesn't exist yet | per fresh supplied entry |
-| `reblades` | the moved blades' name-refs to inherited strata already exist; no new links are minted by the move itself | — |
+| `reblades` | SYNC name-refs (user ruling 2026-12-25): the clone chain's mint scans existing blade text for the clone's name; fresh supplied intention mints sync likewise (unflagged only) — disk-only. The moved blades' name-refs to inherited strata already exist; the move itself mints no links | per matching pre-existing blade |
 | `ruled-at` edges + `ruling_order` | the dispositioned rulings: a CLONE adds the new chain as a parent (edge + slot); a MOVE transfers the source edge to the new chain; a stay leaves the ruling under the source only | per dispositioned ruling |
 
 **History writes**
@@ -500,6 +500,7 @@ name). Fields: `no_autolink` (0/1 — excluding the intention from the auto-link
 |---|---|---|
 | `uuids` + `intentions` | a new row: the intention's uuid ordinal, `intention_name`, `no_autolink` | on a fresh mint |
 | `intentions` | `intention_name` or `no_autolink` changed | on a refining update |
+| `reblades` | SYNC name-refs (user ruling 2026-12-25): on a fresh UNFLAGGED mint, existing blade text mentioning the name gets `name-ref` rows (blade → intention) — disk-only, NO history rows; a flagged mint skips | per matching pre-existing blade |
 
 **History writes**
 
@@ -547,6 +548,7 @@ minted).
 |---|---|---|
 | `intentions` + `uuids` | the destination intention, if addressed by name and not yet existing | per fresh destination |
 | `chain_intention_map` | the membership row(s) deleted from the source, inserted under the destination | per moved chain (a chain already under the destination: the delete leg runs, the insert collapses) |
+| `reblades` | SYNC name-refs (user ruling 2026-12-25): the fresh destination's mint scans existing blade text for the destination name — disk-only | per matching pre-existing blade |
 
 **History writes**
 
@@ -585,6 +587,7 @@ the `open_item_states` register), the body, and the seven freeform tracking fiel
 |---|---|---|
 | `uuids` + `open_items` | a new row: the item's uuid ordinal, name, state ordinal, body, the freeform fields | on a fresh mint (name-addressed) |
 | `open_items` | the supplied fields replaced (an explicit null clears a stored field) | on an update |
+| `reblades` | SYNC name-refs (user ruling 2026-12-25): on a fresh mint, existing blade text mentioning the name gets `name-ref` rows (blade → item) — disk-only, NO history rows | per matching pre-existing blade |
 
 **History writes**
 

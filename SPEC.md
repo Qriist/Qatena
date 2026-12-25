@@ -116,7 +116,8 @@ to drive the timeline at all — the system's own footprint.
 ### 1.6 Auto-linking
 
 - **Triggers:** blade text writes — `blade_insert`, `blade_edit`, and their `batch` forms.
-  (`chain_put` carries no body text, so names written there do not link.)
+  (`chain_put` carries no body text, so names written there do not link; the reverse leg —
+  a fresh entity's name scanned against EXISTING blades at mint time — is the Sync below.)
 - **Exact matches:** each token of the written text equal to a registered alias
   (case-insensitive) mints a `name-ref` reblade from the written blade to that entity.
   Idempotent: an existing `(src, dst, kind)` is not duplicated.
@@ -126,6 +127,17 @@ to drive the timeline at all — the system's own footprint.
   **Never linked silently.**
 - **Reconciliation** (`blade_edit`): the blade's outgoing `name-ref` reblades are recomputed
   from scratch; stale ones are deleted, new ones minted. Both lists appear in the response.
+- **Sync (the retroactive leg, user ruling 2026-12-25):** every entity minted in a name-ref
+  space syncs DIRECTLY after its core mint operation and before the write moves to the next
+  history-ID-generating operation — the mint scans the EXISTING blade text for exact
+  word-boundary matches of the entity's name and mints `name-ref` reblades (blade → entity)
+  for each hit. Mint sites: `chain_put` fresh, `intention` put fresh, `open_item` put fresh,
+  the host-side intention ride-along mints, the `chain_split` clone chain, the `intention`
+  move's fresh destination. Same consequence shape as the autolink leg: disk-only (NO history
+  rows — replay re-fires the mint verb and the sync re-derives), idempotent. A
+  `no_autolink=1` mint skips (a flagged entity is not in the name-ref space); a later 1→0
+  flip does NOT re-sync. Boundary: the sync rides VERB mint operations — acquire's bulk
+  as-is import is not a mint operation, and renames are not mints.
 - Registered alias set = the name columns of the chain, intention, and open item
   tables (`chain_name` / `intention_name` / `open_item_name` -- chain names, intention
   names with `no_autolink=0`, open item names).
