@@ -15,7 +15,7 @@ import shutil
 import tempfile
 import unittest
 
-from qatena import db, schema, server, snapshot
+from qatena import db, schema, server, snapshot, verbs
 from qatena.uuid7 import new_uuid7
 from helpers import ISO_RE, UUID7_RE, register_uuid
 
@@ -300,8 +300,11 @@ class ComputeMythos(Base):
              for r in p["spaces"]["reblades"]},
             {(f["chain"], f["blade1"], "part-of"),
              (f["blade2"], f["chain"], "source")})
-        it = p["spaces"]["intentions"][0]
-        self.assertEqual((it["name"], it["no_autolink"]), ("Sec", 0))
+        # the backbone seed rides the equip (user ruling 2026-12-24):
+        # the test's own intention is found among the seeded rows
+        its = p["spaces"]["intentions"]
+        sec = next(it for it in its if it["name"] == "Sec")
+        self.assertEqual((sec["name"], sec["no_autolink"]), ("Sec", 0))
         oi = p["spaces"]["open_items"][0]
         self.assertEqual((oi["name"], oi["state"]), ("A Task", "open"))
         self.assertEqual(oi["freeform_current"], 1)
@@ -312,7 +315,7 @@ class ComputeMythos(Base):
         self.assertNotIn("number", ru)  # the column is retired (ruled 2026-12-03)
         self.assertEqual(ru["body"], "ruling body")
 
-    def test_bare_db_omits_saga_and_has_empty_spaces(self):
+    def test_bare_db_omits_saga_and_seeds_the_backbone(self):
         payload, is_error = self.call({"action": "equip"})
         self.assertFalse(is_error, payload)
         key = payload["vambrace"]
@@ -326,10 +329,18 @@ class ComputeMythos(Base):
             conn.close()
         self.assertEqual(list(p), ["exported_at", "key", "spaces"])
         self.assertNotIn("saga", p)
-        # all six spaces empty on a fresh equip: the birth write is a
-        # timeline entry, not a space row
+        # a fresh equip ships the backbone seed (user ruling
+        # 2026-12-24): the intentions space carries the 9 seeded
+        # terms (each no_autolink=1); the other five spaces are empty
+        # (the birth write is a timeline entry, not a space row)
         for s in snapshot.SPACES:
+            if s == "intentions":
+                continue
             self.assertEqual(p["spaces"][s], [])
+        its = p["spaces"]["intentions"]
+        self.assertEqual(sorted(it["name"] for it in its),
+                         sorted(verbs.BACKBONE_INTENTIONS))
+        self.assertTrue(all(it["no_autolink"] == 1 for it in its))
 
 
 class Exclusions(Base):

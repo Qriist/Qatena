@@ -39,7 +39,8 @@ from .verbs import (_bare, _history_uuid_ordinal,
                     _intention_names, _kind_ordinal,
                     _main_uuid_ordinal, _open_item_state_ordinal,
                     _op_id, _op_token, _register_write_id,
-                    _ruling_state_ordinal, _vambrace_op_row, next_history_id)
+                    _ruling_state_ordinal, _vambrace_op_row,
+                    next_history_id, seed_backbone_intentions)
 
 ALLOWED_FORMATS = autoexport.ALLOWED_FORMATS
 
@@ -798,6 +799,16 @@ def import_mythos(vambrace_path, key, payload, source_path, saga=None):
             # the family row: source_uuid = the SOURCE vambrace's uuid
             # (the mythos payload carries the exported key).
             _vambrace_op_row(conn, hid, op, source_uuid=payload["key"])
+            # the seed-guarantee pass (user ruling 2026-12-24): the
+            # registers first (INSERT OR IGNORE each seed value into the
+            # live + twin tables -- idempotent; the op vocabulary is
+            # excluded, history isn't transported), then the backbone
+            # intentions via the normal put path (create / no-op /
+            # flip), riding the birth write (the ranks continue from
+            # the birth event)
+            schema.guarantee_seeds(conn)
+            seed_backbone_intentions(conn, write_id, db.now_ns(),
+                                     rank_offset=1)
             conn.execute("COMMIT")
         except BaseException:
             try:

@@ -29,6 +29,7 @@ from .verbs import (
     canon_args,
     execute,
     next_history_id,
+    seed_backbone_intentions,
 )
 
 # The 22 tools: 19 from SPEC.md 3.1-3.19 (same JSON, no rewording) + the
@@ -1801,6 +1802,12 @@ def _call_equip(armory_dir, arguments):
             conn.execute(
                 "INSERT INTO hist.genesis (kind, detail, history_ordinal, "
                 "created) VALUES ('equip', NULL, ?, ?)", (first, now))
+            # the backbone seed (user ruling 2026-12-24): each term via
+            # the normal put path (all absent on a fresh vambrace: all
+            # create), riding this write -- the ranks continue from the
+            # birth frame
+            seed_backbone_intentions(conn, write_id, now,
+                                     rank_offset=len(events))
             conn.execute("COMMIT")
         except BaseException:
             try:
