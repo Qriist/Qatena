@@ -1388,7 +1388,11 @@ def _h_chain_split(conn, args, tx):
     # attach rows, unclaimed, re-derived on replay by re-firing the
     # verb, like chain_merge's map union); the SUPPLIED memberships are
     # PARAMETER-DRIVEN and mint their `intention / attach` ride-alongs
-    # exactly like chain_put's map phase. The ride-along entity mints
+    # exactly like chain_put's map phase -- but AFTER the driver row
+    # (phase 3a): THE CHAIN MUST EXIST BEFORE ANYTHING CAN ATTACH
+    # (user ruling 2026-12-25 -- the emission principle applied to the
+    # recording: a reference is never emitted before its referent's
+    # birth record). The ride-along entity mints
     # of phase 1 are the write's other rows.
     nid = new_uuid7()
     # walk 2 pass C: lockstep registration (the split's new header)
@@ -1402,11 +1406,6 @@ def _h_chain_split(conn, args, tx):
     _sync_mint(conn, tx, nid, name)
     # inherited memberships: INTRINSIC -- disk-only, no rows
     _map_intentions(conn, tx, nid, inherited, name, mint_rows=False)
-    # supplied memberships: PARAMETER-DRIVEN -- the attach ride-alongs
-    # mint (the no-op check holds: a supplied intention already mapped
-    # via inheritance was inserted at the inherited slot and mints
-    # nothing here)
-    _map_intentions(conn, tx, nid, members, name, mint_rows=True)
     # Phase 3: the split proper.
     # 3a: the driver row -- THIS IS THE BIRTH of phase 2's chain: the
     # subject is the source ("it is being split from") and the row is
@@ -1422,6 +1421,13 @@ def _h_chain_split(conn, args, tx):
     _rev(tx, sid, op=_op_token("chain_split", None, ""))
     # walk 1 pass 4: the new chain's name rides historical_freeform
     tx.families[idx] = (_freeform_ordinal(conn, name),)
+    # 3a1: the SUPPLIED memberships' attach ride-alongs -- AFTER the
+    # driver row (the chain's birth record): the chain must exist
+    # before anything can attach (user ruling 2026-12-25 -- the
+    # emission principle applied to the recording). The no-op check
+    # holds: a supplied intention already mapped via inheritance was
+    # inserted at the inherited slot and mints nothing here.
+    _map_intentions(conn, tx, nid, members, name, mint_rows=True)
     # 3a2: the ruling disposition rows -- the clone rows (deterministic
     # order: the source's slot list) then the move rows (param order);
     # stay rulings mint nothing. The edges + slots are disk work; the

@@ -2335,7 +2335,9 @@ condensation):
   `intention / attach` ride-along (exactly like chain_put's map phase; a
   supplied intention the source already holds maps at the inherited slot
   and mints nothing).
-  Emission: [put ride-alongs] → [supplied attach rows] → [driver] → [ruling rows].
+  Emission: [put ride-alongs] → [driver] → [supplied attach rows] → [ruling rows] (the chain must
+  exist before anything can attach -- user ruling 2026-12-25: the driver, the chain's birth record,
+  precedes the attaches that reference it).
   UNCLAIMED (verb-inherent, re-derived on replay): the inherited map rows, the
   travels (the moved blades' `chain_id`), and the travelers' new name-refs.
   The header birth is NOT unclaimed — the driver row IS the birth (its NAME
