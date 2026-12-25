@@ -493,7 +493,7 @@ class StressBijection(unittest.TestCase):
         # new intention row mints, so the old new_headers[nh] index
         # would misresolve or IndexError; sweep seed 862065475's species)
         for k, v in tables["intentions"].items():
-            if v[1] == "Orphaned Qatena Rulings":
+            if v[1] == "[Qatena] Orphaned Rulings":
                 return k[0]
         raise AssertionError("no orphan pen in the state")
 
@@ -1807,7 +1807,7 @@ class StressBijection(unittest.TestCase):
                     {"r_touched": [r4p2, "__pen__"]})
         pen = self._q(
             "SELECT intention_id FROM vIntentions "
-            "WHERE intention_name = 'Orphaned Qatena Rulings'")["intention_id"]
+            "WHERE intention_name = '[Qatena] Orphaned Rulings'")["intention_id"]
         # the guard refusals + the reblade closure: all deflected
         with self.subTest("R8 the ruling guard refusals + the reblade "
                           "closure refuse and deflect"):
@@ -2128,7 +2128,7 @@ class StressBijection(unittest.TestCase):
                 if rr is None:
                     pen_row = self._q(
                         "SELECT intention_id FROM vIntentions "
-                        "WHERE intention_name = 'Orphaned Qatena Rulings'")
+                        "WHERE intention_name = '[Qatena] Orphaned Rulings'")
                     rr = self._pick_ruling(
                         lambda c: c == 1,
                         skip=(lambda cand: pen_row is not None
@@ -2157,7 +2157,7 @@ class StressBijection(unittest.TestCase):
                                 "SELECT COUNT(*) FROM vRuling_order "
                                 "WHERE ruling_id = ? AND parent_id = "
                                 "(SELECT intention_id FROM vIntentions WHERE "
-                                "intention_name = 'Orphaned Qatena Rulings')",
+                                "intention_name = '[Qatena] Orphaned Rulings')",
                                 (rr["ruling_id"],)).fetchone()[0], 1)
             elif action == "ru_delete":
                 # The gate honors whatever the pool offers: probe the
