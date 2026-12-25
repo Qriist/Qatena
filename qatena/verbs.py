@@ -948,7 +948,7 @@ RULED_AT = "ruled-at"
 # live parents lands the ruling here instead of dying; the pen drains
 # one ruling/move at a time. Seeded no_autolink=1 on birth (the
 # backbone pattern -- the name never auto-links).
-ORPHAN_PEN = "Orphaned Qatena Rulings"
+ORPHAN_PEN = "[Qatena] Orphaned Rulings"
 
 
 def _intention_entries(conn, tx, intentions):
@@ -4852,7 +4852,7 @@ def _h_ruling_detach(conn, args, tx):
     RESCUE (ruled 2026-12-03; the pen migrated to an intention, user
     ruling 2026-12-18): a detach that would leave zero live
     parents, in the one spanning tx, in this emission order -- (1)
-    intention_put the server constant `Orphaned Qatena Rulings` (a row
+    intention_put the server constant `[Qatena] Orphaned Rulings` (a row
     only on the first-ever orphanage: op `intention / put`, seeded
     no_autolink=1, the name riding the family row; a true no-op
     thereafter; a user intention bearing the name is adopted via the
