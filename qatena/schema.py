@@ -107,8 +107,10 @@ STATEMENTS = [
 )""",
     # ordinal-free seed (standing rule 2026-12-24: NEVER hard-code a
     # seeded ordinal): the rowid auto-assigns dense ordinals in
-    # statement order -- keep the values SORTED (the order is
-    # load-bearing; INSERT OR IGNORE dedupes on the UNIQUE value).
+    # statement order -- the order is SEMANTIC (not alphabetical) and
+    # load-bearing (the historical twin shares these seeds: same
+    # statements, identical ordinals); INSERT OR IGNORE dedupes on
+    # the UNIQUE value.
     """INSERT OR IGNORE INTO reblade_kinds (reblade_kind) VALUES
   ('name-ref'), ('supersedes'), ('part-of'), ('source'), ('see'),
   ('conflict'), ('depends-on'), ('ruled-at')""",
@@ -233,8 +235,9 @@ JOIN uuids s ON s.uuid_ordinal = r.subject_uuid_ordinal""",
                                              -- rowid alias -- new values auto-assign max+1)
   open_item_state TEXT NOT NULL UNIQUE
 )""",
-    # ordinal-free seed (standing rule 2026-12-24; sorted order is
-    # load-bearing -- the rowid auto-assigns densely in statement order)
+    # ordinal-free seed (standing rule 2026-12-24; the statement order
+    # is load-bearing -- the twin shares these seeds; the rowid
+    # auto-assigns densely in statement order)
     "INSERT OR IGNORE INTO open_item_states (open_item_state) VALUES ('open'), ('shelved'), ('resolved')",
     # open_item_uuid_ordinal (walk 2 pass A, user rulings 2026-12-19):
     # the entity PK is the uuid registry's ORDINAL (FK onto `uuids`;
@@ -277,8 +280,9 @@ JOIN uuids u ON u.uuid_ordinal = o.open_item_uuid_ordinal""",
                                              -- rowid alias -- new values auto-assign max+1)
   ruling_state TEXT NOT NULL UNIQUE
 )""",
-    # ordinal-free seed (standing rule 2026-12-24; sorted order is
-    # load-bearing -- the rowid auto-assigns densely in statement order)
+    # ordinal-free seed (standing rule 2026-12-24; the statement order
+    # is load-bearing -- the twin shares these seeds; the rowid
+    # auto-assigns densely in statement order)
     "INSERT OR IGNORE INTO ruling_states (ruling_state) VALUES ('active'), ('retracted'), ('corrected'), ('final')",
     # ruling_uuid_ordinal (walk 2 pass E, user rulings 2026-12-19):
     # the entity PK is the uuid registry's ORDINAL (FK onto `uuids`;

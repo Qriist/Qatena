@@ -2085,6 +2085,23 @@ class OpQualifier(Base):
                      (self.sidecar_path(key),))
         return conn
 
+    @staticmethod
+    def _register_op_id(conn, token):
+        """DISCOVER the register's ordinal for a token (standing rule
+        2026-12-24: NEVER hard-code a seeded ordinal -- verification
+        surfaces discover): the same three-column lookup the resolver
+        performs, read straight from the register. The token must be
+        seeded (an absent one raises here, mirroring the resolver's
+        closed-vocabulary guard)."""
+        cls, action, qualifier = token.split(" / ")
+        row = conn.execute(
+            "SELECT op_id FROM hist.historical_ops "
+            "WHERE op_class = ? AND op_action = ? AND op_qualifier = ?",
+            (cls, action, qualifier)).fetchone()
+        if row is None:
+            raise AssertionError(f"token {token!r} absent from the register")
+        return row[0]
+
     def test_resolver_form_matrix(self):
         key = self.make()
         conn = self._resolver_conn(key)
@@ -2094,20 +2111,23 @@ class OpQualifier(Base):
             # (the three-column lookup). Phase 3 dropped the base
             # `ruling / put` row and phase 4 the six ordering verbs'
             # base rows -- their empty-qualifier forms are absent
-            # (pinned in the form-errors test below)
-            self.assertEqual(verbs._op_id(conn, "chain / put / "), 10)
-            # three-component qualified tokens resolve in SORTED
-            # position (phase 4: the ordering verbs' pairs lead at
-            # 1-7; the ruling/put trio sits at 28 body, 29 full,
-            # 30 parent)
-            self.assertEqual(verbs._op_id(conn, "ruling / put / body"), 28)
-            self.assertEqual(verbs._op_id(conn, "ruling / put / full"), 29)
-            self.assertEqual(verbs._op_id(conn, "ruling / put / parent"), 30)
-            # the phase-4 qualified pairs resolve too (blade delete
-            # 1-2 leads the register)
-            self.assertEqual(verbs._op_id(conn, "blade / delete / reordered"), 1)
-            self.assertEqual(verbs._op_id(conn, "blade / delete / simple"), 2)
-            self.assertEqual(verbs._op_id(conn, "ruling / move / simple"), 27)
+            # (pinned in the form-errors test below). Standing rule
+            # 2026-12-24: every ordinal is DISCOVERED from the
+            # register, never written -- the assertion proves the
+            # resolver's parse+lookup agrees with the register's row
+            self.assertEqual(
+                verbs._op_id(conn, "chain / put / "),
+                self._register_op_id(conn, "chain / put / "))
+            # three-component qualified tokens resolve to their
+            # register rows too (the ordering verbs' pairs + the
+            # ruling/put trio)
+            for token in ("ruling / put / body", "ruling / put / full",
+                          "ruling / put / parent",
+                          "blade / delete / reordered",
+                          "blade / delete / simple",
+                          "ruling / move / simple"):
+                self.assertEqual(verbs._op_id(conn, token),
+                                 self._register_op_id(conn, token))
             # the helper mints the token form
             self.assertEqual(
                 verbs._ruling_put_token("full"), "ruling / put / full")
