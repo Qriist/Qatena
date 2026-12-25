@@ -265,8 +265,10 @@ class OpenItemsFreeform(QatenaTestCase):
         # must add all seven in place, and a second run must no-op.
         con = db.connect(os.path.join(self._tmp, "legacy.db"))
         # the register is created in the LIVE shape (ordinal PK, the
-        # 2026-12-18 normalization) -- bootstrap's seed INSERT targets
-        # the ordinal column; the old name-PK register shape predates
+        # 2026-12-18 normalization); bootstrap's seed INSERT is
+        # ordinal-free (standing rule 2026-12-24), so the fixture's
+        # seed rows are too -- the rowid auto-assigns the same dense
+        # ordinals; the old name-PK register shape predates
         # the normalization and carries no migration machinery (no
         # installed base -- re-emit policy)
         con.execute(
@@ -274,8 +276,8 @@ class OpenItemsFreeform(QatenaTestCase):
             "open_item_state_ordinal INTEGER PRIMARY KEY, "
             "open_item_state TEXT NOT NULL UNIQUE)")
         con.execute(
-            "INSERT INTO open_item_states (open_item_state_ordinal, open_item_state) "
-            "VALUES (1, 'open'), (2, 'shelved'), (3, 'resolved')")
+            "INSERT INTO open_item_states (open_item_state) "
+            "VALUES ('open'), ('shelved'), ('resolved')")
         con.execute(self.LEGACY_OPEN_ITEMS)
         self.assertEqual(
             [c for c in self._columns(con)],
@@ -295,14 +297,15 @@ class OpenItemsFreeform(QatenaTestCase):
         # two in place, and a second run must no-op.
         con = db.connect(os.path.join(self._tmp, "post_five.db"))
         # the register in the LIVE shape (ordinal PK) -- see the
-        # sibling test's comment
+        # sibling test's comment (ordinal-free seed rows: standing
+        # rule 2026-12-24)
         con.execute(
             "CREATE TABLE open_item_states ("
             "open_item_state_ordinal INTEGER PRIMARY KEY, "
             "open_item_state TEXT NOT NULL UNIQUE)")
         con.execute(
-            "INSERT INTO open_item_states (open_item_state_ordinal, open_item_state) "
-            "VALUES (1, 'open'), (2, 'shelved'), (3, 'resolved')")
+            "INSERT INTO open_item_states (open_item_state) "
+            "VALUES ('open'), ('shelved'), ('resolved')")
         con.execute(self.LEGACY_OPEN_ITEMS)
         for name, decl in self.FREEFORM[:5]:
             con.execute(
@@ -954,15 +957,15 @@ class SidecarDdl(unittest.TestCase):
         notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
             "PRAGMA table_info(historical_reblade_kinds)")}
         self.assertEqual(notnull["reblade_kind"], 1)
-        got = [(r["reblade_kind_ordinal"], r["reblade_kind"])
-               for r in self.conn.execute(
-                   "SELECT reblade_kind_ordinal, reblade_kind "
-                   "FROM historical_reblade_kinds "
-                   "ORDER BY reblade_kind_ordinal")]
+        # value-shaped in ordinal order (standing rule 2026-12-24:
+        # the seeded ordinals are never written; the seed statements'
+        # order is the register's semantic order)
+        got = [r["reblade_kind"] for r in self.conn.execute(
+            "SELECT reblade_kind FROM historical_reblade_kinds "
+            "ORDER BY reblade_kind_ordinal")]
         self.assertEqual(got, [
-            (1, "name-ref"), (2, "supersedes"), (3, "part-of"),
-            (4, "source"), (5, "see"), (6, "conflict"), (7, "depends-on"),
-            (8, "ruled-at")])
+            "name-ref", "supersedes", "part-of", "source", "see",
+            "conflict", "depends-on", "ruled-at"])
 
     def test_historical_ops_columns_and_seed(self):
         # the sidecar's self-contained op register (walk-2 pass H):
@@ -1129,13 +1132,12 @@ class SidecarDdl(unittest.TestCase):
         notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
             "PRAGMA table_info(historical_ruling_states)")}
         self.assertEqual(notnull["ruling_state"], 1)
-        got = [(r["ruling_state_ordinal"], r["ruling_state"])
-               for r in self.conn.execute(
-                   "SELECT ruling_state_ordinal, ruling_state "
-                   "FROM historical_ruling_states "
-                   "ORDER BY ruling_state_ordinal")]
-        self.assertEqual(got, [
-            (1, "active"), (2, "retracted"), (3, "corrected"), (4, "final")])
+        # value-shaped in ordinal order (standing rule 2026-12-24:
+        # the seeded ordinals are never written)
+        got = [r["ruling_state"] for r in self.conn.execute(
+            "SELECT ruling_state FROM historical_ruling_states "
+            "ORDER BY ruling_state_ordinal")]
+        self.assertEqual(got, ["active", "retracted", "corrected", "final"])
 
     def test_historical_rulings_pk_and_fk(self):
         # history_ordinal is the PK (1:1 with the claiming history row) and
