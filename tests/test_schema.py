@@ -153,6 +153,24 @@ class SeededRegisters(QatenaTestCase):
         got = {r["ruling_state"] for r in self.conn.execute("SELECT ruling_state FROM ruling_states")}
         self.assertEqual(got, {"active", "retracted", "corrected", "final"})
 
+    def test_registers_dense(self):
+        # standing rule 2026-12-24 (NEVER hard-code a seeded ordinal):
+        # the auto-assignment's DENSITY property, discovered not
+        # written (max ordinal == count). NOTE: the kind/state seeds'
+        # statement order is the registers' SEMANTIC order (not
+        # alphabetical) -- the ordinals are internal (every consumer
+        # resolves value->ordinal), so density is the property; the
+        # twin's identical assignment follows structurally (the seeds
+        # are the same statements in the same order).
+        for table, col in (("reblade_kinds", "reblade_kind"),
+                           ("open_item_states", "open_item_state"),
+                           ("ruling_states", "ruling_state")):
+            ord_col = col + "_ordinal"
+            rows = [tuple(r) for r in self.conn.execute(
+                f"SELECT {ord_col}, {col} FROM {table} ORDER BY {ord_col}")]
+            self.assertEqual(rows[-1][0], len(rows),
+                             f"{table}: not dense (max ordinal != count)")
+
     def test_uuids_placeholder_columns(self):
         # the live uuid registry (walk 2's uuid leg; born 2026-12-19 as
         # placeholder parity with the sidecar's historical_uuids --
@@ -247,8 +265,10 @@ class OpenItemsFreeform(QatenaTestCase):
         # must add all seven in place, and a second run must no-op.
         con = db.connect(os.path.join(self._tmp, "legacy.db"))
         # the register is created in the LIVE shape (ordinal PK, the
-        # 2026-12-18 normalization) -- bootstrap's seed INSERT targets
-        # the ordinal column; the old name-PK register shape predates
+        # 2026-12-18 normalization); bootstrap's seed INSERT is
+        # ordinal-free (standing rule 2026-12-24), so the fixture's
+        # seed rows are too -- the rowid auto-assigns the same dense
+        # ordinals; the old name-PK register shape predates
         # the normalization and carries no migration machinery (no
         # installed base -- re-emit policy)
         con.execute(
@@ -256,8 +276,8 @@ class OpenItemsFreeform(QatenaTestCase):
             "open_item_state_ordinal INTEGER PRIMARY KEY, "
             "open_item_state TEXT NOT NULL UNIQUE)")
         con.execute(
-            "INSERT INTO open_item_states (open_item_state_ordinal, open_item_state) "
-            "VALUES (1, 'open'), (2, 'shelved'), (3, 'resolved')")
+            "INSERT INTO open_item_states (open_item_state) "
+            "VALUES ('open'), ('shelved'), ('resolved')")
         con.execute(self.LEGACY_OPEN_ITEMS)
         self.assertEqual(
             [c for c in self._columns(con)],
@@ -277,14 +297,15 @@ class OpenItemsFreeform(QatenaTestCase):
         # two in place, and a second run must no-op.
         con = db.connect(os.path.join(self._tmp, "post_five.db"))
         # the register in the LIVE shape (ordinal PK) -- see the
-        # sibling test's comment
+        # sibling test's comment (ordinal-free seed rows: standing
+        # rule 2026-12-24)
         con.execute(
             "CREATE TABLE open_item_states ("
             "open_item_state_ordinal INTEGER PRIMARY KEY, "
             "open_item_state TEXT NOT NULL UNIQUE)")
         con.execute(
-            "INSERT INTO open_item_states (open_item_state_ordinal, open_item_state) "
-            "VALUES (1, 'open'), (2, 'shelved'), (3, 'resolved')")
+            "INSERT INTO open_item_states (open_item_state) "
+            "VALUES ('open'), ('shelved'), ('resolved')")
         con.execute(self.LEGACY_OPEN_ITEMS)
         for name, decl in self.FREEFORM[:5]:
             con.execute(
@@ -936,15 +957,13 @@ class SidecarDdl(unittest.TestCase):
         notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
             "PRAGMA table_info(historical_reblade_kinds)")}
         self.assertEqual(notnull["reblade_kind"], 1)
-        got = [(r["reblade_kind_ordinal"], r["reblade_kind"])
-               for r in self.conn.execute(
-                   "SELECT reblade_kind_ordinal, reblade_kind "
-                   "FROM historical_reblade_kinds "
-                   "ORDER BY reblade_kind_ordinal")]
-        self.assertEqual(got, [
-            (1, "name-ref"), (2, "supersedes"), (3, "part-of"),
-            (4, "source"), (5, "see"), (6, "conflict"), (7, "depends-on"),
-            (8, "ruled-at")])
+        # membership, ORDER-FREE (standing rule 2026-12-24 + the
+        # order-irrelevance clarification: the ordinals are INTERNAL;
+        # a seed reorder changes only the assignment)
+        got = {r["reblade_kind"] for r in self.conn.execute(
+            "SELECT reblade_kind FROM historical_reblade_kinds")}
+        self.assertEqual(got, {"name-ref", "supersedes", "part-of", "source",
+                               "see", "conflict", "depends-on", "ruled-at"})
 
     def test_historical_ops_columns_and_seed(self):
         # the sidecar's self-contained op register (walk-2 pass H):
@@ -971,50 +990,60 @@ class SidecarDdl(unittest.TestCase):
         n = self.conn.execute(
             "SELECT COUNT(*) FROM historical_ops").fetchone()[0]
         self.assertEqual(n, 33)
-        # known pairs (statement order, auto-numbered: blade/delete
-        # leads at 1 -- reordered, the sorted-first qualifier;
-        # vambrace/saga is the 33rd)
-        got = [(r["op_class"], r["op_action"]) for r in self.conn.execute(
-            "SELECT op_class, op_action FROM historical_ops "
-            "WHERE op_id IN (1, 33) ORDER BY op_id")]
-        self.assertEqual(got, [("blade", "delete"), ("vambrace", "saga")])
-        # the qualified rows (op-qualifier phases 1+4, 2026-12-24): in
-        # SORTED position within the block -- the six ordering verbs'
-        # simple/reordered pairs (blade delete 1-2, insert 4-5, move
-        # 6-7; ruling delete 22-23, detach 24-25, move 26-27) + the
-        # ruling/put trio (28 body, 29 full, 30 parent)
-        got = [(r["op_id"], r["op_class"], r["op_action"], r["op_qualifier"])
+        # membership, ORDER-FREE (standing rule 2026-12-24 + the
+        # order-irrelevance clarification, same day: the ordinals are
+        # INTERNAL -- nothing cares about the ordinal or the sort; a
+        # seed reorder changes only the assignment, never
+        # correctness). The full closed vocabulary as a SET -- it
+        # subsumes the dropped-base pins (phase 3 + phase 4 surgeries:
+        # the base ruling/put + the six ordering verbs' bases are
+        # absent) and the qualified-subset pins
+        got = {(r["op_class"], r["op_action"], r["op_qualifier"])
                for r in self.conn.execute(
-                   "SELECT op_id, op_class, op_action, op_qualifier "
-                   "FROM historical_ops WHERE op_qualifier <> '' "
-                   "ORDER BY op_id")]
-        self.assertEqual(got, [
-            (1, "blade", "delete", "reordered"),
-            (2, "blade", "delete", "simple"),
-            (4, "blade", "insert", "reordered"),
-            (5, "blade", "insert", "simple"),
-            (6, "blade", "move", "reordered"),
-            (7, "blade", "move", "simple"),
-            (22, "ruling", "delete", "reordered"),
-            (23, "ruling", "delete", "simple"),
-            (24, "ruling", "detach", "reordered"),
-            (25, "ruling", "detach", "simple"),
-            (26, "ruling", "move", "reordered"),
-            (27, "ruling", "move", "simple"),
-            (28, "ruling", "put", "body"),
-            (29, "ruling", "put", "full"),
-            (30, "ruling", "put", "parent")])
-        # the dropped base rows (phase 3 + phase 4 surgeries): dead
-        # under the shape rule -- neither recorded NOR seeded
-        gone = self.conn.execute(
-            "SELECT COUNT(*) FROM historical_ops "
-            "WHERE op_qualifier = '' "
-            "AND ((op_class = 'ruling' AND op_action = 'put') "
-            "OR (op_class = 'blade' AND op_action IN "
-            "('delete', 'insert', 'move')) "
-            "OR (op_class = 'ruling' AND op_action IN "
-            "('delete', 'detach', 'move')))").fetchone()[0]
-        self.assertEqual(gone, 0)
+                   "SELECT op_class, op_action, op_qualifier "
+                   "FROM historical_ops")}
+        self.assertEqual(got, {
+            ("blade", "delete", "reordered"), ("blade", "delete", "simple"),
+            ("blade", "edit", ""),
+            ("blade", "insert", "reordered"), ("blade", "insert", "simple"),
+            ("blade", "move", "reordered"), ("blade", "move", "simple"),
+            ("chain", "delete", ""), ("chain", "merge", ""),
+            ("chain", "put", ""), ("chain", "split", ""),
+            ("intention", "attach", ""), ("intention", "delete", ""),
+            ("intention", "detach", ""), ("intention", "move", ""),
+            ("intention", "put", ""), ("intention", "rename", ""),
+            ("open_item", "delete", ""), ("open_item", "put", ""),
+            ("reblade", "delete", ""), ("reblade", "put", ""),
+            ("ruling", "delete", "reordered"), ("ruling", "delete", "simple"),
+            ("ruling", "detach", "reordered"), ("ruling", "detach", "simple"),
+            ("ruling", "move", "reordered"), ("ruling", "move", "simple"),
+            ("ruling", "put", "body"), ("ruling", "put", "full"),
+            ("ruling", "put", "parent"),
+            ("vambrace", "acquire", ""), ("vambrace", "equip", ""),
+            ("vambrace", "saga", "")})
+
+    def test_sidecar_registers_dense(self):
+        # standing rule 2026-12-24 (NEVER hard-code a seeded ordinal)
+        # + the order-irrelevance clarification (same day): the
+        # ordinals are INTERNAL -- nothing cares about the ordinal or
+        # the sort. The one order-independent property the seeds
+        # guarantee: DENSITY (max ordinal == count). Membership is
+        # pinned value-shaped elsewhere; a seed reorder changes only
+        # the assignment, never correctness.
+        for table, ord_col, val_cols in (
+                ("historical_reblade_kinds", "reblade_kind_ordinal",
+                 ("reblade_kind",)),
+                ("historical_open_item_states", "open_item_state_ordinal",
+                 ("open_item_state",)),
+                ("historical_ruling_states", "ruling_state_ordinal",
+                 ("ruling_state",)),
+                ("historical_ops", "op_id",
+                 ("op_class", "op_action", "op_qualifier"))):
+            cols = ", ".join([ord_col] + list(val_cols))
+            rows = [tuple(r) for r in self.conn.execute(
+                f"SELECT {cols} FROM {table} ORDER BY {ord_col}")]
+            self.assertEqual(rows[-1][0], len(rows),
+                             f"{table}: not dense (max ordinal != count)")
 
     def test_historical_reblades_pk_and_fk(self):
         # history_ordinal is the PK (1:1 with the claiming history row) and
@@ -1076,13 +1105,11 @@ class SidecarDdl(unittest.TestCase):
         notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
             "PRAGMA table_info(historical_ruling_states)")}
         self.assertEqual(notnull["ruling_state"], 1)
-        got = [(r["ruling_state_ordinal"], r["ruling_state"])
-               for r in self.conn.execute(
-                   "SELECT ruling_state_ordinal, ruling_state "
-                   "FROM historical_ruling_states "
-                   "ORDER BY ruling_state_ordinal")]
-        self.assertEqual(got, [
-            (1, "active"), (2, "retracted"), (3, "corrected"), (4, "final")])
+        # membership, ORDER-FREE (standing rule 2026-12-24 + the
+        # order-irrelevance clarification: the ordinals are INTERNAL)
+        got = {r["ruling_state"] for r in self.conn.execute(
+            "SELECT ruling_state FROM historical_ruling_states")}
+        self.assertEqual(got, {"active", "retracted", "corrected", "final"})
 
     def test_historical_rulings_pk_and_fk(self):
         # history_ordinal is the PK (1:1 with the claiming history row) and
