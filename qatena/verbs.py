@@ -952,25 +952,32 @@ def _run_write(handler, conn, args, name):
 RULED_AT = "ruled-at"
 
 # The orphan-rescue holding pen (ruled 2026-12-03; migrated to an
-# INTENTION carrier, user ruling 2026-12-18): a server constant,
-# deliberately verbose (the invented name "Qatena" keeps it from coming
-# up as a natural term). A detach that would leave a ruling with zero
-# live parents lands the ruling here instead of dying; the pen drains
-# one ruling/move at a time. Seeded no_autolink=1 on birth (the
-# backbone pattern -- the name never auto-links).
-ORPHAN_PEN = "[Qatena] Orphaned Rulings"
+# INTENTION carrier, user ruling 2026-12-18; renamed + JOINED THE SEED
+# SET, user ruling 2026-12-25): a server constant. A detach that would
+# leave a ruling with zero live parents lands the ruling here instead of
+# dying; the pen drains one ruling/move at a time. The RESCUE MECHANICS
+# are UNTOUCHED by the seeding: the pen exists from equip (seeded,
+# no_autolink=1 -- the flag does the marking), and the birth branch in
+# the rescue now fires only on a REMINT (the pen was deleted -- an
+# empty pen stays deletable).
+ORPHAN_PEN = "Orphaned Rulings"
 
-# The backbone seed terms (user ruling 2026-12-24): equip seeds these as
-# backbone intentions (each no_autolink=1, each minted with its own
-# `intention` event -- the 2026-11-30 pitfall honored), and acquire's
-# seed-guarantee pass guarantees them. The [Qatena] prefix marks the
-# rows system-seeded (the orphan pen's convention). Alphabetized (order
-# is irrelevant to seeds -- standing rule 2026-12-24).
+# The backbone seed terms (user ruling 2026-12-24; de-prefixed, user
+# ruling 2026-12-25 -- the tag erroneously reintroduced the Terms space
+# the no_autolink flag replaced): equip seeds these as backbone
+# intentions (each no_autolink=1, each minted with its own `intention`
+# event -- the 2026-11-30 pitfall honored), and acquire's
+# seed-guarantee pass guarantees them. Alphabetized (order is
+# irrelevant to seeds -- standing rule 2026-12-24).
 BACKBONE_INTENTIONS = (
-    "[Qatena] Characters", "[Qatena] Glossary", "[Qatena] History",
-    "[Qatena] Locations", "[Qatena] Notes", "[Qatena] Organizations",
-    "[Qatena] Plot", "[Qatena] Systems", "[Qatena] Themes",
+    "Characters", "Glossary", "History", "Locations", "Notes",
+    "Organizations", "Plot", "Systems", "Themes",
 )
+
+# The equip seed set: the backbone terms + the orphan pen (user ruling
+# 2026-12-25 -- the pen seeds WITH the set; the rescue mechanics are
+# untouched). Emission order: the backbone (alphabetized), then the pen.
+SEED_INTENTIONS = BACKBONE_INTENTIONS + (ORPHAN_PEN,)
 
 
 def _intention_entries(conn, tx, intentions):
@@ -3911,16 +3918,17 @@ def _h_intention_put(conn, args, tx):
     return out
 
 
-def seed_backbone_intentions(conn, write_id, now, rank_offset):
+def seed_intentions(conn, write_id, now, rank_offset):
     """The intention phase of the seed-guarantee pass (user ruling
-    2026-12-24): each backbone term through the NORMAL PUT path (upsert
-    semantics: create / no-op / flip) on a seed tx whose op IS
-    intention/put -- the 2026-11-30 pitfall honored (each row carries its
-    own event identity, never the request-level op). The flush CONTINUES
-    the write's ranks at rank_offset (the birth frame mints ranks
+    2026-12-24; the pen joined the set, user ruling 2026-12-25): each
+    SEED term through the NORMAL PUT path (upsert semantics: create /
+    no-op / flip) on a seed tx whose op IS intention/put -- the
+    2026-11-30 pitfall honored (each row carries its own event
+    identity, never the request-level op). The flush CONTINUES the
+    write's ranks at rank_offset (the birth frame mints ranks
     1..rank_offset directly). Call inside the request's spanning tx."""
     tx = _Tx(now, _op_token("intention", "put", ""))
-    for name in BACKBONE_INTENTIONS:
+    for name in SEED_INTENTIONS:
         _h_intention_put(conn, {"name": name, "no_autolink": 1}, tx)
     _mint_events(conn, write_id, tx, rank_offset=rank_offset)
 
@@ -4888,11 +4896,11 @@ def _h_ruling_detach(conn, args, tx):
     RESCUE (ruled 2026-12-03; the pen migrated to an intention, user
     ruling 2026-12-18): a detach that would leave zero live
     parents, in the one spanning tx, in this emission order -- (1)
-    intention_put the server constant `[Qatena] Orphaned Rulings` (a row
-    only on the first-ever orphanage: op `intention / put`, seeded
-    no_autolink=1, the name riding the family row; a true no-op
-    thereafter; a user intention bearing the name is adopted via the
-    lookup); (2) the PREEMPTIVE put onto the pen (op `ruling / put / parent`
+    intention_put the server constant `Orphaned Rulings` (SEEDED at
+    equip -- user ruling 2026-12-25; the birth row fires only on a
+    REMINT after the pen was deleted: op `intention / put`, seeded
+    no_autolink=1, the name riding the family row; a user intention
+    bearing the name is adopted via the lookup); (2) the PREEMPTIVE put onto the pen (op `ruling / put / parent`
     -- a parent-gain, recorded as a put with its own history row + a pen
     placement twin row anchored on it) + the edge + the pen's slot --
     minted ONLY on an actual parent-gain (a fresh pen, or an existing

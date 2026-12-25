@@ -387,9 +387,10 @@ class Birth(Base):
         finally:
             conn.close()
         birth = self.rev_rows(self.sidecar_path(key))
-        # the birth frame (1 row) + the backbone seed (9 intention
-        # events -- user ruling 2026-12-24, riding the equip write)
-        self.assertEqual(len(birth), 10)
+        # the birth frame (1 row) + the seed set (10 intention events --
+        # the 9 backbone terms + the pen, user rulings 2026-12-24/25,
+        # riding the equip write)
+        self.assertEqual(len(birth), 11)
         (uuid, row_history_id, row_write_id,
          row_write_index, op, row_created) = birth[0]
         self.assertEqual(uuid, key)
@@ -399,11 +400,11 @@ class Birth(Base):
         self.assertEqual(row_write_index, 1)
         self.assertIsInstance(row_created, int)
         self.assertEqual(op, "vambrace / equip")
-        # the seed rows: the ranks continue (2..10), the op is
+        # the seed rows: the ranks continue (2..11), the op is
         # intention / put (the 2026-11-30 pitfall: each row carries its
-        # own event identity), and the dense sequence holds (2..10)
-        self.assertEqual([r[3] for r in birth[1:]], list(range(2, 11)))
-        self.assertEqual([r[1] for r in birth[1:]], list(range(2, 11)))
+        # own event identity), and the dense sequence holds (2..11)
+        self.assertEqual([r[3] for r in birth[1:]], list(range(2, 12)))
+        self.assertEqual([r[1] for r in birth[1:]], list(range(2, 12)))
         self.assertTrue(all(r[4] == "intention / put" for r in birth[1:]))
         self.assertTrue(all(r[2] == ref["write_id"] for r in birth[1:]))
 
@@ -434,8 +435,8 @@ class Birth(Base):
         # the write mints its event row into the fresh sidecar; the
         # lost sidecar broke the 1:1 mirror (a declared consequence of
         # the loss itself), but the dense sequence continues from the
-        # MAIN axis: the equip write held history_ordinals 1-10 (the
-        # birth event + the 9 backbone seeds), so this row is 11
+        # MAIN axis: the equip write held history_ordinals 1-11 (the
+        # birth event + the 10 seed rows), so this row is 12
         rows = self.rev_rows(self.sidecar_path(key))
         self.assertEqual(
             [(r[0], r[4]) for r in rows],
@@ -443,7 +444,7 @@ class Birth(Base):
         # the post-put name rides the family table (visit 4)
         self.assertEqual(
             [r[1] for r in self.chain_header_family_rows(key)], ["A"])
-        self.assertEqual([r[1] for r in rows], [11])
+        self.assertEqual([r[1] for r in rows], [12])
         self.assertEqual([r[3] for r in rows], [1])  # write_rank_ordinal 1
         # the write itself still landed
         conn = db.connect(self.live_path(key))
@@ -527,12 +528,12 @@ class Span(Base):
         conn = self._write_span(key)
         try:
             conn.execute("ROLLBACK")
-            # the equip write: the birth event + the 9 backbone seeds
-            # (user ruling 2026-12-24); the rolled-back span is gone
+            # the equip write: the birth event + the 10 seed rows
+            # (user rulings 2026-12-24/25); the rolled-back span is gone
             self.assertEqual(conn.execute(
-                "SELECT COUNT(*) c FROM history_refs").fetchone()["c"], 10)
+                "SELECT COUNT(*) c FROM history_refs").fetchone()["c"], 11)
             self.assertEqual(conn.execute(
-                "SELECT COUNT(*) c FROM hist.history").fetchone()["c"], 10)
+                "SELECT COUNT(*) c FROM hist.history").fetchone()["c"], 11)
         finally:
             conn.close()
 
@@ -542,9 +543,9 @@ class Span(Base):
         try:
             conn.execute("COMMIT")
             self.assertEqual(conn.execute(
-                "SELECT COUNT(*) c FROM history_refs").fetchone()["c"], 11)
+                "SELECT COUNT(*) c FROM history_refs").fetchone()["c"], 12)
             self.assertEqual(conn.execute(
-                "SELECT COUNT(*) c FROM hist.history").fetchone()["c"], 11)
+                "SELECT COUNT(*) c FROM hist.history").fetchone()["c"], 12)
         finally:
             conn.close()
 
@@ -1436,15 +1437,16 @@ class NeverMints(Base):
         self.w(key, "reblade_put", src=a, dst=b, kind="see", note="n")
         self.w(key, "reblade_delete", src=a, dst=b, kind="see")
         after = self.rev_rows(self.sidecar_path(key))
-        # the birth frame + the backbone seed (9 intention events --
-        # user ruling 2026-12-24) + the two chain rows + the reblade
-        # pair, in emission order (the kind + dst + note ride the
-        # family table; the rows carry op + uuid only)
+        # the birth frame + the seed set (10 intention events -- the 9
+        # backbone terms + the pen, user rulings 2026-12-24/25) + the
+        # two chain rows + the reblade pair, in emission order (the
+        # kind + dst + note ride the family table; the rows carry op +
+        # uuid only)
         self.assertEqual(after[0][0], key)
         self.assertEqual(after[0][4], "vambrace / equip")
-        self.assertTrue(all(r[4] == "intention / put" for r in after[1:10]))
+        self.assertTrue(all(r[4] == "intention / put" for r in after[1:11]))
         self.assertEqual(
-            [(r[0], r[4]) for r in after[10:]],
+            [(r[0], r[4]) for r in after[11:]],
             [(a, "chain / put"),
              (b, "chain / put"),
              (a, "reblade / put"),
@@ -1452,7 +1454,7 @@ class NeverMints(Base):
         # the family rows (visit 6): the kind + dst + the note ride
         # historical_reblades; remove's note is NULL (ruled
         # 2026-12-09 -- replay doesn't care)
-        add_hid, rem_hid = after[12][1], after[13][1]
+        add_hid, rem_hid = after[13][1], after[14][1]
         self.assertEqual(
             self.reblade_family_rows(key, history_id=add_hid),
             [(add_hid, "see", b, "n")])
@@ -1594,11 +1596,11 @@ class HistoryResponse(Base):
         self.assertEqual(
             (newest["op"], newest["write_id"], newest["write_index"],
              newest["history_id"]),
-            ("chain / put", second["write_id"], 1, 12))
+            ("chain / put", second["write_id"], 1, 13))
         self.assertEqual(
             (oldest["op"], oldest["write_id"], oldest["write_index"],
              oldest["history_id"]),
-            ("chain / put", first["write_id"], 1, 11))
+            ("chain / put", first["write_id"], 1, 12))
 
     def test_history_newest_first_and_limit_governs_the_page_only(self):
         key = self.make()
@@ -1608,13 +1610,13 @@ class HistoryResponse(Base):
         payload, is_error = self.r(key, "history", id=cid)
         self.assertFalse(is_error, repr(payload))
         # the ordering pin is the emission history_id (newest first)
-        # (equip's birth frame + the 9 backbone seeds hold 1-10)
+        # (equip's birth frame + the 10 seed rows hold 1-11)
         self.assertEqual(
-            [r["history_id"] for r in payload["history"]], [13, 12, 11])
+            [r["history_id"] for r in payload["history"]], [14, 13, 12])
         payload, is_error = self.r(key, "history", id=cid, limit=2)
         self.assertFalse(is_error, repr(payload))
         self.assertEqual(
-            [r["history_id"] for r in payload["history"]], [13, 12])
+            [r["history_id"] for r in payload["history"]], [14, 13])
         # the sidecar still holds all 3 rows for the entity — the limit
         # governs the page, not the store (the sidecar's birth row is
         # keyed to the vambrace itself, not the entity)
@@ -1739,9 +1741,9 @@ class HistoryResponse(Base):
         payload, is_error = self.r(key, "history", id=cid, limit=1)
         self.assertFalse(is_error, repr(payload))
         # pin the emission history_id (the newest row; equip's birth
-        # frame + the 9 backbone seeds hold 1-10)
+        # frame + the 10 seed rows hold 1-11)
         self.assertEqual(
-            [r["history_id"] for r in payload["history"]], [13])
+            [r["history_id"] for r in payload["history"]], [14])
         self.assertEqual(
             [t["write_id"] for t in payload["trace"]],
             [third["write_id"]])
@@ -1803,12 +1805,12 @@ class HistoryResponse(Base):
             conn.close()
         payload, is_error = self.r(key, "history", id=cid)
         self.assertFalse(is_error, repr(payload))
-        # pin the emission history_ids (birth 11, rename 12 -- equip's
-        # birth frame + the 9 backbone seeds hold 1-10 -- and the
+        # pin the emission history_ids (birth 12, rename 13 -- equip's
+        # birth frame + the 10 seed rows hold 1-11 -- and the
         # hand-inserted orphan 999999)
         self.assertEqual(
             {r["history_id"] for r in payload["history"]},
-            {11, 12, 999999})
+            {12, 13, 999999})
         payload, is_error = self.r(key, "history", id=cid, count=True)
         self.assertFalse(is_error, repr(payload))
         self.assertEqual(payload, {"count": 3, "total": 3})
@@ -2199,10 +2201,10 @@ class OpQualifier(Base):
             sconn.close()
         # the base rows render EXACTLY as before (two components);
         # the qualified row renders three-part (the equip birth row
-        # leads -- the sidecar is born with it -- followed by the 9
-        # backbone seed rows, user ruling 2026-12-24)
+        # leads -- the sidecar is born with it -- followed by the 10
+        # seed rows, user rulings 2026-12-24/25)
         self.assertEqual(ops, ["vambrace / equip"]
-                         + ["intention / put"] * 9
+                         + ["intention / put"] * 10
                          + ["chain / put", "ruling / put / full"])
 
 

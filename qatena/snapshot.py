@@ -40,7 +40,7 @@ from .verbs import (_bare, _history_uuid_ordinal,
                     _main_uuid_ordinal, _open_item_state_ordinal,
                     _op_id, _op_token, _register_write_id,
                     _ruling_state_ordinal, _vambrace_op_row,
-                    next_history_id, seed_backbone_intentions)
+                    next_history_id, seed_intentions)
 
 ALLOWED_FORMATS = autoexport.ALLOWED_FORMATS
 
@@ -807,8 +807,8 @@ def import_mythos(vambrace_path, key, payload, source_path, saga=None):
             # flip), riding the birth write (the ranks continue from
             # the birth event)
             schema.guarantee_seeds(conn)
-            seed_backbone_intentions(conn, write_id, db.now_ns(),
-                                     rank_offset=1)
+            seed_intentions(conn, write_id, db.now_ns(),
+                            rank_offset=1)
             conn.execute("COMMIT")
         except BaseException:
             try:

@@ -329,17 +329,18 @@ class ComputeMythos(Base):
             conn.close()
         self.assertEqual(list(p), ["exported_at", "key", "spaces"])
         self.assertNotIn("saga", p)
-        # a fresh equip ships the backbone seed (user ruling
-        # 2026-12-24): the intentions space carries the 9 seeded
-        # terms (each no_autolink=1); the other five spaces are empty
-        # (the birth write is a timeline entry, not a space row)
+        # a fresh equip ships the seed set (user rulings 2026-12-24/25):
+        # the intentions space carries the 10 seeded rows (the 9
+        # backbone terms + the pen, each no_autolink=1); the other five
+        # spaces are empty (the birth write is a timeline entry, not a
+        # space row)
         for s in snapshot.SPACES:
             if s == "intentions":
                 continue
             self.assertEqual(p["spaces"][s], [])
         its = p["spaces"]["intentions"]
         self.assertEqual(sorted(it["name"] for it in its),
-                         sorted(verbs.BACKBONE_INTENTIONS))
+                         sorted(verbs.SEED_INTENTIONS))
         self.assertTrue(all(it["no_autolink"] == 1 for it in its))
 
 

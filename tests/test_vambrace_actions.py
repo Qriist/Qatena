@@ -327,11 +327,11 @@ class Saga(Base):
         rows = self.rev_rows(key)
         birth = rows[0]
         self.assertEqual((birth[0], birth[2]), (key, "vambrace / equip"))
-        # the equip write carries the birth event + the 9 backbone
-        # seeds (user ruling 2026-12-24); the saga set is its own write
-        self.assertEqual(len(rows), 11)
-        self.assertTrue(all(r[2] == "intention / put" for r in rows[1:10]))
-        self.assertEqual(rows[10], (key, payload["write_id"],
+        # the equip write carries the birth event + the 10 seed rows
+        # (user rulings 2026-12-24/25); the saga set is its own write
+        self.assertEqual(len(rows), 12)
+        self.assertTrue(all(r[2] == "intention / put" for r in rows[1:11]))
+        self.assertEqual(rows[11], (key, payload["write_id"],
                                     "vambrace / saga"))
         self.assertEqual(self.db_refs(key, payload["write_id"]), [key])
 
@@ -363,10 +363,10 @@ class Saga(Base):
         # identity rows (the payloads ride in historical_vambrace_ops)
         self.assertEqual((rows[0][0], rows[0][2]), (key, "vambrace / equip"))
         self.assertEqual((rows[1][0], rows[1][2]), (key, "vambrace / saga"))
-        # the 9 backbone seeds ride the equip write too (user ruling
-        # 2026-12-24)
+        # the 10 seed rows ride the equip write too (user rulings
+        # 2026-12-24/25)
         self.assertTrue(all(r[2] == "intention / put" for r in rows[2:]))
-        self.assertEqual(len(rows), 11)
+        self.assertEqual(len(rows), 12)
         bare = self.make()
         payload, is_error = self.call({"action": "saga", "vambrace": bare})
         self.assertFalse(is_error)
@@ -384,9 +384,9 @@ class Saga(Base):
         self.assertEqual(self.db_log_count(key), 1)
         rows = self.rev_rows(key)
         self.assertEqual((rows[1][0], rows[1][2]), (key, "vambrace / saga"))
-        # the equip write: birth + the equip-time saga + the 9 backbone
-        # seeds (user ruling 2026-12-24)
-        self.assertEqual(len(rows), 11)
+        # the equip write: birth + the equip-time saga + the 10 seed
+        # rows (user rulings 2026-12-24/25)
+        self.assertEqual(len(rows), 12)
         self.assertEqual(self.db_refs(key, payload["write_id"]), [])
 
     def test_self_is_excluded_from_the_conflict_check(self):
@@ -491,12 +491,12 @@ class Saga(Base):
         # identity rows (the payloads ride in historical_vambrace_ops)
         self.assertEqual((rows[0][0], rows[0][2]), (key, "vambrace / equip"))
         self.assertEqual((rows[1][0], rows[1][2]), (key, "vambrace / saga"))
-        # the equip write carries the 9 backbone seeds too (user
-        # ruling 2026-12-24); the set is its own write
-        self.assertTrue(all(r[2] == "intention / put" for r in rows[2:11]))
-        self.assertEqual(len(rows), 12)
+        # the equip write carries the 10 seed rows too (user rulings
+        # 2026-12-24/25); the set is its own write
+        self.assertTrue(all(r[2] == "intention / put" for r in rows[2:12]))
+        self.assertEqual(len(rows), 13)
         self.assertEqual(
-            rows[11], (key, payload["write_id"], "vambrace / saga"))
+            rows[12], (key, payload["write_id"], "vambrace / saga"))
 
     def test_unknown_key_is_not_found(self):
         payload, is_error = self.call(
@@ -593,15 +593,15 @@ class VambraceOpFamilyRows(Base):
                             "label": "Alpha"})
         self.assertFalse(e1, repr(p1))
         self.assertEqual(self.fam_rows(key), before + [(None, "Alpha")])
-        # the equip write: birth + the 9 backbone seeds (user ruling
-        # 2026-12-24) = 10 rows; the Alpha set adds its own
-        self.assertEqual(len(self.rev_rows(key)), 11)
+        # the equip write: birth + the 10 seed rows (user rulings
+        # 2026-12-24/25) = 11 rows; the Alpha set adds its own
+        self.assertEqual(len(self.rev_rows(key)), 12)
         p2, e2 = self.call({"action": "saga", "vambrace": key,
                             "label": "Beta"})
         self.assertFalse(e2, repr(p2))
         self.assertEqual(self.fam_rows(key),
                          before + [(None, "Alpha"), (None, "Beta")])
-        self.assertEqual(len(self.rev_rows(key)), 12)
+        self.assertEqual(len(self.rev_rows(key)), 13)
         # set-identical: zero-event write -- no new family row, no new
         # history row
         p3, e3 = self.call({"action": "saga", "vambrace": key,
@@ -609,7 +609,7 @@ class VambraceOpFamilyRows(Base):
         self.assertFalse(e3, repr(p3))
         self.assertEqual(self.fam_rows(key),
                          before + [(None, "Alpha"), (None, "Beta")])
-        self.assertEqual(len(self.rev_rows(key)), 12)
+        self.assertEqual(len(self.rev_rows(key)), 13)
 
     def test_acquire_family_row_carries_the_source_key(self):
         src = self.make()
@@ -637,9 +637,9 @@ class VambraceOpFamilyRows(Base):
         # historical_chains, NOT historical_vambrace_ops
         self.assertEqual(self.fam_rows(key), [(key, None)])
         rows = self.rev_rows(key)
-        # the equip write: birth + the 9 backbone seeds (user ruling
-        # 2026-12-24); then the chain_put's identity row
-        self.assertEqual((rows[10][0], rows[10][2]), (cid, "chain / put"))
+        # the equip write: birth + the 10 seed rows (user rulings
+        # 2026-12-24/25); then the chain_put's identity row
+        self.assertEqual((rows[11][0], rows[11][2]), (cid, "chain / put"))
 
 
 class AutoexportMinting(Base):
@@ -924,6 +924,95 @@ class EquipSaga(Base):
             self.assertEqual(payload["error"]["code"], "validation_failed",
                              repr(bad))
         self.assertEqual(self.db_files(), before)      # no file litter
+
+
+class SeededPenRescue(Base):
+    """The pen joins the seed set (user ruling 2026-12-25): the rescue
+    mechanics are UNTOUCHED -- the seeded pen is REUSED on a rescue (no
+    birth row; the birth branch fires only on a REMINT, the pen having
+    been deleted). The two path pins."""
+
+    def _pen_id(self, key):
+        conn = db.connect(self.live_path(key))
+        try:
+            return conn.execute(
+                "SELECT u.uuid AS pid FROM intentions i "
+                "JOIN uuids u ON u.uuid_ordinal = i.intention_uuid_ordinal "
+                "WHERE i.intention_name = 'Orphaned Rulings'"
+            ).fetchone()["pid"]
+        finally:
+            conn.close()
+
+    def _write_ops(self, key, write_id):
+        side = os.path.join(self.armory, key + ".history.db")
+        conn = db.connect(side)
+        try:
+            return [r[0] for r in conn.execute(
+                "SELECT o.op_class || ' / ' || o.op_action || "
+                "CASE WHEN o.op_qualifier <> '' "
+                "THEN ' / ' || o.op_qualifier ELSE '' END "
+                "FROM history h "
+                "JOIN historical_ops o ON o.op_id = h.op_id "
+                "JOIN historical_uuids u "
+                "ON u.uuid_ordinal = h.write_uuid_ordinal "
+                "WHERE u.uuid = ? ORDER BY h.history_ordinal",
+                (write_id,))]
+        finally:
+            conn.close()
+
+    def test_rescue_reuses_the_seeded_pen(self):
+        key = self.make()
+        cid = self.routed_write(key, "chain_put", name="Host")["chain_id"]
+        rid = self.routed_write(
+            key, "ruling", action="put", name="Rule", parents=[cid]
+        )["ruling_id"]
+        pen = self._pen_id(key)  # seeded at equip
+        res = self.routed_write(
+            key, "ruling", action="detach", ruling_id=rid, parents=[cid])
+        self.assertEqual(res["parents"], [pen])
+        self.assertEqual(res.get("orphaned"), "Orphaned Rulings")
+        # the rescue write: the PREEMPTIVE put + the detach -- NO pen
+        # birth row (the seeded pen is reused); both rows' subject is
+        # the ruling
+        self.assertEqual(sorted(self.db_refs(key, res["write_id"])),
+                         sorted([rid, rid]))
+        self.assertEqual(
+            self._write_ops(key, res["write_id"]),
+            ["ruling / put / parent", "ruling / detach / simple"])
+        # no duplicate pen row
+        conn = db.connect(self.live_path(key))
+        try:
+            cnt = conn.execute(
+                "SELECT COUNT(*) c FROM intentions "
+                "WHERE intention_name = 'Orphaned Rulings'"
+            ).fetchone()["c"]
+        finally:
+            conn.close()
+        self.assertEqual(cnt, 1)
+
+    def test_rescue_remints_a_deleted_pen(self):
+        key = self.make()
+        cid = self.routed_write(key, "chain_put", name="Host")["chain_id"]
+        rid = self.routed_write(
+            key, "ruling", action="put", name="Rule", parents=[cid]
+        )["ruling_id"]
+        # delete the empty pen (an empty pen stays deletable -- the
+        # rescue mechanics untouched: the birth branch fires on a remint)
+        self.routed_write(key, "intention", action="delete",
+                          name="Orphaned Rulings")
+        res = self.routed_write(
+            key, "ruling", action="detach", ruling_id=rid, parents=[cid])
+        self.assertEqual(res.get("orphaned"), "Orphaned Rulings")
+        # the rescue write: the pen's BIRTH (intention / put -- a fresh
+        # mint, its own event identity) + the preemptive put + the
+        # detach -- THREE rows, the birth leading (a reference is never
+        # emitted before its referent exists)
+        self.assertEqual(
+            self._write_ops(key, res["write_id"]),
+            ["intention / put", "ruling / put / parent",
+             "ruling / detach / simple"])
+        # the reminted pen holds the ruling
+        self.assertEqual(self._pen_id(key) is not None, True)
 
 
 class MetaSchema(Base):
@@ -1626,15 +1715,15 @@ class Acquire(Base):
             self.assertNotEqual(key2, key, fmt)
             p1 = self.parse(file1, fmt)
             # the import counts are the seeded content, read from the
-            # file -- the source vambrace carries the backbone seed too
-            # (user ruling 2026-12-24), so intentions = 1 + the 9
-            # backbone terms
+            # file -- the source vambrace carries the seed set too
+            # (user rulings 2026-12-24/25), so intentions = 1 + the 10
+            # seeded terms
             self.assertEqual(
                 p["imported"],
                 {s: len(p1["spaces"][s]) for s in snapshot.SPACES}, fmt)
             for s in ("chains", "blades", "reblades", "intentions",
                       "open_items", "rulings"):
-                exp = (1 + len(verbs.BACKBONE_INTENTIONS)
+                exp = (1 + len(verbs.SEED_INTENTIONS)
                        if s == "intentions" else 1)
                 self.assertEqual(p["imported"][s], exp, fmt)
             self.assertRegex(p["write_id"], UUID7_RE, fmt)  # the birth write
@@ -1857,8 +1946,8 @@ class Acquire(Base):
         try:
             # no imported timeline: the acquire birth write is the
             # birth event under the new key + its 1:1 history_refs
-            # mirror + the 9 backbone seeds riding the same write
-            # (user ruling 2026-12-24; the source's timeline is not
+            # mirror + the 10 seed rows riding the same write (user
+            # rulings 2026-12-24/25; the source's timeline is not
             # imported)
             refs = [(r["history_ordinal"], r["write_rank_ordinal"],
                      r["subject_uuid"])
@@ -1868,13 +1957,13 @@ class Acquire(Base):
                         "JOIN uuids s ON s.uuid_ordinal = "
                         "r.subject_uuid_ordinal")]
             self.assertEqual(refs[0], (1, 1, key2))
-            self.assertEqual([r[1] for r in refs[1:]], list(range(2, 11)))
-            self.assertEqual(len(refs), 10)
+            self.assertEqual([r[1] for r in refs[1:]], list(range(2, 12)))
+            self.assertEqual(len(refs), 11)
             self.assertEqual(
                 [r["write_id"] for r in conn.execute(
                     "SELECT u.uuid AS write_id FROM history_refs r "
                     "JOIN uuids u ON u.uuid_ordinal = r.write_uuid_ordinal")],
-                [p["write_id"]] * 10)
+                [p["write_id"]] * 11)
         finally:
             conn.close()
         # the birth frame rides the import tx: the sidecar's birth
@@ -1907,13 +1996,13 @@ class Acquire(Base):
                 [(r["history_ordinal"], r["write_rank_ordinal"], r["op"],
                   r["subject_uuid"]) for r in rev][0],
                 (1, 1, "vambrace / acquire", key2))
-            # the 9 backbone seeds ride the acquire write (user ruling
-            # 2026-12-24): ranks continue 2..10, op intention / put
+            # the 10 seed rows ride the acquire write (user rulings
+            # 2026-12-24/25): ranks continue 2..11, op intention / put
             self.assertEqual([r["write_rank_ordinal"] for r in rev[1:]],
-                             list(range(2, 11)))
+                             list(range(2, 12)))
             self.assertTrue(all(r["op"] == "intention / put"
                                 for r in rev[1:]))
-            self.assertEqual(len(rev), 10)
+            self.assertEqual(len(rev), 11)
             self.assertEqual(rev[0]["write_id"], p["write_id"])
             gen2 = sconn.execute(
                 "SELECT kind, detail, history_ordinal FROM genesis").fetchall()
@@ -1960,7 +2049,7 @@ class Acquire(Base):
         finally:
             conn.close()
         self.assertEqual(sorted(r["intention_name"] for r in its),
-                         sorted(verbs.BACKBONE_INTENTIONS))
+                         sorted(verbs.SEED_INTENTIONS))
         self.assertTrue(all(r["no_autolink"] == 1 for r in its))
 
     def test_seed_guarantee_flips_an_unflagged_collision(self):
@@ -1975,11 +2064,11 @@ class Acquire(Base):
             conn.execute("BEGIN IMMEDIATE")
             conn.execute(
                 "UPDATE intentions SET no_autolink = 0 "
-                "WHERE intention_name = '[Qatena] Characters'")
+                "WHERE intention_name = 'Characters'")
             src_chars = conn.execute(
                 "SELECT u.uuid AS uid FROM intentions i JOIN uuids u "
                 "ON u.uuid_ordinal = i.intention_uuid_ordinal "
-                "WHERE i.intention_name = '[Qatena] Characters'"
+                "WHERE i.intention_name = 'Characters'"
             ).fetchone()["uid"]
             conn.execute("COMMIT")
         finally:
@@ -1994,7 +2083,7 @@ class Acquire(Base):
                 "SELECT u.uuid AS uid, i.no_autolink AS nal FROM intentions"
                 " i JOIN uuids u ON u.uuid_ordinal ="
                 " i.intention_uuid_ordinal"
-                " WHERE i.intention_name = '[Qatena] Characters'").fetchone()
+                " WHERE i.intention_name = 'Characters'").fetchone()
             cnt = conn.execute("SELECT COUNT(*) c FROM intentions"
                                ).fetchone()["c"]
             flagged = conn.execute(
@@ -2005,9 +2094,9 @@ class Acquire(Base):
         # the collision row: uuid preserved verbatim, flag flipped
         self.assertEqual(row["uid"], src_chars)
         self.assertEqual(row["nal"], 1)
-        # all 9 backbone names present, all flagged, no duplicates
-        self.assertEqual(cnt, 9)
-        self.assertEqual(flagged, 9)
+        # all 10 seeded names present, all flagged, no duplicates
+        self.assertEqual(cnt, 10)
+        self.assertEqual(flagged, 10)
         # the acquired write: the birth event + the ONE flip (the other
         # 8 seeds are present-and-flagged in the source: no-ops -- the
         # 9-create case rides a backbone-less mythos, pinned by
