@@ -383,7 +383,7 @@ class HostRulingsSchema(unittest.TestCase):
                 self.assertEqual(entry["name"]["type"], "string")
                 self.assertEqual(entry["name"]["minLength"], 1)
                 self.assertEqual(entry["state"]["enum"],
-                                 ["active", "retracted", "corrected", "final"])
+                                 ["active", "corrected", "deferred", "final", "obsolete", "proposed", "rejected", "retracted", "superseded"])
                 self.assertEqual(entry["body"]["type"], "string")
 
     def test_no_other_tool_declares_rulings(self):

@@ -8,6 +8,51 @@ Column definitions, constraints, comments, and seed values are verbatim from
 the spec (modulo the idempotency keywords).
 """
 
+# The seeded register vocabularies -- the SINGLE source for both the seed
+# statements below and the acquire seed-guarantee pass (guarantee_seeds):
+# the two can never drift. Sorted housekeeping order (the order is the
+# assignment mechanism only -- standing rule 2026-12-24: the ordinals are
+# INTERNAL, nothing cares about the sort; sortedness exists for
+# findability). Ordinal-free seeds: the rowid auto-assigns dense in
+# statement order; INSERT OR IGNORE dedupes on the UNIQUE value.
+SEED_REBLADE_KINDS = ("conflict", "depends-on", "name-ref", "part-of",
+                      "ruled-at", "see", "source", "supersedes")
+SEED_OPEN_ITEM_STATES = ("open", "resolved", "shelved")
+SEED_RULING_STATES = ("active", "corrected", "deferred", "final", "obsolete",
+                      "proposed", "rejected", "retracted", "superseded")
+
+
+def _seed_stmt(table, col, values):
+    """The ordinal-free seed statement for a register (the statement
+    shape the seed constants produce)."""
+    return (f"INSERT OR IGNORE INTO {table} ({col}) VALUES "
+            + ", ".join(f"('{v}')" for v in values))
+
+
+def guarantee_seeds(conn):
+    """The register phase of the seed-guarantee pass (user ruling
+    2026-12-24): INSERT OR IGNORE each seed value into the live register
+    AND its sidecar twin -- idempotent (lands nothing when present),
+    catching vocabulary drift on the import path (an older mythos
+    carrying a subset of the current seed set; the bootstrap seeding
+    stays as-is -- this is the belt-and-braces on top). The op vocabulary
+    is EXCLUDED -- history is not transported, nothing to guarantee.
+    Call inside the import's spanning tx (hist attached)."""
+    for table, col, values in (
+            ("ruling_states", "ruling_state", SEED_RULING_STATES),
+            ("reblade_kinds", "reblade_kind", SEED_REBLADE_KINDS),
+            ("open_item_states", "open_item_state", SEED_OPEN_ITEM_STATES),
+            ("hist.historical_ruling_states", "ruling_state",
+             SEED_RULING_STATES),
+            ("hist.historical_reblade_kinds", "reblade_kind",
+             SEED_REBLADE_KINDS),
+            ("hist.historical_open_item_states", "open_item_state",
+             SEED_OPEN_ITEM_STATES)):
+        for v in values:
+            conn.execute(f"INSERT OR IGNORE INTO {table} ({col}) VALUES (?)",
+                         (v,))
+
+
 STATEMENTS = [
     # chain_uuid_ordinal (walk 2 pass C, user rulings 2026-12-19):
     # the entity PK is the uuid registry's ORDINAL (FK onto `uuids`;
@@ -105,16 +150,7 @@ STATEMENTS = [
                                              -- reblades now references the
                                              -- ORDINAL, not the value)
 )""",
-    # ordinal-free seed (standing rule 2026-12-24: NEVER hard-code a
-    # seeded ordinal): the ordinals are INTERNAL -- nothing cares about
-    # the ordinal or the sort (every consumer resolves value->ordinal);
-    # the rowid auto-assigns densely in statement order, and the
-    # statements here are SORTED as a housekeeping convention
-    # (find/edit seeded values); INSERT OR IGNORE dedupes on the
-    # UNIQUE value.
-    """INSERT OR IGNORE INTO reblade_kinds (reblade_kind) VALUES
-  ('conflict'), ('depends-on'), ('name-ref'), ('part-of'), ('ruled-at'),
-  ('see'), ('source'), ('supersedes')""",
+    _seed_stmt("reblade_kinds", "reblade_kind", SEED_REBLADE_KINDS),
     """CREATE TABLE IF NOT EXISTS reblades (
   src_uuid_ordinal INTEGER NOT NULL REFERENCES uuids(uuid_ordinal),
                                              -- endpoint, validated server-side
@@ -236,11 +272,7 @@ JOIN uuids s ON s.uuid_ordinal = r.subject_uuid_ordinal""",
                                              -- rowid alias -- new values auto-assign max+1)
   open_item_state TEXT NOT NULL UNIQUE
 )""",
-    # ordinal-free seed (standing rule 2026-12-24): the ordinals are
-    # INTERNAL -- nothing cares about the ordinal or the sort (every
-    # consumer resolves value->ordinal); the rowid auto-assigns densely
-    # in statement order, sorted here as a housekeeping convention
-    "INSERT OR IGNORE INTO open_item_states (open_item_state) VALUES ('open'), ('resolved'), ('shelved')",
+    _seed_stmt("open_item_states", "open_item_state", SEED_OPEN_ITEM_STATES),
     # open_item_uuid_ordinal (walk 2 pass A, user rulings 2026-12-19):
     # the entity PK is the uuid registry's ORDINAL (FK onto `uuids`;
     # lockstep registration at mint). The views + render boundaries
@@ -282,11 +314,7 @@ JOIN uuids u ON u.uuid_ordinal = o.open_item_uuid_ordinal""",
                                              -- rowid alias -- new values auto-assign max+1)
   ruling_state TEXT NOT NULL UNIQUE
 )""",
-    # ordinal-free seed (standing rule 2026-12-24): the ordinals are
-    # INTERNAL -- nothing cares about the ordinal or the sort (every
-    # consumer resolves value->ordinal); the rowid auto-assigns densely
-    # in statement order, sorted here as a housekeeping convention
-    "INSERT OR IGNORE INTO ruling_states (ruling_state) VALUES ('active'), ('corrected'), ('final'), ('retracted')",
+    _seed_stmt("ruling_states", "ruling_state", SEED_RULING_STATES),
     # ruling_uuid_ordinal (walk 2 pass E, user rulings 2026-12-19):
     # the entity PK is the uuid registry's ORDINAL (FK onto `uuids`;
     # lockstep registration at mint). The ruling_order references
@@ -760,13 +788,8 @@ LEFT JOIN historical_uuids e ON e.uuid_ordinal = f.extra_uuid_ordinal""",
     open_item_state_ordinal INTEGER PRIMARY KEY,
     open_item_state TEXT NOT NULL UNIQUE
 )""",
-    # ordinal-free seed (standing rule 2026-12-24): the ordinals are
-    # INTERNAL -- nothing cares about the ordinal or the sort (every
-    # consumer resolves value->ordinal); the same seed values as the
-    # live register (each db self-contained), sorted as a housekeeping
-    # convention
-    """INSERT OR IGNORE INTO historical_open_item_states (open_item_state) VALUES
-  ('open'), ('resolved'), ('shelved')""",
+    _seed_stmt("historical_open_item_states", "open_item_state",
+               SEED_OPEN_ITEM_STATES),
     # the open-items family table (Phase 2 visit 2, ruled 2026-12-05):
     # the COMPLETE POST-PUT image of the open_items row an open_item
     # put claims -- the wide SNAPSHOT shape (the historical_blade_order
@@ -1065,14 +1088,8 @@ JOIN historical_uuids g ON g.uuid_ordinal = f.blade_uuid_ordinal""",
     reblade_kind_ordinal INTEGER PRIMARY KEY,
     reblade_kind  TEXT NOT NULL UNIQUE
 )""",
-    # ordinal-free seed (standing rule 2026-12-24): the ordinals are
-    # INTERNAL -- nothing cares about the ordinal or the sort (every
-    # consumer resolves value->ordinal); the same seed values as the
-    # live register (each db self-contained), sorted as a housekeeping
-    # convention
-    """INSERT OR IGNORE INTO historical_reblade_kinds (reblade_kind) VALUES
-  ('conflict'), ('depends-on'), ('name-ref'), ('part-of'), ('ruled-at'),
-  ('see'), ('source'), ('supersedes')""",
+    _seed_stmt("historical_reblade_kinds", "reblade_kind",
+               SEED_REBLADE_KINDS),
     # The freeform register (content-normalization walk 1, pass 1, ruled
     # 2026-12-19): ONE register for everything the user passes (names +
     # bodies + notes + quantities) -- the history db is append-only and
@@ -1170,13 +1187,8 @@ JOIN historical_uuids dd ON dd.uuid_ordinal = f.dst_uuid_ordinal""",
     ruling_state_ordinal INTEGER PRIMARY KEY,
     ruling_state TEXT NOT NULL UNIQUE
 )""",
-    # ordinal-free seed (standing rule 2026-12-24): the ordinals are
-    # INTERNAL -- nothing cares about the ordinal or the sort (every
-    # consumer resolves value->ordinal); the same seed values as the
-    # live register (each db self-contained), sorted as a housekeeping
-    # convention
-    """INSERT OR IGNORE INTO historical_ruling_states (ruling_state) VALUES
-  ('active'), ('corrected'), ('final'), ('retracted')""",
+    _seed_stmt("historical_ruling_states", "ruling_state",
+               SEED_RULING_STATES),
     # Phase 2 visit 7 (the ruling family, ruled 2026-12-18): the WIDE
     # SNAPSHOT (the open_item precedent) of a ruling's content surface
     # -- ruling_name / state / ruling_body, the COMPLETE POST-PUT image

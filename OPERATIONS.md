@@ -675,7 +675,7 @@ is never modified (no `updated` bump) — parentage is not content.
 
 Removes the listed parents WITHOUT destroying the ruling. If the detach would leave the
 ruling with zero live parents, the ORPHAN RESCUE fires in the same transaction: the
-ruling is landed under the server-constant holding intention `Orphaned Qatena Rulings`
+ruling is landed under the server-constant holding intention `Orphaned Rulings`
 before anything is popped — the ruling is never parentless at any point. (The pen is
 born on the first-ever orphanage; an empty pen stays deletable and is re-minted on the
 next orphanage.)

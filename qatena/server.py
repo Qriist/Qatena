@@ -29,6 +29,7 @@ from .verbs import (
     canon_args,
     execute,
     next_history_id,
+    seed_intentions,
 )
 
 # The 22 tools: 19 from SPEC.md 3.1-3.19 (same JSON, no rewording) + the
@@ -94,9 +95,14 @@ TOOLS = [
                                 "type": "string",
                                 "enum": [
                                     "active",
-                                    "retracted",
                                     "corrected",
-                                    "final"
+                                    "deferred",
+                                    "final",
+                                    "obsolete",
+                                    "proposed",
+                                    "rejected",
+                                    "retracted",
+                                    "superseded"
                                 ],
                                 "description": "Ruling state; default active on a fresh mint; validated against the ruling_states register."
                             },
@@ -283,9 +289,14 @@ TOOLS = [
                                 "type": "string",
                                 "enum": [
                                     "active",
-                                    "retracted",
                                     "corrected",
-                                    "final"
+                                    "deferred",
+                                    "final",
+                                    "obsolete",
+                                    "proposed",
+                                    "rejected",
+                                    "retracted",
+                                    "superseded"
                                 ],
                                 "description": "Ruling state; default active on a fresh mint; validated against the ruling_states register."
                             },
@@ -475,9 +486,14 @@ TOOLS = [
                                                 "type": "string",
                                                 "enum": [
                                                     "active",
-                                                    "retracted",
                                                     "corrected",
-                                                    "final"
+                                                    "deferred",
+                                                    "final",
+                                                    "obsolete",
+                                                    "proposed",
+                                                    "rejected",
+                                                    "retracted",
+                                                    "superseded"
                                                 ],
                                                 "description": "Ruling state; default active on a fresh mint; validated against the ruling_states register."
                                             },
@@ -610,9 +626,14 @@ TOOLS = [
                                                 "type": "string",
                                                 "enum": [
                                                     "active",
-                                                    "retracted",
                                                     "corrected",
-                                                    "final"
+                                                    "deferred",
+                                                    "final",
+                                                    "obsolete",
+                                                    "proposed",
+                                                    "rejected",
+                                                    "retracted",
+                                                    "superseded"
                                                 ],
                                                 "description": "Ruling state; default active on a fresh mint; validated against the ruling_states register."
                                             },
@@ -939,9 +960,14 @@ TOOLS = [
                                 "type": "string",
                                 "enum": [
                                     "active",
-                                    "retracted",
                                     "corrected",
-                                    "final"
+                                    "deferred",
+                                    "final",
+                                    "obsolete",
+                                    "proposed",
+                                    "rejected",
+                                    "retracted",
+                                    "superseded"
                                 ],
                                 "description": "Ruling state; default active on a fresh mint; validated against the ruling_states register."
                             },
@@ -1039,7 +1065,7 @@ TOOLS = [
     },
     {
         "name": "ruling",
-        "description": "The write surface for the ruling space. A ruling sits under one or more parents (chains / blades / open items / intentions) via `ruled-at` edges, ordered per parent (the fourth ordering axis). Actions: put (upsert by name; parents = UUID array -- REQUIRED on a fresh mint, optional on an update (a found ruling already has a parent), deduped, each a chain / blade / open item / intention; fresh = one primary row, a row-changing update (a content column OR a gained parent) = one row, a no-op = zero rows; parent edges are disk-only and mint nothing), move (the 1:1 parentage transfer: requires EXACTLY one live parent, one history row + one admin row recording the transfer (moved-from -> moved-to); a move onto the current parent is a true no-op; the batch remove-then-add footgun is gone with the reblade closure), detach (pops the listed parents WITHOUT destroying the ruling; one history row per call + one admin row per detached parent, param order; a detach that would leave ZERO live parents is ORPHAN-RESCUED in the same transaction into the server-constant intention 'Orphaned Qatena Rulings' (the pen is born only on the first-ever orphanage; the response carries the orphaned marker); popping the pen as the SOLE live parent is REFUSED not_empty - with exactly one parent, ruling delete force1 is the verb that finishes the job), delete (default REJECTS not_empty returning ALL live parent UUIDs; force1 succeeds iff EXACTLY one live parent, minting exactly one forensic row - the sole death gate). Rulings are never autolink targets, and kind 'ruled-at' is protected on the public reblade surface (reblade_put / reblade_delete with it are rejected protected_kind and deflected). A parent that ends a verb empty contributes no ordering rows. Returns the ruling record, its post-verb live parents, and the minted write id.",
+        "description": "The write surface for the ruling space. A ruling sits under one or more parents (chains / blades / open items / intentions) via `ruled-at` edges, ordered per parent (the fourth ordering axis). Actions: put (upsert by name; parents = UUID array -- REQUIRED on a fresh mint, optional on an update (a found ruling already has a parent), deduped, each a chain / blade / open item / intention; fresh = one primary row, a row-changing update (a content column OR a gained parent) = one row, a no-op = zero rows; parent edges are disk-only and mint nothing), move (the 1:1 parentage transfer: requires EXACTLY one live parent, one history row + one admin row recording the transfer (moved-from -> moved-to); a move onto the current parent is a true no-op; the batch remove-then-add footgun is gone with the reblade closure), detach (pops the listed parents WITHOUT destroying the ruling; one history row per call + one admin row per detached parent, param order; a detach that would leave ZERO live parents is ORPHAN-RESCUED in the same transaction into the server-constant intention 'Orphaned Rulings' (the pen is born only on the first-ever orphanage; the response carries the orphaned marker); popping the pen as the SOLE live parent is REFUSED not_empty - with exactly one parent, ruling delete force1 is the verb that finishes the job), delete (default REJECTS not_empty returning ALL live parent UUIDs; force1 succeeds iff EXACTLY one live parent, minting exactly one forensic row - the sole death gate). Rulings are never autolink targets, and kind 'ruled-at' is protected on the public reblade surface (reblade_put / reblade_delete with it are rejected protected_kind and deflected). A parent that ends a verb empty contributes no ordering rows. Returns the ruling record, its post-verb live parents, and the minted write id.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -1071,9 +1097,14 @@ TOOLS = [
                     "type": "string",
                     "enum": [
                         "active",
-                        "retracted",
                         "corrected",
-                        "final"
+                        "deferred",
+                        "final",
+                        "obsolete",
+                        "proposed",
+                        "rejected",
+                        "retracted",
+                        "superseded"
                     ],
                     "description": "put only: presence-masked; default active on mint; validated against the ruling_states register (a plain value - no transition logic)."
                 },
@@ -1771,6 +1802,13 @@ def _call_equip(armory_dir, arguments):
             conn.execute(
                 "INSERT INTO hist.genesis (kind, detail, history_ordinal, "
                 "created) VALUES ('equip', NULL, ?, ?)", (first, now))
+            # the backbone seed (user ruling 2026-12-24; the pen is NOT
+            # a seed, user ruling 2026-12-25): each term via the normal
+            # put path (all absent on a fresh vambrace: all create),
+            # riding this write -- the ranks continue from the birth
+            # frame
+            seed_intentions(conn, write_id, now,
+                            rank_offset=len(events))
             conn.execute("COMMIT")
         except BaseException:
             try:

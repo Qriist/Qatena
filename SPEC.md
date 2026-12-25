@@ -479,7 +479,7 @@ CREATE TABLE ruling_states (
                                              -- max+1)
   ruling_state TEXT NOT NULL UNIQUE
 );
-INSERT INTO ruling_states (ruling_state_ordinal, ruling_state) VALUES (1, 'active'), (2, 'retracted'), (3, 'corrected'), (4, 'final');
+INSERT OR IGNORE INTO ruling_states (ruling_state) VALUES ('active'), ('corrected'), ('deferred'), ('final'), ('obsolete'), ('proposed'), ('rejected'), ('retracted'), ('superseded');
 
 CREATE TABLE rulings (
   ruling_uuid_ordinal INTEGER PRIMARY KEY REFERENCES uuids(uuid_ordinal),
@@ -620,7 +620,7 @@ sequence (COMPLETE).** The ruling STATE leg indexed after the open_item leg:
 `ruling_state` (the naming pass already disambiguated it — no rename). The
 self-contained-lookup pattern extends: the sidecar gains its OWN register
 `historical_ruling_states` (ordinal PK + value, seeded directly at bootstrap with
-the same 4 seeds / ordinals — 1 active / 2 retracted / 3 corrected / 4 final;
+the same 9 seeds, ordinal-free and sorted (active / corrected / deferred / final / obsolete / proposed / rejected / retracted / superseded);
 §3.17), and the family snapshot `historical_rulings`' state slot becomes
 `ruling_state_ordinal` (FK -> the sidecar register — the family carries the
 ordinal, mirroring the live table).
@@ -886,7 +886,7 @@ following the primary row (§3.17, §3.22) — the host→ruling edge + the host
           "type": "object",
           "properties": {
             "name": { "type": "string", "minLength": 1, "description": "Ruling name (creation key; upsert key for existing rulings)." },
-            "state": { "type": "string", "enum": ["active", "retracted", "corrected", "final"], "description": "Ruling state; default active on a fresh mint; validated against the ruling_states register." },
+            "state": { "type": "string", "enum": ["active", "corrected", "deferred", "final", "obsolete", "proposed", "rejected", "retracted", "superseded"], "description": "Ruling state; default active on a fresh mint; validated against the ruling_states register." },
             "body": { "type": "string", "description": "Ruling body." }
           },
           "required": ["name"]
@@ -1015,7 +1015,7 @@ An optional `rulings` array rides the insert as on `chain_put` (§3.1, §3.22).
           "type": "object",
           "properties": {
             "name": { "type": "string", "minLength": 1, "description": "Ruling name (creation key; upsert key for existing rulings)." },
-            "state": { "type": "string", "enum": ["active", "retracted", "corrected", "final"], "description": "Ruling state; default active on a fresh mint; validated against the ruling_states register." },
+            "state": { "type": "string", "enum": ["active", "corrected", "deferred", "final", "obsolete", "proposed", "rejected", "retracted", "superseded"], "description": "Ruling state; default active on a fresh mint; validated against the ruling_states register." },
             "body": { "type": "string", "description": "Ruling body." }
           },
           "required": ["name"]
@@ -1985,7 +1985,7 @@ CREATE TABLE IF NOT EXISTS historical_ruling_states (
   ruling_state_ordinal INTEGER PRIMARY KEY,
   ruling_state TEXT NOT NULL UNIQUE
 );
-INSERT INTO historical_ruling_states (ruling_state_ordinal, ruling_state) VALUES (1, 'active'), (2, 'retracted'), (3, 'corrected'), (4, 'final');
+INSERT OR IGNORE INTO historical_ruling_states (ruling_state) VALUES ('active'), ('corrected'), ('deferred'), ('final'), ('obsolete'), ('proposed'), ('rejected'), ('retracted'), ('superseded');
 
 CREATE TABLE IF NOT EXISTS historical_rulings (
   history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
@@ -2456,13 +2456,22 @@ condensation):
   (ruled 2026-12-05): both rows are SPUN OUT — the value slots carry the
   spin-out stamp and the payload rides 1:1 in `historical_vambrace_ops`
   (the equip row: `source_uuid` = the own key; the saga row: `saga` = the
-  value). The default stratum seeding (a server constant, each `no_autolink=1` —
-  §5 item 2) is the open follow-up; `equip` currently mints no stratum rows.
+  value). PLUS the seed set (user ruling 2026-12-24; the pen is NOT a
+  seed -- user ruling 2026-12-25): the 9 seeded intentions -- the
+  backbone terms (plain names, alphabetical, each `no_autolink=1`) --
+  each ride this write as its OWN `intention / put` event (§5 item 2 —
+  BUILT): the ranks continue after the birth/saga events; the family
+  rows ride `historical_intentions`.
 - **`acquire`** — the birth event ONLY (`op` `vambrace / acquire`) + the genesis row
   (`detail` = the source path) + the `historical_vambrace_ops` family row
   (Phase 2 visit 1: the value slots carry the spin-out stamp; `source_uuid`
   = the SOURCE vambrace's uuid — the mythos payload carries the exported
-  key). No per-entity import rows, no saga row: the
+  key). PLUS the seed-guarantee pass (user ruling 2026-12-24, same
+  spanning tx): the seeded registers are completed with INSERT OR IGNORE
+  (the op vocabulary EXCLUDED — history is not transported) and the
+  backbone intentions go through the normal put path (create-if-absent /
+  no-op-if-flagged / flip-on-collision — the uuid preserved verbatim).
+  No per-entity import rows, no saga row: the
   export already exists and the import itself is a new timeline — nothing
   changed in the acquired vambrace, so nothing is recorded beyond the birth.
   The source's own timeline is NOT imported (the mythos carries no history
@@ -3179,7 +3188,7 @@ and a `delete` claims its one forensic row — and the post-commit autoexport ch
           "type": "object",
           "properties": {
             "name": { "type": "string", "minLength": 1, "description": "Ruling name (creation key; upsert key for existing rulings)." },
-            "state": { "type": "string", "enum": ["active", "retracted", "corrected", "final"], "description": "Ruling state; default active on a fresh mint; validated against the ruling_states register." },
+            "state": { "type": "string", "enum": ["active", "corrected", "deferred", "final", "obsolete", "proposed", "rejected", "retracted", "superseded"], "description": "Ruling state; default active on a fresh mint; validated against the ruling_states register." },
             "body": { "type": "string", "description": "Ruling body." }
           },
           "required": ["name"]
@@ -3553,7 +3562,7 @@ by name, host side; the `ruling` put's `parents` are parent ENTITIES, by UUID.)
 ```json
 {
   "name": "ruling",
-  "description": "The write surface for the ruling space. A ruling sits under one or more parents (chains / blades / open items / intentions) via `ruled-at` edges, ordered per parent (the fourth ordering axis). Actions: put (upsert by name; parents = UUID array -- REQUIRED on a fresh mint, optional on an update (a found ruling already has a parent), deduped, each a chain / blade / open item / intention; fresh = one primary row, a row-changing update (a content column OR a gained parent) = one row, a no-op = zero rows; parent edges are disk-only and mint nothing), move (the 1:1 parentage transfer: requires EXACTLY one live parent, one history row + one admin row recording the transfer (moved-from -> moved-to); a move onto the current parent is a true no-op; the batch remove-then-add footgun is gone with the reblade closure), detach (pops the listed parents WITHOUT destroying the ruling; one history row per call + one admin row per detached parent, param order; a detach that would leave ZERO live parents is ORPHAN-RESCUED in the same transaction into the server-constant intention 'Orphaned Qatena Rulings' (the pen is born only on the first-ever orphanage; the response carries the orphaned marker); popping the pen as the SOLE live parent is REFUSED not_empty - with exactly one parent, ruling delete force1 is the verb that finishes the job), delete (default REJECTS not_empty returning ALL live parent UUIDs; force1 succeeds iff EXACTLY one live parent, minting exactly one forensic row - the sole death gate). Rulings are never autolink targets, and kind 'ruled-at' is protected on the public reblade surface (reblade_put / reblade_delete with it are rejected protected_kind and deflected). A parent that ends a verb empty contributes no ordering rows. Returns the ruling record, its post-verb live parents, and the minted write id.",
+  "description": "The write surface for the ruling space. A ruling sits under one or more parents (chains / blades / open items / intentions) via `ruled-at` edges, ordered per parent (the fourth ordering axis). Actions: put (upsert by name; parents = UUID array -- REQUIRED on a fresh mint, optional on an update (a found ruling already has a parent), deduped, each a chain / blade / open item / intention; fresh = one primary row, a row-changing update (a content column OR a gained parent) = one row, a no-op = zero rows; parent edges are disk-only and mint nothing), move (the 1:1 parentage transfer: requires EXACTLY one live parent, one history row + one admin row recording the transfer (moved-from -> moved-to); a move onto the current parent is a true no-op; the batch remove-then-add footgun is gone with the reblade closure), detach (pops the listed parents WITHOUT destroying the ruling; one history row per call + one admin row per detached parent, param order; a detach that would leave ZERO live parents is ORPHAN-RESCUED in the same transaction into the server-constant intention 'Orphaned Rulings' (the pen is born only on the first-ever orphanage; the response carries the orphaned marker); popping the pen as the SOLE live parent is REFUSED not_empty - with exactly one parent, ruling delete force1 is the verb that finishes the job), delete (default REJECTS not_empty returning ALL live parent UUIDs; force1 succeeds iff EXACTLY one live parent, minting exactly one forensic row - the sole death gate). Rulings are never autolink targets, and kind 'ruled-at' is protected on the public reblade surface (reblade_put / reblade_delete with it are rejected protected_kind and deflected). A parent that ends a verb empty contributes no ordering rows. Returns the ruling record, its post-verb live parents, and the minted write id.",
   "inputSchema": {
     "type": "object",
     "properties": {
@@ -3561,7 +3570,7 @@ by name, host side; the `ruling` put's `parents` are parent ENTITIES, by UUID.)
       "action": {"type": "string", "enum": ["put", "move", "detach", "delete"]},
       "ruling_id": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", "description": "Ruling uuid. Takes precedence over name."},
       "name": {"type": "string", "minLength": 1, "description": "Ruling name (the creation key on a put; addresses the ruling otherwise)."},
-      "state": {"type": "string", "enum": ["active", "retracted", "corrected", "final"], "description": "put only: presence-masked; default active on mint; validated against the ruling_states register (a plain value - no transition logic)."},
+      "state": {"type": "string", "enum": ["active", "corrected", "deferred", "final", "obsolete", "proposed", "rejected", "retracted", "superseded"], "description": "put only: presence-masked; default active on mint; validated against the ruling_states register (a plain value - no transition logic)."},
       "body": {"type": "string", "description": "put only: the ruling's body."},
       "parents": {
         "type": "array",
@@ -3580,7 +3589,7 @@ by name, host side; the `ruling` put's `parents` are parent ENTITIES, by UUID.)
 ## 5. Open items
 
 1. **UUID storage → `BLOB(16)`** — DEFERRED (ruled 2026-12-02): storage stays `TEXT(36)` until the features get properly fixed up — text verifies cleanly in a regular db viewer; binary blobs would not render well. Storage-only change; the tool surface is unaffected either way. Not a scheduled finalizing step.
-2. **Agent-authored entries — RESOLVED (2026-11-28)**: settled as the strata/context-view model. Entryless chains are the registered-name layer: reblade endpoints with globally unique names (one surface string = one referent; strata are memberships, not separate referents). Stratum intentions are seeded context views: seeding is SERVER DEFAULT behavior, not a request parameter — the original `seed` parameter (a per-vambrace list of intention names, no hard-coded set) is REMOVED (2026-11-30); `equip` will mint the backbone strata as a server constant, each with `no_autolink=1`, excluding it from the autolink alias registry entirely (the exact-mint and the candidate suggestion are both silenced). The constant-set minting is the open follow-up (the default term list is provisional until built); `equip` currently mints no stratum rows. Ad-hoc working sets are plain intentions minted lazily on first filing. Autolink stays flat and wide: an exact name match mints a name-ref reblade automatically inside blade_insert/blade_edit; candidates are returned but never linked; every non-name-ref kind requires an explicit reblade_put. Known boundary: cross-stratum homonyms (the same string carrying a different referent per stratum) are not representable under global name uniqueness; the named future option is stratum-scoped matching (recorded, not built). v1's timeline is system-minted only.
+2. **Agent-authored entries — RESOLVED (2026-11-28)**: settled as the strata/context-view model. Entryless chains are the registered-name layer: reblade endpoints with globally unique names (one surface string = one referent; strata are memberships, not separate referents). Stratum intentions are seeded context views: seeding is SERVER DEFAULT behavior, not a request parameter — the original `seed` parameter (a per-vambrace list of intention names, no hard-coded set) is REMOVED (2026-11-30); `equip` will mint the backbone strata as a server constant, each with `no_autolink=1`, excluding it from the autolink alias registry entirely (the exact-mint and the candidate suggestion are both silenced). The constant-set minting is BUILT (user rulings 2026-12-24/25): the 9 seeded terms -- Characters, Glossary, History, Locations, Notes, Organizations, Plot, Systems, Themes (plain names -- the tag was rejected: it erroneously reintroduced the Terms space the no_autolink flag replaced) -- each `no_autolink=1`, minted at equip as their OWN `intention / put` events; `acquire` guarantees them through a seed pass (the seeded registers by INSERT OR IGNORE — the op vocabulary excluded, history is not transported — and the backbone intentions via the normal put path: create-if-absent / no-op-if-flagged / flip-on-collision). The orphan pen is NOT a seed (user ruling 2026-12-25): it is born on the first-ever orphanage. Ad-hoc working sets are plain intentions minted lazily on first filing. Autolink stays flat and wide: an exact name match mints a name-ref reblade automatically inside blade_insert/blade_edit; candidates are returned but never linked; every non-name-ref kind requires an explicit reblade_put. Known boundary: cross-stratum homonyms (the same string carrying a different referent per stratum) are not representable under global name uniqueness; the named future option is stratum-scoped matching (recorded, not built). v1's timeline is system-minted only.
 3. **FTS5 for `search`** — only if LIKE-probe latency ever matters at this scale; if built, as a vambrace toggle (index tables in each `<key>.db`, maintained by the write verbs).
 4. **`terms` entity disposition** — RESOLVED: the space is dropped (DDL, autolink union, space enums, mythos eight → seven spaces — the later proper-logs build dropped `logs` from mythos: seven → six); a concept is a messy multi-fact closure the agent needs whole, or it invents from statistically likely priors, and that shape is a chain's (facet per blade, relations as reblades, `follow` traverses the closure, name-ref autolink targets the chain by name). Replacement, three layers: **chains** crystallise one idea; **intentions** are context views — seeded permanent strata (chosen per-vambrace at equip) plus ad-hoc working sets minted on first filing, the many-to-many membership with chains *being* the strata mechanism; **reblades** connect. A name with no body of its own is an **entryless chain** (`chain_put` with a name only) — registered name and reblade endpoint; the shallow registry view is `list(space="chain", filter={"intention": <stratum>})`. Matching: names are globally unique (one string = one referent), the alias union is flat and wide, exact matches mint name-refs automatically inside `blade_insert` / `blade_edit`, candidates are returned never linked, every non-name-ref kind is an explicit `reblade_put`; a cross-stratum homonym (one string, different referents) is the recorded boundary — stratum-scoped matching is the future option, not built.
 5. **Verb terminology: `furnish` → `supply`, `autoexport` → `resupply`** — DECIDED 2026-11-28, not started: the one-shot export action `furnish` and the autoexport registration surface (table + register/deregister actions) are renamed to `supply` / `resupply` across the project (tool schemas, server, docs, tests, gitignored harness).

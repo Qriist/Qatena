@@ -336,7 +336,7 @@ class RulingPut(QatenaTestCase):
     def test_state_unknown_rejected(self):
         c1 = self._chain("Alpha")
         self.expect_error("validation_failed", "ruling", action="put",
-                          name="Rule", state="proposed", parents=[c1])
+                          name="Rule", state="not_a_state", parents=[c1])
 
     def test_neither_id_nor_name_rejected(self):
         self.expect_error("validation_failed", "ruling", action="put",
@@ -1680,7 +1680,7 @@ class HostSideRulings(QatenaTestCase):
     def test_host_rulings_entry_validation(self):
         cid = self.verb("chain_put", name="Host")["chain_id"]
         self.expect_error("validation_failed", "chain_put", chain_id=cid,
-                          rulings=[{"name": "Rule", "state": "proposed"}])
+                          rulings=[{"name": "Rule", "state": "not_a_state"}])
         self.expect_error("validation_failed", "chain_put", chain_id=cid,
                           rulings=[{}])
         self.expect_error("validation_failed", "chain_put", chain_id=cid,

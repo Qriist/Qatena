@@ -424,11 +424,14 @@ def next_history_id(conn):
     ).fetchone()[0]
 
 
-def _mint_events(conn, write_id, tx):
+def _mint_events(conn, write_id, tx, rank_offset=0):
     """Mint the request's events (SPEC 3.17, three-id model). Inside the
     request's spanning tx: per event, a dense global history_ordinal (minted
     in-tx as next_history_id, then +1 per subsequent event), the event's
-    1-based write_rank_ordinal, and the one write_id -- a row in the sidecar
+    1-based write_rank_ordinal (rank_offset shifts the ranks for a flush
+    that CONTINUES a directly-minted birth frame -- the equip/acquire
+    backbone seeding: ranks 1..rank_offset are already taken), and the one
+    write_id -- a row in the sidecar
     history and its 1:1 mirror in the main history_refs (same history_ordinal,
     subject uuid only), in the same tx so the two files never fall out of
     sync. A zero-event request mints nothing (the write_id is
@@ -452,8 +455,11 @@ def _mint_events(conn, write_id, tx):
     # keep the token STRING; the row stores its historical_ops
     # ordinal (seeded register -- _op_id fails closed on a miss).
     first = next_history_id(conn)
-    for i, (op, uuid) in enumerate(tx.revisions, 1):
-        hid = first + i - 1
+    for i, (op, uuid) in enumerate(tx.revisions, 1 + rank_offset):
+        # hid follows the DENSE sequence (first + event index); the rank
+        # carries the offset (they decouple when the flush CONTINUES a
+        # directly-minted birth frame)
+        hid = first + i - 1 - rank_offset
         conn.execute(
             "INSERT INTO hist.history (history_ordinal, write_uuid_ordinal, write_rank_ordinal, "
             "op_id, subject_uuid_ordinal, timestamp) "
@@ -515,7 +521,11 @@ def _mint_events(conn, write_id, tx):
         # `ruling / delete` mints ZERO family rows (the visit-2
         # precedent #5). The pen birth rides the intention family
         # (op `intention / put`).
-        family = tx.families.get(i - 1)
+        # the family lookup follows the REVISION position (the families
+        # dict is keyed by it); the rank carries the offset -- the two
+        # decouple when the flush CONTINUES a directly-minted birth
+        # frame (rank_offset != 0)
+        family = tx.families.get(i - 1 - rank_offset)
         if family is not None:
             if op in (_op_token("intention", "put", ""),
                       _op_token("intention", "rename", "")):
@@ -942,13 +952,28 @@ def _run_write(handler, conn, args, name):
 RULED_AT = "ruled-at"
 
 # The orphan-rescue holding pen (ruled 2026-12-03; migrated to an
-# INTENTION carrier, user ruling 2026-12-18): a server constant,
-# deliberately verbose (the invented name "Qatena" keeps it from coming
-# up as a natural term). A detach that would leave a ruling with zero
-# live parents lands the ruling here instead of dying; the pen drains
-# one ruling/move at a time. Seeded no_autolink=1 on birth (the
-# backbone pattern -- the name never auto-links).
-ORPHAN_PEN = "Orphaned Qatena Rulings"
+# INTENTION carrier, user ruling 2026-12-18; renamed, user ruling
+# 2026-12-25): a server constant. A detach that would leave a ruling
+# with zero live parents lands the ruling here instead of dying; the
+# pen drains one ruling/move at a time. The pen is NOT a seed (user
+# ruling 2026-12-25, reversing the same day's join): it is BORN on the
+# first-ever orphanage (no_autolink=1 -- the backbone pattern), an
+# empty pen stays deletable, and a deleted pen self-heals on the next
+# orphanage (the birth branch fires on a remint).
+ORPHAN_PEN = "Orphaned Rulings"
+
+# The backbone seed terms (user ruling 2026-12-24; de-prefixed, user
+# ruling 2026-12-25 -- the tag erroneously reintroduced the Terms space
+# the no_autolink flag replaced): equip seeds these as backbone
+# intentions (each no_autolink=1, each minted with its own `intention`
+# event -- the 2026-11-30 pitfall honored), and acquire's
+# seed-guarantee pass guarantees them. Alphabetized (order is
+# irrelevant to seeds -- standing rule 2026-12-24). The pen is NOT
+# part of the seed set (user ruling 2026-12-25).
+BACKBONE_INTENTIONS = (
+    "Characters", "Glossary", "History", "Locations", "Notes",
+    "Organizations", "Plot", "Systems", "Themes",
+)
 
 
 def _intention_entries(conn, tx, intentions):
@@ -3889,6 +3914,21 @@ def _h_intention_put(conn, args, tx):
     return out
 
 
+def seed_intentions(conn, write_id, now, rank_offset):
+    """The intention phase of the seed-guarantee pass (user ruling
+    2026-12-24): each backbone term through the NORMAL PUT path (upsert
+    semantics: create / no-op / flip) on a seed tx whose op IS
+    intention/put -- the 2026-11-30 pitfall honored (each row carries
+    its own event identity, never the request-level op). The pen is NOT
+    part of the seed set (user ruling 2026-12-25). The flush CONTINUES
+    the write's ranks at rank_offset (the birth frame mints ranks
+    1..rank_offset directly). Call inside the request's spanning tx."""
+    tx = _Tx(now, _op_token("intention", "put", ""))
+    for name in BACKBONE_INTENTIONS:
+        _h_intention_put(conn, {"name": name, "no_autolink": 1}, tx)
+    _mint_events(conn, write_id, tx, rank_offset=rank_offset)
+
+
 def _h_intention_rename(conn, args, tx):
     """rename: by intention_id or name; new_name required. Case-insensitive collision
     with ANOTHER intention is duplicate_name (self excluded). Only the name
@@ -4852,7 +4892,7 @@ def _h_ruling_detach(conn, args, tx):
     RESCUE (ruled 2026-12-03; the pen migrated to an intention, user
     ruling 2026-12-18): a detach that would leave zero live
     parents, in the one spanning tx, in this emission order -- (1)
-    intention_put the server constant `Orphaned Qatena Rulings` (a row
+    intention_put the server constant `Orphaned Rulings` (a row
     only on the first-ever orphanage: op `intention / put`, seeded
     no_autolink=1, the name riding the family row; a true no-op
     thereafter; a user intention bearing the name is adopted via the
