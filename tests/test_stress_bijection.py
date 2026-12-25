@@ -48,6 +48,12 @@ Per write the test asserts:
           reblades;
         - blade_insert / blade_edit: the autolink name-refs (minted +
           stale removals);
+        - name-ref SYNC (user ruling 2026-12-25): a name-ref edge minted
+          by a stratum's mint-time sync (the target entity minted in the
+          SAME write) is UNCLAIMED -- disk-only, replay re-fires the mint
+          verb and the sync re-derives; an explicit reblade_put onto the
+          edge claims only when it MODIFIES (a note change -- the
+          identical re-put is a true no-op);
         - intention move: the map changes (the source membership deaths
           + the destination membership inserts) -- verb-inherent,
           UNCLAIMED (ruled 2026-12-06); the move rows themselves are
@@ -879,6 +885,31 @@ class StressBijection(unittest.TestCase):
                               if k[2] == "name-ref" and k[0] in written]:
                         removed["reblades"].remove(k)
                         mod_count -= 1
+            # name-ref SYNC (user ruling 2026-12-25): a name-ref edge
+            # added in a write whose target entity was MINTED IN THIS
+            # WRITE is sync-territory -- it is UNCLAIMED (disk-only,
+            # replay re-fires the mint verb and the sync re-derives)
+            # unless an explicit reblade_put op in the write PRODUCED A
+            # ROW for it: a bare put onto a sync-minted edge is an
+            # identical re-put (a true no-op -- claims nothing); a put
+            # carrying a note MODIFIES the edge row -> claims exactly
+            # ONE row (the 2026-12-09 note rule). Puts onto PRE-EXISTING
+            # targets keep the row-for-row accounting (never excluded
+            # here). The prediction is ops+args-derived (the oracle's
+            # independence): no sidecar read.
+            explicit_nameref_puts = {}
+            for ov, oa, om in ops:
+                if ov == "reblade_put" and oa.get("kind") == "name-ref":
+                    explicit_nameref_puts[(oa.get("src"), oa.get("dst"))] = oa
+            sync_targets = set()
+            for table in ("chains", "intentions", "open_items"):
+                sync_targets.update(k[0] for k in added[table])
+            for k in [k for k in added["reblades"]
+                      if k[2] == "name-ref" and k[1] in sync_targets]:
+                put = explicit_nameref_puts.get((k[0], k[1]))
+                if put is None or put.get("note") is None:
+                    added["reblades"].remove(k)
+                    mod_count -= 1
             # user-ruled claimed rows: the split's driver row (claims the
             # UNMODIFIED source header) and the same-chain move's O1 row
             # (the blade row moves in place; only the excluded order table
