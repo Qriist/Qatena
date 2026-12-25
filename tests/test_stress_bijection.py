@@ -1801,7 +1801,9 @@ class StressBijection(unittest.TestCase):
         self._write("R6 ruling detach (one of two: no rescue)", "ruling",
                     {"action": "detach", "ruling_id": r4, "parents": [r4p1]},
                     {"r_touched": [r4p1]})
-        self._write("R7 ruling detach (the last parent: seeded-pen rescue)",
+        self._write("R7 ruling detach (the last parent: fresh-pen rescue "
+                    "-- the pen born at this step, the first-ever "
+                    "orphanage)",
                     "ruling",
                     {"action": "detach", "ruling_id": r4, "parents": [r4p2]},
                     {"r_touched": [r4p2, "__pen__"]})
@@ -2117,7 +2119,7 @@ class StressBijection(unittest.TestCase):
                 # precondition. MULTI available -> detach one parent
                 # (the post-verb list is never empty: no rescue, no
                 # refusal). SOLE-only -> the detach pops the last parent
-                # -> ORPHAN RESCUE: the ruling lands in 'Orphaned Qatena
+                # -> ORPHAN RESCUE: the ruling lands in 'Orphaned
                 # Rulings' (the pen mints on the first-ever orphanage;
                 # the rescue row + the detach row ride the write). The
                 # pen itself is vetoed as a sole parent (popping it is

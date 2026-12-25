@@ -120,12 +120,12 @@ class Equip(VambraceTestCase):
                               row["subject_uuid"]), (1, 1, key))
             self.assertRegex(row["write_id"], KEY_RE)
             birth_wid = row["write_id"]
-            # the mirror rows: the birth event + the 10 seed rows (the
-            # 9 backbone terms + the pen, user rulings 2026-12-24/25)
-            # all ride the one write
+            # the mirror rows: the birth event + the 9 seed rows (the
+            # backbone terms, user ruling 2026-12-24; the pen is NOT a
+            # seed -- user ruling 2026-12-25) all ride the one write
             self.assertEqual(
                 conn.execute("SELECT COUNT(*) c FROM history_refs"
-                             ).fetchone()["c"], 11)
+                             ).fetchone()["c"], 10)
         finally:
             conn.close()
         sconn = db.connect(os.path.join(self.armory, key + ".history.db"))
@@ -150,21 +150,22 @@ class Equip(VambraceTestCase):
                 "ON sb.uuid_ordinal = h.subject_uuid_ordinal "
                 "ORDER BY h.history_ordinal"
             ).fetchall()
-            self.assertEqual(len(rev), 11)
+            self.assertEqual(len(rev), 10)
             self.assertEqual(rev[0]["history_ordinal"], 1)
             self.assertEqual(rev[0]["write_id"], birth_wid)  # 1:1 mirror
             self.assertEqual(rev[0]["write_rank_ordinal"], 1)
             self.assertEqual(rev[0]["op"], "vambrace / equip")
             self.assertEqual(rev[0]["subject_uuid"], key)
-            # the seed set (user rulings 2026-12-24/25): 10 intention
-            # events ride the same write -- the ranks continue 2..11,
-            # the dense sequence holds, the subjects are the 10 seeded
-            # intentions (each row its own event identity -- the
-            # 2026-11-30 pitfall honored)
+            # the seed set (user ruling 2026-12-24; the pen is NOT a
+            # seed -- user ruling 2026-12-25): 9 intention events ride
+            # the same write -- the ranks continue 2..10, the dense
+            # sequence holds, the subjects are the 9 seeded intentions
+            # (each row its own event identity -- the 2026-11-30
+            # pitfall honored)
             self.assertEqual([r["history_ordinal"] for r in rev[1:]],
-                             list(range(2, 12)))
+                             list(range(2, 11)))
             self.assertEqual([r["write_rank_ordinal"] for r in rev[1:]],
-                             list(range(2, 12)))
+                             list(range(2, 11)))
             self.assertTrue(all(r["write_id"] == birth_wid for r in rev[1:]))
             self.assertTrue(all(r["op"] == "intention / put"
                                 for r in rev[1:]))
