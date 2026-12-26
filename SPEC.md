@@ -2361,7 +2361,8 @@ condensation):
   face is ONE `historical_ruling_admin` row (gained parent = the new chain, extra
   NULL) anchored on the clone's own `ruling / put / parent` row; a moved ruling
   records ONE `historical_ruling_admin` row (`parent` = the source, `extra` = the
-  new chain) on the BASE `ruling / move` token, driver-anchored — the source
+  new chain) on the BASE `ruling / move` token, anchored on the MOVE'S OWN row
+  (user ruling 2026-12-26 -- the uniform-shape fix) — the source
   reorder set is RETIRED (the gapless renumbering re-derives on replay). A split
   never cascade-kills a ruling. The map phase
   splits in two (user ruling 2026-12-25, correcting the 2026-12-06 ruling's scope): the INHERITED

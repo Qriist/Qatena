@@ -381,13 +381,14 @@ class _Tx:
         ruling 2026-12-26 -- the placements' successor) = parent (the
         GAINED parent) + extra None, one row per gained parent. The
         `reordered` flag is RETIRED (op-qualifier phase 4, ruled
-        2026-12-24). anchor_idx: the block's anchor when None (move =
-        the move row; detach = the first detach row; the split
-        disposition = the driver); an explicit revision INDEX when the
-        put's OWN row must anchor it (the put's primary/O1 row / the
-        ride-along's entry row / the rescue's preemptive put). Admin
-        rows are NOT 1:1 with history rows, so they buffer here instead
-        of riding tx.families."""
+        2026-12-24). anchor_idx: the block's anchor when None (standalone
+        move = the move row; detach = the first detach row); an explicit
+        revision INDEX when the event's OWN row must anchor it (the
+        put's primary/O1 row / the ride-along's entry row / the rescue's
+        preemptive put / the split's clone + move rows -- user ruling
+        2026-12-26: the uniform-shape fix moved the split's dispositions
+        OFF the driver anchor). Admin rows are NOT 1:1 with history
+        rows, so they buffer here instead of riding tx.families."""
         self._current["ruling_admin"].append((anchor_idx, parent_id, extra_id))
 
 
@@ -1430,16 +1431,18 @@ def _h_chain_split(conn, args, tx):
     # order: the source's slot list) then the move rows (param order);
     # stay rulings mint nothing. The edges + slots are disk work; the
     # rows are the CLAIMED events (the clone's parent-gain =
-    # `ruling / put / parent`; the transfer = `ruling / move /
-    # simple|reordered` -- they do not join
+    # `ruling / put / parent`; the transfer = `ruling / move`
+    # -- they do not join
     # the unclaimed set). The recording redesign (2026-12-20), revised
     # by user ruling 2026-12-26: the clone's parentage face is ONE admin
     # row (gained parent = the new chain, extra NULL) anchored on the
     # clone's own row; the move's face is ONE admin row per
     # moved ruling (parent = the source chain, extra = the new chain)
-    # + a reorder set for the source ONLY
-    # when a ruling left mid-list. The driver anchors the admin rows and
-    # the source reorder set. The kind ordinal (normalization step 2):
+    # anchored on the MOVE'S OWN row (user ruling 2026-12-26 -- the
+    # uniform-shape fix: the driver anchor piled every move's admin row
+    # onto one row, recoverable only by param order); the reorder sets
+    # are RETIRED (pass 2). The driver anchors the split_travel blade
+    # rows. The kind ordinal (normalization step 2):
     # the ruled-at edge writes carry the register's ordinal.
     ruled_ord = _kind_ordinal(conn, RULED_AT)
     for r in clones:
@@ -1460,8 +1463,11 @@ def _h_chain_split(conn, args, tx):
         # the admin row (2026-12-20): the OLD parent rides `parent` (the
         # departing side), the new chain `extra` -- replacing the retired
         # note-on-historical_reblades datum (the transfer's lossless
-        # shape now lives here).
-        tx.admin_ruling(sid, nid)
+        # shape now lives here). Anchored on the MOVE'S OWN row (user
+        # ruling 2026-12-26 -- the uniform-shape fix: the standalone
+        # move anchors its admin row on itself; the driver anchor piled
+        # every move's row onto one, recoverable only by param order).
+        tx.admin_ruling(sid, nid, anchor_idx=idx)
         conn.execute(
             "DELETE FROM reblades WHERE src_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) AND dst_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) "
             "AND reblade_kind_ordinal = ?",

@@ -625,7 +625,7 @@ Stamp state (historical — the machinery is gone with the condensation; every f
 
 `ruling / detach` = ONE history row (BASE token) (the per-parent fan-out moved OUT of the history rows) + N admin rows (parent = popped, extra NULL) and NOTHING else — the reorder face is RETIRED (user ruling 2026-12-26); the rescue = a PREEMPTIVE `ruling / put` onto the pen BEFORE any detach is processed (its own history row + an admin row for the pen's gain; the pen birth `intention / put` only on the first-ever orphanage) — the ruling is never parentless at any point.
 
-Clone (the split disposition) = a put (an admin row for the new chain's gain); the split's `move_rulings` = a `ruling / move` (BASE token; an admin row: parent = the source chain, extra = the new chain; driver-anchored — the source reorder set is RETIRED, user ruling 2026-12-26).
+Clone (the split disposition) = a put (an admin row for the new chain's gain); the split's `move_rulings` = a `ruling / move` (BASE token; an admin row: parent = the source chain, extra = the new chain; anchored on the move's OWN row — user ruling 2026-12-26, the uniform-shape fix; the source reorder set is RETIRED).
 
 The twin `historical_ruling_order` is RETIRED AND DROPPED (user ruling 2026-12-26, pass 5): it carried TWO styles and both faces retired — the put PLACEMENT face rides `historical_ruling_admin` (pass 1), and the move/detach/delete reorder faces are RETIRED (passes 2-4 — the gapless renumbering re-derives on replay by re-firing the verb). `historical_ruling_admin` IS the complete parentage record; `ruling / delete` mints NO admin row.
 

@@ -300,7 +300,7 @@ Rulings on the moved blades are dispositioned: cloned (default), moved, or left.
 | `historical_intentions` | the family row per fresh supplied intention |
 | `historical_chains` | the family row on the driver: the NEW chain's name |
 | `historical_split_travel` | ONE row per moved blade (travel_rank 1-based in the blades[] order), anchored on the driver — the M4 split recording (user ruling 2026-12-25), the only record of which blades traveled; the split fires NO `historical_blade_order` rows |
-| `historical_ruling_admin` | a clone: an admin row for the new chain's gain (gained parent, extra NULL), anchored on the clone's own `ruling / put` row; a move: an admin row (the source as moved-from, the new chain as moved-to), driver-anchored — the source reorder set is RETIRED (user ruling 2026-12-26) |
+| `historical_ruling_admin` | a clone: an admin row for the new chain's gain (gained parent, extra NULL), anchored on the clone's own `ruling / put` row; a move: an admin row (the source as moved-from, the new chain as moved-to), anchored on the move's own row (user ruling 2026-12-26 -- the uniform-shape fix); the source reorder set is RETIRED |
 | `history_refs` | the mirrors |
 
 **Not recorded:** the map rows (inherited + supplied — inherent), the blade travels,

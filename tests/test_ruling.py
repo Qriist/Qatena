@@ -1391,7 +1391,8 @@ class SplitRulings(QatenaTestCase):
                          ("ruling / move", rid))
         # the redesign (2026-12-20): the split's move disposition logs
         # ONE admin row per moved ruling (parent = the source chain,
-        # extra = the new chain), anchored on the DRIVER. Phase 4: the
+        # extra = the new chain), anchored on the MOVE'S OWN row (user
+        # ruling 2026-12-26 -- the uniform-shape fix). Phase 4: the
         # source's list is the ruling alone -> tail departure ->
         # `ruling / move`, no flag ->
         # NO source reorder set; the new chain's landing is a tail
@@ -1403,13 +1404,13 @@ class SplitRulings(QatenaTestCase):
         self.assertEqual(self.ruling_parents(rid), [nid])
         self.assertEqual(self.ruling_slots(sid), [])
         self.assertEqual(self.ruling_slots(nid), [rid])
-        anchor = _anchor(self, pre, sid, "chain / split")
+        # the admin row anchors on the MOVE'S OWN row (user ruling
+        # 2026-12-26 -- the uniform-shape fix: the standalone move
+        # anchors its admin row on itself; the driver anchor piled
+        # every move's row onto one, recoverable only by param order)
         self.assertEqual(
-            self.ruling_admin_rows(history_id=anchor),
-            [(anchor, res["write_id"], sid, nid)])
-        # the admin row anchors on the DRIVER (the block anchor); the
-        # move row carries its own history_ordinal after it
-        self.assertLess(anchor, move_hid)
+            self.ruling_admin_rows(history_id=move_hid),
+            [(move_hid, res["write_id"], sid, nid)])
 
     def test_stay_zero_rows(self):
         sid, blades = self._src()
@@ -1494,7 +1495,8 @@ class SplitRulings(QatenaTestCase):
         self.assertEqual(len(rows), 5)
         # the redesign (2026-12-20, revised by user ruling 2026-12-26):
         # the clone's parentage face is ONE admin row on the clone's
-        # OWN row; the move logs ONE admin row on the DRIVER (parent =
+        # OWN row; the move logs ONE admin row on the MOVE'S OWN row
+        # (user ruling 2026-12-26 -- the uniform-shape fix; parent =
         # the source, extra = the new chain; r_move sits at the TAIL of
         # the source's list -> phase 4: `ruling / move`, no
         # flag -> no reorder set). ZERO historical_reblades
@@ -1502,15 +1504,12 @@ class SplitRulings(QatenaTestCase):
         hids = [r[0] for r in self.sidecar_history_rows()
                 if r[1] == res["write_id"]
                 and r[3] in ("ruling / put / parent", "ruling / move")]
-        driver_hid = [r[0] for r in self.sidecar_history_rows()
-                      if r[1] == res["write_id"]
-                      and r[3] == "chain / split"][0]
         self.assertEqual(
             self.ruling_admin_rows(history_id=hids[0]),
             [(hids[0], res["write_id"], nid, None)])
         self.assertEqual(
-            self.ruling_admin_rows(history_id=driver_hid),
-            [(driver_hid, res["write_id"], sid, nid)])
+            self.ruling_admin_rows(history_id=hids[1]),
+            [(hids[1], res["write_id"], sid, nid)])
         self.assertEqual(
             self.reblade_family_rows(hids[0]), [])
         self.assertEqual(
