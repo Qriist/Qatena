@@ -298,12 +298,11 @@ class _Tx:
     mid-chain inserts' positions; ``blade_moves``: the moves' landings
     -- (dst_chain_id, landed_index) pairs; ``ruling_snapshots``: the
     (parent_id, [post-verb ruling ids]) twin for the fourth ordering
-    axis; ``ruling_placements``: the (anchor_idx, parent_id, ruling_id,
-    pos) placement rows; ``ruling_admin``: the (parent_id, extra_id)
-    admin rows -- landed by _mint_events) and the offset of its
-    ANCHOR revision -- the block's first minted history row by default;
-    a verb may re-point the anchor (set_anchor) to a later row of its
-    own (chain_split anchors the travel rows on its driver row)."""
+    axis; ``ruling_admin``: the (anchor_idx, parent_id, extra_id)
+    parentage-event rows -- landed by _mint_events) and the offset of
+    its ANCHOR revision -- the block's first minted history row by
+    default; a verb may re-point the anchor (set_anchor) to a later row
+    of its own (chain_split anchors the travel rows on its driver row)."""
 
     def __init__(self, now, op):
         self.now = now
@@ -332,8 +331,7 @@ class _Tx:
                          "blade_inserts": [],
                          "blade_moves": [],
                          "ruling_snapshots": [],
-                         "ruling_admin": [],
-                         "ruling_placements": []}
+                         "ruling_admin": []}
         self.blocks.append(self._current)
 
     def set_anchor(self):
@@ -395,39 +393,22 @@ class _Tx:
                 "ORDER BY o.ruling_pos", (pid,))]
             self._current["ruling_snapshots"].append((pid, ids))
 
-    def record_ruling_placement(self, conn, parent_id, rid, anchor_idx=None):
-        """ONE twin row for the ruling's PLACEMENT under a parent (the
-        ruling redesign's put-style twin recording, 2026-12-20: parent +
-        ruling + the ruling's current slot pos under that parent -- NOT
-        the parent's full list). anchor_idx: the block's anchor when
-        None; an explicit revision INDEX (the put's own row / the
-        ride-along's row / the rescue's preemptive put) when the row
-        that leads the reference must anchor it. The slot must already
-        exist (callers record after the edge + slot are minted)."""
-        pos = conn.execute(
-            "SELECT ruling_pos FROM ruling_order o "
-            "WHERE o.parent_uuid_ordinal = "
-            "(SELECT uuid_ordinal FROM uuids WHERE uuid = ?) "
-            "AND o.ruling_uuid_ordinal = "
-            "(SELECT uuid_ordinal FROM uuids WHERE uuid = ?)",
-            (parent_id, rid)).fetchone()
-        if pos is None:
-            return  # no slot: nothing to place (defensive; callers gate)
-        self._current["ruling_placements"].append(
-            (anchor_idx, parent_id, rid, pos["ruling_pos"]))
-
-    def admin_ruling(self, parent_id, extra_id):
-        """ONE historical_ruling_admin row (the ruling redesign's
-        parentage-transfer log): parent = the DEPARTING parent,
-        extra = the moved-to parent (move) or None (detach). The
+    def admin_ruling(self, parent_id, extra_id, anchor_idx=None):
+        """ONE historical_ruling_admin row (the parentage-event log).
+        The row's MEANING follows the anchor's op token: move =
+        parent (the DEPARTING parent) + extra (the moved-to parent);
+        detach = parent (the POPPED parent) + extra None; put (user
+        ruling 2026-12-26 -- the placements' successor) = parent (the
+        GAINED parent) + extra None, one row per gained parent. The
         `reordered` flag is RETIRED (op-qualifier phase 4, ruled
-        2026-12-24): per-parent variance lives in the reorder-set
-        PRESENCE; the verb-level aggregate rides the op token. Landed
-        under the block's ANCHOR (move = the move row; detach = the
-        first detach row; the split disposition = the driver) -- admin
-        rows are NOT 1:1 with history rows, so they buffer here like
-        the twin instead of riding tx.families."""
-        self._current["ruling_admin"].append((parent_id, extra_id))
+        2026-12-24). anchor_idx: the block's anchor when None (move =
+        the move row; detach = the first detach row; the split
+        disposition = the driver); an explicit revision INDEX when the
+        put's OWN row must anchor it (the put's primary/O1 row / the
+        ride-along's entry row / the rescue's preemptive put). Admin
+        rows are NOT 1:1 with history rows, so they buffer here instead
+        of riding tx.families."""
+        self._current["ruling_admin"].append((anchor_idx, parent_id, extra_id))
 
 
 def next_history_id(conn):
@@ -535,7 +516,8 @@ def _mint_events(conn, write_id, tx, rank_offset=0):
         # -- `ruling / put` -> historical_rulings ONLY (the wide content
         # snapshot, minted on the content rows: a fresh put / a body
         # change / a ride-along mint; a parents-ONLY put sets NO family
-        # payload -- its face rides the twin placement rows instead);
+        # payload -- its face rides the admin gained-parent rows instead
+        # (user ruling 2026-12-26);
         # `ruling / move` / `ruling / detach` / `ruling / delete` (each
         # qualified `simple / reordered` since phase 4) mint ZERO family
         # rows (the transfers record into
@@ -646,8 +628,9 @@ def _mint_events(conn, write_id, tx, rank_offset=0):
                 # payload only ever arrives on the content variants)
                 # the recording redesign (2026-12-20): a put is
                 # CONTENT-ONLY -- historical_rulings (the wide snapshot)
-                # + the twin placement rows (landed in the block loop
-                # below). ZERO historical_reblades rows; no raw-field
+                # + the admin gained-parent rows (landed in the block
+                # loop below; user ruling 2026-12-26). ZERO
+                # historical_reblades rows; no raw-field
                 # content-vs-edge split (the family retired from the
                 # unified table). The family payload is set ONLY on the
                 # content rows (a fresh put / a body change) -- a
@@ -744,34 +727,28 @@ def _mint_events(conn, write_id, tx, rank_offset=0):
         # ruling REORDER SETS share the twin table (the recording
         # redesign's style (b)): the snapshot rows above ARE the reorder
         # sets -- fired only for reordered departures (the handlers gate).
-        # historical_ruling_admin (the parentage-transfer log, 2026-12-20):
-        # same block-anchor tagging, same double anchor (the request's
-        # write_uuid_ordinal); append-only, NOT 1:1 with history rows
-        # (a detach fans out to N under one anchor). No history_refs
-        # mirror -- the anchor is a pointer, not a claim; the table sits
-        # outside the full-bijection subject set.
-        for pid, extra in block["ruling_admin"]:
+        # historical_ruling_admin (the parentage-event log, 2026-12-20;
+        # user ruling 2026-12-26: put's GAINED-parent rows ride here too
+        # -- the twin's placement face is retired): one row per
+        # parentage EVENT (move = from+to; detach = popped; put = gained,
+        # extra NULL). Double anchor (the request's write_uuid_ordinal);
+        # append-only, NOT 1:1 with history rows (a detach / a multi-
+        # parent put fans out to N under one anchor). anchor_idx: the
+        # block's anchor when None; an explicit revision INDEX when the
+        # put's own row anchors it. No history_refs mirror -- the anchor
+        # is a pointer, not a claim; the table sits outside the
+        # full-bijection subject set.
+        for anchor_idx, pid, extra in block["ruling_admin"]:
+            a_anchor = first + anchor_idx if anchor_idx is not None else anchor
             conn.execute(
                 "INSERT INTO hist.historical_ruling_admin "
                 "(history_ordinal, write_uuid_ordinal, parent_uuid_ordinal, extra_uuid_ordinal) "
                 "VALUES (?, ?, ?, ?)",
                 # the endpoints are sidecar-space ordinals (the
                 # historical_uuids registry); extra is NULL on detaches
-                (anchor, hist_ord, _history_uuid_ordinal(conn, pid),
+                # and put gains
+                (a_anchor, hist_ord, _history_uuid_ordinal(conn, pid),
                  _history_uuid_ordinal(conn, extra) if extra is not None else None))
-        # the put-style PLACEMENT rows (style (a): one row per GAINED
-        # parent, the ruling's placement under it): anchored on the put's OWN
-        # history row when the handler supplied an explicit anchor_idx
-        # (a ride-along's row / the rescue's preemptive put), else the
-        # block anchor.
-        for anchor_idx, pid, rid, pos in block["ruling_placements"]:
-            p_anchor = first + anchor_idx if anchor_idx is not None else anchor
-            conn.execute(
-                "INSERT INTO hist.historical_ruling_order "
-                "(history_ordinal, write_uuid_ordinal, parent_uuid_ordinal, ruling_uuid_ordinal, ruling_pos) "
-                "VALUES (?, ?, ?, ?, ?)",
-                (p_anchor, hist_ord, _history_uuid_ordinal(conn, pid),
-                 _history_uuid_ordinal(conn, rid), pos))
 
 
 def _begin(conn):
@@ -1487,9 +1464,10 @@ def _h_chain_split(conn, args, tx):
     # rows are the CLAIMED events (the clone's parent-gain =
     # `ruling / put / parent`; the transfer = `ruling / move /
     # simple|reordered` -- they do not join
-    # the unclaimed set). The recording redesign (2026-12-20): the
-    # clone's twin face is ONE placement row for the new chain (anchored
-    # on the clone's own row); the move's twin face is ONE admin row per
+    # the unclaimed set). The recording redesign (2026-12-20), revised
+    # by user ruling 2026-12-26: the clone's parentage face is ONE admin
+    # row (gained parent = the new chain, extra NULL) anchored on the
+    # clone's own row; the move's face is ONE admin row per
     # moved ruling (parent = the source chain, extra = the new chain)
     # + a reorder set for the source ONLY
     # when a ruling left mid-list. The driver anchors the admin rows and
@@ -1501,7 +1479,9 @@ def _h_chain_split(conn, args, tx):
         _rev(tx, r, op=_ruling_put_token("parent"))
         _ruled_at_edge(conn, nid, r, tx.now)
         _rebuild_ruling_order(conn, nid, _parent_list(conn, nid) + [r])
-        tx.record_ruling_placement(conn, nid, r, anchor_idx=idx)
+        # the clone's gained parent rides the ADMIN log anchored on the
+        # clone's own row (user ruling 2026-12-26)
+        tx.admin_ruling(nid, None, anchor_idx=idx)
     source_reordered = False
     for r in move_rulings:
         pre = _parent_list(conn, sid)
@@ -1563,9 +1543,9 @@ def _h_chain_split(conn, args, tx):
     # the ruling-order recording (2026-12-20 redesign): the source's
     # reorder set rides the SAME driver anchor, ONLY when a moved ruling
     # left mid-list (a tail departure changes no remaining positions --
-    # the shift gate). The new chain's placements ride the clones' own
-    # placement rows; moved rulings land as tail appends (never a
-    # reorder set).
+    # the shift gate). The new chain's gained-parent faces ride the
+    # clones' own admin rows (user ruling 2026-12-26); moved rulings
+    # land as tail appends (never a reorder set).
     if move_rulings and source_reordered:
         tx.snapshot_ruling_order(conn, [sid])
     return {
@@ -1818,7 +1798,8 @@ def _h_blade_insert(conn, args, tx):
         tx.record_blade_insert(index)
     # The host-side `rulings` array (ruled 2026-12-03, §4.2): the
     # ride-alongs FOLLOW the blade's primary row (array order); the
-    # default block anchor (the primary) tags the host's placement rows.
+    # default block anchor (the primary) tags the host's ride-along
+    # admin rows (the gained-parent faces; user ruling 2026-12-26).
     out = {
         "blade": {"blade_id": bid, "pos": index, "text": text, "chain_id": cid},
         "minted": minted,
@@ -4546,12 +4527,12 @@ def _host_rulings(conn, tx, host_id, entries):
     ruled-at edge + a host ruling_order slot. An EXISTING entry's
     state/body change claims its one history row (the _intention_entries
     precedent); an unchanged entry is a deduped idempotent upsert (zero
-    rows). The recording redesign (2026-12-20): a FRESH entry's twin
-    face is ONE placement row (the ruling's slot under the host)
-    anchored on the entry's own ride-along row (an unchanged entry's
-    fresh edge anchors on the block anchor -- the host's primary row);
-    the host's full-list snapshot is retired. Returns the upserted
-    rulings (uuid + name)."""
+    rows). The recording redesign (2026-12-20), revised by user ruling
+    2026-12-26: a FRESH entry's parentage face is ONE admin row (the
+    gained parent = the host, extra NULL) anchored on the entry's own
+    ride-along row (an unchanged entry's fresh edge anchors on the
+    block anchor -- the host's primary row); the host's full-list
+    snapshot is retired. Returns the upserted rulings (uuid + name)."""
     if not isinstance(entries, list):
         raise VerbError("validation_failed", "rulings must be an array")
     out = []
@@ -4623,12 +4604,13 @@ def _host_rulings(conn, tx, host_id, entries):
                     "SELECT * FROM rulings WHERE ruling_uuid_ordinal = "
                     "(SELECT uuid_ordinal FROM uuids WHERE uuid = ?)",
                     (rid,)).fetchone())
-        # the host edge + slot: disk-only; a FRESH edge's placement
-        # rides a twin row (the entry's own row when it has one)
+        # the host edge + slot: disk-only; a FRESH edge's gained-parent
+        # row rides the ADMIN log (the entry's own row when it has one,
+        # else the block anchor -- user ruling 2026-12-26)
         if _ruled_at_edge(conn, host_id, rid, tx.now):
             _rebuild_ruling_order(
                 conn, host_id, _parent_list(conn, host_id) + [rid])
-            tx.record_ruling_placement(conn, host_id, rid, anchor_idx=entry_idx)
+            tx.admin_ruling(host_id, None, anchor_idx=entry_idx)
         out.append({"ruling_id": rid, "name": final_name})
     return out
 
@@ -4726,9 +4708,10 @@ def _h_ruling_put(conn, args, tx):
     + the twin). Parent edges are DISK-ONLY
     ruled-at reblades (unclaimed; replay re-fires the put); a gained
     parent appends a ruling_order slot. The recording redesign
-    (2026-12-20): the put's twin face is ONE placement row per GAINED
-    parent (the ruling's placement under it -- parent + ruling + pos,
-    NOT the parent's full list), anchored on the put's own history row;
+    (2026-12-20), revised by user ruling 2026-12-26: the put's
+    parentage face is ONE ADMIN row per GAINED parent (parent + extra
+    NULL -- the detach shape; the twin's placement face with its
+    derivable pos is RETIRED), anchored on the put's own history row;
     the historical_rulings family payload is set ONLY when the body is
     involved (a fresh mint always; a content change) -- a parents-only
     put's history row claims NO family row. Each row records its
@@ -4853,27 +4836,29 @@ def _h_ruling_put(conn, args, tx):
     # the content row's family payload -- the complete post-put image
     # (wide snapshot) -- ONLY when the body is involved: a fresh row
     # (the name guarantees it) or a content change. A parents-only
-    # update claims NO family row (the redesign: historical_rulings = 0; the
-    # parentage face rides the twin placement rows below).
+    # update claims NO family row (the redesign: historical_rulings = 0;
+    # the parentage face rides the admin gained-parent rows below --
+    # user ruling 2026-12-26).
     if created:
         tx.families[fresh_idx] = _ruling_family_row(conn, fresh)
     elif o1_idx is not None and row_changed:
         tx.families[o1_idx] = _ruling_family_row(conn, fresh)
-    # the twin face: ONE placement row per GAINED parent (user ruling
-    # 2026-12-20 -- a placement row marks a parentage EVENT, so supplying
-    # a parent the ruling already sits under records nothing), anchored
-    # on the put's own history row. A no-op put (no row) records nothing
-    # -- never-neither holds: history=1 implies the content row or the
-    # placement rows carry.
+    # the parentage face (user ruling 2026-12-26): ONE admin row per
+    # GAINED parent (the 2026-12-20 event semantics carry -- supplying a
+    # parent the ruling already sits under records nothing), anchored on
+    # the put's own history row; the twin's placement face (with its
+    # derivable pos) is retired. A no-op put (no row) records nothing --
+    # never-neither holds: history=1 implies the content row or the
+    # admin rows carry.
     if created:
-        placement_anchor = fresh_idx
+        admin_anchor = fresh_idx
     elif o1_idx is not None:
-        placement_anchor = o1_idx
+        admin_anchor = o1_idx
     else:
-        placement_anchor = None
-    if placement_anchor is not None:
+        admin_anchor = None
+    if admin_anchor is not None:
         for p in fresh_parents:
-            tx.record_ruling_placement(conn, p, rid, anchor_idx=placement_anchor)
+            tx.admin_ruling(p, None, anchor_idx=admin_anchor)
     out = {}
     for k, v in _bare(fresh).items():
         if k == "ruling_uuid_ordinal":
@@ -4985,7 +4970,8 @@ def _h_ruling_detach(conn, args, tx):
     thereafter; a user intention bearing the name is adopted via the
     lookup); (2) the PREEMPTIVE put onto the pen (op `ruling / put / parent`
     -- a parent-gain, recorded as a put with its own history row + a pen
-    placement twin row anchored on it) + the edge + the pen's slot --
+    gained-parent admin row anchored on it; user ruling 2026-12-26) + the
+    edge + the pen's slot --
     minted ONLY on an actual parent-gain (a fresh pen, or an existing
     pen that is not already a live parent; the edge + slot of an
     already-live pen stand and are not re-minted); (3) the bulk detach
@@ -5045,9 +5031,10 @@ def _h_ruling_detach(conn, args, tx):
             orphaned_id = o_row["intention_id"]  # a true no-op: zero rows
             rescue_row = orphaned_id not in live_set  # already live: no gain
         if rescue_row:
-            # (2) the preemptive put (the recording redesign, 2026-12-20):
-            # a parent-gain = `ruling / put / parent` (its OWN history row) + the
-            # disk edge + the pen's slot + the pen PLACEMENT twin row
+            # (2) the preemptive put (the recording redesign, 2026-12-20,
+            # revised by user ruling 2026-12-26): a parent-gain =
+            # `ruling / put / parent` (its OWN history row) + the disk
+            # edge + the pen's slot + the pen GAINED-PARENT admin row
             # anchored on that put row -- the pen is gained BEFORE any
             # detach is processed (the ruling is never parentless at any
             # point). An already-live pen gains nothing -- its edge +
@@ -5058,7 +5045,9 @@ def _h_ruling_detach(conn, args, tx):
             _ruled_at_edge(conn, orphaned_id, rid, tx.now)
             _rebuild_ruling_order(
                 conn, orphaned_id, _parent_list(conn, orphaned_id) + [rid])
-            tx.record_ruling_placement(conn, orphaned_id, rid, anchor_idx=idx)
+            # the pen's gained parent rides the ADMIN log anchored on the
+            # preemptive put's row (user ruling 2026-12-26)
+            tx.admin_ruling(orphaned_id, None, anchor_idx=idx)
     # (3) the bulk detach rows, param order. When the rescue fires the pen
     # is the LAST WORD: its re-addition stands, so it is out of the
     # effective detach set -- no detach row / admin row for a parent that

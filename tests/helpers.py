@@ -767,10 +767,11 @@ class QatenaTestCase(unittest.TestCase):
         """The sidecar's historical_ruling_admin rows as
         (history_ordinal, write_id, parent_id, extra_id) in
         rowid (insertion) order -- the ruling recording redesign's
-        parentage-transfer log (ruled 2026-12-20,
-        scratch/RULING_RECORDING_SPEC.md): parent = the DEPARTING
-        parent (moved-from / detaching), extra = the moved-to parent
-        (move) or None (detach). The `reordered` flag retired by
+        parentage-event log (ruled 2026-12-20; user ruling
+        2026-12-26: put's gained-parent rows ride here too): parent =
+        the DEPARTING parent (moved-from / detaching) or the GAINED
+        parent (put), extra = the moved-to parent (move) or None
+        (detach / put gain). The `reordered` flag retired by
         op-qualifier phase 4 (ruled 2026-12-24): per-parent variance
         lives in the reorder-set PRESENCE; the verb-level aggregate
         rides the op token. NOT 1:1 with history rows (a detach fans

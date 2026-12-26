@@ -771,17 +771,21 @@ JOIN historical_uuids b ON b.uuid_ordinal = hb.blade_uuid_ordinal""",
     # sidecar-space ordinals (parent_uuid_ordinal / ruling_uuid_ordinal;
     # no FKs -- the history-car rule).
     # TWO recording styles (ruling recording redesign, 2026-12-20):
-    # (a) put parentage + positioning -- ONE row per GAINED parent (a
-    # placement row marks a parentage EVENT, so re-supplying an
-    # already-held parent records nothing -- user ruling 2026-12-20),
-    # the ruling's placement under it (parent_uuid_ordinal /
-    # ruling_uuid_ordinal / ruling_pos), anchored on the put's own row;
-    # (b) move / detach REORDER SETS -- the departing parent's NEW full
-    # gapless list, fired ONLY for a reordered departure (the shift
-    # gate: a tail departure changes no remaining positions and writes
-    # nothing). Phase 4 (ruled 2026-12-24): the verb's op token carries
-    # the any-shifted aggregate (`ruling / move / simple|reordered` etc.)
-    # -- per-parent variance lives in the reorder-set PRESENCE.
+    # (a) put parentage + positioning -- RETIRED (user ruling
+    # 2026-12-26): the gained-parent face rides
+    # historical_ruling_admin (ONE row per gained parent, extra NULL --
+    # the event semantics carry: re-supplying an already-held parent
+    # records nothing -- user ruling 2026-12-20), and the placement pos
+    # is derivable (tail-only seating -- rulings have no list-insertion
+    # mechanics by design); (b) move / detach REORDER SETS -- the
+    # departing parent's NEW full gapless list, fired ONLY for a
+    # reordered departure (the shift gate: a tail departure changes no
+    # remaining positions and writes nothing). Phase 4 (ruled
+    # 2026-12-24): the verb's op token carries the any-shifted
+    # aggregate (`ruling / move / simple|reordered` etc.) -- per-parent
+    # variance lives in the reorder-set PRESENCE. (The reorder sets are
+    # the table's remaining population -- the multi-pass ruling build
+    # retires them per verb, then drops the table.)
     """CREATE TABLE IF NOT EXISTS historical_ruling_order (
     history_ordinal INTEGER NOT NULL,
     write_uuid_ordinal INTEGER,

@@ -107,22 +107,25 @@ Per write the test asserts:
       that is the driver row (the ride-along rows, minted before it,
       anchor nothing).
       historical_ruling_order + historical_ruling_admin: the 2026-12-20
-      recording redesign (scratch/RULING_RECORDING_SPEC.md) -- the twin
-      carries TWO styles: (a) put PLACEMENTS (one row per SUPPLIED
-      parent, the ruling's slot under it -- NOT the full list --
-      anchored on the put's own row; a clone's placement rides the
-      clone's row; a rescue's preemptive put anchors the pen placement)
-      and (b) move/detach REORDER SETS (the departing parent's new full
-      post list, ONLY for a reordered departure -- the shift gate: a
-      tail departure gaps nothing; phase 4: the verb-level aggregate
+      recording redesign (scratch/RULING_RECORDING_SPEC.md), revised by
+      user ruling 2026-12-26 -- the twin's put PLACEMENT face is
+      RETIRED (put's gained-parent rows ride the ADMIN log: one row per
+      gained parent, extra NULL, anchored on the put's own row; the
+      slot pos is dead -- tail-only seating is derivable). The twin
+      carries the move/detach REORDER SETS (the departing parent's new
+      full post list, ONLY for a reordered departure -- the shift gate:
+      a tail departure gaps nothing; phase 4: the verb-level aggregate
       rides the op token; a move's destination is always a tail
       append and never reorders; chain_merge is ruling-TWIN-EXEMPT --
-      the relink only ever tail-appends). historical_ruling_admin logs
-      the transfers (move = 1 row; detach = 1 row per popped parent,
-      extra NULL; the split's move dispositions anchor on the driver).
-      All are sibling append-only logs outside the bijection subject
-      set (no history rows, no history_refs mirror -- the order-twin
-      parity).
+      the relink only ever tail-appends) until the multi-pass ruling
+      build retires them per verb. historical_ruling_admin logs the
+      transfers (move = 1 row; detach = 1 row per popped parent,
+      extra NULL; the split's move dispositions anchor on the driver)
+      + the parentage PLACEMENTS (put gains: standalone / rescue /
+      clone; host-side ride-along placements ride the entry's own row
+      or the block anchor). All are sibling append-only logs outside
+      the bijection subject set (no history rows, no history_refs
+      mirror -- the order-twin parity).
   (d) the reblade event rows == the EXPLICIT reblade_put / reblade_delete
       ops of the write (an idempotent duplicate add claims nothing; the
       autolink name-refs, the split's traveler refs, and the merge's
@@ -674,8 +677,9 @@ class StressBijection(unittest.TestCase):
         its SINGLE row (the redesign moved the per-parent fan-out into
         the admin rows -- the rescue's preemptive put row leads it and
         anchors nothing), a split's dispositions anchor on the driver,
-        a host-side `rulings` array's placements ride the entry's own
-        row (or the block anchor for an unchanged entry's fresh edge)."""
+        a host-side `rulings` array's parentage rows ride the entry's
+        own row (or the block anchor for an unchanged entry's fresh
+        edge; user ruling 2026-12-26)."""
         if ov == "ruling":
             action = oa.get("action")
             for r in rows:  # emission order: the first of the op's own
@@ -1226,20 +1230,25 @@ class StressBijection(unittest.TestCase):
 
             # -- (c2) the ruling twin log + the admin log -------------
             # the 2026-12-20 recording redesign
-            # (scratch/RULING_RECORDING_SPEC.md): historical_ruling_order
-            # carries TWO styles -- (a) put PLACEMENTS (one row per
-            # SUPPLIED parent, the ruling's slot under it, NOT the full
-            # list, anchored on the put's own row) and (b) move/detach
-            # REORDER SETS (the departing parent's new full post list,
-            # ONLY for a reordered departure -- the shift gate: a tail
-            # departure gaps nothing; phase 4: the aggregate rides the
-            # op token; a move's destination is always a tail append
-            # and never reorders). historical_ruling_admin logs the
-            # parentage TRANSFERS (move = 1 row; detach = 1 row per
-            # popped parent; the split's move dispositions anchor on
-            # the driver). All are sibling append-only logs OUTSIDE the
-            # bijection subject set (no history rows, no history_refs
-            # mirror -- the order-twin parity).
+            # (scratch/RULING_RECORDING_SPEC.md), revised by user ruling
+            # 2026-12-26: the twin's put PLACEMENT face is RETIRED (put's
+            # gained-parent rows ride the ADMIN log -- one row per
+            # gained parent, extra NULL, anchored on the put's own row;
+            # the pos is dead -- tail-only seating is derivable). The
+            # twin carries the move/detach REORDER SETS (the departing
+            # parent's new full post list, ONLY for a reordered
+            # departure -- the shift gate: a tail departure gaps
+            # nothing; phase 4: the aggregate rides the op token; a
+            # move's destination is always a tail append and never
+            # reorders) until the multi-pass ruling build retires them
+            # per verb. historical_ruling_admin logs the parentage
+            # TRANSFERS (move = 1 row; detach = 1 row per popped parent;
+            # the split's move dispositions anchor on the driver) + the
+            # parentage PLACEMENTS (put gains: standalone / rescue /
+            # clone; host-side ride-along placements ride the entry's
+            # own row or the block anchor). All are sibling append-only
+            # logs OUTSIDE the bijection subject set (no history rows,
+            # no history_refs mirror -- the order-twin parity).
             hra = self._hra_rows(wid)
             hro = self._hro_rows(wid)
             if not rows:
@@ -1279,15 +1288,20 @@ class StressBijection(unittest.TestCase):
                     self.assertIn(
                         a["history_ordinal"], hids_in_write,
                         f"{label}: admin row {a} anchors outside the write")
-                # the exhaustive accounting: expected admin rows +
-                # reorder sets + placement coverage, derived from the
-                # pre/post ruled-at edges and the op args
+                # the exhaustive accounting: expected admin rows --
+                # TRANSFERS (move/detach/split dispositions) +
+                # PARENTAGE PLACEMENTS (user ruling 2026-12-26: put's
+                # gained-parent rows ride the admin log -- the twin's
+                # placement face is retired) -- plus reorder-set
+                # coverage, derived from the pre/post ruled-at edges
+                # and the op args
                 pre_ra = {(k[0], k[1]) for k in pre_t["reblades"]
                           if k[2] == "ruled-at"}
                 post_ra = {(k[0], k[1]) for k in post_t["reblades"]
                            if k[2] == "ruled-at"}
-                exp_admin = []   # (parent, extra) -- phase 4: no flag
-                covered = set()  # (hid, parent, ruling, pos) twin rows
+                exp_admin = []      # TRANSFER rows (parent, extra)
+                exp_placements = []  # PARENTAGE rows (parent, None)
+                covered = set()    # (hid, parent, ruling, pos) reorder sets
                 for (ov, oa, om), (_rov, rch) in zip(ops, resolved):
                     if ov == "ruling" and oa.get("action") == "move":
                         rid = oa.get("ruling_id") or next(
@@ -1321,7 +1335,8 @@ class StressBijection(unittest.TestCase):
                                     covered.add((hid, p, rid2, pos))
                         # the rescue's preemptive put: a NEW post edge
                         # (the pen) leads a ruling/put row whose anchor
-                        # carries the pen placement
+                        # carries the pen's GAINED-PARENT admin row
+                        # (user ruling 2026-12-26)
                         gained = sorted(p for (p, d) in post_ra
                                         if d == rid and (p, d) not in pre_ra)
                         put_rows = [r["history_ordinal"] for r in rows
@@ -1332,9 +1347,7 @@ class StressBijection(unittest.TestCase):
                                 len(put_rows), 1,
                                 f"{label}: the rescue mints one preemptive "
                                 "put row")
-                            pen = gained[0]
-                            covered.add((put_rows[0], pen, rid,
-                                         post_ro[pen].index(rid)))
+                            exp_placements.append((gained[0], None))
                     elif ov == "chain_split":
                         new_c = [c for c in rch if c not in pre_hdr_ids]
                         self.assertEqual(len(new_c), 1)
@@ -1353,17 +1366,14 @@ class StressBijection(unittest.TestCase):
                                 covered.add((driver, src, rid2, pos))
                         # the clones: every pre-parented ruling of the
                         # source minus the moved / stayed dispositions
-                        # gains the new chain (a put -> ONE placement on
-                        # the clone's OWN row)
+                        # gains the new chain (a put -> ONE
+                        # GAINED-PARENT admin row on the clone's OWN row
+                        # -- user ruling 2026-12-26)
                         for rid in [r["subject_uuid"] for r in rows
                                     if r["op"] in RULING_PUT_FAMILY]:
                             if rid in moved or rid in stayed:
                                 continue
-                            clone_hid = [r["history_ordinal"] for r in rows
-                                         if r["op"] in RULING_PUT_FAMILY
-                                         and r["subject_uuid"] == rid][0]
-                            covered.add((clone_hid, new_c, rid,
-                                         post_ro[new_c].index(rid)))
+                            exp_placements.append((new_c, None))
                     elif ov == "ruling" and oa.get("action") == "delete":
                         # AS-BUILT (the 2026-12-20 redesign is SILENT on
                         # delete; the core kept the visit-7 style
@@ -1383,52 +1393,67 @@ class StressBijection(unittest.TestCase):
                     elif ov == "ruling" and oa.get("action") == "put" \
                             and verb == "ruling":
                         # a STANDALONE put that minted a row: ONE
-                        # placement per SUPPLIED parent on the put's own
-                        # row (the judgment call: every supplied parent,
-                        # not just freshly-gained ones). The pos is read
-                        # from the POST list -- sound for a single-op
-                        # write (gated on verb == "ruling"; a batch's
-                        # later ops could move the list).
+                        # GAINED-PARENT admin row per freshly-gained
+                        # parent (user ruling 2026-12-26 -- the gained
+                        # derivation: supplied minus the pre-state's
+                        # held parents; sound for a single-op write
+                        # (gated on verb == "ruling")). The placement's
+                        # pos is dead (tail-only seating -- derivable).
                         put_rows = [r for r in rows
                                     if r["op"] in RULING_PUT_FAMILY]
                         if put_rows:
                             rid = put_rows[0]["subject_uuid"]
-                            hid = put_rows[0]["history_ordinal"]
                             for p in dict.fromkeys(oa.get("parents") or []):
-                                covered.add((hid, p, rid,
-                                             post_ro.get(p, []).index(rid)))
-                # the admin accounting: the multiset matches, and every
-                # admin row anchors on a transfer-carrying op (phase 4:
-                # the move/detach tokens are qualified)
-                act_admin = sorted((a["parent_id"], a["extra_id"])
-                                   for a in hra)
+                                if (p, rid) not in pre_ra:
+                                    exp_placements.append((p, None))
+                # the admin accounting (user ruling 2026-12-26): the
+                # TRANSFER rows match EXACTLY (move/detach/split
+                # dispositions); the PARENTAGE rows are a SUPERSET --
+                # every expected placement is present, and the excess
+                # is the host-side ride-along placements the model does
+                # not derive (entry ids ride the response, not the
+                # args; the structural checks above still bind them)
+                def _is_transfer_op(op):
+                    return (op == "chain / split"
+                            or op.startswith(("ruling / move",
+                                              "ruling / detach")))
+                act_transfer = sorted((a["parent_id"], a["extra_id"])
+                                      for a in hra
+                                      if _is_transfer_op(
+                                          op_by_hid[a["history_ordinal"]]))
                 self.assertEqual(
-                    act_admin, sorted(exp_admin),
-                    f"{label}: admin rows {act_admin} != expected "
-                    f"{sorted(exp_admin)}")
+                    act_transfer, sorted(exp_admin),
+                    f"{label}: transfer admin rows {act_transfer} != "
+                    f"expected {sorted(exp_admin)}")
+                act_place = sorted((a["parent_id"], a["extra_id"])
+                                   for a in hra
+                                   if not _is_transfer_op(
+                                       op_by_hid[a["history_ordinal"]]))
+                remaining = list(act_place)
+                for pair in sorted(exp_placements):
+                    self.assertIn(
+                        pair, remaining,
+                        f"{label}: placement admin row {pair} missing "
+                        f"(have {act_place})")
+                    remaining.remove(pair)
                 for a in hra:
                     op = op_by_hid[a["history_ordinal"]]
                     self.assertTrue(
-                        op == "chain / split"
-                        or op.startswith(("ruling / move",
-                                          "ruling / detach")),
-                        f"{label}: admin row {a} anchors on a "
-                        f"{op} row")
+                        _is_transfer_op(op)
+                        or op in RULING_PUT_FAMILY
+                        or op in ("chain / put", "blade / insert",
+                                  "open_item / put"),
+                        f"{label}: admin row {a} anchors on a {op} row")
                 # the twin completeness: every twin row is a covered
-                # placement / reorder-set row, or a host-side placement
-                # (the host-side `rulings` arrays mint placements the
-                # model does not derive -- entry ids ride the response,
-                # not the args; structural checks above still bind them)
+                # reorder set -- the placement face is RETIRED (user
+                # ruling 2026-12-26: put-family rows ride the admin log)
                 for r in hro:
                     key = (r["history_ordinal"], r["parent_id"],
                            r["ruling_id"], r["ruling_pos"])
-                    if key in covered:
-                        continue
                     self.assertIn(
-                        op_by_hid[r["history_ordinal"]],
-                        RULING_PUT_FAMILY,
-                        f"{label}: stray twin row {r} under a "
-                        f"{op_by_hid[r['history_ordinal']]} anchor")
+                        key, covered,
+                        f"{label}: stray twin row {r} (the placement "
+                        "face is retired -- reorder sets only)")
 
             # -- (d) the reblade rows == the explicit reblade ops --------
             # (ruled 2026-12-02: the autolink name-refs, the split's
