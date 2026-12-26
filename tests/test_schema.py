@@ -1026,21 +1026,22 @@ class SidecarDdl(unittest.TestCase):
         self.assertIn("UNIQUE (op_class, op_action, op_qualifier)", sql)
         n = self.conn.execute(
             "SELECT COUNT(*) FROM historical_ops").fetchone()[0]
-        self.assertEqual(n, 33)
+        self.assertEqual(n, 32)
         # membership, ORDER-FREE (standing rule 2026-12-24 + the
         # order-irrelevance clarification, same day: the ordinals are
         # INTERNAL -- nothing cares about the ordinal or the sort; a
         # seed reorder changes only the assignment, never
         # correctness). The full closed vocabulary as a SET -- it
         # subsumes the dropped-base pins (phase 3 + phase 4 surgeries:
-        # the base ruling/put + the six ordering verbs' bases are
-        # absent) and the qualified-subset pins
+        # the base ruling/put + the five ordering verbs' bases are
+        # absent; blade / delete's base is RESTORED -- user ruling
+        # 2026-12-26) and the qualified-subset pins
         got = {(r["op_class"], r["op_action"], r["op_qualifier"])
                for r in self.conn.execute(
                    "SELECT op_class, op_action, op_qualifier "
                    "FROM historical_ops")}
         self.assertEqual(got, {
-            ("blade", "delete", "reordered"), ("blade", "delete", "simple"),
+            ("blade", "delete", ""),
             ("blade", "edit", ""),
             ("blade", "insert", "reordered"), ("blade", "insert", "simple"),
             ("blade", "move", "reordered"), ("blade", "move", "simple"),

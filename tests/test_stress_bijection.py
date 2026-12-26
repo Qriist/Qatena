@@ -699,7 +699,9 @@ class StressBijection(unittest.TestCase):
             # (Phase 3 condensation: history is IDENTITY-ONLY -- the
             # matchers are the OP column + subject_uuid; phase 4: the
             # blade ordering verbs' tokens are qualified --
-            # startswith covers simple/reordered)
+            # startswith covers simple/reordered; blade DELETE is the
+            # base token again -- user ruling 2026-12-26 -- and
+            # startswith covers it unchanged)
             if ov == "blade_insert" \
                     and r["op"].startswith("blade / insert"):
                 return r["history_ordinal"]
@@ -1111,11 +1113,11 @@ class StressBijection(unittest.TestCase):
                     elif ov == "blade_delete":
                         c = _chain_of(oa["blade_id"])
                         before = work[c]
-                        at_tail = before.index(oa["blade_id"]) == len(before) - 1
                         work[c] = [b for b in before if b != oa["blade_id"]]
-                        sim_expect[pos_i] = (
-                            {} if at_tail or not work[c]
-                            else {c: list(work[c])})
+                        # the twin is RETIRED for delete (user ruling
+                        # 2026-12-26): delete records NOTHING beyond
+                        # its claimed row -- NO twin rows on either leg
+                        sim_expect[pos_i] = {}
                     elif ov == "blade_move":
                         bid = oa["blade_id"]
                         src = _chain_of(bid)
@@ -1159,17 +1161,19 @@ class StressBijection(unittest.TestCase):
                 # the recorded outcome carries the positions. The
                 # mid-chain insert's position argument rides
                 # historical_blade_inserts (user ruling 2026-12-26 --
-                # validated below); the twin carries the move/delete
-                # rebuilds.
+                # validated below); the twin carries the move rebuilds
+                # (delete's twin is retired -- user ruling 2026-12-26).
                 expect_tagged = {}
                 for pos_i, ((ov, t), (_ov, oa, _om)) in enumerate(
                         zip(resolved, ops)):
-                    if ov in ("blade_move", "blade_delete"):
+                    if ov == "blade_move":
                         op_expect = sim_expect[pos_i]
-                    elif ov == "blade_insert":
-                        # the twin is RETIRED for the insert (user ruling
-                        # 2026-12-26): NO twin rows expected -- its position
-                        # argument rides historical_blade_inserts
+                    elif ov in ("blade_insert", "blade_delete"):
+                        # the twin is RETIRED for insert (position
+                        # argument rides historical_blade_inserts) and
+                        # for delete (user ruling 2026-12-26: delete
+                        # records NOTHING beyond its claimed row) --
+                        # NO twin rows expected
                         op_expect = {}
                     elif ov == "chain_split":
                         # M4 (user ruling 2026-12-25): the split no longer

@@ -825,18 +825,18 @@ class BladeMinting(Base):
                 "SELECT 1 FROM vBlades WHERE blade_id = ?", (bid,)).fetchone())
         finally:
             conn.close()
-        # the forensic text no longer rides the delete row -- the DYING
-        # text rides the family table
+        # the forensic text no longer rides the delete row -- and the
+        # delete mints NO family row at all (user ruling 2026-12-26):
+        # the DYING text stands in the blade's own insert row
         self.assertEqual(
             [(r[0], r[4]) for r in self.rows_for(key, bid)],
             [(bid, "blade / insert / simple"),
-             (bid, "blade / delete / simple")])
+             (bid, "blade / delete")])
         self.assertEqual(
             self.blade_family_rows(key),
-            [(self.rows_for(key, bid)[0][1], chain, bid, "one"),
-             (self.rows_for(key, bid)[1][1], chain, bid, "one")])
+            [(self.rows_for(key, bid)[0][1], chain, bid, "one")])
         # the blade WAS at its chain's tail -> tail delete changes no
-        # order -> ZERO twin rows
+        # order -> ZERO twin rows (delete never fires the twin now)
         self.assertEqual(self.order_snapshots(key), [])
 
     def test_move_mints_the_travel_row(self):
@@ -2260,13 +2260,17 @@ class OpQualifier(Base):
             self.assertEqual(
                 verbs._op_id(conn, "chain / put / "),
                 self._register_op_id(conn, "chain / put / "))
+            # blade / delete is a SEEDED base again (user ruling
+            # 2026-12-26 -- the qualified pair is dead under the shape
+            # rule: delete's footprint never varies)
+            self.assertEqual(
+                verbs._op_id(conn, "blade / delete / "),
+                self._register_op_id(conn, "blade / delete / "))
             # three-component qualified tokens resolve to their
             # register rows too (the ordering verbs' pairs + the
             # ruling/put trio)
             for token in ("ruling / put / body", "ruling / put / full",
                           "ruling / put / parent",
-                          "blade / delete / reordered",
-                          "blade / delete / simple",
                           "ruling / move / simple"):
                 self.assertEqual(verbs._op_id(conn, token),
                                  self._register_op_id(conn, token))
@@ -2292,11 +2296,12 @@ class OpQualifier(Base):
             # including the empty-qualifier form on a bogus class AND
             # the dropped base forms (legal FORM, absent
             # VALUE; the guard is unchanged -- never inserts, never
-            # defaults): ruling/put (phase 3) + the six ordering
-            # verbs' bases (phase 4)
+            # defaults): ruling/put (phase 3) + the five ordering
+            # verbs' bases (phase 4; blade / delete's base is RESTORED
+            # -- user ruling 2026-12-26)
             for absent in ("a / b / ", "ruling / put / ",
                            "ruling / put / archive",
-                           "blade / delete / ", "blade / insert / ",
+                           "blade / insert / ",
                            "blade / move / ", "ruling / delete / ",
                            "ruling / detach / ", "ruling / move / "):
                 with self.assertRaises(RuntimeError):

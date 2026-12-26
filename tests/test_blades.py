@@ -203,34 +203,30 @@ class Delete(QatenaTestCase):
         self.assertEqual(len(res["incoming"]), 1)
         inc = res["incoming"][0]
         self.assertEqual((inc["src"], inc["dst"], inc["kind"]), (tid, a, "source"))
-        # blade_delete claims the SUBJECT ROW ONLY (ruling 2026-12-01
-        # 18:11, "cascades ride on the verb") -- ONE stamped row for the
-        # deleted blade (visit 5: the forensic text no longer rides the
-        # row; the DYING text rides historical_blades -- phase 4: the
-        # reorder flag retired, the token carries `blade / delete /
-        # reordered`). The blade was NOT at its chain's tail ([a, b,
-        # c], a at 0) -- a genuine rebuild: the twin carries the
-        # post-verb slot list, anchored on the delete row. The
+        # blade_delete claims its row ALONE (ruling 2026-12-01 18:11,
+        # "cascades ride on the verb"; user ruling 2026-12-26: delete
+        # records NOTHING beyond it -- no family row, no twin). The
+        # BASE token `blade / delete` (the qualified pair is dead under
+        # the shape rule). The blade was NOT at its chain's tail ([a, b,
+        # c], a at 0) -- the LIVE side still reorders gapless, but the
+        # recording is the identity row alone: the replay contract is
+        # fully carried by subject + the verb's mechanics (the chain
+        # resolves from the blade, the shift re-derives). The
         # cascade-deleted OUTGOING reblade (a -> b, kind see) is
         # modified-but-unclaimed: re-derived on replay from verb +
         # subject + state. Incoming (tid -> a) is preserved, no row.
         self.assertEqual(
             self.sidecar_rev_rows(uuid=a)[-1:],
-            [("blade / delete / reordered", a)])
+            [("blade / delete", a)])
         self.assertEqual(
             [(r[2], r[3]) for r in self.history_ref_rows(res["write_id"])],
             [(1, a)])
         anchor = self.history_ref_rows(res["write_id"])[0][0]
+        # NO family row for the delete (the dying text stands in the
+        # blade's own insert row); NO twin rows (mid-chain or tail)
+        self.assertEqual(self.blade_family_rows(history_id=anchor), [])
         self.assertEqual(
-            self.blade_family_rows(history_id=anchor),
-            [(anchor, cid, a, "first line")])
-        self.assertEqual(
-            self.blade_family_write_ids(history_id=anchor),
-            [res["write_id"]])
-        self.assertEqual(
-            self.order_snapshot_rows(history_id=anchor),
-            [(anchor, res["write_id"], cid, b, 0),
-             (anchor, res["write_id"], cid, c, 1)])
+            self.order_snapshot_rows(history_id=anchor), [])
         self.assertEqual(self.log_count(), n + 1)
 
     def test_delete_unknown_not_found(self):

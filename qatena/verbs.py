@@ -523,9 +523,11 @@ def _mint_events(conn, write_id, tx, rank_offset=0):
         # (the visit-2 precedent #5 -- structurally: no payload is set);
         # the blade family (visit 5) -- `blade / edit` (base; no order
         # axis) and the QUALIFIED blade verbs (`blade / insert`,
-        # `blade / move`, `blade / delete` each x `simple / reordered`
+        # `blade / move` each x `simple / reordered`
         # -- phase 4, ruled 2026-12-24: the qualifier IS the
-        # twin-firing footprint) ->
+        # twin-firing footprint). blade DELETE is NOT here (user
+        # ruling 2026-12-26): delete mints NO family row -- its base
+        # token claims the history row alone ->
         # historical_blades (the live-row mirror: chain_uuid_ordinal +
         # blade_uuid_ordinal + blade_body_ordinal -- walk 1 pass 2: the body
         # rides historical_freeform; every
@@ -609,13 +611,14 @@ def _mint_events(conn, write_id, tx, rank_offset=0):
                         _op_token("blade_insert", None, "simple"),
                         _op_token("blade_insert", None, "reordered"),
                         _op_token("blade_move", None, "simple"),
-                        _op_token("blade_move", None, "reordered"),
-                        _op_token("blade_delete", None, "simple"),
-                        _op_token("blade_delete", None, "reordered")):
+                        _op_token("blade_move", None, "reordered")):
                 # phase 4 (ruled 2026-12-24): the blade family routes on
                 # the QUALIFIED tokens -- edit stays base (no order
-                # axis); insert/move/delete split by the shift gate's
+                # axis); insert/move split by the shift gate's
                 # aggregate (the qualifier IS the twin-firing footprint).
+                # blade DELETE is NOT here (user ruling 2026-12-26):
+                # delete mints NO family row -- its base token claims
+                # the history row alone.
                 conn.execute(
                     "INSERT INTO hist.historical_blades "
                     "(history_ordinal, write_uuid_ordinal, chain_uuid_ordinal, blade_uuid_ordinal, "
@@ -677,7 +680,7 @@ def _mint_events(conn, write_id, tx, rank_offset=0):
     # the table sits outside the 1:1 mirror.
     # SHIFT GATE (visit 5, ruled 2026-12-07): handlers register
     # snapshots ONLY for genuine rebuilds -- an existing blade's slot
-    # position changed (mid-chain delete, an order-shifting move).
+    # position changed (an order-shifting move).
     # Tail appends / tail deletes / tail landings change no order and
     # register nothing ("a write that changes no order writes nothing"
     # -- Option B honored as written).
@@ -688,7 +691,10 @@ def _mint_events(conn, write_id, tx, rank_offset=0):
     # Mid-chain blade_insert NO LONGER fires this twin either (user
     # ruling 2026-12-26): the insert position rides
     # historical_blade_inserts (ONE row per reordered insert -- the
-    # argument is the insert's only non-derivable datum).
+    # argument is the insert's only non-derivable datum). Mid-chain
+    # blade_delete NO LONGER fires this twin either (user ruling
+    # 2026-12-26): delete records NOTHING beyond its claimed row --
+    # the shift re-derives on replay by re-firing the verb.
     # chain_merge is EXEMPT (user ruling 2026-12-07: the append is
     # intrinsic -- the replay unit is the verb, a full automatic append
     # deterministic from into/fold).
@@ -2034,10 +2040,13 @@ def _h_blade_move(conn, args, tx):
 
 
 def _h_blade_delete(conn, args, tx):
-    """blade_delete: the SUBJECT ROW ONLY (ruling 2026-12-01 18:11,
-    "cascades ride on the verb") -- the J6 forensic row for the deleted
-    blade (identity-only since the Phase-3 condensation: op + subject;
-    the dying text rides the visit-5 family row). The cascade-deleted
+    """blade_delete: the CLAIMED ROW ALONE (ruling 2026-12-01 18:11,
+    "cascades ride on the verb"; user ruling 2026-12-26: delete records
+    NOTHING beyond it -- no family row, no twin). The replay contract
+    is fully carried by the identity row (subject = the blade) + the
+    verb's mechanics: the chain resolves from the blade, the gapless
+    shift re-derives, the cascade rides the verb. The base token
+    `blade / delete` never varies its footprint. The cascade-deleted
     OUTGOING reblades are modified-but-unclaimed: re-derived on replay
     from verb + subject + state (rewinds cut at write_id boundaries).
     The cascade DELETE runs as before; incoming reblades are preserved
@@ -2056,8 +2065,11 @@ def _h_blade_delete(conn, args, tx):
         "JOIN uuids d ON d.uuid_ordinal = r.dst_uuid_ordinal "
         "WHERE d.uuid = ?", (bid,)).fetchall()
     # Shift gate (visit 5, ruled 2026-12-07): a TAIL delete leaves the
-    # remaining blades gapless (a targeted delete, ZERO twin rows); a
-    # mid-chain delete shifts the tail up (full reorder + twin).
+    # remaining blades gapless (a targeted delete); a mid-chain delete
+    # shifts the tail up (full reorder). The gate is LIVE-side only now
+    # (user ruling 2026-12-26): delete records NOTHING beyond its
+    # claimed row -- no twin fires on either leg, the shift re-derives
+    # on replay.
     pos_row = conn.execute(
         "SELECT blade_pos FROM blade_order WHERE chain_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) "
         "AND blade_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)",
@@ -2072,19 +2084,10 @@ def _h_blade_delete(conn, args, tx):
     killed_rulings = _ruling_cascade(conn, [bid])
     conn.execute("DELETE FROM reblades WHERE src_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (bid,))  # outgoing
     conn.execute("DELETE FROM blades WHERE blade_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (bid,))
-    idx = len(tx.revisions)
-    # phase 4 (ruled 2026-12-24): the token carries the shift-gate
-    # aggregate (mid-chain death -> `reordered`, the twin fires; tail
-    # death -> `simple`).
-    _rev(tx, bid, op=_op_token("blade_delete", None,
-                               "reordered" if reordered else "simple"))
-    # family row (visit 5, ruled 2026-12-07): the text slot carries the
-    # DYING text (the lossless copy stands in the blade's own
-    # insert/edit rows -- a blade cannot be deleted without one). walk
-    # 1 pass 2: the dying text rides historical_freeform as a
-    # verb-aware ordinal. (Phase 4: the flag column retired -- the
-    # twin-firing variance rides the token.)
-    tx.families[idx] = (cid, bid, _freeform_ordinal(conn, row["blade_body"]))
+    # user ruling 2026-12-26: the BASE token -- delete's footprint
+    # never varies (no family row, no twin; the phase-4 qualified pair
+    # is dead under the shape rule).
+    _rev(tx, bid, op=_op_token("blade_delete", None, ""))
     remaining = [b["blade_id"] for b in _ordered_blades(conn, cid)]
     if reordered:
         _rebuild_order(conn, cid, remaining)
@@ -2096,10 +2099,8 @@ def _h_blade_delete(conn, args, tx):
         )
     conn.execute("UPDATE chains SET updated = ? WHERE chain_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (tx.now, cid))
     tx.deleted.add(bid)
-    if reordered:
-        # the touched chain's post-verb slot list (mid-chain only; may
-        # end EMPTY -> zero rows)
-        tx.snapshot_order(conn, [cid])
+    # user ruling 2026-12-26: NO twin fires for delete (mid-chain or
+    # tail) -- the claimed row is delete's entire recording.
     return {"incoming": [_reblade_dict(r) for r in incoming],
             "killed_rulings": killed_rulings}
 
