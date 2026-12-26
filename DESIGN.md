@@ -295,7 +295,7 @@ never reused.
     sides of a move).
 - The companion transfer log is `historical_ruling_admin` (append-only, anchored — the
   anchor is NOT unique: a detach fans out to N rows; NO FKs, the history-car rule; no
-  `history_refs` mirror — the `historical_blade_order` parity invariants otherwise
+  `history_refs` mirror — the order-twin parity invariants otherwise
   stand).
 - `reblades` endpoints are any UUID in the tracked-entity space (chains, blades, intentions, open items, rulings); endpoint *type* is implicit in the UUID, never stored as a column.
 - Intention membership is **chain-only** — intentions are the view layer of the note space; operational entities are not filed into intentions. Membership is unconstrained in degree: a chain can belong to any number of intentions (including zero), and an intention can contain any number of chains — groups are independent and overlapping by design.
@@ -320,18 +320,20 @@ surface reads `vRulings` / `vHistorical_rulings` (the pass-0 convention; `ruling
 **Sidecar contents** — one bullet per table (none of them is ever a reblade endpoint):
 
 - `genesis` — the birth frames.
-- `historical_blade_order` / `historical_ruling_order` — the snapshot logs. The
-  `historical_blade_order` twin is SHIFT-GATED as of visit 5 — it fires only on genuine
-  rebuilds (an existing blade's slot position changed); tail appends / tail deletes /
-  tail landings write zero order rows (Option B honored as written; the
-  complete-post-list-per-verb reading had fanned quadratically); chain_merge is
-  TWIN-EXEMPT (user ruling 2026-12-07: the append is intrinsic — the replay unit is the
-  verb itself). EXCEPTIONS (user rulings 2026-12-25 / 2026-12-26): chain_split NO LONGER
-  fires this twin — its travel rides `historical_split_travel` (below); mid-chain
-  `blade_insert` no longer fires it either — its position argument rides
-  `historical_blade_inserts` (below); `blade_delete` no longer fires it either —
-  delete records NOTHING beyond its claimed row (user ruling 2026-12-26). The
-  twin's blade-op population is now `blade_move` ALONE.
+- `historical_ruling_order` — the ruling-order snapshot log (the fourth ordering
+  axis). The BLADE-order twin (`historical_blade_order`) is RETIRED AND DROPPED
+  (user ruling 2026-12-26): the recording arc that emptied it — chain_split's travel
+  rode `historical_split_travel` (M4, 2026-12-25); mid-chain inserts' positions rode
+  `historical_blade_inserts` (2026-12-26); deletes record NOTHING beyond their
+  claimed row (2026-12-26); moves' landings rode `historical_blade_moves` (2026-12-26,
+  below -- the last writer). The shift gate (visit 5, 2026-12-07) survives as
+  LIVE-side behavior only.
+- `historical_blade_moves` — the move-landing family (user ruling 2026-12-26): ONE
+  row per `blade_move` — the destination chain + the RESOLVED landing index
+  (`move_at_index`; omitted = tail). The blade rides the anchor row's subject; the
+  source chain re-derives from the live data at replay. PK+FK onto the history row
+  (the 1:1 precedent); the base token `blade / move` never varies its footprint
+  (the J1 true no-op writes nothing at all).
 - `historical_split_travel` — the M4 split recording (user ruling 2026-12-25): the
   split's travel list — ONE row per moved blade (travel_rank 1-based in the blades[]
   argument order), anchored on the driver row. The travel list is the split's only
@@ -564,7 +566,7 @@ Settled, built this pass: the history layer owns the timeline. The sidecar `<key
 
 **One user-requestable verb = one `history_ordinal`:** a write's rows are the PRIMARY (the verb's own row) + the RIDE-ALONGS (parameters that independently describe a discrete action — `saga` on `equip`, `intentions` on `chain_put` / `chain_split`); everything verb-inherent mints nothing (replay re-fires the recorded verb and re-derives it).
 
-`chain_split` / `chain_merge` claim their one anchored driver row. `chain_split`'s driver anchors the **`historical_split_travel`** travel rows (M4, user ruling 2026-12-25 — the split no longer fires the `historical_blade_order` twin) AND the **`historical_ruling_order`** placements; `chain_merge` (TWIN-EXEMPT, user ruling 2026-12-07) anchors **`historical_chain_merges`** (the `into` parameter) + the conditional ruling rows. A reordered `blade_insert` anchors its own **`historical_blade_inserts`** row (user ruling 2026-12-26 — the insert no longer fires the twin; the tail append anchors nothing); `blade_delete` anchors NOTHING beyond its claimed row (user ruling 2026-12-26 — no family row, no twin; the replay contract is fully carried by the identity row + the verb's mechanics). A true no-op mints nothing.
+`chain_split` / `chain_merge` claim their one anchored driver row. `chain_split`'s driver anchors the **`historical_split_travel`** travel rows (M4, user ruling 2026-12-25 — the split no longer fires the `historical_blade_order` twin) AND the **`historical_ruling_order`** placements; `chain_merge` (TWIN-EXEMPT, user ruling 2026-12-07) anchors **`historical_chain_merges`** (the `into` parameter) + the conditional ruling rows. A reordered `blade_insert` anchors its own **`historical_blade_inserts`** row (user ruling 2026-12-26 — the insert no longer fires the twin; the tail append anchors nothing); `blade_delete` anchors NOTHING beyond its claimed row (user ruling 2026-12-26 — no family row, no twin; the replay contract is fully carried by the identity row + the verb's mechanics); every real `blade_move` anchors its own **`historical_blade_moves`** row (user ruling 2026-12-26 — dst chain + the resolved landing index; the J1 true no-op anchors nothing). The blade-order twin is DROPPED (user ruling 2026-12-26). A true no-op mints nothing.
 
 `history` returns the entity's event rows with its full write trace (every request touching it via `history_refs`, each deepened with that request's rows), so the identity-only event rows and the coarse per-request trace arrive in one response.
 
@@ -596,7 +598,7 @@ The core principle: a deliberate, discrete entity-relationship action mints its 
 
 Main-db tail legs go targeted (plain INSERT at pos=count for appends/landings, targeted DELETE for tail departures); the full rebuild stays for shifting ops.
 
-`chain_split` / `chain_merge` bypass the blade table entirely (replay-side: split = full automatic rewrite, merge = full automatic append -- deterministic from the verb); split records its travel in `historical_split_travel` (M4, user ruling 2026-12-25 -- the as-is twin firing is retired; the travel list is the split's only non-derivable datum, the source's post-state re-derives on replay by re-firing the verb), but chain_merge is TWIN-EXEMPT (user ruling 2026-12-07: the append is intrinsic -- the replay unit is the verb itself, so the survivor's post-merge slot list carries nothing replay needs; supersedes the as-is did_ids-conditional survivor snapshot). Replay branches on `reordered`: 0 = naive execution safe, 1 = wipe the mid-rebuild targets and copy from that HID's twin rows (PENDING 7, recording side only here). (2026-12-26: the twin's blade-op population narrowed to `blade_move` ALONE -- a mid-chain insert's position rides `historical_blade_inserts`; `blade_delete` records nothing beyond its claimed row, its shift re-deriving on replay.)
+`chain_split` / `chain_merge` bypass the blade table entirely (replay-side: split = full automatic rewrite, merge = full automatic append -- deterministic from the verb); split records its travel in `historical_split_travel` (M4, user ruling 2026-12-25 -- the as-is twin firing is retired; the travel list is the split's only non-derivable datum, the source's post-state re-derives on replay by re-firing the verb), but chain_merge is TWIN-EXEMPT (user ruling 2026-12-07: the append is intrinsic -- the replay unit is the verb itself, so the survivor's post-merge slot list carries nothing replay needs; supersedes the as-is did_ids-conditional survivor snapshot). Replay branches on `reordered`: 0 = naive execution safe, 1 = wipe the mid-rebuild targets and copy from that HID's twin rows (PENDING 7, recording side only here). (2026-12-26: the blade-order twin is DROPPED ENTIRELY -- a mid-chain insert's position rides `historical_blade_inserts`; `blade_delete` records nothing beyond its claimed row, its shift re-deriving on replay; `blade_move`'s landing rides `historical_blade_moves` -- the last writer gone, the shift gate survives as LIVE-side behavior.)
 
 **Phase 2 visit 6** (ruled 2026-12-09; BUILT 2026-12-09): the `reblade` family's add / remove spin out into `historical_reblades` - the FLOOR shape for ALL reblades (the basic family first; rulings have extra rules attached but are fundamentally reblades -- their own shape is the ruling visit's business, ruled-at edges ignored this pass). One row per claiming history row (PK 1:1): the kind (the field, moved off the row) + dst_uuid_ordinal (the non-subject endpoint -- the subject = src rides the anchor; serves BOTH verbs: add = the born endpoint, remove = the dead endpoint, replay re-fires the delete by the (src, dst, kind) triple -- the edge has no single-uuid identity, so the family row is load-bearing) + the reclaimed note (the only reblade datum without a slot; add carries it as given, remove's note is NULL -- ruled 2026-12-09: replay doesn't care, and caching the live note onto an otherwise straightforward delete would make it care). An identical re-add claims nothing; CREATE-OR-UPDATE (ruled 2026-12-09): a re-add with a DIFFERENT note updates the live row -- the modified row claims ONE O1-style row (field=kind, old==new) + the family row carries the POST-IMAGE (the new note is in-hand on the write -- unlike remove, nothing is cached from the live); the note is presence-masked (omit = unchanged, explicit null clears -- open_item's shape). The cascades (delete/dissolve outgoing sweeps, merge retarget pairs) ride the verb. No history_refs mirror.
 

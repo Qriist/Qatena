@@ -46,16 +46,17 @@ Both files are written in ONE transaction per request: a request's entity rows, 
   `historical_open_items`, `historical_rulings`, `historical_reblades`,
   `historical_vambrace_ops`, ...), keyed 1:1 on the claiming history row. Text and
   names ride the shared `historical_freeform` register as ordinals.
-- **Order twins.** `historical_blade_order` and `historical_ruling_order` record
-  complete post-verb slot lists, but only when positions actually changed (the shift
-  gate) — a write that changes no order writes no order rows. Exceptions: `chain_split`
-  records its travel in `historical_split_travel` (ONE row per moved blade, travel_rank
-  1-based) instead of `historical_blade_order` (M4, user ruling 2026-12-25); a
-  mid-chain `blade_insert` records its position argument in `historical_blade_inserts`
-  (ONE row, `insert_at_index` verbatim) instead (user ruling 2026-12-26); `blade_delete`
-  records NOTHING beyond its claimed row — no twin, no family row (user ruling
-  2026-12-26; the shift re-derives on replay). The blade-order twin's remaining
-  population is `blade_move` alone.
+- **Order twins.** `historical_ruling_order` records complete post-verb slot
+  lists, but only when positions actually changed (the shift gate) — a write that
+  changes no order writes no order rows. The BLADE-order twin
+  (`historical_blade_order`) is RETIRED AND DROPPED (user ruling 2026-12-26):
+  the blade ops' recordings are argument tables — `chain_split`'s travel rides
+  `historical_split_travel` (ONE row per moved blade, travel_rank 1-based; M4,
+  2026-12-25); a mid-chain `blade_insert`'s position rides
+  `historical_blade_inserts` (ONE row, `insert_at_index` verbatim); `blade_delete`
+  records NOTHING beyond its claimed row; a `blade_move`'s landing rides
+  `historical_blade_moves` (ONE row per real move: dst chain + the resolved
+  landing index). The shift gate survives as LIVE-side behavior.
 - **Zero cases are cases.** A no-op (nothing on disk changed) mints no history row; the
   request's `write_id` is still minted but unrecorded. A refusal writes nothing at all
   and parks the failed call in the `deflected_writes` cache (main db) — memory for the
@@ -323,7 +324,6 @@ memberships union in, links aimed at it retarget, and its rulings relink.
 |---|---|
 | `history` | EXACTLY ONE row — the driver: subject = the DISSOLVED chain, op `chain / merge` |
 | `historical_chain_merges` | the family row on the driver: the survivor's uuid (`into_uuid_ordinal`) — the one datum the row set can't otherwise yield |
-| `historical_blade_order` | NOTHING — the merge is exempt: the append is intrinsic, deterministic from the recorded parameters, so the survivor's post-merge list carries nothing replay needs |
 | `history_refs` | the mirror |
 
 **Not recorded:** the travels, the map union, the retarget pairs, the ruling relinks —
@@ -382,8 +382,7 @@ new text.
 | where | what lands |
 |---|---|
 | `history` | one row: subject = the blade, op `blade / edit` — including a state-changing edit with identical text (the reconciliation alone changed the links) |
-| `historical_blades` | the family row: the POST-edit text, reorder flag unset (an edit has no order axis) |
-| `historical_blade_order` | nothing — the twin never fires for an edit |
+| `historical_blades` | the family row: the POST-edit text (an edit has no order axis) |
 
 **Not recorded:** the stale-ref deletions and new name-ref mints — inherent.
 
@@ -407,13 +406,16 @@ Moves a blade within its chain or across chains.
 
 | where | what lands |
 |---|---|
-| `history` | one row: subject = the blade, op `blade / move` |
-| `historical_blades` | the family row: the DESTINATION chain, the blade's text, and the reorder flag — set when EITHER chain's positions changed |
-| `historical_blade_order` | the reordered side's complete post-move slot list — a side that didn't shift writes nothing |
+| `history` | one row: subject = the blade, op `blade / move` (the BASE token — user ruling 2026-12-26: every move writes the SAME footprint) |
+| `historical_blade_moves` | ONE row: the DESTINATION chain (`dst_chain_uuid_ordinal`) + the RESOLVED landing index (`move_at_index`; omitted index = tail) — the blade rides the anchor's subject; the source chain re-derives from the live data at replay |
+
+**Not recorded:** the family row and the twin are RETIRED for move (user ruling
+2026-12-26): the text stands in the blade's own insert/edit rows (move doesn't
+change text); the blade-order twin is dropped entirely.
 
 **Zero cases:** a same-chain move to the blade's current position is a true no-op —
-zero rows, no snapshots, no timestamp bumps. A tail-to-tail cross-chain move still
-claims its history row (the blade changed chains) but writes no order rows.
+zero rows, no timestamp bumps. A tail-to-tail cross-chain move claims its history
+row + its moves row (the blade changed chains; the landing index = the tail).
 
 ### `blade_delete` — delete a blade
 
