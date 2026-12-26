@@ -46,9 +46,7 @@ Both files are written in ONE transaction per request: a request's entity rows, 
   `historical_open_items`, `historical_rulings`, `historical_reblades`,
   `historical_vambrace_ops`, ...), keyed 1:1 on the claiming history row. Text and
   names ride the shared `historical_freeform` register as ordinals.
-- **Order twins.** `historical_ruling_order` records complete post-verb slot
-  lists, but only when positions actually changed (the shift gate) — a write that
-  changes no order writes no order rows. The BLADE-order twin
+- **Order twins — both DROPPED.** The BLADE-order twin
   (`historical_blade_order`) is RETIRED AND DROPPED (user ruling 2026-12-26):
   the blade ops' recordings are argument tables — `chain_split`'s travel rides
   `historical_split_travel` (ONE row per moved blade, travel_rank 1-based; M4,
@@ -56,7 +54,12 @@ Both files are written in ONE transaction per request: a request's entity rows, 
   `historical_blade_inserts` (ONE row, `insert_at_index` verbatim); `blade_delete`
   records NOTHING beyond its claimed row; a `blade_move`'s landing rides
   `historical_blade_moves` (ONE row per real move: dst chain + the resolved
-  landing index). The shift gate survives as LIVE-side behavior.
+  landing index). The shift gate survives as LIVE-side behavior. The RULING-order
+  twin (`historical_ruling_order`) is ALSO RETIRED AND DROPPED (pass 5, user
+  ruling 2026-12-26): the multi-pass ruling build retired its faces — put
+  placement rides `historical_ruling_admin`; the move / detach / delete reorder
+  faces re-derive on replay by re-firing the verb. The LIVE `ruling_order`
+  axis is unaffected.
 - **Zero cases are cases.** A no-op (nothing on disk changed) mints no history row; the
   request's `write_id` is still minted but unrecorded. A refusal writes nothing at all
   and parks the failed call in the `deflected_writes` cache (main db) — memory for the
@@ -297,7 +300,7 @@ Rulings on the moved blades are dispositioned: cloned (default), moved, or left.
 | `historical_intentions` | the family row per fresh supplied intention |
 | `historical_chains` | the family row on the driver: the NEW chain's name |
 | `historical_split_travel` | ONE row per moved blade (travel_rank 1-based in the blades[] order), anchored on the driver — the M4 split recording (user ruling 2026-12-25), the only record of which blades traveled; the split fires NO `historical_blade_order` rows |
-| `historical_ruling_admin` | a clone: an admin row for the new chain's gain (gained parent, extra NULL); a move: an admin row (the source as moved-from, the new chain as moved-to) plus a source reorder set (in `historical_ruling_order`) when a ruling left mid-list |
+| `historical_ruling_admin` | a clone: an admin row for the new chain's gain (gained parent, extra NULL), anchored on the clone's own `ruling / put` row; a move: an admin row (the source as moved-from, the new chain as moved-to), driver-anchored — the source reorder set is RETIRED (user ruling 2026-12-26) |
 | `history_refs` | the mirrors |
 
 **Not recorded:** the map rows (inherited + supplied — inherent), the blade travels,
@@ -630,8 +633,9 @@ Four actions. A ruling sits under one or more PARENTS (chains, blades, open item
 intentions — addressed by uuid) via `ruled-at` edges, ordered per parent in
 `ruling_order` (the fourth ordering axis). A ruling cannot exist without parents, and
 the parentage edges are disk-only: they never ride the history's reblade family table —
-the ruling family records through its own tables (`historical_rulings`, the
-`historical_ruling_order` twin, and `historical_ruling_admin`).
+the ruling family records through its own tables (`historical_rulings` and
+`historical_ruling_admin`; the `historical_ruling_order` twin is DROPPED — user
+ruling 2026-12-26).
 
 ### `put` — create or update a ruling
 
@@ -678,9 +682,8 @@ is refused — the batch remove-then-add footgun doesn't exist on the public sur
 
 | where | what lands |
 |---|---|
-| `history` | one row: subject = the ruling, op `ruling / move` |
-| `historical_ruling_admin` | ONE transfer row: the moved-from parent, the moved-to parent, and the reorder flag (set when the moved-from parent's list gapped) |
-| `historical_ruling_order` | the moved-from parent's new complete slot list — ONLY when the reorder flag is set; the moved-to parent is a tail append and never reorders |
+| `history` | one row: subject = the ruling, op `ruling / move` (the BASE token — every move writes the same footprint, user ruling 2026-12-26) |
+| `historical_ruling_admin` | ONE transfer row: the moved-from parent + the moved-to parent — and NOTHING else. The reorder face is RETIRED (user ruling 2026-12-26): the moved-from parent's gapless renumbering re-derives on replay by re-firing the verb; the moved-to parent is always a tail append |
 
 **Zero cases:** a move onto the current parent is a true no-op. The ruling row itself
 is never modified (no `updated` bump) — parentage is not content.
@@ -707,8 +710,7 @@ next orphanage.)
 | where | what lands |
 |---|---|
 | `history` | the rescue FIRST (a preemptive `ruling / put` — the pen gaining the ruling as parent; plus, on the first-ever orphanage, the pen's own `intention / put` birth row), then ONE `ruling / detach` row for the call — subject = the ruling. The per-parent fan-out lives in the admin rows, not in history rows |
-| `historical_ruling_admin` | one row per popped parent (the popped parent recorded; no moved-to) + the rescue put's pen-gain row (gained parent = the pen, extra NULL -- user ruling 2026-12-26) |
-| `historical_ruling_order` | reorder sets for the parents whose lists gapped (the pen's placement face retired -- it rides the admin log, user ruling 2026-12-26) |
+| `historical_ruling_admin` | one row per popped parent (the popped parent recorded; extra NULL) + the rescue put's pen-gain row (gained parent = the pen, extra NULL -- user ruling 2026-12-26) — and NOTHING else; the reorder face is RETIRED (each popped parent's gapless renumbering re-derives on replay) |
 | `historical_intentions` | the pen's birth family row — first-ever orphanage only |
 
 **Refusals:** popping the pen as the ruling's SOLE live parent is refused `not_empty`
@@ -728,10 +730,10 @@ structurally never reach the zero-parent state, because the rescue inserts first
 |---|---|---|
 | `rulings` + `ruled-at` edges + `ruling_order` | the ruling, its last edge, and its slot rows all die | under `force1` with exactly one parent |
 
-**History writes:** exactly ONE forensic row, op `ruling / delete` (subject = the
-ruling); ZERO family rows. The sole parent's slot list gets a reorder set in
-`historical_ruling_order` ONLY when the dead ruling sat mid-list (a tail death changes
-no remaining positions).
+**History writes:** exactly ONE forensic row, op `ruling / delete` (the BASE token;
+subject = the ruling); ZERO family rows, ZERO admin rows — the death claims NOTHING
+beyond the forensic row. The reorder face is RETIRED (user ruling 2026-12-26): the
+sole parent's gapless renumbering re-derives on replay by re-firing the delete.
 
 **Not recorded:** a ruling killed by a cascade (a chain / blade / open-item delete
 leaving it parentless) — inherent to that verb, reported in its response
