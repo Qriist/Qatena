@@ -62,7 +62,8 @@ The timeline is system-minted and lives in TWO files of the vambrace:
   - `historical_reblades` — visit 6
   - `historical_rulings` — visit 7
   - `historical_ruling_admin` — ruling recording redesign, 2026-12-20: the ruling family's
-    parentage-transfer log (move / detach; the anchor is NOT unique — a detach fans out)
+    parentage-event log (move / detach TRANSFERS + put GAINED-PARENT rows -- user ruling
+    2026-12-26; the anchor is NOT unique — a detach / multi-parent put fans out)
   - `historical_chain_merges` — field-sweep gap-fix, 2026-12-18
   - `historical_reblade_kinds` — Phase 3 normalization step 2, 2026-12-18: the sidecar's OWN
     seeded kinds register — the self-contained-lookup pattern
@@ -1527,11 +1528,11 @@ JOIN historical_uuids c ON c.uuid_ordinal = f.dst_chain_uuid_ordinal;
 -- pointer, not a claim); the table sits outside the full-bijection subject set.
 -- TWO recording styles (ruling recording redesign, 2026-12-20 --
 -- scratch/RULING_RECORDING_SPEC.md; put placements GAINED-ONLY + the delete
--- shift gate, user rulings 2026-12-20):
--- (a) put parentage + positioning -- ONE row per GAINED parent (supplying an
---     already-held parent records nothing): the ruling's placement under it
---     (the parent + ruling + its slot pos), anchored on the put's OWN row (a
---     standalone / ride-along / clone row, or the rescue's preemptive put);
+-- shift gate, user rulings 2026-12-20), style (a) RETIRED (user ruling
+-- 2026-12-26 -- put's gained-parent rows ride historical_ruling_admin; the
+-- slot pos is dead, tail-only seating is derivable):
+-- (a) [RETIRED] put parentage + positioning -- formerly ONE row per GAINED
+--     parent; the face now rides the admin log (gained parent + extra NULL);
 -- (b) move / detach / DELETE reorder sets -- the departing parent's NEW full
 --     gapless list, fired ONLY for a reordered departure (phase 4, ruled
 --     2026-12-24: the verb-level any-shifted aggregate rides the op token
@@ -2049,8 +2050,10 @@ LEFT JOIN historical_freeform f_b ON f_b.freeform_ordinal = f.ruling_body_ordina
 JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal;
 
 -- The ruling-family ADMIN log (ruling recording redesign, settled + BUILT
--- 2026-12-20 -- scratch/RULING_RECORDING_SPEC.md, the authoritative spec): the
--- parentage TRANSFERS (move / detach), recorded per DEPARTING parent. An
+-- 2026-12-20 -- scratch/RULING_RECORDING_SPEC.md, the authoritative spec):
+-- the parentage EVENTS -- TRANSFERS (move / detach) per DEPARTING parent +
+-- put GAINED-PARENT rows (user ruling 2026-12-26: extra NULL, one per gained
+-- parent, anchored on the put's own row). An
 -- append-only ANCHORED log following the order-twin precedent --
 -- history_ordinal is the verb row's anchor and is NOT unique (a detach fans
 -- out to N admin rows under one history row: one per popped parent; a move is
@@ -2550,13 +2553,15 @@ condensation):
 - **`ruling`** (the 22nd tool, §3.22) — **`put`**: a fresh mint = ONE primary
   row (`op` `ruling / put`); a row-changing update (a content column OR a
   gained parent) = ONE row; a no-op = ZERO rows.
-  Recording (redesign 2026-12-20 — scratch/RULING_RECORDING_SPEC.md): a put
-  is CONTENT-ONLY plus the twin's placement face — `historical_rulings` = 1 when
-  the body (name/state/body) is involved (fresh mint always; body-changing
-  update; host-side ride-along), 0 for a parents-only change; the twin
-  `historical_ruling_order` carries ONE placement row per GAINED parent (the
-  ruling's slot under it, anchored on the put's own row; re-supplying an
-  already-held parent records nothing — user ruling 2026-12-20). **`move`**:
+  Recording (redesign 2026-12-20 — scratch/RULING_RECORDING_SPEC.md; revised
+  by user ruling 2026-12-26): a put is CONTENT-ONLY plus the parentage face —
+  `historical_rulings` = 1 when the body (name/state/body) is involved (fresh
+  mint always; body-changing update; host-side ride-along), 0 for a
+  parents-only change; `historical_ruling_admin` carries ONE row per GAINED
+  parent (extra NULL -- the detach shape, anchored on the put's own row;
+  re-supplying an already-held parent records nothing — user ruling 2026-12-20;
+  the twin's placement face is RETIRED -- the slot pos is dead, tail-only
+  seating is derivable). **`move`**:
   ONE row (`op` `ruling / move`); recording = ONE `historical_ruling_admin`
   row (`parent` = moved-from, `extra` = moved-to, `reordered` per the
   moved-from list) + a twin reorder set for the moved-from parent ONLY when
@@ -2565,8 +2570,8 @@ condensation):
   + N `historical_ruling_admin` rows (one per popped parent: `parent` = popped,
   `extra` NULL, `reordered` per the pre-detach list) + a twin reorder set for
   each reordered departure; when the orphan rescue fires it leads the detach —
-  a PREEMPTIVE `ruling / put` onto the pen (its OWN history row + a twin
-  placement row for the pen; the pen's birth row `intention / put` only on the
+  a PREEMPTIVE `ruling / put` onto the pen (its OWN history row + an admin
+  row for the pen's gain; the pen's birth row `intention / put` only on the
   first-ever orphanage; seeded no_autolink=1 — the pen is an intention
   carrier, user ruling 2026-12-18) — the ruling is never parentless at any point.
   **`delete`**:
@@ -2578,12 +2583,12 @@ condensation):
   sole parent; an emptied parent contributes zero rows either way.
   The host-side `rulings` array on `chain_put` / `blade_insert` / `open_item` put
   rides as `ruling / put` ride-alongs FOLLOWING the host's primary row (array
-  order); a FRESH entry's twin face is ONE placement row (the ruling's slot
-  under the host). UNCLAIMED: the `ruled-at` parent edges (disk-only — replay
+  order); a FRESH entry's parentage face is ONE admin row (the gained
+  parent = the host, extra NULL). UNCLAIMED: the `ruled-at` parent edges (disk-only — replay
   re-fires the ruling verb), the cascade-killed ruling deaths (the three delete
   verbs), and the `chain_merge`'s ruling relink (tail-append — twin-exempt).
-  The split's dispositions ride their own verbs: clone = `ruling / put` (a
-  placement row for the new chain, anchored on the clone's own row),
+  The split's dispositions ride their own verbs: clone = `ruling / put` (an
+  admin row for the new chain's gain, anchored on the clone's own row),
   `move_rulings` = `ruling / move` (an admin row: `parent` = the source chain,
   `extra` = the new chain; a source reorder set only when a ruling left
   mid-list, driver-anchored).
@@ -2692,11 +2697,12 @@ the cascade re-derives identically (replay doesn't happen in a vacuum).
 **`historical_ruling_order` — the ruling order's twin, TWO recording styles.** The
 fourth ordering axis's twin of the blade-order log, carrying TWO recording
 styles (ruling recording redesign, 2026-12-20 — scratch/RULING_RECORDING_SPEC.md).
-**Style (a) — put parentage + positioning:** ONE row per GAINED parent
-(supplying an already-held parent records nothing — user ruling 2026-12-20) —
-the ruling's placement under it (the parent + ruling + its slot pos), anchored
-on the put's OWN row (a standalone / ride-along / clone row, or the rescue's
-preemptive put).
+**Style (a) — put parentage + positioning: RETIRED (user ruling
+2026-12-26).** The gained-parent face now rides `historical_ruling_admin`
+(ONE row per gained parent, extra NULL -- the detach shape, anchored on the
+put's OWN row: a standalone / ride-along / clone row, or the rescue's
+preemptive put); the slot pos is dead (tail-only seating -- rulings have no
+list-insertion mechanics by design, so the pos is derivable).
 
 **Style (b) — move / detach / delete reorder sets:** when a
 transfer or a force1 death leaves a gap (reordered=1), the departing parent's

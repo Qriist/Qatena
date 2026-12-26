@@ -297,7 +297,7 @@ Rulings on the moved blades are dispositioned: cloned (default), moved, or left.
 | `historical_intentions` | the family row per fresh supplied intention |
 | `historical_chains` | the family row on the driver: the NEW chain's name |
 | `historical_split_travel` | ONE row per moved blade (travel_rank 1-based in the blades[] order), anchored on the driver — the M4 split recording (user ruling 2026-12-25), the only record of which blades traveled; the split fires NO `historical_blade_order` rows |
-| `historical_ruling_order` / `historical_ruling_admin` | a clone: a placement row for the new chain; a move: an admin row (the source as moved-from, the new chain as moved-to) plus a source reorder set when a ruling left mid-list |
+| `historical_ruling_admin` | a clone: an admin row for the new chain's gain (gained parent, extra NULL); a move: an admin row (the source as moved-from, the new chain as moved-to) plus a source reorder set (in `historical_ruling_order`) when a ruling left mid-list |
 | `history_refs` | the mirrors |
 
 **Not recorded:** the map rows (inherited + supplied — inherent), the blade travels,
@@ -654,11 +654,11 @@ parentage unchanged). Fields: `state`, `body`.
 |---|---|
 | `history` | one row: subject = the ruling, op `ruling / put` — on a fresh mint, on a content change, and on a parents-only change alike |
 | `historical_rulings` | the family row — but ONLY when the body is involved (name / state / body): the fresh mint always carries it; a parents-only put claims ZERO family rows (the post-put image: name, state, body) |
-| `historical_ruling_order` | one PLACEMENT row per GAINED parent — the ruling's slot under it, anchored on the put's own row. Re-supplying an already-held parent records nothing |
+| `historical_ruling_admin` | one row per GAINED parent (gained parent, extra NULL), anchored on the put's own row. Re-supplying an already-held parent records nothing (user ruling 2026-12-26 — the twin's placement face is retired; the slot pos is dead, tail-only seating is derivable) |
 | `history_refs` | the mirror |
 
 **Never neither:** a put's history row always comes with either a `historical_rulings`
-row or placement rows (a fresh mint always has parents, so it always has placements).
+row or admin rows (a fresh mint always has parents, so it always has gained-parent rows).
 
 **Zero cases:** a put that changes nothing (same values, no fresh parents) mints nothing.
 
@@ -707,8 +707,8 @@ next orphanage.)
 | where | what lands |
 |---|---|
 | `history` | the rescue FIRST (a preemptive `ruling / put` — the pen gaining the ruling as parent; plus, on the first-ever orphanage, the pen's own `intention / put` birth row), then ONE `ruling / detach` row for the call — subject = the ruling. The per-parent fan-out lives in the admin rows, not in history rows |
-| `historical_ruling_admin` | one row per popped parent (the popped parent recorded; no moved-to). The rescue put records NO admin row — its face is its own history row plus the pen's placement row |
-| `historical_ruling_order` | reorder sets for the parents whose lists gapped; the pen's placement row for the rescue put |
+| `historical_ruling_admin` | one row per popped parent (the popped parent recorded; no moved-to) + the rescue put's pen-gain row (gained parent = the pen, extra NULL -- user ruling 2026-12-26) |
+| `historical_ruling_order` | reorder sets for the parents whose lists gapped (the pen's placement face retired -- it rides the admin log, user ruling 2026-12-26) |
 | `historical_intentions` | the pen's birth family row — first-ever orphanage only |
 
 **Refusals:** popping the pen as the ruling's SOLE live parent is refused `not_empty`

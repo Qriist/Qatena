@@ -284,19 +284,20 @@ never reused.
   contributes no ordering rows.
 - The sidecar `historical_ruling_order` twin carries TWO recording styles (ruling
   recording redesign, 2026-12-20 — SPEC §3.17):
-  - put PLACEMENTS (one row per GAINED parent — supplying an already-held parent
-    records nothing, user ruling 2026-12-20 — the ruling's slot under it, anchored on
-    the put's own row);
+  - put PLACEMENTS: RETIRED (user ruling 2026-12-26 — the gained-parent face now
+    rides `historical_ruling_admin`, one row per gained parent, extra NULL; the slot
+    pos is dead, tail-only seating is derivable);
   - move/detach/delete REORDER SETS (the departing parent's new full gapless list,
     fired ONLY when reordered=1 — the single-flag reorder gate: rulings always
     tail-append, so the destination never gaps and only the departing parent can; a
     `delete`'s sole parent gapped only on a mid-list death — a tail death writes
     nothing, user ruling 2026-12-20; the blade contrast: blades can gap on BOTH
     sides of a move).
-- The companion transfer log is `historical_ruling_admin` (append-only, anchored — the
-  anchor is NOT unique: a detach fans out to N rows; NO FKs, the history-car rule; no
-  `history_refs` mirror — the order-twin parity invariants otherwise
-  stand).
+- The companion parentage-event log is `historical_ruling_admin` (append-only,
+  anchored — the anchor is NOT unique: a detach / multi-parent put fans out to N rows;
+  user ruling 2026-12-26: put's gained-parent rows ride here too; NO FKs, the
+  history-car rule; no `history_refs` mirror — the order-twin parity invariants
+  otherwise stand).
 - `reblades` endpoints are any UUID in the tracked-entity space (chains, blades, intentions, open items, rulings); endpoint *type* is implicit in the UUID, never stored as a column.
 - Intention membership is **chain-only** — intentions are the view layer of the note space; operational entities are not filed into intentions. Membership is unconstrained in degree: a chain can belong to any number of intentions (including zero), and an intention can contain any number of chains — groups are independent and overlapping by design.
 
@@ -419,11 +420,13 @@ surface reads `vRulings` / `vHistorical_rulings` (the pass-0 convention; `ruling
   the 2026-12-20 recording redesign); id / created / updated excluded; the pen birth
   rides `historical_intentions`).
 - `historical_ruling_admin` — the log (ruling recording redesign, 2026-12-20 —
-  scratch/RULING_RECORDING_SPEC.md: the ruling family's parentage TRANSFERS (move /
-  detach) — `parent_uuid_ordinal` = the DEPARTING parent, `extra_uuid_ordinal` = the
-  moved-to parent (move) or NULL (detach, deliberately generic), `reordered` per the
-  departing parent; a move = 1 row, a detach fans out to N under its ONE history row
-  (the anchor is NOT unique); append-only anchored log, NO FKs (the history-car rule),
+  scratch/RULING_RECORDING_SPEC.md; user ruling 2026-12-26: put's GAINED-PARENT rows
+  ride here too: the ruling family's parentage EVENTS — TRANSFERS (move / detach) +
+  put gains — `parent_uuid_ordinal` = the DEPARTING parent (move / detach) or the
+  GAINED parent (put), `extra_uuid_ordinal` = the moved-to parent (move) or NULL
+  (detach / put gain), `reordered` per the departing parent; a move = 1 row, a detach
+  / multi-parent put fans out to N under its ONE history row (the anchor is NOT
+  unique); append-only anchored log, NO FKs (the history-car rule),
   no `history_refs` mirror; the view `vHistorical_ruling_admin` renders the
   denormalized names (`parent_id` / `extra_id` / `write_id`; extra a LEFT join)).
 - `historical_chain_merges` — the family table (2026-12-18 field-sweep gap-fix, user
@@ -614,15 +617,15 @@ The `ruling_order` twin is LOCKED, unchanged (pointer-style; no history rows; no
 
 Stamp state (historical — the machinery is gone with the condensation; every family was confirmed before its flip): chain tokens confirmed 2026-12-06 / 2026-12-07 (the cascade functionally verified 15/15), blade tokens 2026-12-09, reblade tokens 2026-12-10, and the four ruling tokens (`ruling / put`, `ruling / move`, `ruling / detach`, `ruling / delete`) 2026-12-18 after the on-disk review of the emitted stable pair — THE FAMILY WALK IS COMPLETE: all seven families visited, every op token flipped to `[PHASE 2][COMPLETE]`.
 
-**The ruling RECORDING REDESIGN (settled + BUILT 2026-12-20 — the authoritative spec: `scratch/RULING_RECORDING_SPEC.md`) SUPERSEDES the visit-7 F5-UNIFIED borrowing above:** the ruling family is RETIRED from `historical_reblades` (zero ruled-at rows mint there; the table stays reserved for the reblade family's own work). `ruling / put` = 1 history row + `historical_rulings` ONLY when the body (name/state/body) is involved (a fresh mint always; a parents-only put = 0 family rows) + twin PLACEMENT rows in `historical_ruling_order` (one per GAINED parent — supplying an already-held parent records nothing, user ruling 2026-12-20 — the ruling's slot under it, anchored on the put's own row); never-neither holds (history=1 implies the family table or the twin carries rows).
+**The ruling RECORDING REDESIGN (settled + BUILT 2026-12-20 — the authoritative spec: `scratch/RULING_RECORDING_SPEC.md`) SUPERSEDES the visit-7 F5-UNIFIED borrowing above:** the ruling family is RETIRED from `historical_reblades` (zero ruled-at rows mint there; the table stays reserved for the reblade family's own work). `ruling / put` = 1 history row + `historical_rulings` ONLY when the body (name/state/body) is involved (a fresh mint always; a parents-only put = 0 family rows) + ADMIN rows in `historical_ruling_admin` (one per GAINED parent, extra NULL — supplying an already-held parent records nothing, user ruling 2026-12-20 — anchored on the put's own row; the twin's placement face is RETIRED, user ruling 2026-12-26); never-neither holds (history=1 implies the family table or the admin rows carry rows).
 
 `ruling / move` = 1 history row + ONE `historical_ruling_admin` row (`parent` = moved-from, `extra` = moved-to, `reordered`) + a twin reorder set only when reordered=1.
 
-`ruling / detach` = ONE history row (the per-parent fan-out moved OUT of the history rows) + N admin rows (parent = popped, extra NULL) + reorder sets for the reordered departures; the rescue = a PREEMPTIVE `ruling / put` onto the pen BEFORE any detach is processed (its own history row + placement row; the pen birth `intention / put` only on the first-ever orphanage) — the ruling is never parentless at any point.
+`ruling / detach` = ONE history row (the per-parent fan-out moved OUT of the history rows) + N admin rows (parent = popped, extra NULL) + reorder sets for the reordered departures; the rescue = a PREEMPTIVE `ruling / put` onto the pen BEFORE any detach is processed (its own history row + an admin row for the pen's gain; the pen birth `intention / put` only on the first-ever orphanage) — the ruling is never parentless at any point.
 
-Clone (the split disposition) = a put (a placement row for the new chain); the split's `move_rulings` = a `ruling / move` (an admin row: parent = the source chain, extra = the new chain; a source reorder set only when a ruling left mid-list, driver-anchored).
+Clone (the split disposition) = a put (an admin row for the new chain's gain); the split's `move_rulings` = a `ruling / move` (an admin row: parent = the source chain, extra = the new chain; a source reorder set only when a ruling left mid-list, driver-anchored).
 
-The twin `historical_ruling_order` now carries TWO styles: put placements (1:N) + move/detach reorder sets (reordered=1 only — the reorder gate: single flag, departing-parent-only — rulings tail-append, so the destination never gaps; the blade contrast: blades can gap on both sides of a move — per-side tracking).
+The twin `historical_ruling_order` carried TWO styles; the put PLACEMENT face is RETIRED (user ruling 2026-12-26 — it rides `historical_ruling_admin`), leaving the move/detach reorder sets (reordered=1 only — the reorder gate: single flag, departing-parent-only — rulings tail-append, so the destination never gaps; the blade contrast: blades can gap on both sides of a move — per-side tracking).
 
 `historical_ruling_admin`: the anchor is NOT unique (detach fans out), write_uuid_ordinal double anchor, NO FKs (the history-car rule), append-only; the view `vHistorical_ruling_admin` renders the denormalized names.
 
