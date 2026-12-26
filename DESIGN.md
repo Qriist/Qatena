@@ -326,7 +326,14 @@ surface reads `vRulings` / `vHistorical_rulings` (the pass-0 convention; `ruling
   tail landings write zero order rows (Option B honored as written; the
   complete-post-list-per-verb reading had fanned quadratically); chain_merge is
   TWIN-EXEMPT (user ruling 2026-12-07: the append is intrinsic — the replay unit is the
-  verb itself).
+  verb itself). EXCEPTION (M4, user ruling 2026-12-25): chain_split NO LONGER fires this
+  twin — its travel rides `historical_split_travel` (below).
+- `historical_split_travel` — the M4 split recording (user ruling 2026-12-25): the
+  split's travel list — ONE row per moved blade (travel_rank 1-based in the blades[]
+  argument order), anchored on the driver row. The travel list is the split's only
+  non-derivable datum (the source's post-state re-derives on replay by re-firing the
+  verb); the new-chain uuid rides `new_chain_uuid_ordinal`. The view renders
+  `travel_rank_ordinal` AS `travel_rank`.
 - `historical_vambrace_ops` — the family table (Phase 2 visit 1).
 - `historical_open_items` — the family table (Phase 2 visit 2: the open_item put's wide
   snapshot, the write_id double anchor; pass 1, user rulings 2026-12-19: the state slot
@@ -546,7 +553,7 @@ Settled, built this pass: the history layer owns the timeline. The sidecar `<key
 
 **One user-requestable verb = one `history_ordinal`:** a write's rows are the PRIMARY (the verb's own row) + the RIDE-ALONGS (parameters that independently describe a discrete action — `saga` on `equip`, `intentions` on `chain_put` / `chain_split`); everything verb-inherent mints nothing (replay re-fires the recorded verb and re-derives it).
 
-`chain_split` / `chain_merge` claim their one anchored driver row, which anchors the **`historical_blade_order`** / **`historical_ruling_order`** snapshot logs (the post-verb slot lists of every chain / parent whose order the verb changes); a true no-op mints nothing.
+`chain_split` / `chain_merge` claim their one anchored driver row. `chain_split`'s driver anchors the **`historical_split_travel`** travel rows (M4, user ruling 2026-12-25 — the split no longer fires the `historical_blade_order` twin) AND the **`historical_ruling_order`** placements; `chain_merge` (TWIN-EXEMPT, user ruling 2026-12-07) anchors **`historical_chain_merges`** (the `into` parameter) + the conditional ruling rows. A true no-op mints nothing.
 
 `history` returns the entity's event rows with its full write trace (every request touching it via `history_refs`, each deepened with that request's rows), so the identity-only event rows and the coarse per-request trace arrive in one response.
 
@@ -578,7 +585,7 @@ The core principle: a deliberate, discrete entity-relationship action mints its 
 
 Main-db tail legs go targeted (plain INSERT at pos=count for appends/landings, targeted DELETE for tail departures); the full rebuild stays for shifting ops.
 
-`chain_split` / `chain_merge` bypass the blade table entirely (replay-side: split = full automatic rewrite, merge = full automatic append -- deterministic from the verb); split keeps its as-is twin firing (its twin is the ONLY record of which blades traveled), but chain_merge is TWIN-EXEMPT (user ruling 2026-12-07: the append is intrinsic -- the replay unit is the verb itself, so the survivor's post-merge slot list carries nothing replay needs; supersedes the as-is did_ids-conditional survivor snapshot). Replay branches on `reordered`: 0 = naive execution safe, 1 = wipe the mid-rebuild targets and copy from that HID's twin rows (PENDING 7, recording side only here).
+`chain_split` / `chain_merge` bypass the blade table entirely (replay-side: split = full automatic rewrite, merge = full automatic append -- deterministic from the verb); split records its travel in `historical_split_travel` (M4, user ruling 2026-12-25 -- the as-is twin firing is retired; the travel list is the split's only non-derivable datum, the source's post-state re-derives on replay by re-firing the verb), but chain_merge is TWIN-EXEMPT (user ruling 2026-12-07: the append is intrinsic -- the replay unit is the verb itself, so the survivor's post-merge slot list carries nothing replay needs; supersedes the as-is did_ids-conditional survivor snapshot). Replay branches on `reordered`: 0 = naive execution safe, 1 = wipe the mid-rebuild targets and copy from that HID's twin rows (PENDING 7, recording side only here).
 
 **Phase 2 visit 6** (ruled 2026-12-09; BUILT 2026-12-09): the `reblade` family's add / remove spin out into `historical_reblades` - the FLOOR shape for ALL reblades (the basic family first; rulings have extra rules attached but are fundamentally reblades -- their own shape is the ruling visit's business, ruled-at edges ignored this pass). One row per claiming history row (PK 1:1): the kind (the field, moved off the row) + dst_uuid_ordinal (the non-subject endpoint -- the subject = src rides the anchor; serves BOTH verbs: add = the born endpoint, remove = the dead endpoint, replay re-fires the delete by the (src, dst, kind) triple -- the edge has no single-uuid identity, so the family row is load-bearing) + the reclaimed note (the only reblade datum without a slot; add carries it as given, remove's note is NULL -- ruled 2026-12-09: replay doesn't care, and caching the live note onto an otherwise straightforward delete would make it care). An identical re-add claims nothing; CREATE-OR-UPDATE (ruled 2026-12-09): a re-add with a DIFFERENT note updates the live row -- the modified row claims ONE O1-style row (field=kind, old==new) + the family row carries the POST-IMAGE (the new note is in-hand on the write -- unlike remove, nothing is cached from the live); the note is presence-masked (omit = unchanged, explicit null clears -- open_item's shape). The cascades (delete/dissolve outgoing sweeps, merge retarget pairs) ride the verb. No history_refs mirror.
 
@@ -612,7 +619,7 @@ The API surface is UNCHANGED (a historical-recording change, not an API change).
 
 User ruling 2026-12-18 (option A): a one-payload family row per merge — `historical_chain_merges (into_uuid_ordinal)`; the controlled-fanning alternative (extra historical_blade_order rows for the appended positions) was REJECTED ("a bunch of extra rows/columns when there's only one actual target").
 
-The row SET is unchanged; split stays twin-DEPENDENT (its new-chain uuid rides the as-is twin firing — unconditional because blades[] is required; noted, not changed). Mechanism, per-verb row sets, retention, response shape: SPEC §3.17.
+The row SET is unchanged; split is NO LONGER twin-dependent (M4, user ruling 2026-12-25: its new-chain uuid rides `historical_split_travel.new_chain_uuid_ordinal` — the twin-dependency noted here is resolved by the M4 family). Mechanism, per-verb row sets, retention, response shape: SPEC §3.17.
 
 ## Verb surface (22 tools)
 

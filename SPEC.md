@@ -70,6 +70,9 @@ The timeline is system-minted and lives in TWO files of the vambrace:
   - `historical_freeform` / `historical_uuids` — content normalization walk 1, pass 1,
     2026-12-19: the raw freeform register (STRICT + ANY, `freeform_value`, since walk 1
     pass 5, 2026-12-19) + the uuid registry — no FKs, verb-aware ordinals
+  - `historical_split_travel` — M4 split recording, user ruling 2026-12-25: the split's
+    travel list (ONE row per moved blade, travel_rank 1-based) — replaces chain_split's
+    as-is `historical_blade_order` twin firing
 - the main db's `history_refs` — a 1:1 mirror of the sidecar's event keys, landed in the
   SAME spanning transaction.
 
@@ -1477,8 +1480,9 @@ JOIN historical_uuids s ON s.uuid_ordinal = h.subject_uuid_ordinal;
 -- "a write that changes no order writes nothing"): the log fires ONLY for
 -- genuine rebuilds -- an existing blade's slot position changed. Tail
 -- appends, tail deletes, and tail landings change no order and write ZERO
--- rows here. chain_split is untouched (it snapshots [source, new] on
--- its driver anchor -- the only record of which blades traveled).
+-- rows here. chain_split NO LONGER fires this twin (M4 recording, user
+-- ruling 2026-12-25 -- its travel rides historical_split_travel, ONE row
+-- per moved blade).
 -- chain_merge is TWIN-EXEMPT (user ruling 2026-12-07): the append is
 -- intrinsic behavior -- the replay unit is the verb itself, a full
 -- automatic append deterministic from the recorded into/fold
@@ -2075,10 +2079,10 @@ LEFT JOIN historical_uuids e ON e.uuid_ordinal = f.extra_uuid_ordinal;
 -- SET is unchanged (the driver remains the merge's ONLY history row);
 -- the controlled-fanning alternative (extra historical_blade_order
 -- rows for the appended positions) was rejected: a bunch of extra
--- rows/columns when there is only one actual target. Split stays
--- twin-DEPENDENT (the as-is firing is unconditional -- blades[] is
--- required -- so its new-chain uuid rides the twin; noted, not
--- changed). No history_refs mirror; outside the full-bijection
+-- rows/columns when there is only one actual target. Split is NO
+-- LONGER twin-dependent (M4 recording, user ruling 2026-12-25: its
+-- new-chain uuid rides historical_split_travel.new_chain_uuid_ordinal).
+-- No history_refs mirror; outside the full-bijection
 -- subject set.
 CREATE TABLE IF NOT EXISTS historical_chain_merges (
   history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
@@ -2183,11 +2187,11 @@ visit: it fires only on genuine rebuilds (an existing blade's slot
 position changed) — tail appends / tail deletes / tail landings write
 zero order rows (Option B's "a write that changes no order writes
 nothing" honored as written; the complete-post-list-per-verb reading had
-fanned quadratically). chain_split keeps its as-is twin firing (its
-twin is the ONLY record of which blades traveled); chain_merge is
-TWIN-EXEMPT (user ruling 2026-12-07: the append is intrinsic -- the
-replay unit is the verb itself, a full automatic append deterministic
-from into/fold); both bypass the blade table entirely.
+fanned quadratically). chain_split NO LONGER fires this twin (M4 recording,
+user ruling 2026-12-25 -- its travel rides `historical_split_travel`, ONE row
+per moved blade); chain_merge is TWIN-EXEMPT (user ruling 2026-12-07: the
+append is intrinsic -- the replay unit is the verb itself, a full automatic
+append deterministic from into/fold); both bypass the blade table entirely.
 
 **Stamp state** (all user-worded 2026-12-06): `chain / put`
 AND `chain / delete` carry `[PHASE 2][COMPLETE]` (the cascade
@@ -2311,8 +2315,10 @@ condensation):
   drivers carry `[PHASE 2][COMPLETE]` (CONFIRMED by the user 2026-12-07).
 - **`chain_split`** — the DRIVER row `(source uuid, 'chain_split', NULL→the new
   chain's uuid, op chain / split)`, minted after the ride-alongs and ANCHORED (it
-  anchors the `historical_blade_order` AND the `historical_ruling_order` snapshots +
-  the ruling admin rows below); the driver row IS the new chain's BIRTH (the new uuid rides its
+  anchors the `historical_split_travel` travel rows (M4, user ruling
+  2026-12-25 — the split no longer fires `historical_blade_order`; the new
+  chain's uuid rides `new_chain_uuid_ordinal`) AND the `historical_ruling_order`
+  placements + the ruling admin rows below); the driver row IS the new chain's BIRTH (the new uuid rides its
   value slot) and carries the new chain's NAME as its family payload — it
   rides `historical_chains` anchored on the driver's history_ordinal (user
   ruling 2026-12-07 — a standard header, no specialized table; the name
@@ -2592,11 +2598,32 @@ chain C, the (W, C) group with the MAXIMUM anchor `history_ordinal` equals C's
 actual post-write slot list, and every group is gapless — max-anchor is safe
 because the anchor is the first row the VERB mints, `history_ordinal` is dense in
 emission order, and earlier groups within W are the intermediate post-op
-states of a batch's earlier ops.
+states of a batch's earlier ops. EXCEPTION (M4, user ruling 2026-12-25):
+`chain_split` no longer writes this table — its travel rides
+`historical_split_travel` (below); the shift-gated twin remains for the blade
+ops (move / reordered insert / reordered delete).
 
 Direct lookup: `SELECT … FROM
 historical_blade_order WHERE chain_uuid_ordinal = C AND write_uuid_ordinal = W ORDER BY blade_pos`
 (W = the request's write uuid ordinal — walk 2 op 4).
+
+**`historical_split_travel` — the M4 split-travel recording (user ruling
+2026-12-25).** `chain_split` is the ONE order-changing verb that does NOT write
+`historical_blade_order` — its as-is twin firing is RETIRED. The travel list
+(which blades moved, in the `blades[]` argument order) is the split's ONLY
+non-derivable datum: the source's post-state re-derives on replay by re-firing
+the verb, and the new chain's order IS the argument order. It records ONE row
+per MOVED blade — `history_ordinal` (anchored on the split's DRIVER row),
+`write_uuid_ordinal`, `new_chain_uuid_ordinal` (the minted chain — the datum the
+old twin-dependency note flagged, now carried here), `blade_uuid_ordinal`, and
+`travel_rank_ordinal` (1-BASED, the blade's rank within the travel — the
+`write_rank_ordinal` precedent; the live `blade_pos` is 0-based, travel_rank -
+1). Same log philosophy as the twins: no PK / index / constraint ceremony, rows
+mint NO `history_refs` (the anchor is a pointer, not a claim), append-only. The
+view `vHistorical_split_travel` renders `travel_rank_ordinal` AS `travel_rank`
+(a dense rank, not a registry reference — it denormalizes to nothing). Direct
+lookup: `SELECT … FROM historical_split_travel WHERE new_chain_uuid_ordinal = C
+AND write_uuid_ordinal = W ORDER BY travel_rank_ordinal`.
 
 **`historical_ruling_order` — the ruling order's twin, TWO recording styles.** The
 fourth ordering axis's twin of the blade-order log, carrying TWO recording

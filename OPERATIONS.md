@@ -48,7 +48,9 @@ Both files are written in ONE transaction per request: a request's entity rows, 
   names ride the shared `historical_freeform` register as ordinals.
 - **Order twins.** `historical_blade_order` and `historical_ruling_order` record
   complete post-verb slot lists, but only when positions actually changed (the shift
-  gate) — a write that changes no order writes no order rows.
+  gate) — a write that changes no order writes no order rows. Exception (M4, user
+  ruling 2026-12-25): `chain_split` records its travel in `historical_split_travel`
+  (ONE row per moved blade, travel_rank 1-based) instead of `historical_blade_order`.
 - **Zero cases are cases.** A no-op (nothing on disk changed) mints no history row; the
   request's `write_id` is still minted but unrecorded. A refusal writes nothing at all
   and parks the failed call in the `deflected_writes` cache (main db) — memory for the
@@ -288,7 +290,7 @@ Rulings on the moved blades are dispositioned: cloned (default), moved, or left.
 | `history` | fresh-intention ride-alongs first (`intention / put`, subject = the intention), then the DRIVER: ONE row, subject = the SOURCE chain, op `chain / split` — the driver row IS the new chain's birth. Then the ruling disposition rows: one `ruling / put` per cloned ruling, one `ruling / move` per moved ruling |
 | `historical_intentions` | the family row per fresh supplied intention |
 | `historical_chains` | the family row on the driver: the NEW chain's name |
-| `historical_blade_order` | the post-verb slot lists of BOTH chains, anchored on the driver — the only record of which blades traveled |
+| `historical_split_travel` | ONE row per moved blade (travel_rank 1-based in the blades[] order), anchored on the driver — the M4 split recording (user ruling 2026-12-25), the only record of which blades traveled; the split fires NO `historical_blade_order` rows |
 | `historical_ruling_order` / `historical_ruling_admin` | a clone: a placement row for the new chain; a move: an admin row (the source as moved-from, the new chain as moved-to) plus a source reorder set when a ruling left mid-list |
 | `history_refs` | the mirrors |
 
