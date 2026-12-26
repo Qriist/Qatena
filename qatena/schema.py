@@ -563,15 +563,14 @@ SIDECAR_STATEMENTS = [
     # shift gate did not gap) and `reordered` (the rebuild recording:
     # a mid-chain insert's position
     # rides historical_blade_inserts, user ruling 2026-12-26) --
-    # 33 rows total. FOUR bases are RESTORED (user rulings
+    # 33 rows total. FIVE bases are RESTORED (user rulings
     # 2026-12-26): `blade / delete` (delete records NOTHING beyond
     # its claimed row -- no family row, no twin), `blade / move`
     # (every move writes the SAME footprint -- ONE
-    # historical_blade_moves row), `ruling / move` (pass 2: the
-    # transfer's recording is the admin row + the verb's mechanics),
-    # and `ruling / detach` (pass 3: same -- the reorder set is
-    # retired) -- the qualified pairs never vary their footprints --
-    # 29 rows total. The register
+    # historical_blade_moves row), `ruling / move` (pass 2),
+    # `ruling / detach` (pass 3), and `ruling / delete` (pass 4: the
+    # reorder set is retired) -- the qualified pairs never vary their
+    # footprints -- 28 rows total. The register
     # is seeded at every sidecar bootstrap and FROZEN per vambrace;
     # the op value is SEEDED, not verb-aware. Old-shape sidecars are
     # NOT altered by CREATE IF NOT EXISTS -- per the no-installed-base
@@ -596,7 +595,7 @@ SIDECAR_STATEMENTS = [
   ('intention', 'put', ''), ('intention', 'rename', ''),
   ('open_item', 'delete', ''), ('open_item', 'put', ''),
   ('reblade', 'delete', ''), ('reblade', 'put', ''),
-  ('ruling', 'delete', 'reordered'), ('ruling', 'delete', 'simple'),
+  ('ruling', 'delete', ''),
   ('ruling', 'detach', ''),
   ('ruling', 'move', ''),
   ('ruling', 'put', 'body'), ('ruling', 'put', 'full'),
@@ -783,12 +782,11 @@ JOIN historical_uuids b ON b.uuid_ordinal = hb.blade_uuid_ordinal""",
     # the departing parent's NEW full gapless list, fired ONLY for a
     # reordered departure (the shift gate: a tail departure changes no
     # remaining positions and writes nothing). The MOVE face (pass 2) +
-    # the DETACH face (pass 3) are RETIRED (user ruling 2026-12-26 --
-    # the recording is the admin row + the verb's mechanics; the
-    # gapless renumbering re-derives on replay); the delete face remains
-    # until pass 4. (The reorder sets are the table's remaining
-    # population -- the multi-pass ruling build retires them per verb,
-    # then drops the table.)
+    # the DETACH face (pass 3) + the DELETE face (pass 4) are ALL
+    # RETIRED (user ruling 2026-12-26 -- the recording is the admin row
+    # / claimed row + the verb's mechanics; the gapless renumbering
+    # re-derives on replay). The table now has ZERO writers -- pass 5
+    # drops it (with its view).
     """CREATE TABLE IF NOT EXISTS historical_ruling_order (
     history_ordinal INTEGER NOT NULL,
     write_uuid_ordinal INTEGER,

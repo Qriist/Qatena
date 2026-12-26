@@ -5071,17 +5071,15 @@ def _h_ruling_delete(conn, args, tx):
     not_empty shape RETURNING ALL LIVE PARENT UUIDS (refusals are
     deflected; the list is the information). force1 succeeds iff
     EXACTLY ONE live parent: the ruling + its last edge die; exactly
-    ONE forensic row (op `ruling / delete / simple|reordered`,
-    identity-only: op +
-    subject); the edge
-    removal is verb-inherent (disk-only, unclaimed). NO state-machine
-    logic: force1 is the sole death gate (detach structurally cannot
-    reach zero parents -- the rescue inserts first). The sole slot
-    drops; the parent's twin reorder set fires ONLY when the death
-    gapped (the ruling sat mid-list -- its departure shifts the
-    remaining slots), verbatim from the move/detach shift gate: a tail
-    death changes no positions, and a parent ending empty contributes
-    zero rows. A zero-live-parents ruling death is inherent /
+    ONE forensic row (op `ruling / delete` -- the BASE token, user
+    ruling 2026-12-26 pass 4: every death writes the SAME footprint;
+    identity-only: op + subject); the edge removal is verb-inherent
+    (disk-only, unclaimed). NO state-machine logic: force1 is the sole
+    death gate (detach structurally cannot reach zero parents -- the
+    rescue inserts first). The sole slot drops; the parent's reorder
+    set is RETIRED (the gapless renumbering re-derives on replay by
+    re-firing the delete -- a tail death changes no positions either
+    way). A zero-live-parents ruling death is inherent /
     unclaimed / re-derived (the cascade-killed reporting at the
     delete verbs)."""
     row = _find_ruling(conn, args)
@@ -5111,14 +5109,11 @@ def _h_ruling_delete(conn, args, tx):
         "AND reblade_kind_ordinal = ?",
         (sole, rid, _kind_ordinal(conn, RULED_AT)))
     conn.execute("DELETE FROM reblades WHERE src_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (rid,))
-    # reorder gate (user ruling 2026-12-20): the death reorders the sole
-    # parent's list iff the ruling sat MID-list -- its departure shifts
-    # the remaining slots, so the parent re-records its new gapless list
-    # (the reorder set). A TAIL death changes no remaining positions ->
-    # no reorder set (the shift gate verbatim from move/detach).
-    # Computed against the PRE-death list.
+    # (the reorder gate is RETIRED -- user ruling 2026-12-26, pass 4:
+    # the death's recording is the claimed row + the verb's mechanics;
+    # the sole parent's gapless renumbering re-derives on replay by
+    # re-firing the delete.)
     pre_list = _parent_list(conn, sole)
-    reordered = pre_list.index(rid) < len(pre_list) - 1
     # the sole parent's slot drops FIRST: the rebuild renumbers the
     # remaining slots gapless AND drops the ruling's slot row (the FK is
     # now ON DELETE CASCADE -- user ruling 2026-12-20, item 16 -- but it
@@ -5131,17 +5126,11 @@ def _h_ruling_delete(conn, args, tx):
     tx.deleted.add(rid)
     # visit 7: ZERO family rows (the visit-2 precedent #5) -- the
     # forensic row is identity-only (op + subject); replay re-fires
-    # the delete by uuid off the anchor. Phase 4 (ruled 2026-12-24):
-    # the token carries the reorder gate (mid-list death ->
-    # `reordered`, the sole parent's twin fires; tail death ->
-    # `simple`).
-    _rev(tx, rid, op=_op_token("ruling", "delete",
-                               "reordered" if reordered else "simple"))
-    # the reorder set ONLY when the death gapped (mid-list); a tail
-    # death writes no twin rows, and an emptied parent contributes
-    # nothing either way (the snapshot's empty-list parity rule).
-    if reordered:
-        tx.snapshot_ruling_order(conn, [sole])
+    # the delete by uuid off the anchor. User ruling 2026-12-26 (pass
+    # 4): the BASE token `ruling / delete` (every death writes the
+    # SAME footprint) -- the reorder set is RETIRED (the sole parent's
+    # gapless renumbering re-derives on replay by re-firing the verb).
+    _rev(tx, rid, op=_op_token("ruling", "delete", ""))
     out = {}
     for k, v in _bare(row).items():
         if k == "ruling_uuid_ordinal":

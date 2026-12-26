@@ -69,7 +69,7 @@ Per write the test asserts:
       verb): the ruling put/move/detach/delete edges, the split's
       clone/move edges, the merge's relink pair, the host-side `rulings`
       array's edges, and the cascade's. Every removed rulings row WITHOUT
-      a `ruling / delete` row (qualified since phase 4) of its own is a
+      a `ruling / delete` row (the BASE token, user ruling 2026-12-26) of its own is a
       cascade kill (unclaimed,
       re-derived) -- the killed ruling's outgoing reblades ride with it.
       Ruling-verb rows that carry no row modification of their own are
@@ -1371,21 +1371,14 @@ class StressBijection(unittest.TestCase):
                                 continue
                             exp_placements.append((new_c, None))
                     elif ov == "ruling" and oa.get("action") == "delete":
-                        # AS-BUILT (the 2026-12-20 redesign is SILENT on
-                        # delete; the core kept the visit-7 style
-                        # snapshot): the sole parent's COMPLETE post
-                        # list, if non-empty, rides the delete row
-                        # (ungated -- pinned as built, flagged for the
-                        # record). Cascade kills (the three delete
+                        # user ruling 2026-12-26 (pass 4): the delete's
+                        # reorder face is RETIRED -- the death's
+                        # recording is the claimed row; the sole
+                        # parent's gapless renumbering re-derives on
+                        # replay by re-firing the delete (NO covered
+                        # twin rows). Cascade kills (the three delete
                         # verbs) mint nothing -- the handler never runs.
-                        rid = oa.get("ruling_id") or next(
-                            r["subject_uuid"] for r in rows
-                            if r["op"].startswith("ruling / delete"))
-                        sole = sorted(p for (p, d) in pre_ra if d == rid)
-                        self.assertEqual(len(sole), 1)
-                        hid = self._anchor_hid(rows, ov, oa, om)
-                        for pos, rid2 in enumerate(post_ro.get(sole[0], [])):
-                            covered.add((hid, sole[0], rid2, pos))
+                        pass
                     elif ov == "ruling" and oa.get("action") == "put" \
                             and verb == "ruling":
                         # a STANDALONE put that minted a row: ONE

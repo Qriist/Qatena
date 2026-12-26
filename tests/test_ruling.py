@@ -50,8 +50,7 @@ always; a content change); a parents-only put sets NO family row (its
 face rides the admin log). `ruling / move`
 + `ruling / detach` mint ZERO family rows -- the
 transfers log into
-`historical_ruling_admin` + the twin reorder sets. `ruling / delete /
-simple|reordered` mints ZERO family rows (the visit-2 precedent).
+`historical_ruling_admin`. `ruling / delete` mints ZERO family rows (the visit-2 precedent).
 """
 import os
 
@@ -701,10 +700,10 @@ class RulingDelete(QatenaTestCase):
         # longer rides the value slots; ZERO family rows (the visit-2
         # precedent #5: replay re-fires the delete by uuid). Phase 4:
         # the sole parent's list is the ruling alone -> tail death ->
-        # `ruling / delete / simple`
+        # `ruling / delete`
         self.assertEqual(
             self.sidecar_rev_rows(rid)[-1],
-            ("ruling / delete / simple", rid))
+            ("ruling / delete", rid))
         del_hid = self.sidecar_history_rows(rid)[-1][0]
         self.assertEqual(self.ruling_family_rows(del_hid), [])
         self.assertEqual(self.reblade_family_rows(del_hid), [])
@@ -731,12 +730,11 @@ class RulingDelete(QatenaTestCase):
         self.assertIn("2 live parent(s)", e.message)
         self.assertEqual(self.log_count(), before)
 
-    def test_force1_mid_list_death_snapshots_reorder_set(self):
-        # the shift gate (user ruling 2026-12-20, delete verbatim from
-        # move/detach): the sole parent's twin reorder set fires ONLY
-        # when the dead ruling sat MID-list -- a mid-list death shifts
-        # the remaining slots, so the parent re-records its new gapless
-        # list
+    def test_force1_mid_list_death_writes_no_reorder_set(self):
+        # user ruling 2026-12-26 (pass 4): the delete's reorder face is
+        # RETIRED -- a mid-list death writes the claimed row + the BASE
+        # token, and ZERO twin rows (the sole parent's gapless
+        # renumbering re-derives on replay by re-firing the delete).
         c1 = self._chain("A")
         r1 = self.verb("ruling", action="put", name="One",
                        parents=[c1])["ruling_id"]
@@ -745,17 +743,12 @@ class RulingDelete(QatenaTestCase):
         r3 = self.verb("ruling", action="put", name="Three",
                        parents=[c1])["ruling_id"]
         before = self.log_count()
-        pre = self.max_history_id()
         res = self.verb("ruling", action="delete", ruling_id=r2, force1=True)
         self.assertEqual(self.log_count(), before + 1)
-        # the parent retains r1 + r3: the post list is snapshotted
-        # (gapless renumber), anchored by the forensic row -- phase 4:
-        # a mid-list death's token carries `reordered`
-        anchor = _anchor(self, pre, r2, "ruling / delete / reordered")
+        # the parent retains r1 + r3 (gapless renumber on the LIVE
+        # side); ZERO twin rows (the reorder face is retired)
         self.assertEqual(
-            self.ruling_order_snapshot_rows(write_id=res["write_id"]),
-            [(anchor, res["write_id"], c1, r1, 0),
-             (anchor, res["write_id"], c1, r3, 1)])
+            self.ruling_order_snapshot_rows(write_id=res["write_id"]), [])
         self.assertEqual(self.ruling_slots(c1), [r1, r3])
 
     def test_force1_tail_death_writes_no_reorder_set(self):
