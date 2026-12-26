@@ -120,34 +120,27 @@ class Move(QatenaTestCase):
         self.assertEqual(res["blade"]["chain_id"], cid)
         self.assertEqual(self.positions(cid), [c, a, b])
         self.assert_gapless(cid)
-        # same-chain reposition: the blade row claims ONE stamped row
-        # (visit 5 -- the O1 shape's value slots no longer ride the row;
-        # the payload -- destination chain, blade, text -- rides
-        # historical_blades, and every same-chain move mints
-        # `blade / move / reordered` -- phase 4: the shift-gate
-        # aggregate rides the token), and
-        # the order change itself is recorded by the historical_blade_order
-        # snapshot (a genuine rebuild: the post-verb slot list, anchored
-        # on the move row)
+        # same-chain reposition: the blade row claims ONE row -- the
+        # BASE token `blade / move` (user ruling 2026-12-26: every move
+        # writes the SAME footprint -- ONE historical_blade_moves row --
+        # so the qualified pair is dead under the shape rule). MOVE
+        # LEFT historical_blades (no family row -- the text stands in
+        # the blade's own insert row); the twin is retired (the table
+        # dropped); the landing rides ONE moves row (dst chain + the
+        # resolved index)
         self.assertIn("write_id", res)
         rows = self.history_ref_rows(res["write_id"])
         self.assertEqual([(r[2], r[3]) for r in rows], [(1, c)])
         self.assertEqual(
             self.sidecar_rev_rows(c)[-1],
-            ("blade / move / reordered", c))
+            ("blade / move", c))
         self.assertEqual(self.log_count(), n + 1)
         anchor = rows[0][0]
         self.assertEqual(
-            self.blade_family_rows(history_id=anchor),
-            [(anchor, cid, c, "third line")])
+            self.blade_family_rows(history_id=anchor), [])
         self.assertEqual(
-            self.blade_family_write_ids(history_id=anchor),
-            [res["write_id"]])
-        self.assertEqual(
-            self.order_snapshot_rows(history_id=anchor),
-            [(anchor, res["write_id"], cid, c, 0),
-             (anchor, res["write_id"], cid, a, 1),
-             (anchor, res["write_id"], cid, b, 2)])
+            self.blade_move_rows(history_id=anchor),
+            [(anchor, res["write_id"], c, cid, 0)])
 
     def test_move_across_chains_gapless_both_uuid_and_reblades_stable(self):
         c1 = self.verb("chain_put", name="Alpha")["chain_id"]
@@ -223,10 +216,9 @@ class Delete(QatenaTestCase):
             [(1, a)])
         anchor = self.history_ref_rows(res["write_id"])[0][0]
         # NO family row for the delete (the dying text stands in the
-        # blade's own insert row); NO twin rows (mid-chain or tail)
+        # blade's own insert row); the blade-order twin is DROPPED
+        # entirely (user ruling 2026-12-26) -- no twin surface remains
         self.assertEqual(self.blade_family_rows(history_id=anchor), [])
-        self.assertEqual(
-            self.order_snapshot_rows(history_id=anchor), [])
         self.assertEqual(self.log_count(), n + 1)
 
     def test_delete_unknown_not_found(self):

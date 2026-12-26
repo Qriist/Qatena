@@ -293,16 +293,17 @@ class _Tx:
 
     ``blocks`` partitions the request's revisions into per-verb-instance
     runs (one block per batch op; one block for a standalone write). A
-    block carries the order-snapshot data of its verb instance
-    (``snapshots``: (chain_id, [post-verb blade ids]) pairs, post-verb
-    slot lists; ``ruling_snapshots``: the (parent_id, [post-verb ruling
-    ids]) twin for the fourth ordering axis; ``ruling_placements``: the
-    (anchor_idx, parent_id, ruling_id, pos) placement rows;
-    ``ruling_admin``: the (parent_id, extra_id) admin rows --
-    the ruling redesign's buffers, landed by _mint_events) and the offset of its
+    block carries the recording buffers of its verb instance
+    (``split_travel``: the split's travel rows; ``blade_inserts``: the
+    mid-chain inserts' positions; ``blade_moves``: the moves' landings
+    -- (dst_chain_id, landed_index) pairs; ``ruling_snapshots``: the
+    (parent_id, [post-verb ruling ids]) twin for the fourth ordering
+    axis; ``ruling_placements``: the (anchor_idx, parent_id, ruling_id,
+    pos) placement rows; ``ruling_admin``: the (parent_id, extra_id)
+    admin rows -- landed by _mint_events) and the offset of its
     ANCHOR revision -- the block's first minted history row by default;
     a verb may re-point the anchor (set_anchor) to a later row of its
-    own (chain_split anchors the order snapshots on its driver row)."""
+    own (chain_split anchors the travel rows on its driver row)."""
 
     def __init__(self, now, op):
         self.now = now
@@ -327,9 +328,9 @@ class _Tx:
         """Open a new verb-instance block at the current revision count."""
         self._current = {"start": len(self.revisions),
                          "anchor": len(self.revisions),
-                         "snapshots": [],
                          "split_travel": [],
                          "blade_inserts": [],
+                         "blade_moves": [],
                          "ruling_snapshots": [],
                          "ruling_admin": [],
                          "ruling_placements": []}
@@ -341,29 +342,24 @@ class _Tx:
         first revision."""
         self._current["anchor"] = len(self.revisions)
 
-    def snapshot_order(self, conn, chain_ids):
-        """Record the complete POST-VERB slot lists of the touched chains
-        on the current block (the historical_blade_order material,
-        landed by _mint_events in the same spanning tx). A chain with
-        no slots contributes nothing here; the anchor tagging happens
-        at mint time."""
-        for cid in dict.fromkeys(chain_ids):
-            # walk 2 pass D: the blade side renders as the uuid string
-            # (the twin landing resolves it back to a sidecar ordinal)
-            ids = [r["blade_id"] for r in conn.execute(
-                "SELECT g.uuid AS blade_id FROM blade_order o "
-                "JOIN uuids g ON g.uuid_ordinal = o.blade_uuid_ordinal "
-                "WHERE o.chain_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) "
-                "ORDER BY o.blade_pos", (cid,))]
-            self._current["snapshots"].append((cid, ids))
+    def record_blade_move(self, dst_chain_id, landed_index):
+        """Move-landing recording (user ruling 2026-12-26): buffer ONE
+        historical_blade_moves row per blade_move -- the destination
+        chain + the RESOLVED landing index (omitted index = tail; the
+        verb resolves it pre-branch). The blade rides the anchor's
+        subject; the source chain re-derives from the live data at
+        replay. Landed by _mint_events under the block anchor. REPLACES
+        the twin firing for the move (historical_blade_order is
+        RETIRED -- zero writers)."""
+        self._current["blade_moves"].append((dst_chain_id, landed_index))
 
     def record_split_travel(self, new_chain_id, moved_ids):
         """M4 split-travel recording (user ruling 2026-12-25): buffer ONE row
         per MOVED blade of a chain_split -- the travel list (the blades[]
         argument order) is the split's ONLY non-derivable datum; the source's
         post-state re-derives on replay by re-firing the verb. REPLACES the
-        as-is twin firing for the split (the split no longer snapshots
-        historical_blade_order -- see _h_chain_split). Landed by _mint_events
+        as-is twin firing for the split (the blade-order twin is retired
+        entirely -- user ruling 2026-12-26; see _h_chain_split). Landed by _mint_events
         under the block's ANCHOR (the driver row); travel_rank is assigned
         1-based in the buffered (argument) order at landing time."""
         self._current["split_travel"].append((new_chain_id, list(moved_ids)))
@@ -376,13 +372,15 @@ class _Tx:
         as ONE historical_blade_inserts row under the block anchor. The
         chain/blade endpoints are NOT buffered: they JOIN off the
         historical_blades family row at the same history_ordinal. REPLACES
-        the twin firing for the mid-chain insert (no snapshot_order here).
+        the twin firing for the mid-chain insert (the twin is retired for
+        it -- the table itself is dropped, user ruling 2026-12-26).
         """
         self._current["blade_inserts"].append(index)
 
     def snapshot_ruling_order(self, conn, parent_ids):
-        """The ruling-order twin of snapshot_order (the fourth ordering
-        axis, ruled 2026-12-03): the complete POST-VERB slot lists of
+        """The ruling-order twin (the fourth ordering axis, ruled
+        2026-12-03 -- UNAFFECTED by the blade-order twin's retirement,
+        user ruling 2026-12-26): the complete POST-VERB slot lists of
         the touched parents (the historical_ruling_order material,
         landed by _mint_events in the same spanning tx, tagged with the
         block's ANCHOR). A parent that ends a verb empty contributes
@@ -522,12 +520,13 @@ def _mint_events(conn, write_id, tx, rank_offset=0):
         # specialized table); `chain / delete` mints ZERO family rows
         # (the visit-2 precedent #5 -- structurally: no payload is set);
         # the blade family (visit 5) -- `blade / edit` (base; no order
-        # axis) and the QUALIFIED blade verbs (`blade / insert`,
-        # `blade / move` each x `simple / reordered`
-        # -- phase 4, ruled 2026-12-24: the qualifier IS the
-        # twin-firing footprint). blade DELETE is NOT here (user
-        # ruling 2026-12-26): delete mints NO family row -- its base
-        # token claims the history row alone ->
+        # axis) and the QUALIFIED `blade / insert` pair (x `simple /
+        # reordered` -- phase 4, ruled 2026-12-24: the qualifier IS the
+        # recording footprint). blade DELETE is NOT here (user ruling
+        # 2026-12-26): delete mints NO family row -- its base token
+        # claims the history row alone. blade MOVE is NOT here either
+        # (user ruling 2026-12-26): move LEFT the family -- its landing
+        # rides historical_blade_moves ->
         # historical_blades (the live-row mirror: chain_uuid_ordinal +
         # blade_uuid_ordinal + blade_body_ordinal -- walk 1 pass 2: the body
         # rides historical_freeform; every
@@ -609,16 +608,16 @@ def _mint_events(conn, write_id, tx, rank_offset=0):
                     (hid, hist_ord, _history_uuid_ordinal(conn, family[0])))
             elif op in (_op_token("blade_edit", None, ""),
                         _op_token("blade_insert", None, "simple"),
-                        _op_token("blade_insert", None, "reordered"),
-                        _op_token("blade_move", None, "simple"),
-                        _op_token("blade_move", None, "reordered")):
+                        _op_token("blade_insert", None, "reordered")):
                 # phase 4 (ruled 2026-12-24): the blade family routes on
                 # the QUALIFIED tokens -- edit stays base (no order
-                # axis); insert/move split by the shift gate's
-                # aggregate (the qualifier IS the twin-firing footprint).
+                # axis); insert splits by the shift gate's
+                # aggregate (the qualifier IS the recording footprint).
                 # blade DELETE is NOT here (user ruling 2026-12-26):
                 # delete mints NO family row -- its base token claims
-                # the history row alone.
+                # the history row alone. blade MOVE is NOT here either
+                # (user ruling 2026-12-26): move LEFT the family --
+                # its landing rides historical_blade_moves.
                 conn.execute(
                     "INSERT INTO hist.historical_blades "
                     "(history_ordinal, write_uuid_ordinal, chain_uuid_ordinal, blade_uuid_ordinal, "
@@ -670,48 +669,22 @@ def _mint_events(conn, write_id, tx, rank_offset=0):
                 raise RuntimeError(
                     f"family payload recorded for unrouted op {op!r} - "
                     "the flush dispatch needs a branch for it")
-    # historical_blade_order snapshots (2026-12-01 ruling): per verb
-    # instance (block), the complete post-verb slot lists of its touched
-    # chains, every row tagged with the block's ANCHOR history_ordinal (+ the
-    # request's write_uuid_ordinal -- walk 2 op 4), strictly append-only. A block that minted no
-    # history row has no anchor (an order-changing verb always mints
-    # >=1 row, so this never fires for a recorded snapshot). The rows
-    # mint NO history_refs row -- the anchor is a pointer, not a claim;
-    # the table sits outside the 1:1 mirror.
-    # SHIFT GATE (visit 5, ruled 2026-12-07): handlers register
-    # snapshots ONLY for genuine rebuilds -- an existing blade's slot
-    # position changed (an order-shifting move).
-    # Tail appends / tail deletes / tail landings change no order and
-    # register nothing ("a write that changes no order writes nothing"
-    # -- Option B honored as written).
-    # chain_split NO LONGER fires this twin (M4 recording, user ruling
-    # 2026-12-25): its travel rides historical_split_travel (ONE row per
-    # moved blade -- the travel list is the split's only non-derivable
-    # datum); the as-is post-state snapshot is retired for the split.
-    # Mid-chain blade_insert NO LONGER fires this twin either (user
-    # ruling 2026-12-26): the insert position rides
-    # historical_blade_inserts (ONE row per reordered insert -- the
-    # argument is the insert's only non-derivable datum). Mid-chain
-    # blade_delete NO LONGER fires this twin either (user ruling
-    # 2026-12-26): delete records NOTHING beyond its claimed row --
-    # the shift re-derives on replay by re-firing the verb.
-    # chain_merge is EXEMPT (user ruling 2026-12-07: the append is
-    # intrinsic -- the replay unit is the verb, a full automatic append
-    # deterministic from into/fold).
+    # The blade-order twin (historical_blade_order) is RETIRED (user
+    # ruling 2026-12-26): the table is DROPPED -- its last writer
+    # (blade_move) left for historical_blade_moves in the same ruling.
+    # The recording arc that emptied it: chain_split's travel rode
+    # historical_split_travel (M4, 2026-12-25); mid-chain inserts'
+    # positions rode historical_blade_inserts (2026-12-26); deletes
+    # record NOTHING beyond their claimed row (2026-12-26); moves'
+    # landings ride historical_blade_moves (2026-12-26). The shift gate
+    # (visit 5, 2026-12-07) survives as LIVE-side behavior only: the
+    # gapless rebuild still fires on genuine shifts -- the RECORDING is
+    # now the argument tables. The ruling-order twin
+    # (historical_ruling_order) is a separate axis, UNAFFECTED.
     for block in tx.blocks:
         if block["anchor"] >= len(tx.revisions):
             continue
         anchor = first + block["anchor"]
-        for cid, ids in block["snapshots"]:
-            for pos, bid in enumerate(ids):
-                conn.execute(
-                    "INSERT INTO hist.historical_blade_order "
-                    "(history_ordinal, write_uuid_ordinal, chain_uuid_ordinal, blade_uuid_ordinal, blade_pos) "
-                    "VALUES (?, ?, ?, ?, ?)",
-                    # walk 2 pass C/D: BOTH endpoints are sidecar-space
-                    # ordinals (the historical_uuids registry)
-                    (anchor, hist_ord, _history_uuid_ordinal(conn, cid),
-                     _history_uuid_ordinal(conn, bid), pos))
         # historical_split_travel (M4 split recording, user ruling
         # 2026-12-25): ONE row per MOVED blade, anchored on the split's
         # DRIVER row (the block anchor), travel_rank 1-based in the blades[]
@@ -740,6 +713,19 @@ def _mint_events(conn, write_id, tx, rank_offset=0):
                 "(history_ordinal, write_uuid_ordinal, insert_at_index) "
                 "VALUES (?, ?, ?)",
                 (anchor, hist_ord, idx))
+        # historical_blade_moves (move-landing recording, user ruling
+        # 2026-12-26): ONE row per blade_move -- the destination chain
+        # (sidecar-space ordinal) + the RESOLVED landing index. The
+        # blade rides the anchor's subject; the source chain re-derives
+        # from the live data at replay. Same double-anchor tagging;
+        # rows mint NO history_refs mirror.
+        for dst_cid, landed in block["blade_moves"]:
+            conn.execute(
+                "INSERT INTO hist.historical_blade_moves "
+                "(history_ordinal, write_uuid_ordinal, dst_chain_uuid_ordinal, move_at_index) "
+                "VALUES (?, ?, ?, ?)",
+                (anchor, hist_ord, _history_uuid_ordinal(conn, dst_cid),
+                 landed))
         # historical_ruling_order (the fourth ordering axis, ruled
         # 2026-12-03): the same parity invariants verbatim -- the
         # complete post-verb slot lists of the touched parents, every row
@@ -1944,7 +1930,6 @@ def _h_blade_move(conn, args, tx):
             "invalid_index",
             f"index {index} out of range: destination has {limit} blades after removal (valid 0..{limit})",
         )
-    pre_dst = [b["blade_id"] for b in _ordered_blades(conn, dst_cid)]
     pre_src = [b["blade_id"] for b in _ordered_blades(conn, src_cid)]
     if dst_cid == src_cid and index == pre_src.index(bid):
         # true no-op (2026-12-01 ruling): the blade is already at its
@@ -1963,25 +1948,21 @@ def _h_blade_move(conn, args, tx):
             (_main_uuid_ordinal(conn, dst_cid), tx.now, bid),
         )
         # the travel: the blade row claims the move (identity-only:
-        # op + subject). Phase 4 (ruled 2026-12-24): the token carries
-        # the shift-gate aggregate -- the source shifts on a non-tail
-        # departure, the destination on a non-tail landing (the moved
-        # blade carries no destination order row, so the pre-landing
-        # list length equals the post-UPDATE one); either gapping ->
-        # `reordered` (the twin fires), neither -> `simple`.
-        idx = len(tx.revisions)
-        _rev(tx, bid, op=_op_token("blade_move", None,
-                                   "reordered" if (bid != pre_src[-1]
-                                                   or index < len(pre_dst)) else "simple"))
+        # op + subject). User ruling 2026-12-26: the BASE token --
+        # every move writes the SAME footprint (ONE
+        # historical_blade_moves row), so the qualified pair is dead
+        # under the shape rule.
+        _rev(tx, bid, op=_op_token("blade_move", None, ""))
         src_ids = [b["blade_id"] for b in _ordered_blades(conn, src_cid)]
         dst_ids = [b["blade_id"] for b in _ordered_blades(conn, dst_cid)]
         conn.execute("UPDATE chains SET updated = ? WHERE chain_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (tx.now, src_cid))
-        # Shift gate (visit 5, ruled 2026-12-07), per side: the source
-        # shifts only when the blade departs from NOT its tail (the
-        # remaining blades stay gapless -- a targeted delete); the
-        # destination shifts only when the landing is NOT its tail (a
-        # plain INSERT at pos=index). A tail->tail move changes no
-        # order: zero twin rows, zero rebuilds.
+        # Shift gate (visit 5, ruled 2026-12-07) -- LIVE side only now
+        # (user ruling 2026-12-26: the twin is retired, the recording
+        # rides historical_blade_moves): the source shifts only when
+        # the blade departs from NOT its tail (the remaining blades
+        # stay gapless -- a targeted delete); the destination shifts
+        # only when the landing is NOT its tail (a plain INSERT at
+        # pos=index).
         src_shift = bid != pre_src[-1]
         if src_shift:
             _rebuild_order(conn, src_cid, src_ids)
@@ -1991,51 +1972,35 @@ def _h_blade_move(conn, args, tx):
                 "AND blade_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)",
                 (src_cid, bid),
             )
-        touched = []
-        if src_shift:
-            touched.append(src_cid)
         dst_shift = index < len(dst_ids)
         if dst_shift:
             dst_ids.insert(index, bid)
             _rebuild_order(conn, dst_cid, dst_ids)
-            touched.append(dst_cid)
         else:
             conn.execute(
                 "INSERT INTO blade_order (chain_uuid_ordinal, blade_uuid_ordinal, blade_pos) VALUES (?, ?, ?)",
                 (_main_uuid_ordinal(conn, dst_cid), _main_uuid_ordinal(conn, bid), index),
             )
         conn.execute("UPDATE chains SET updated = ? WHERE chain_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (tx.now, dst_cid))
-        # walk 1 pass 2: the post-move body rides historical_freeform.
-        tx.families[idx] = (dst_cid, bid, _freeform_ordinal(conn, row["blade_body"]))
-        if touched:
-            tx.snapshot_order(conn, touched)
+        # user ruling 2026-12-26: the move leaves historical_blades
+        # entirely (no family row -- the text stands in the blade's own
+        # insert/edit rows) and the twin is RETIRED; the landing rides
+        # ONE historical_blade_moves row (dst chain + the resolved
+        # index -- `index` is already resolved above, omitted = tail).
+        tx.record_blade_move(dst_cid, index)
     else:
-        # same-chain reposition: no `chain_id` change, but the move still
-        # claims the blade row (identity-only: op + subject) -- a verb
-        # that changes a chain's order always mints >=1 row, so the
-        # snapshot's anchor always exists
-        idx = len(tx.revisions)
-        # a post-J1 same-chain move ALWAYS shifts at least one existing
-        # blade (index != the blade's current position) -- genuine
-        # rebuild, hence `reordered` (the shift gate's same-chain leg;
-        # phase 4: the aggregate rides the token).
-        tx.revisions.append((_op_token("blade_move", None, "reordered"), bid))
-        # walk 1 pass 2: the post-move body rides historical_freeform.
-        tx.families[idx] = (dst_cid, bid, _freeform_ordinal(conn, row["blade_body"]))
+        # same-chain reposition: no `chain_id` change, but the move
+        # still claims the blade row (identity-only: op + subject).
+        # User ruling 2026-12-26: the BASE token -- every move writes
+        # the SAME footprint (ONE historical_blade_moves row).
+        tx.revisions.append((_op_token("blade_move", None, ""), bid))
         dst_ids = [b for b in pre_src if b != bid]
         dst_ids.insert(index, bid)
         _rebuild_order(conn, dst_cid, dst_ids)
         conn.execute("UPDATE chains SET updated = ? WHERE chain_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (tx.now, dst_cid))
-        # snapshot only when the slot list actually changed (provably
-        # always true post-J1; the gate stands for parity with the
-        # historical shape)
-        post = [r["blade_id"] for r in conn.execute(
-            "SELECT g.uuid AS blade_id FROM blade_order o "
-            "JOIN uuids g ON g.uuid_ordinal = o.blade_uuid_ordinal "
-            "WHERE o.chain_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) ORDER BY o.blade_pos",
-            (dst_cid,))]
-        if post != pre_dst:
-            tx.snapshot_order(conn, [dst_cid])
+        # the landing rides ONE historical_blade_moves row (dst chain +
+        # the resolved index); no family row, no twin.
+        tx.record_blade_move(dst_cid, index)
     return {"blade": {"blade_id": bid, "pos": index, "text": row["blade_body"], "chain_id": dst_cid}}
 
 
@@ -2514,7 +2479,7 @@ def _h_batch(conn, args, tx):
             raise VerbError("validation_failed", f"op {i}: args must be an object")
         saved_op = tx.op
         tx.op = _op_token(name, oargs.get("action"), "")
-        tx.start_block()  # each op instance anchors its own event set / snapshots
+        tx.start_block()  # each op instance anchors its own event set / recording buffers
         try:
             res = _WRITE_DISPATCH[name](conn, oargs, tx)
         except VerbError as e:

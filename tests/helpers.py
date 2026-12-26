@@ -189,44 +189,39 @@ class QatenaTestCase(unittest.TestCase):
                 self.conn.execute(
                     sql + " ORDER BY r.history_ordinal", args)]
 
-    def order_snapshot_rows(self, history_id=None, write_id=None, chain_id=None):
-        """The sidecar's historical_blade_order rows as
-        (history_ordinal, write_id, chain_id, blade_id, blade_pos) in rowid (insertion)
-        order -- the append-only post-verb slot-list snapshots. Empty when
-        attach_sidecar was never called. Filterable by the anchor
-        history_ordinal, the request's write_id, or a chain_id."""
+    def blade_move_rows(self, history_id=None, write_id=None,
+                        dst_chain_id=None):
+        """The sidecar's historical_blade_moves rows as
+        (history_ordinal, write_id, blade_id, dst_chain_id, move_at_index)
+        in rowid (insertion) order -- the move-landing recording (user
+        ruling 2026-12-26): ONE row per blade_move (the destination
+        chain + the RESOLVED landing index; the blade rides the anchor's
+        subject). Empty when attach_sidecar was never called. Filterable
+        by the anchor history_ordinal, the request's write_id, or the
+        destination chain_id."""
         if getattr(self, "_sidecar", None) is None:
             return []
-        # walk-2 op 4: the twin stores write_uuid_ordinal -- JOIN-RENDER
-        # the uuid string via the sidecar registry under the write_id
-        # slot (consumers pin the responses' write_id strings; the
-        # value-shaped pins stay untouched -- the op 3 precedent); the
-        # write_id filter accepts a uuid string.
-        # walk 2 pass C: the twin's chain_id ordinalized -- the chain
-        # endpoint resolves through the SIDECAR registry (a second
-        # historical_uuids JOIN), rendered under the existing key.
-        # walk 2 pass D: the twin's blade_id ordinalized -- same
-        # treatment (a third historical_uuids JOIN).
-        sql = ("SELECT t.history_ordinal, u.uuid, c.uuid AS chain_id, "
-               "b.uuid AS blade_id, t.blade_pos "
-               "FROM hist.historical_blade_order t "
+        sql = ("SELECT f.history_ordinal, u.uuid, s.uuid AS blade_id, "
+               "c.uuid AS dst_chain_id, f.move_at_index "
+               "FROM hist.historical_blade_moves f "
+               "JOIN hist.history h ON h.history_ordinal = f.history_ordinal "
                "JOIN hist.historical_uuids u "
-               "ON u.uuid_ordinal = t.write_uuid_ordinal "
+               "ON u.uuid_ordinal = f.write_uuid_ordinal "
+               "JOIN hist.historical_uuids s "
+               "ON s.uuid_ordinal = h.subject_uuid_ordinal "
                "JOIN hist.historical_uuids c "
-               "ON c.uuid_ordinal = t.chain_uuid_ordinal "
-               "JOIN hist.historical_uuids b "
-               "ON b.uuid_ordinal = t.blade_uuid_ordinal WHERE 1=1")
+               "ON c.uuid_ordinal = f.dst_chain_uuid_ordinal WHERE 1=1")
         args = []
         if history_id is not None:
-            sql += " AND t.history_ordinal=?"
+            sql += " AND f.history_ordinal=?"
             args.append(history_id)
         if write_id is not None:
             sql += " AND u.uuid=?"
             args.append(write_id)
-        if chain_id is not None:
+        if dst_chain_id is not None:
             sql += " AND c.uuid=?"
-            args.append(chain_id)
-        sql += " ORDER BY t.rowid"
+            args.append(dst_chain_id)
+        sql += " ORDER BY f.rowid"
         return [tuple(r) for r in
                 self.conn.execute(sql, args).fetchall()]
 
@@ -299,10 +294,11 @@ class QatenaTestCase(unittest.TestCase):
     def ruling_order_snapshot_rows(self, history_id=None, write_id=None,
                                    parent_id=None):
         """The sidecar's historical_ruling_order rows as
-        (history_ordinal, write_id, parent_id, ruling_id, ruling_pos) in rowid
-        (insertion) order -- the fourth ordering axis (ruled 2026-12-03),
-        the ruling twin of order_snapshot_rows. Empty when attach_sidecar
-        was never called."""
+        (history_ordinal, write_id, parent_id, ruling_id, ruling_pos) in
+        rowid (insertion) order -- the fourth ordering axis (ruled
+        2026-12-03), the ruling twin -- UNAFFECTED by the blade-order
+        twin's retirement (user ruling 2026-12-26). Empty when
+        attach_sidecar was never called."""
         if getattr(self, "_sidecar", None) is None:
             return []
         # walk-2 op 4: ordinal storage + registry JOIN-RENDER of the uuid
@@ -311,7 +307,7 @@ class QatenaTestCase(unittest.TestCase):
         # walk 2 pass E: BOTH endpoint columns are sidecar-space
         # ordinals -- JOIN-RENDER parent_id / ruling_id back to uuid
         # strings (a second + third historical_uuids JOIN, the
-        # order_snapshot_rows precedent); the parent_id filter accepts
+        # blade_move_rows precedent); the parent_id filter accepts
         # a uuid string.
         sql = ("SELECT t.history_ordinal, u.uuid, p.uuid AS parent_id, "
                "g.uuid AS ruling_id, t.ruling_pos "

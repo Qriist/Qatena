@@ -51,7 +51,8 @@ class Split(QatenaTestCase):
         # the travels are disk-only consequences. The M4 split-travel
         # recording (user ruling 2026-12-25) anchors on the driver row:
         # ONE row per moved blade -- the source's post-state re-derives on
-        # replay, so the split fires NO historical_blade_order rows.
+        # replay (the blade-order twin is dropped entirely -- user ruling
+        # 2026-12-26).
         self.assertEqual(self.sidecar_rev_rows(nid), [])
         rows = self.history_ref_rows(res["write_id"])
         self.assertEqual(
@@ -70,7 +71,6 @@ class Split(QatenaTestCase):
             self.split_travel_rows(history_id=anchor),
             [(anchor, res["write_id"], nid, b3, 1),
              (anchor, res["write_id"], nid, b2, 2)])
-        self.assertEqual(self.order_snapshot_rows(history_id=anchor), [])
 
     def test_split_sections_option_upserted(self):
         sid = self.verb("chain_put", name="Source")["chain_id"]
@@ -208,13 +208,8 @@ class Merge(QatenaTestCase):
             [(1, did)])
         # MERGE TWIN-EXEMPT (user ruling 2026-12-07): the append is
         # intrinsic -- the replay unit is the verb itself (a full
-        # automatic append deterministic from into/fold), so the merge
-        # writes NO historical_blade_order rows under its driver (this
-        # supersedes the as-is did_ids-conditional survivor snapshot)
-        self.assertEqual(
-            self.order_snapshot_rows(
-                history_id=self.history_ref_rows(res["write_id"])[0][0]),
-            [])
+        # automatic append deterministic from into/fold). The
+        # blade-order twin is dropped entirely (user ruling 2026-12-26)
         # the field sweep's gap-fix (user ruling 2026-12-18): the
         # driver's family row carries the survivor's uuid -- the merge's
         # `into` parameter, whose pre-stamp value-slot carrier died with
@@ -255,8 +250,6 @@ class Merge(QatenaTestCase):
         self.assertEqual(
             [(r[2], r[3]) for r in self.history_ref_rows(res["write_id"])],
             [(1, did)])
-        # no chain's order changed -> no snapshot rows
-        self.assertEqual(self.order_snapshot_rows(), [])
         # the fold header is gone from the main db
         self.expect_error("not_found", "get", id=did)
         # the family row mints EVEN for an empty fold -- the sweep's
@@ -434,9 +427,9 @@ class Batch(QatenaTestCase):
             [(1, bid, "blade / edit"),
              (2, cid, "reblade / delete")])
         # the positionally-identical same-chain move is a true no-op:
-        # NO history rows, NO historical_blade_order rows for this write
+        # NO history rows, NO historical_blade_moves rows for this write
         self.assertEqual(
-            self.order_snapshot_rows(write_id=res["write_id"]), [])
+            self.blade_move_rows(write_id=res["write_id"]), [])
         self.assertEqual(self.verb("get", id=bid)["text"], "first line edited")
         self.assertEqual(self.pkeys(), set())
 
@@ -458,22 +451,21 @@ class Batch(QatenaTestCase):
             self.assertEqual(o["write_id"], res["write_id"])
         self.assertEqual(res["ops"][0]["blade"]["pos"], 0)
         self.assertEqual(res["ops"][1]["blade"]["pos"], 1)
-        # only the real move's O1 row mints (write_rank_ordinal 1); the no-op
-        # move mints nothing. Phase 4: the real same-chain move's token
-        # carries `reordered` (the shift-gate aggregate)
+        # only the real move's row mints (write_rank_ordinal 1); the
+        # no-op move mints nothing. User ruling 2026-12-26: the BASE
+        # token `blade / move` (every move writes the SAME footprint)
         self.assertEqual(
             [(r[2], r[4], r[3]) for r in
              self.sidecar_history_rows() if r[1] == res["write_id"]],
-            [(1, b, "blade / move / reordered")])
-        # the snapshot: the touched chain's post-verb slot list,
-        # anchored on the real move's row
+            [(1, b, "blade / move")])
+        # the landing row: ONE historical_blade_moves row (dst chain +
+        # the resolved index), anchored on the real move's row
         rows = self.history_ref_rows(res["write_id"])
         self.assertEqual([(r[2], r[3]) for r in rows], [(1, b)])
         anchor = rows[0][0]
         self.assertEqual(
-            self.order_snapshot_rows(history_id=anchor),
-            [(anchor, res["write_id"], cid, b, 0),
-             (anchor, res["write_id"], cid, a, 1)])
+            self.blade_move_rows(history_id=anchor),
+            [(anchor, res["write_id"], b, cid, 0)])
 
     def test_unknown_op_not_found(self):
         self.expect_error("not_found", "batch",

@@ -561,14 +561,15 @@ SIDECAR_STATEMENTS = [
     # move -- dead under the shape rule: their footprints vary) and
     # seeds each verb's qualified pair -- `simple` (no twin: the
     # shift gate did not gap) and `reordered` (the rebuild recording:
-    # the twin fires for move; a mid-chain insert's position
+    # a mid-chain insert's position
     # rides historical_blade_inserts, user ruling 2026-12-26) --
-    # 33 rows total. The base `blade / delete` is RESTORED (user
-    # ruling 2026-12-26): delete records NOTHING beyond its claimed
-    # row -- no family row, no twin -- so its footprint never varies
-    # and the qualified pair is dead under the shape rule (the
-    # replay contract is fully carried by the identity row + the
-    # verb's mechanics) -- 32 rows total. The register
+    # 33 rows total. TWO bases are RESTORED (user rulings
+    # 2026-12-26): `blade / delete` (delete records NOTHING beyond
+    # its claimed row -- no family row, no twin) and `blade / move`
+    # (every move writes the SAME footprint -- ONE
+    # historical_blade_moves row -- so the qualified pair is dead
+    # under the shape rule) -- the qualified pairs never vary their
+    # footprints -- 31 rows total. The register
     # is seeded at every sidecar bootstrap and FROZEN per vambrace;
     # the op value is SEEDED, not verb-aware. Old-shape sidecars are
     # NOT altered by CREATE IF NOT EXISTS -- per the no-installed-base
@@ -585,7 +586,7 @@ SIDECAR_STATEMENTS = [
   ('blade', 'delete', ''),
   ('blade', 'edit', ''),
   ('blade', 'insert', 'reordered'), ('blade', 'insert', 'simple'),
-  ('blade', 'move', 'reordered'), ('blade', 'move', 'simple'),
+  ('blade', 'move', ''),
   ('chain', 'delete', ''), ('chain', 'merge', ''),
   ('chain', 'put', ''), ('chain', 'split', ''),
   ('intention', 'attach', ''), ('intention', 'delete', ''),
@@ -654,52 +655,47 @@ FROM history h
 JOIN historical_uuids w ON w.uuid_ordinal = h.write_uuid_ordinal
 JOIN historical_ops o ON o.op_id = h.op_id
 JOIN historical_uuids s ON s.uuid_ordinal = h.subject_uuid_ordinal""",
-    # the blade-order snapshot log (user-penned DDL, 2026-12-01 ruling):
-    # a strictly append-only copy of the post-verb slot lists of every
-    # chain whose order a successful verb changes, tagged with the
-    # verb's ANCHOR history_ordinal (the verb's first minted history row) +
-    # the request's write_uuid_ordinal. No PK / index / constraint ceremony: a
-    # log, not a database (single server writer, per-request spanning
-    # tx, designated rollback). Rows mint NO history_refs row -- the
-    # anchor is a pointer, not a claim; the table sits outside the
-    # full-bijection subject set.
-    # SHIFT GATE (visit 5, ruled 2026-12-07 -- Option B honored as
-    # written, "A write that changes no order writes nothing"): the
-    # log fires ONLY for genuine rebuilds -- an existing blade's slot
-    # position changed. Tail appends, tail deletes, and tail landings
-    # change no order and write ZERO rows here (the earlier complete-
-    # post-list-per-verb reading fanned quadratically: a 37-blade
-    # append-only chain occupied 703 rows). chain_split NO LONGER fires
-    # this twin (M4 recording, user ruling 2026-12-25 -- its travel rides
-    # historical_split_travel, ONE row per moved blade). Mid-chain
-    # blade_insert NO LONGER fires this twin either (user ruling
-    # 2026-12-26 -- the insert position rides historical_blade_inserts,
-    # ONE row per reordered insert). Mid-chain blade_delete NO LONGER
-    # fires this twin either (user ruling 2026-12-26 -- delete records
-    # NOTHING beyond its claimed row; the shift re-derives on replay).
-    # chain_merge is
-    # TWIN-EXEMPT (user ruling
-    # 2026-12-07): the append is intrinsic behavior -- the replay unit is
-    # the verb itself, a full automatic append deterministic from the
-    # recorded into/fold parameters, so merge writes NO rows here
-    # (supersedes the as-is did_ids-conditional survivor snapshot).
-    """CREATE TABLE IF NOT EXISTS historical_blade_order (
-    history_ordinal INTEGER NOT NULL,
-    write_uuid_ordinal INTEGER,
-    chain_uuid_ordinal INTEGER,
-    blade_uuid_ordinal INTEGER,
-    blade_pos INTEGER NOT NULL
+    # The blade-order twin (historical_blade_order, user-penned DDL
+    # 2026-12-01) is RETIRED AND DROPPED (user ruling 2026-12-26): the
+    # recording arc that emptied it -- chain_split's travel rode
+    # historical_split_travel (M4, 2026-12-25); mid-chain inserts'
+    # positions rode historical_blade_inserts (2026-12-26); deletes
+    # record NOTHING beyond their claimed row (2026-12-26); moves'
+    # landings ride historical_blade_moves (2026-12-26, below). The
+    # shift gate (visit 5, 2026-12-07) survives as LIVE-side behavior
+    # only. The ruling-order twin (historical_ruling_order) is a
+    # separate axis, UNAFFECTED. Old-shape sidecars keep the dead table
+    # (CREATE IF NOT EXISTS never drops; per the no-installed-base
+    # ruling the fix is direct -- re-equip/rewrite).
+    # the move-landing family (user ruling 2026-12-26): ONE row per
+    # blade_move -- the destination chain + the RESOLVED landing index
+    # (omitted index = tail; the verb resolves it pre-branch). The
+    # blade rides the anchor row's subject (the family subject
+    # principle); the source chain re-derives from the live data at
+    # replay. PK+FK on history_ordinal (the 1:1 table is
+    # self-describing -- the historical_blade_inserts precedent). Rows
+    # mint NO history_refs mirror (the anchor is a pointer, not a
+    # claim). The base token `blade / move` never varies its footprint
+    # (every move writes exactly one row; the J1 true no-op writes
+    # nothing at all).
+    """CREATE TABLE IF NOT EXISTS historical_blade_moves (
+    history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
+    write_uuid_ordinal INTEGER NOT NULL,
+    dst_chain_uuid_ordinal INTEGER NOT NULL,
+    move_at_index INTEGER NOT NULL
 )""",
     # the denormalized CHECK/REVIEW surface (view convention): the
     # registry references render as uuid strings under the EXISTING
-    # external keys (the x_id ruling).
-"""CREATE VIEW IF NOT EXISTS vHistorical_blade_order AS
-SELECT f.history_ordinal, w.uuid AS write_id, c.uuid AS chain_id,
-       b.uuid AS blade_id, f.blade_pos
-FROM historical_blade_order f
+    # external keys (the x_id ruling); the blade side JOINs off the
+    # anchor history row's subject.
+"""CREATE VIEW IF NOT EXISTS vHistorical_blade_moves AS
+SELECT f.history_ordinal, w.uuid AS write_id, s.uuid AS blade_id,
+       c.uuid AS dst_chain_id, f.move_at_index
+FROM historical_blade_moves f
+JOIN history h ON h.history_ordinal = f.history_ordinal
 JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal
-JOIN historical_uuids c ON c.uuid_ordinal = f.chain_uuid_ordinal
-JOIN historical_uuids b ON b.uuid_ordinal = f.blade_uuid_ordinal""",
+JOIN historical_uuids s ON s.uuid_ordinal = h.subject_uuid_ordinal
+JOIN historical_uuids c ON c.uuid_ordinal = f.dst_chain_uuid_ordinal""",
     # the split-travel family (M4 recording, user-ruled 2026-12-25): ONE row
     # per MOVED blade of a chain_split -- the travel list is the ONLY
     # non-derivable datum of a split. The source's post-state re-derives on
@@ -1086,26 +1082,25 @@ JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal""",
     # gets exactly ONE family row (PK 1:1): insert (the new text), edit
     # (the post-text -- the identical-text stale-ref reconciliation
     # included; "nothing
-    # changes except text value"), move (the post-chain + the text),
-    # delete (the DYING text -- the lossless text copy stands in the
-    # blade's own insert/edit rows).
-    # The `reordered` flag column is RETIRED (op-qualifier phase 4,
-    # ruled 2026-12-24): the twin-firing variance rides the op token --
-    # blade insert/move mint `blade / <verb> / simple` (the
-    # shift gate did not gap; NO twin rows) or `blade / <verb> /
-    # reordered` (genuine rebuild: mid-chain insert, an order-shifting
-    # move; the twin (historical_blade_order) carries this HID's
-    # post-verb slot list -- EXCEPT mid-chain insert, user ruling
-    # 2026-12-26: the twin is retired for it, the position argument
-    # rides historical_blade_inserts instead). blade DELETE is the
-    # EXCEPTION (user ruling 2026-12-26): it mints NO family row at
-    # all -- its base token `blade / delete` claims the history row
-    # alone; the replay contract is fully carried by the identity row +
-    # the verb's mechanics (the chain resolves from the blade, the
-    # shift re-derives), so replay branches on the token
-    # (PENDING 7, recording side only here; the full replay-consequence
-    # examination is reserved for the replay branch). chain_split /
-    # chain_merge bypass
+    # changes except text value"). TWO members LEFT the family (user
+    # rulings 2026-12-26): blade DELETE mints NO family row at all --
+    # its base token `blade / delete` claims the history row alone (the
+    # replay contract is fully carried by the identity row + the verb's
+    # mechanics: the chain resolves from the blade, the shift
+    # re-derives); blade MOVE LEFT too -- its landing rides
+    # historical_blade_moves (the post-text mirror was snapshot
+    # convenience: move doesn't change text, the text stands in the
+    # blade's own insert/edit rows). The `reordered` flag column is
+    # RETIRED (op-qualifier phase 4, ruled 2026-12-24); INSERT is now
+    # the family's ONLY qualified verb (`blade / insert /
+    # simple|reordered` -- the qualifier IS the recording footprint:
+    # mid-chain inserts ride historical_blade_inserts). The blade-order
+    # twin (historical_blade_order) is RETIRED ENTIRELY (user ruling
+    # 2026-12-26 -- dropped; its last writer, move, left for
+    # historical_blade_moves), so replay branches on the token + the
+    # argument tables (PENDING 7, recording side only here; the full
+    # replay-consequence examination is reserved for the replay
+    # branch). chain_split / chain_merge bypass
     # this table entirely (replay-side: split = full automatic rewrite,
     # merge = full automatic append -- deterministic from the verb).
     # No history_refs mirror (the family-table precedent); the table
@@ -1113,9 +1108,9 @@ JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal""",
     # blade_body_ordinal (content-normalization walk 1, pass 2, ruled
     # 2026-12-19): the body text rides historical_freeform as a
     # VERB-AWARE ordinal (the reblade pass's note_ordinal precedent).
-    # NOT NULL: every blade verb carries the text -- insert / edit (the
-    # post-image), move (the post-move body), delete (the dying text,
-    # preserved losslessly here per the visit-5 ruling). PK0 lives in
+    # NOT NULL: every family member carries the text -- insert / edit
+    # (the post-image; move / delete left the family -- user ruling
+    # 2026-12-26). PK0 lives in
     # the convention (a cleared value would mint ordinal 0) but blade
     # text has no clear path, so the register always holds a real
     # value. NO FK (the history-car rule). The view (vHistorical_blades)

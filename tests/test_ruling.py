@@ -1379,14 +1379,14 @@ class SplitRulings(QatenaTestCase):
         self.assertEqual(self.ruling_slots(nid), [rid])
         # the driver anchors the M4 split-travel rows (user ruling
         # 2026-12-25 -- ONE row per moved blade); the ruling twin is empty
-        # under it, and the split fires NO historical_blade_order rows
+        # under it (the blade-order twin is dropped entirely -- user
+        # ruling 2026-12-26)
         anchor = _anchor(self, pre, sid, "chain / split")
         self.assertEqual(
             self.ruling_order_snapshot_rows(history_id=anchor), [])
         self.assertEqual(
             self.split_travel_rows(history_id=anchor),
             [(anchor, res["write_id"], nid, blades[0], 1)])
-        self.assertEqual(self.order_snapshot_rows(history_id=anchor), [])
 
     def test_move(self):
         sid, blades = self._src()

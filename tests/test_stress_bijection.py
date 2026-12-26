@@ -85,30 +85,27 @@ Per write the test asserts:
       All are re-derived when the recorded verb is re-fired on replay
       (rewinds cut at write_id boundaries). The one other claimed extra:
       a same-chain blade_move to a DIFFERENT position claims the blade
-      row in the O1 shape (the snapshot's anchor must exist); a
-      positionally-identical same-chain move is a TRUE NO-OP (2026-12-01
-      ruling: zero rows, no snapshot). `updated` / `created` are machine
-      columns (excluded); blade_order is outside the subject set
-      (claimed by the snapshot instead).
+      row (the recording's anchor must exist); a positionally-identical
+      same-chain move is a TRUE NO-OP (2026-12-01 ruling: zero rows).
+      `updated` / `created` are machine columns (excluded); blade_order
+      is outside the subject set (the live order re-derives on replay).
   (b) every history row's subject_uuid is a live (pre or post) entity;
       the write_rank_ordinal sequence is 1..N; the history_ordinal run is
       dense; and the main history_refs mirror matches the sidecar
       row-for-row.
-  (c) historical_blade_order: SHIFT-GATED (visit 5, ruled 2026-12-07) --
-      the twin fires ONLY for genuine rebuilds (an existing blade's slot
-      position changed): tail appends / tail deletes / tail landings
-      write ZERO rows. For the blade ops the model simulates the working
-      slot lists op-by-op and expects each anchor group to equal the
-      SIMULATED post-op list (gapless pos); a chain ending a verb empty
-      contributes zero rows. chain_split keeps its as-is firing ([source,
-      new] on the driver anchor -- the only record of which blades
-      traveled), expected via the write-level changed-order set;
-      chain_merge is TWIN-EXEMPT (user ruling 2026-12-07: the append is
-      intrinsic -- the replay unit is the verb itself). Only
-      touched chains change order; no rows for non-snapshot verbs.
-      Anchors: the op's first minted row -- for chain_split /
-      chain_merge that is the driver row (the ride-along rows, minted
-      before it, anchor nothing).
+  (c) blade-order recordings (the twin historical_blade_order is
+      DROPPED -- user ruling 2026-12-26): moves' landings ride
+      historical_blade_moves (ONE row per REAL blade_move -- dst chain
+      + the resolved landing index; the J1 true no-op writes none;
+      every cross-chain move is real), mid-chain inserts' positions
+      ride historical_blade_inserts (user ruling 2026-12-26), deletes
+      record NOTHING beyond their claimed row (user ruling 2026-12-26),
+      chain_split's travel rides historical_split_travel (M4). The
+      model simulates the working slot lists op-by-op and expects the
+      move/insert argument rows per op. Only touched chains change
+      order. Anchors: the op's first minted row -- for chain_split
+      that is the driver row (the ride-along rows, minted before it,
+      anchor nothing).
       historical_ruling_order + historical_ruling_admin: the 2026-12-20
       recording redesign (scratch/RULING_RECORDING_SPEC.md) -- the twin
       carries TWO styles: (a) put PLACEMENTS (one row per SUPPLIED
@@ -172,9 +169,9 @@ NONCE = [f"nonce{j:03d}" for j in range(300)]
 # bookkeeping/ledger (autoexport_registers, reblade_kinds, open_item_states,
 # ruling_states), deflected_writes (memory, not truth), the timeline
 # (history_refs, genesis, the sidecar), meta, and the order tables
-# (blade_order OUT of the subject set -- the Option B ruling: claimed by
-# the sidecar historical_blade_order snapshot instead; ruling_order the
-# same, via historical_ruling_order).
+# (blade_order OUT of the subject set -- the live order re-derives on
+# replay by re-firing the verb; ruling_order the same, via
+# historical_ruling_order).
 IN_SCOPE = {
     "chains": ("chain_id",),
     "intentions": ("intention_id",),
@@ -185,8 +182,6 @@ IN_SCOPE = {
     "reblades": ("src_uuid", "dst_uuid", "reblade_kind"),
 }
 EXCLUDE = ("created", "updated")  # machine columns, never content
-SNAP_VERBS = ("blade_insert", "blade_move", "blade_delete",
-              "chain_split", "chain_merge", "ruling")
 UUID7_RE = re.compile(
     r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
 # the qualified ruling/put family (op-qualifier phase 1, 2026-12-24): a
@@ -575,31 +570,32 @@ class StressBijection(unittest.TestCase):
             "ON s.uuid_ordinal = h.subject_uuid_ordinal "
             "WHERE u.uuid = ? ORDER BY h.history_ordinal", (wid,))]
 
-    def _hbo_rows(self, wid):
-        # walk-2 op 4: the twin stores write_uuid_ordinal -- resolve the
-        # response's uuid string through the sidecar registry (the
-        # _hist_rows precedent); the selected slots stay write_id-free
-        # walk 2 pass C: the twin's chain side ordinalized -- the
-        # chain endpoint JOIN-RENDERs via the SIDECAR registry.
-        # walk 2 pass D: the twin's blade side ordinalized -- same.
+    def _blade_move_rows(self, wid):
+        # the move-landing recording (user ruling 2026-12-26): ONE row
+        # per REAL blade_move -- dst chain + the resolved landing index.
+        # The blade rides the anchor row's subject (JOIN history); the
+        # ordinal storage + registry resolution follow the _hist_rows
+        # precedent. (The blade-order twin is dropped -- user ruling
+        # 2026-12-26.)
         return [dict(r) for r in self.hist.execute(
-            "SELECT t.history_ordinal, c.uuid AS chain_id, "
-            "b.uuid AS blade_id, t.blade_pos "
-            "FROM historical_blade_order t "
+            "SELECT f.history_ordinal, s.uuid AS blade_id, "
+            "c.uuid AS dst_chain_id, f.move_at_index "
+            "FROM historical_blade_moves f "
+            "JOIN history h ON h.history_ordinal = f.history_ordinal "
             "JOIN historical_uuids u "
-            "ON u.uuid_ordinal = t.write_uuid_ordinal "
+            "ON u.uuid_ordinal = f.write_uuid_ordinal "
+            "JOIN historical_uuids s "
+            "ON s.uuid_ordinal = h.subject_uuid_ordinal "
             "JOIN historical_uuids c "
-            "ON c.uuid_ordinal = t.chain_uuid_ordinal "
-            "JOIN historical_uuids b "
-            "ON b.uuid_ordinal = t.blade_uuid_ordinal "
-            "WHERE u.uuid = ? ORDER BY t.rowid",
+            "ON c.uuid_ordinal = f.dst_chain_uuid_ordinal "
+            "WHERE u.uuid = ? ORDER BY f.rowid",
             (wid,))]
 
     def _split_travel_rows(self, wid):
         # M4 split-travel recording (user ruling 2026-12-25): the split's
         # travel list -- ONE row per moved blade, travel_rank 1-based in the
         # blades[] argument order. Ordinal storage + registry resolution (the
-        # _hbo_rows precedent).
+        # _hist_rows precedent).
         return [dict(r) for r in self.hist.execute(
             "SELECT t.history_ordinal, c.uuid AS new_chain_id, "
             "b.uuid AS blade_id, t.travel_rank_ordinal AS travel_rank "
@@ -636,7 +632,7 @@ class StressBijection(unittest.TestCase):
 
     def _hro_rows(self, wid):
         # walk-2 op 4: ordinal storage + registry resolution (the
-        # _hbo_rows precedent)
+        # _hist_rows precedent)
         return [dict(r) for r in self.hist.execute(
             "SELECT t.history_ordinal, p.uuid AS parent_id, "
             "g.uuid AS ruling_id, t.ruling_pos "
@@ -1052,13 +1048,24 @@ class StressBijection(unittest.TestCase):
                 [(r["history_ordinal"], r["subject_uuid"]) for r in rows],
                 f"{label}: the 1:1 mirror must match the sidecar row-for-row")
 
-            # -- (c) the historical_blade_order snapshots ----------------
-            hbo = self._hbo_rows(wid)
+            # -- (c) the blade-order recordings (the twin is DROPPED --
+            #      user ruling 2026-12-26) ------------------------------
+            # historical_blade_order is GONE; the blade ops' recordings
+            # are the argument tables: moves' landings ride
+            # historical_blade_moves (ONE row per REAL move), mid-chain
+            # inserts' positions ride historical_blade_inserts, deletes
+            # record NOTHING beyond their claimed row.
             if not rows:
-                self.assertEqual(
-                    hbo, [],
-                    f"{label}: a zero-event write leaves no snapshot rows")
+                for helper in (self._blade_move_rows,
+                               self._blade_insert_rows,
+                               self._split_travel_rows):
+                    self.assertEqual(
+                        helper(wid), [],
+                        f"{label}: a zero-event write leaves no "
+                        f"recording rows")
             else:
+                # the live-side order sanity check stays: order changed
+                # only on touched chains
                 changed_order = {c for c, l in post_o.items()
                                  if pre_o.get(c, []) != l}
                 touched_all = {c for _ov, t in resolved for c in t}
@@ -1066,14 +1073,11 @@ class StressBijection(unittest.TestCase):
                     changed_order, touched_all,
                     f"{label}: order changed on an untouched chain "
                     f"{changed_order - touched_all}")
-                # Shift-gate simulation (visit 5, ruled 2026-12-07): the
-                # twin fires ONLY for genuine rebuilds -- an existing
-                # blade's slot position changed. For the blade ops the
-                # model simulates the working slot lists op-by-op (a
-                # batch evolves them): tail appends / tail deletes /
-                # tail landings expect ZERO rows. chain_split keeps its
-                # as-is changed_order logic; chain_merge is TWIN-EXEMPT
-                # (user ruling 2026-12-07: the append is intrinsic).
+                # the recording simulation: the working slot lists
+                # evolve op-by-op (a batch evolves them); the moves
+                # table expects ONE row per REAL blade_move (the J1
+                # true no-op: none -- every cross-chain move is real,
+                # chain membership changes)
                 work = {c: list(l) for c, l in pre_o.items()}
 
                 def _chain_of(bid):
@@ -1086,10 +1090,9 @@ class StressBijection(unittest.TestCase):
                     i = oa.get("index")
                     return limit if i is None else i
 
-                sim_expect = {}  # op index -> {chain_id: post-op list}
+                mv_expect = {}  # op index -> (dst_chain_id, idx) | None
                 # the mid-chain inserts' expected argument rows (user
-                # ruling 2026-12-26): op index -> insert_at_index; the
-                # insert NO LONGER fires the twin (validated below)
+                # ruling 2026-12-26): op index -> insert_at_index
                 bi_expect = {}
                 # a batch's per-op results (the inserted blade's REAL
                 # uuid rides op res -- the sim must place the actual id)
@@ -1104,20 +1107,14 @@ class StressBijection(unittest.TestCase):
                         new_bid = (op_res[pos_i] if op_res else res
                                    )["blade"]["blade_id"]
                         work[c] = before[:idx] + [new_bid] + before[idx:]
-                        # the twin is RETIRED for the insert: a mid-chain
-                        # insert's position rides historical_blade_inserts
-                        # (bi_expect); a tail append writes NOTHING
-                        sim_expect[pos_i] = {}
                         if idx < len(before):
                             bi_expect[pos_i] = idx
                     elif ov == "blade_delete":
                         c = _chain_of(oa["blade_id"])
                         before = work[c]
                         work[c] = [b for b in before if b != oa["blade_id"]]
-                        # the twin is RETIRED for delete (user ruling
-                        # 2026-12-26): delete records NOTHING beyond
-                        # its claimed row -- NO twin rows on either leg
-                        sim_expect[pos_i] = {}
+                        # delete records NOTHING beyond its claimed
+                        # row (user ruling 2026-12-26)
                     elif ov == "blade_move":
                         bid = oa["blade_id"]
                         src = _chain_of(bid)
@@ -1127,94 +1124,54 @@ class StressBijection(unittest.TestCase):
                             pos = before.index(bid)
                             idx = _idx(oa, len(before) - 1)
                             if idx == pos:
-                                sim_expect[pos_i] = {}  # J1 true no-op
+                                mv_expect[pos_i] = None  # J1 true no-op
                             else:
                                 rest = [b for b in before if b != bid]
                                 work[src] = rest[:idx] + [bid] + rest[idx:]
-                                sim_expect[pos_i] = {src: list(work[src])}
+                                mv_expect[pos_i] = (src, idx)
                         else:
                             before_src = work[src]
-                            src_shift = bid != before_src[-1]
                             before_dst = list(work.get(dst, []))
                             idx = _idx(oa, len(before_dst))
                             work[src] = [b for b in before_src if b != bid]
                             work[dst] = (before_dst[:idx] + [bid]
                                          + before_dst[idx:])
-                            exp = {}
-                            if src_shift and work[src]:
-                                exp[src] = list(work[src])
-                            if idx < len(before_dst):
-                                exp[dst] = list(work[dst])
-                            sim_expect[pos_i] = exp
-                groups = {}  # anchor history_ordinal -> {chain_id: [rows]}
-                for r in hbo:
-                    groups.setdefault(r["history_ordinal"], {}) \
-                           .setdefault(r["chain_id"], []).append(r)
-                for hid, chains in groups.items():
-                    for cid, g in chains.items():
-                        self.assertEqual(
-                            [r["blade_pos"] for r in g], list(range(len(g))),
-                            f"{label}: gapless pos for chain {cid}")
-                # per-op precision (stronger than the old write-level
-                # latest-equals-post check): every expected anchor group
-                # equals the SIMULATED post-op slot list for its chain --
-                # the recorded outcome carries the positions. The
-                # mid-chain insert's position argument rides
-                # historical_blade_inserts (user ruling 2026-12-26 --
-                # validated below); the twin carries the move rebuilds
-                # (delete's twin is retired -- user ruling 2026-12-26).
-                expect_tagged = {}
+                            mv_expect[pos_i] = (dst, idx)
+                # the move-landing rows: ONE per real move, anchored on
+                # the move's own history row
+                mv_groups = {}
+                for r in self._blade_move_rows(wid):
+                    mv_groups.setdefault(r["history_ordinal"], []).append(r)
                 for pos_i, ((ov, t), (_ov, oa, _om)) in enumerate(
                         zip(resolved, ops)):
-                    if ov == "blade_move":
-                        op_expect = sim_expect[pos_i]
-                    elif ov in ("blade_insert", "blade_delete"):
-                        # the twin is RETIRED for insert (position
-                        # argument rides historical_blade_inserts) and
-                        # for delete (user ruling 2026-12-26: delete
-                        # records NOTHING beyond its claimed row) --
-                        # NO twin rows expected
-                        op_expect = {}
-                    elif ov == "chain_split":
-                        # M4 (user ruling 2026-12-25): the split no longer
-                        # fires the historical_blade_order twin -- its travel
-                        # rides historical_split_travel (validated in the
-                        # split-travel block below). NO twin rows expected.
-                        op_expect = {}
-                    elif ov == "chain_merge":
-                        # TWIN-EXEMPT (user ruling 2026-12-07): the append
-                        # is intrinsic -- the replay unit is the verb
-                        # itself; merge writes NO order rows
+                    if ov != "blade_move":
                         continue
-                    else:
-                        continue  # no blade-order axis for other verbs
-                    if not op_expect:
-                        continue  # shift gate: no order change or ended empty
-                    hid = self._anchor_hid(rows, ov, oa, _om)
-                    self.assertIn(
-                        hid, groups,
-                        f"{label}: {ov} anchor {hid} has no snapshot rows")
+                    exp = mv_expect[pos_i]
+                    if exp is None:
+                        continue  # J1 true no-op: no rows
+                    dst, idx = exp
+                    anchor = self._anchor_hid(rows, ov, oa, _om)
+                    got = [(r["dst_chain_id"], r["blade_id"],
+                            r["move_at_index"])
+                           for r in mv_groups.get(anchor, [])]
+                    want = [(dst, oa["blade_id"], idx)]
                     self.assertEqual(
-                        set(groups[hid]), set(op_expect),
-                        f"{label}: {ov} snapshot chains "
-                        f"{set(groups[hid])} != {set(op_expect)}")
-                    for cid, exp_list in op_expect.items():
-                        self.assertEqual(
-                            [r["blade_id"] for r in groups[hid][cid]],
-                            exp_list,
-                            f"{label}: {ov} snapshot for {cid} (anchor "
-                            f"{hid}) != the simulated post-op list")
-                    expect_tagged[hid] = set(op_expect)
-                self.assertEqual(
-                    set(groups), set(expect_tagged),
-                    f"{label}: snapshot groups {set(groups)} != "
-                    f"{set(expect_tagged)}")
+                        got, want,
+                        f"{label}: blade-move rows {got} != {want}")
+                # no orphan move rows: every anchor is a blade_move row
+                move_hids = {r["history_ordinal"] for r in rows
+                             if r["op"] == "blade / move"}
+                for hid in mv_groups:
+                    self.assertIn(
+                        hid, move_hids,
+                        f"{label}: blade-move row anchored on "
+                        f"non-move history {hid}")
                 # M4 split-travel recording (user ruling 2026-12-25): the
                 # split's travel rides historical_split_travel -- ONE row per
                 # moved blade, travel_rank 1-based in the blades[] argument
                 # order, anchored on the driver row, new_chain = the split's
-                # minted chain. The split fires NO historical_blade_order twin
-                # rows (checked per split below).
+                # minted chain. (The blade-order twin is dropped -- user
+                # ruling 2026-12-26 -- no twin surface remains.)
                 st_groups = {}
                 for r in self._split_travel_rows(wid):
                     st_groups.setdefault(r["history_ordinal"], []).append(r)
@@ -1233,16 +1190,13 @@ class StressBijection(unittest.TestCase):
                     self.assertEqual(
                         got, want,
                         f"{label}: split-travel rows {got} != {want}")
-                    self.assertNotIn(
-                        anchor, groups,
-                        f"{label}: split wrote blade-order twin rows")
+                    # (the blade-order twin is dropped -- user ruling
+                    # 2026-12-26 -- no twin surface remains to check)
                 # mid-chain-insert argument rows (user ruling 2026-12-26):
                 # ONE historical_blade_inserts row per reordered insert --
                 # the position argument verbatim (0-based, pre-state),
                 # anchored on the insert's OWN history row; the chain/blade
                 # endpoints resolve off the historical_blades family row.
-                # The twin does NOT fire for the insert (the group-equality
-                # check above already excludes its anchor from `groups`).
                 bi_groups = {}
                 for r in self._blade_insert_rows(wid):
                     bi_groups.setdefault(r["history_ordinal"], []).append(r)
@@ -1768,7 +1722,7 @@ class StressBijection(unittest.TestCase):
                     {"touched": [src, dst]})
         src = self._chain_with(3)
         o = self._orders(src)
-        self._write("S17 blade_move same-chain (O1 row + snapshot)",
+        self._write("S17 blade_move same-chain (move row + landing row)",
                     "blade_move",
                     {"blade_id": o[-1], "to_chain": src, "index": 0},
                     {"same_chain": True, "touched": [src]})

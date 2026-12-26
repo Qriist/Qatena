@@ -27,9 +27,11 @@ from helpers import ISO_RE, UUID_RE
 # Phase 3 condensation: the sidecar history is IDENTITY-ONLY (op +
 # subject per row) -- the value-slot stamps are gone. The payloads
 # ride the family tables: names ride historical_chains /
-# historical_blades etc., 1:1 with the claiming row (the twin,
-# historical_blade_order, fires ONLY for genuine rebuilds -- tail
-# appends / deletes / landings write zero twin rows).
+# historical_blades etc., 1:1 with the claiming row. The blade-order
+# twin (historical_blade_order) is DROPPED (user ruling 2026-12-26):
+# moves' landings ride historical_blade_moves, mid-chain inserts'
+# positions ride historical_blade_inserts, deletes record nothing
+# beyond their claimed row.
 
 
 class Base(unittest.TestCase):
@@ -120,41 +122,37 @@ class Base(unittest.TestCase):
         finally:
             conn.close()
 
-    def order_snapshots(self, key, history_id=None, write_id=None,
-                        chain_id=None):
-        """The sidecar's historical_blade_order rows as
-        (history_ordinal, write_id, chain_id, blade_id, blade_pos) in rowid order
-        (the append-only post-verb slot-list snapshots)."""
+    def blade_move_rows(self, key, history_id=None, write_id=None,
+                        dst_chain_id=None):
+        """The sidecar's historical_blade_moves rows as
+        (history_ordinal, write_id, blade_id, dst_chain_id, move_at_index)
+        in rowid order -- the move-landing recording (user ruling
+        2026-12-26): ONE row per blade_move (dst chain + the RESOLVED
+        landing index; the blade rides the anchor's subject)."""
         conn = db.connect(self.sidecar_path(key))
         try:
-            # walk-2 op 4: the twin stores write_uuid_ordinal --
-            # JOIN-RENDER the uuid string via the sidecar registry under
-            # the write_id slot (the consumers pin the responses'
-            # write_id strings -- value-shaped pins hold; the op 3
-            # precedent); the write_id filter accepts a uuid string.
-            # walk 2 pass D: the twin's blade_id ordinalized --
-            # JOIN-RENDER via the sidecar registry (a third JOIN).
-            sql = ("SELECT t.history_ordinal, u.uuid, c.uuid AS chain_id, "
-                   "b.uuid AS blade_id, t.blade_pos "
-                   "FROM historical_blade_order t "
+            sql = ("SELECT f.history_ordinal, u.uuid, s.uuid AS blade_id, "
+                   "c.uuid AS dst_chain_id, f.move_at_index "
+                   "FROM historical_blade_moves f "
+                   "JOIN history h ON h.history_ordinal = f.history_ordinal "
                    "JOIN historical_uuids u "
-                   "ON u.uuid_ordinal = t.write_uuid_ordinal "
+                   "ON u.uuid_ordinal = f.write_uuid_ordinal "
+                   "JOIN historical_uuids s "
+                   "ON s.uuid_ordinal = h.subject_uuid_ordinal "
                    "JOIN historical_uuids c "
-                   "ON c.uuid_ordinal = t.chain_uuid_ordinal "
-                   "JOIN historical_uuids b "
-                   "ON b.uuid_ordinal = t.blade_uuid_ordinal WHERE 1=1")
+                   "ON c.uuid_ordinal = f.dst_chain_uuid_ordinal WHERE 1=1")
             args = []
             if history_id is not None:
-                sql += " AND t.history_ordinal=?"
+                sql += " AND f.history_ordinal=?"
                 args.append(history_id)
             if write_id is not None:
                 sql += " AND u.uuid=?"
                 args.append(write_id)
-            if chain_id is not None:
+            if dst_chain_id is not None:
                 sql += " AND c.uuid=?"
-                args.append(chain_id)
+                args.append(dst_chain_id)
             return [tuple(r) for r in
-                    conn.execute(sql + " ORDER BY t.rowid", args)]
+                    conn.execute(sql + " ORDER BY f.rowid", args)]
         finally:
             conn.close()
 
@@ -741,11 +739,12 @@ class Lifecycle(Base):
 class BladeMinting(Base):
     """SPEC 3.17 blade rows (visit 5, ruled 2026-12-07): each of the
     four blade ops claims ONE identity history row (op + subject); the
-    payload (chain, blade, text) rides historical_blades,
-    1:1 with the claiming row. A no-op edit mints nothing; the twin
-    (historical_blade_order) fires ONLY for genuine rebuilds (phase 4:
-    the shift-gate aggregate rides the op token -- `simple` /
-    `reordered`)."""
+    payload (chain, blade, text) rides historical_blades (INSERT +
+    EDIT only -- move and delete LEFT the family, user rulings
+    2026-12-26). A no-op edit mints nothing; the blade-order twin is
+    DROPPED (moves ride historical_blade_moves, mid-chain inserts ride
+    historical_blade_inserts, deletes record nothing beyond their
+    claimed row)."""
 
     def test_insert_mints_one_row_and_the_family_row(self):
         key = self.make()
@@ -762,9 +761,9 @@ class BladeMinting(Base):
             [(hid, chain, bid, "one")])
         self.assertEqual(self.blade_family_write_ids(key, history_id=hid),
                          [self.rows_for(key, bid)[0][2]])
-        # the twin gates on genuine rebuilds: a tail append changes no
-        # order -> ZERO twin rows
-        self.assertEqual(self.order_snapshots(key), [])
+        # the blade-order twin is DROPPED entirely (user ruling
+        # 2026-12-26) -- a tail append records its claimed row +
+        # family row and nothing else
 
     def test_mid_chain_insert_records_the_index_argument(self):
         # user ruling 2026-12-26: a mid-chain insert's ONLY non-derivable
@@ -788,8 +787,8 @@ class BladeMinting(Base):
         self.assertEqual(
             self.blade_insert_rows(key, history_id=hid),
             [(hid, res["write_id"], chain, bid, 1)])
-        # the twin does NOT fire for the insert anymore
-        self.assertEqual(self.order_snapshots(key, history_id=hid), [])
+        # (the blade-order twin is dropped entirely -- user ruling
+        # 2026-12-26 -- the insert's recording is this row alone)
         # the tail appends wrote no argument rows either
         self.assertEqual(
             [r for r in self.blade_insert_rows(key) if r[0] != hid], [])
@@ -835,9 +834,8 @@ class BladeMinting(Base):
         self.assertEqual(
             self.blade_family_rows(key),
             [(self.rows_for(key, bid)[0][1], chain, bid, "one")])
-        # the blade WAS at its chain's tail -> tail delete changes no
-        # order -> ZERO twin rows (delete never fires the twin now)
-        self.assertEqual(self.order_snapshots(key), [])
+        # the blade-order twin is DROPPED entirely (user ruling
+        # 2026-12-26) -- delete's recording is its claimed row alone
 
     def test_move_mints_the_travel_row(self):
         key = self.make()
@@ -845,25 +843,26 @@ class BladeMinting(Base):
         b = self.w(key, "chain_put", name="B")["chain_id"]
         bid = self.w(key, "blade_insert", chain=a, text="one")["blade"]["blade_id"]
         res = self.w(key, "blade_move", blade_id=bid, to_chain=b, index=0)
-        # the travel's payload (DESTINATION chain, blade, text) rides
-        # the family table. The blade departed from its
-        # SOURCE TAIL and landed at index 0 of the EMPTY destination --
-        # tail->tail: no existing blade's slot shifted, so the token is
-        # `blade / move / simple` and ZERO twin rows
-        # (the source ends the verb EMPTY; the emptying is visible in
-        # the main history)
+        # the travel: the BASE token `blade / move` (user ruling
+        # 2026-12-26 -- every move writes the SAME footprint, ONE
+        # historical_blade_moves row) + the ONE moves row (dst chain +
+        # the resolved index). NO family row (move LEFT
+        # historical_blades -- the text stands in the blade's own
+        # insert row); the twin is dropped. The blade departed from
+        # its SOURCE TAIL and landed at index 0 of the EMPTY
+        # destination (the source ends the verb EMPTY; the emptying is
+        # visible in the main history)
         self.assertEqual(
             [(r[0], r[4]) for r in self.rows_for(key, bid)],
             [(bid, "blade / insert / simple"),
-             (bid, "blade / move / simple")])
+             (bid, "blade / move")])
         rows = self.rows_for(key, bid)
         anchor = rows[1][1]
         self.assertEqual(
-            self.blade_family_rows(key, history_id=anchor),
-            [(anchor, b, bid, "one")])
-        self.assertEqual(self.blade_family_write_ids(key, history_id=anchor),
-                         [res["write_id"]])
-        self.assertEqual(self.order_snapshots(key), [])
+            self.blade_family_rows(key, history_id=anchor), [])
+        self.assertEqual(
+            self.blade_move_rows(key, history_id=anchor),
+            [(anchor, res["write_id"], bid, b, 0)])
 
     def test_same_chain_move_mints_the_o1_row(self):
         key = self.make()
@@ -871,29 +870,24 @@ class BladeMinting(Base):
         b = self.w(key, "blade_insert", chain=a, text="one")["blade"]["blade_id"]
         c = self.w(key, "blade_insert", chain=a, text="two")["blade"]["blade_id"]
         res = self.w(key, "blade_move", blade_id=c, index=0)
-        # same-chain reposition: the token carries `blade / move /
-        # reordered` -- every same-chain move is post-J1 a genuine
-        # rebuild (phase 4: the aggregate rides the token) -- and the
-        # move row is the anchor for the touched chain's snapshot
+        # same-chain reposition: the BASE token `blade / move` (user
+        # ruling 2026-12-26) + the ONE moves row (dst chain + the
+        # resolved index). NO family row; the twin is dropped
         self.assertEqual(
             [(r[0], r[4]) for r in self.rows_for(key, c)],
             [(c, "blade / insert / simple"),
-             (c, "blade / move / reordered")])
+             (c, "blade / move")])
         anchor = self.rows_for(key, c)[1][1]
         self.assertEqual(
-            self.blade_family_rows(key, history_id=anchor),
-            [(anchor, a, c, "two")])
-        self.assertEqual(self.blade_family_write_ids(key, history_id=anchor),
-                         [res["write_id"]])
+            self.blade_family_rows(key, history_id=anchor), [])
         self.assertEqual(
-            self.order_snapshots(key, history_id=anchor),
-            [(anchor, res["write_id"], a, c, 0),
-             (anchor, res["write_id"], a, b, 1)])
+            self.blade_move_rows(key, history_id=anchor),
+            [(anchor, res["write_id"], c, a, 0)])
 
     def test_same_chain_move_positionally_identical_is_true_noop(self):
         # 2026-12-01 ruling: a same-chain move to the blade's current
         # position changes no disk state -- ZERO history rows, ZERO
-        # historical_blade_order rows, ZERO history_refs rows, and no
+        # historical_blade_moves rows, ZERO history_refs rows, and no
         # `updated` bump on the blade or the chain header. The write_id
         # is minted-but-unrecorded and still returned (the zero-event
         # shape of the no-op chain_put / identical-text blade_edit).
@@ -916,7 +910,7 @@ class BladeMinting(Base):
         hconn = db.connect(self.sidecar_path(key))
         try:
             hbo = hconn.execute(
-                "SELECT COUNT(*) FROM historical_blade_order").fetchone()[0]
+                "SELECT COUNT(*) FROM historical_blade_moves").fetchone()[0]
         finally:
             hconn.close()
         before = self.rev_rows(self.sidecar_path(key))
@@ -949,7 +943,7 @@ class BladeMinting(Base):
         hconn = db.connect(self.sidecar_path(key))
         try:
             self.assertEqual(hconn.execute(
-                "SELECT COUNT(*) FROM historical_blade_order").fetchone()[0],
+                "SELECT COUNT(*) FROM historical_blade_moves").fetchone()[0],
                 hbo)
         finally:
             hconn.close()
@@ -1111,8 +1105,7 @@ class ChainMinting(Base):
         # rows, ruled 2026-12-06)
         self.assertEqual([(r[0], r[4]) for r in self.rows_for(key, nid)], [])
         # the traveler claims NO blade / move row (the travel is
-        # disk-only; the filter is op-based -- startswith catches the
-        # phase-4 qualified variants)
+        # disk-only; the filter is op-based -- the base token)
         self.assertEqual(
             [(r[0], r[4]) for r in self.rows_for(key, b1)
              if r[4].startswith("blade / move")],
@@ -1120,15 +1113,14 @@ class ChainMinting(Base):
         # the M4 split-travel recording (user ruling 2026-12-25): anchored
         # on the DRIVER row, ONE row per MOVED blade (b1 traveled to the
         # new chain; travel_rank 1-based in the blades[] argument order).
-        # The source's post-state re-derives on replay -- the split fires
-        # NO historical_blade_order rows (the as-is twin is retired for it).
+        # The source's post-state re-derives on replay -- the blade-order
+        # twin is dropped entirely (user ruling 2026-12-26).
         # the driver is identified by its OP token
         driver = [r for r in self.rows_for(key, cid)
                   if r[4] == "chain / split"][0]
         self.assertEqual(
             self.split_travel_rows(key, history_id=driver[1]),
             [(driver[1], res["write_id"], nid, b1, 1)])
-        self.assertEqual(self.order_snapshots(key, history_id=driver[1]), [])
         # the family payload (user ruling 2026-12-07): the new chain's
         # name rides historical_chains on the DRIVER's
         # history_ordinal (the double anchor's write_id included) -- a
@@ -1249,13 +1241,10 @@ class ChainMinting(Base):
                          [(b, "blade / insert / simple")])
         # MERGE TWIN-EXEMPT (user ruling 2026-12-07): the append is
         # intrinsic -- the replay unit is the verb itself (a full
-        # automatic append deterministic from into/fold), so the merge
-        # writes NO historical_blade_order rows under its driver (this
-        # supersedes the as-is did_ids-conditional survivor snapshot)
+        # automatic append deterministic from into/fold). The
+        # blade-order twin is dropped entirely (user ruling 2026-12-26)
         driver = [r for r in self.rows_for(key, vb)
                   if r[4] == "chain / merge"][0]
-        self.assertEqual(
-            self.order_snapshots(key, history_id=driver[1]), [])
         # FAMILY PAYLOAD (field-sweep gap-fix, user ruling 2026-12-18,
         # option A): the driver remains the merge's ONLY history row,
         # but the `into` parameter (the survivor's uuid -- the merge is
@@ -2260,12 +2249,14 @@ class OpQualifier(Base):
             self.assertEqual(
                 verbs._op_id(conn, "chain / put / "),
                 self._register_op_id(conn, "chain / put / "))
-            # blade / delete is a SEEDED base again (user ruling
-            # 2026-12-26 -- the qualified pair is dead under the shape
-            # rule: delete's footprint never varies)
-            self.assertEqual(
-                verbs._op_id(conn, "blade / delete / "),
-                self._register_op_id(conn, "blade / delete / "))
+            # blade / delete + blade / move are SEEDED bases again
+            # (user rulings 2026-12-26 -- the qualified pairs are dead
+            # under the shape rule: delete records nothing beyond its
+            # claimed row; every move writes the SAME footprint)
+            for base in ("blade / delete / ", "blade / move / "):
+                self.assertEqual(
+                    verbs._op_id(conn, base),
+                    self._register_op_id(conn, base))
             # three-component qualified tokens resolve to their
             # register rows too (the ordering verbs' pairs + the
             # ruling/put trio)
@@ -2296,13 +2287,13 @@ class OpQualifier(Base):
             # including the empty-qualifier form on a bogus class AND
             # the dropped base forms (legal FORM, absent
             # VALUE; the guard is unchanged -- never inserts, never
-            # defaults): ruling/put (phase 3) + the five ordering
-            # verbs' bases (phase 4; blade / delete's base is RESTORED
-            # -- user ruling 2026-12-26)
+            # defaults): ruling/put (phase 3) + the four ordering
+            # verbs' bases (phase 4; blade / delete's + blade / move's
+            # bases are RESTORED -- user rulings 2026-12-26)
             for absent in ("a / b / ", "ruling / put / ",
                            "ruling / put / archive",
                            "blade / insert / ",
-                           "blade / move / ", "ruling / delete / ",
+                           "ruling / delete / ",
                            "ruling / detach / ", "ruling / move / "):
                 with self.assertRaises(RuntimeError):
                     verbs._op_id(conn, absent)

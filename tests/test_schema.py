@@ -541,45 +541,51 @@ class SidecarDdl(unittest.TestCase):
                 "INSERT INTO genesis (kind, detail, history_ordinal, created) "
                 "VALUES ('wibble', NULL, 1, 1)")
 
-    def test_historical_blade_order_columns(self):
-        # the user-penned DDL (2026-12-01 ruling): the append-only
-        # post-verb slot-list log, verbatim
+    def test_historical_blade_moves_columns(self):
+        # the move-landing family (user ruling 2026-12-26): ONE row per
+        # blade_move -- the destination chain + the RESOLVED landing
+        # index. PK+FK on history_ordinal (the 1:1 table is
+        # self-describing -- the historical_blade_inserts precedent).
+        # The blade rides the anchor row's subject; the source chain
+        # re-derives from the live data at replay. The blade-order twin
+        # (historical_blade_order) is DROPPED in the same ruling.
         cols = {r["name"]: r["type"] for r in self.conn.execute(
-            "PRAGMA table_info(historical_blade_order)")}
-        # walk-2 op 4: the write anchor is write_uuid_ordinal (INTEGER,
-        # NO FK -- the history-car rule; the anchor equality is value
-        # equality against history.write_uuid_ordinal)
-        # walk 2 pass D (2026-12-19): the blade side ordinalized --
-        # blade_uuid_ordinal, NO FK (the history-car rule + the
-        # sidecar-registry resolution at the flush-dispatch boundary)
+            "PRAGMA table_info(historical_blade_moves)")}
         self.assertEqual(
             list(cols), ["history_ordinal", "write_uuid_ordinal",
-                         "chain_uuid_ordinal",
-                         "blade_uuid_ordinal", "blade_pos"])
+                         "dst_chain_uuid_ordinal", "move_at_index"])
         self.assertEqual(cols["history_ordinal"], "INTEGER")
         self.assertEqual(cols["write_uuid_ordinal"], "INTEGER")
-        self.assertEqual(cols["chain_uuid_ordinal"], "INTEGER")
-        self.assertEqual(cols["blade_uuid_ordinal"], "INTEGER")
-        self.assertEqual(cols["blade_pos"], "INTEGER")
+        self.assertEqual(cols["dst_chain_uuid_ordinal"], "INTEGER")
+        self.assertEqual(cols["move_at_index"], "INTEGER")
         notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
-            "PRAGMA table_info(historical_blade_order)")}
-        self.assertEqual(notnull["history_ordinal"], 1)
-        self.assertEqual(notnull["write_uuid_ordinal"], 0)
-        self.assertEqual(notnull["chain_uuid_ordinal"], 0)
-        self.assertEqual(notnull["blade_uuid_ordinal"], 0)
-        self.assertEqual(notnull["blade_pos"], 1)
-
-    def test_historical_blade_order_no_pk_no_index(self):
-        # no PK / index / constraint ceremony (a log, single server
-        # writer, per-request spanning tx): no pk column, no autoindex,
-        # no user index
+            "PRAGMA table_info(historical_blade_moves)")}
+        # history_ordinal reports notnull=0: a bare INTEGER PRIMARY KEY
+        # (the rowid alias) -- the historical_blades DDL precedent; PK
+        # uniqueness carries the constraint
+        self.assertEqual(notnull["history_ordinal"], 0)
+        self.assertEqual(notnull["write_uuid_ordinal"], 1)
+        self.assertEqual(notnull["dst_chain_uuid_ordinal"], 1)
+        self.assertEqual(notnull["move_at_index"], 1)
         pk = [r["name"] for r in self.conn.execute(
-            "PRAGMA table_info(historical_blade_order)") if r["pk"]]
-        self.assertEqual(pk, [])
-        idx = [r["name"] for r in self.conn.execute(
-            "SELECT name FROM sqlite_master WHERE type = 'index' "
-            "AND tbl_name = 'historical_blade_order'")]
-        self.assertEqual(idx, [])
+            "PRAGMA table_info(historical_blade_moves)") if r["pk"]]
+        self.assertEqual(pk, ["history_ordinal"])
+        fk = [r for r in self.conn.execute(
+            "PRAGMA foreign_key_list(historical_blade_moves)")]
+        self.assertEqual([(r[2], r[3], r[4]) for r in fk],
+                         [("history", "history_ordinal", "history_ordinal")])
+        # the denormalized view renders the dst chain + the anchor's
+        # subject (the blade) as uuid strings + the index as-is
+        view = self.conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'view' "
+            "AND name = 'vHistorical_blade_moves'").fetchone()
+        self.assertIsNotNone(view)
+        # the blade-order twin is GONE (dropped, user ruling 2026-12-26)
+        gone = self.conn.execute(
+            "SELECT name FROM sqlite_master "
+            "WHERE name IN ('historical_blade_order', "
+            "'vHistorical_blade_order')").fetchone()
+        self.assertIsNone(gone)
 
     def test_historical_blade_inserts_columns(self):
         # the mid-chain-insert argument family (user ruling 2026-12-26):
@@ -619,8 +625,9 @@ class SidecarDdl(unittest.TestCase):
         self.assertIsNotNone(view)
 
     def test_historical_ruling_order_columns(self):
-        # the fourth ordering axis (ruled 2026-12-03): the kind-mirror of
-        # historical_blade_order, verbatim
+        # the fourth ordering axis (ruled 2026-12-03): the ruling twin
+        # (UNAFFECTED by the blade-order twin's retirement -- user
+        # ruling 2026-12-26)
         cols = {r["name"]: r["type"] for r in self.conn.execute(
             "PRAGMA table_info(historical_ruling_order)")}
         # walk-2 op 4: the write anchor is write_uuid_ordinal (INTEGER,
@@ -1026,16 +1033,16 @@ class SidecarDdl(unittest.TestCase):
         self.assertIn("UNIQUE (op_class, op_action, op_qualifier)", sql)
         n = self.conn.execute(
             "SELECT COUNT(*) FROM historical_ops").fetchone()[0]
-        self.assertEqual(n, 32)
+        self.assertEqual(n, 31)
         # membership, ORDER-FREE (standing rule 2026-12-24 + the
         # order-irrelevance clarification, same day: the ordinals are
         # INTERNAL -- nothing cares about the ordinal or the sort; a
         # seed reorder changes only the assignment, never
         # correctness). The full closed vocabulary as a SET -- it
         # subsumes the dropped-base pins (phase 3 + phase 4 surgeries:
-        # the base ruling/put + the five ordering verbs' bases are
-        # absent; blade / delete's base is RESTORED -- user ruling
-        # 2026-12-26) and the qualified-subset pins
+        # the base ruling/put + the four ordering verbs' bases are
+        # absent; blade / delete's + blade / move's bases are RESTORED
+        # -- user rulings 2026-12-26) and the qualified-subset pins
         got = {(r["op_class"], r["op_action"], r["op_qualifier"])
                for r in self.conn.execute(
                    "SELECT op_class, op_action, op_qualifier "
@@ -1044,7 +1051,7 @@ class SidecarDdl(unittest.TestCase):
             ("blade", "delete", ""),
             ("blade", "edit", ""),
             ("blade", "insert", "reordered"), ("blade", "insert", "simple"),
-            ("blade", "move", "reordered"), ("blade", "move", "simple"),
+            ("blade", "move", ""),
             ("chain", "delete", ""), ("chain", "merge", ""),
             ("chain", "put", ""), ("chain", "split", ""),
             ("intention", "attach", ""), ("intention", "delete", ""),
