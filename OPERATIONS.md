@@ -48,9 +48,11 @@ Both files are written in ONE transaction per request: a request's entity rows, 
   names ride the shared `historical_freeform` register as ordinals.
 - **Order twins.** `historical_blade_order` and `historical_ruling_order` record
   complete post-verb slot lists, but only when positions actually changed (the shift
-  gate) — a write that changes no order writes no order rows. Exception (M4, user
-  ruling 2026-12-25): `chain_split` records its travel in `historical_split_travel`
-  (ONE row per moved blade, travel_rank 1-based) instead of `historical_blade_order`.
+  gate) — a write that changes no order writes no order rows. Exceptions: `chain_split`
+  records its travel in `historical_split_travel` (ONE row per moved blade, travel_rank
+  1-based) instead of `historical_blade_order` (M4, user ruling 2026-12-25); a
+  mid-chain `blade_insert` records its position argument in `historical_blade_inserts`
+  (ONE row, `insert_at_index` verbatim) instead (user ruling 2026-12-26).
 - **Zero cases are cases.** A no-op (nothing on disk changed) mints no history row; the
   request's `write_id` is still minted but unrecorded. A refusal writes nothing at all
   and parks the failed call in the `deflected_writes` cache (main db) — memory for the
@@ -350,8 +352,8 @@ text. An optional `rulings` array rides the write (host-side ride-alongs).
 |---|---|
 | `history` | exactly one row: the subject is the new blade, the op is `blade / insert` — the verb's primary row (the one-verb law, SPEC §3.17) |
 | `history_refs` | the mirror |
-| `historical_blades` | the family row for this blade: its chain, its uuid ordinal, the body text (via `historical_freeform`), and the reorder flag — set when the insert landed mid-chain and existing blades moved, unset for a tail append |
-| `historical_blade_order` | the chain's complete post-insert slot list — written ONLY when the reorder flag is set; a tail append writes no order rows |
+| `historical_blades` | the family row for this blade: its chain, its uuid ordinal, the body text (via `historical_freeform`) — the shift-gate aggregate rides the op token (`simple` / `reordered`), not a flag column |
+| `historical_blade_inserts` | ONE row when the insert landed mid-chain (`reordered`): `insert_at_index` — the index argument verbatim (0-based), anchored on the blade's own history row; the chain/blade endpoints JOIN off the family row. A tail append writes no recording rows (the twin is retired for the insert — user ruling 2026-12-26) |
 
 **Not recorded:** the auto-link `name-ref` rows — a consequence of writing the blade;
 replay re-fires the insert and the links re-derive.

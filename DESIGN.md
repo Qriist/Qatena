@@ -326,14 +326,23 @@ surface reads `vRulings` / `vHistorical_rulings` (the pass-0 convention; `ruling
   tail landings write zero order rows (Option B honored as written; the
   complete-post-list-per-verb reading had fanned quadratically); chain_merge is
   TWIN-EXEMPT (user ruling 2026-12-07: the append is intrinsic — the replay unit is the
-  verb itself). EXCEPTION (M4, user ruling 2026-12-25): chain_split NO LONGER fires this
-  twin — its travel rides `historical_split_travel` (below).
+  verb itself). EXCEPTIONS (user rulings 2026-12-25 / 2026-12-26): chain_split NO LONGER
+  fires this twin — its travel rides `historical_split_travel` (below); mid-chain
+  `blade_insert` no longer fires it either — its position argument rides
+  `historical_blade_inserts` (below).
 - `historical_split_travel` — the M4 split recording (user ruling 2026-12-25): the
   split's travel list — ONE row per moved blade (travel_rank 1-based in the blades[]
   argument order), anchored on the driver row. The travel list is the split's only
   non-derivable datum (the source's post-state re-derives on replay by re-firing the
   verb); the new-chain uuid rides `new_chain_uuid_ordinal`. The view renders
   `travel_rank_ordinal` AS `travel_rank`.
+- `historical_blade_inserts` — the mid-chain-insert argument family (user ruling
+  2026-12-26): ONE row per reordered `blade_insert` — `insert_at_index` (the argument
+  verbatim, 0-based) + PK/FK onto the history row. The insert position is the verb's
+  only non-derivable datum (the shift cascade re-derives on replay by re-firing); the
+  chain/blade endpoints JOIN off the `historical_blades` family row at the same
+  `history_ordinal` (the family subject principle — no repetition). The tail append
+  writes nothing here.
 - `historical_vambrace_ops` — the family table (Phase 2 visit 1).
 - `historical_open_items` — the family table (Phase 2 visit 2: the open_item put's wide
   snapshot, the write_id double anchor; pass 1, user rulings 2026-12-19: the state slot
@@ -553,7 +562,7 @@ Settled, built this pass: the history layer owns the timeline. The sidecar `<key
 
 **One user-requestable verb = one `history_ordinal`:** a write's rows are the PRIMARY (the verb's own row) + the RIDE-ALONGS (parameters that independently describe a discrete action — `saga` on `equip`, `intentions` on `chain_put` / `chain_split`); everything verb-inherent mints nothing (replay re-fires the recorded verb and re-derives it).
 
-`chain_split` / `chain_merge` claim their one anchored driver row. `chain_split`'s driver anchors the **`historical_split_travel`** travel rows (M4, user ruling 2026-12-25 — the split no longer fires the `historical_blade_order` twin) AND the **`historical_ruling_order`** placements; `chain_merge` (TWIN-EXEMPT, user ruling 2026-12-07) anchors **`historical_chain_merges`** (the `into` parameter) + the conditional ruling rows. A true no-op mints nothing.
+`chain_split` / `chain_merge` claim their one anchored driver row. `chain_split`'s driver anchors the **`historical_split_travel`** travel rows (M4, user ruling 2026-12-25 — the split no longer fires the `historical_blade_order` twin) AND the **`historical_ruling_order`** placements; `chain_merge` (TWIN-EXEMPT, user ruling 2026-12-07) anchors **`historical_chain_merges`** (the `into` parameter) + the conditional ruling rows. A reordered `blade_insert` anchors its own **`historical_blade_inserts`** row (user ruling 2026-12-26 — the insert no longer fires the twin; the tail append anchors nothing). A true no-op mints nothing.
 
 `history` returns the entity's event rows with its full write trace (every request touching it via `history_refs`, each deepened with that request's rows), so the identity-only event rows and the coarse per-request trace arrive in one response.
 

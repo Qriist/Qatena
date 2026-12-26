@@ -560,7 +560,9 @@ SIDECAR_STATEMENTS = [
     # ordering verbs (blade delete/insert/move, ruling delete/detach/
     # move -- dead under the shape rule: their footprints vary) and
     # seeds each verb's qualified pair -- `simple` (no twin: the
-    # shift gate did not gap) and `reordered` (the twin fires) --
+    # shift gate did not gap) and `reordered` (the rebuild recording:
+    # the twin fires for move/delete; a mid-chain insert's position
+    # rides historical_blade_inserts, user ruling 2026-12-26) --
     # 33 rows total. The register
     # is seeded at every sidecar bootstrap and FROZEN per vambrace;
     # the op value is SEEDED, not verb-aware. Old-shape sidecars are
@@ -1085,7 +1087,10 @@ JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal""",
     # shift gate did not gap; NO twin rows) or `blade / <verb> /
     # reordered` (genuine rebuild: mid-chain insert, mid-chain delete,
     # an order-shifting move; the twin (historical_blade_order) carries
-    # this HID's post-verb slot list), so replay branches on the token
+    # this HID's post-verb slot list -- EXCEPT mid-chain insert, user
+    # ruling 2026-12-26: the twin is retired for it, the position
+    # argument rides historical_blade_inserts instead), so replay
+    # branches on the token
     # (PENDING 7, recording side only here; the full replay-consequence
     # examination is reserved for the replay branch). chain_split /
     # chain_merge bypass
