@@ -664,10 +664,11 @@ JOIN historical_uuids s ON s.uuid_ordinal = h.subject_uuid_ordinal""",
     # record NOTHING beyond their claimed row (2026-12-26); moves'
     # landings ride historical_blade_moves (2026-12-26, below). The
     # shift gate (visit 5, 2026-12-07) survives as LIVE-side behavior
-    # only. The ruling-order twin (historical_ruling_order) is a
-    # separate axis, UNAFFECTED. Old-shape sidecars keep the dead table
-    # (CREATE IF NOT EXISTS never drops; per the no-installed-base
-    # ruling the fix is direct -- re-equip/rewrite).
+    # only. The ruling-order twin (historical_ruling_order) is ALSO
+    # dropped (pass 5 -- a separate axis, retired by the multi-pass
+    # ruling build). Old-shape sidecars keep the dead tables (CREATE IF
+    # NOT EXISTS never drops; per the no-installed-base ruling the fix
+    # is direct -- re-equip/rewrite).
     # the move-landing family (user ruling 2026-12-26): ONE row per
     # blade_move -- the destination chain + the RESOLVED landing index
     # (omitted index = tail; the verb resolves it pre-branch). The
@@ -762,48 +763,20 @@ JOIN historical_blades hb ON hb.history_ordinal = f.history_ordinal
 JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal
 JOIN historical_uuids c ON c.uuid_ordinal = hb.chain_uuid_ordinal
 JOIN historical_uuids b ON b.uuid_ordinal = hb.blade_uuid_ordinal""",
-    # The ruling-order twin of the blade-order log (the fourth ordering
-    # axis, ruled 2026-12-03): strictly append-only, every row tagged
-    # with the verb's ANCHOR history_ordinal (the verb's first OWN minted
-    # row) + the request's write_uuid_ordinal. No PK / index / constraint ceremony;
-    # the rows mint NO history rows and NO history_refs mirror (the
-    # anchor is a pointer, not a claim); the table sits outside the
-    # full-bijection subject set. walk 2 pass E: both endpoint columns are
-    # sidecar-space ordinals (parent_uuid_ordinal / ruling_uuid_ordinal;
-    # no FKs -- the history-car rule).
-    # TWO recording styles (ruling recording redesign, 2026-12-20):
-    # (a) put parentage + positioning -- RETIRED (user ruling
-    # 2026-12-26): the gained-parent face rides
-    # historical_ruling_admin (ONE row per gained parent, extra NULL --
-    # the event semantics carry: re-supplying an already-held parent
-    # records nothing -- user ruling 2026-12-20), and the placement pos
-    # is derivable (tail-only seating -- rulings have no list-insertion
-    # mechanics by design); (b) move / detach / DELETE REORDER SETS --
-    # the departing parent's NEW full gapless list, fired ONLY for a
-    # reordered departure (the shift gate: a tail departure changes no
-    # remaining positions and writes nothing). The MOVE face (pass 2) +
-    # the DETACH face (pass 3) + the DELETE face (pass 4) are ALL
-    # RETIRED (user ruling 2026-12-26 -- the recording is the admin row
-    # / claimed row + the verb's mechanics; the gapless renumbering
-    # re-derives on replay). The table now has ZERO writers -- pass 5
-    # drops it (with its view).
-    """CREATE TABLE IF NOT EXISTS historical_ruling_order (
-    history_ordinal INTEGER NOT NULL,
-    write_uuid_ordinal INTEGER,
-    parent_uuid_ordinal INTEGER,
-    ruling_uuid_ordinal INTEGER,
-    ruling_pos INTEGER NOT NULL
-)""",
-    # the denormalized CHECK/REVIEW surface (view convention): the
-    # registry references render as uuid strings under the EXISTING
-    # external keys (the x_id ruling).
-"""CREATE VIEW IF NOT EXISTS vHistorical_ruling_order AS
-SELECT f.history_ordinal, w.uuid AS write_id, p.uuid AS parent_id,
-       r.uuid AS ruling_id, f.ruling_pos
-FROM historical_ruling_order f
-JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal
-JOIN historical_uuids p ON p.uuid_ordinal = f.parent_uuid_ordinal
-JOIN historical_uuids r ON r.uuid_ordinal = f.ruling_uuid_ordinal""",
+    # The ruling-order twin (historical_ruling_order, the fourth ordering
+    # axis, ruled 2026-12-03) is RETIRED AND DROPPED (user ruling
+    # 2026-12-26, pass 5): the multi-pass ruling build retired its faces
+    # per verb -- put's gained-parent face rode historical_ruling_admin
+    # (pass 1); the move / detach / delete REORDER faces retired
+    # (passes 2-4: the recording is the admin row / claimed row + the
+    # verb's mechanics; the gapless renumbering re-derives on replay by
+    # re-firing the verb). ZERO writers remained -- the table + its view
+    # are dropped. Old-shape sidecars keep the dead tables (CREATE IF
+    # NOT EXISTS never drops; per the no-installed-base ruling the fix
+    # is direct -- re-equip/rewrite). The LIVE ruling_order table + its
+    # slot mechanics are UNAFFECTED (the fourth ordering axis lives on
+    # the live side; the tail-append seating is by design -- rulings
+    # have no list-insertion mechanics).
     # The ruling-family admin log (ruling recording redesign, settled
     # 2026-12-20 -- scratch/RULING_RECORDING_SPEC.md): the parentage
     # TRANSFERS (move / detach), recorded per departing parent. An
@@ -817,11 +790,12 @@ JOIN historical_uuids r ON r.uuid_ordinal = f.ruling_uuid_ordinal""",
     # (moved-from / detaching); extra is NULLable -- a move carries the
     # moved-to parent, a detach NULL (deliberately generic -- reserved
     # for a future op that needs a third id). The `reordered` flag is
-    # RETIRED (op-qualifier phase 4, ruled 2026-12-24): the per-parent
-    # departure variance lives in the reorder-set PRESENCE (the twin
-    # fires for reordered departures only -- the shift gate) and the
-    # verb-level any-shifted aggregate rides the op token
-    # (`ruling / move / simple|reordered` etc.). Rows mint NO
+    # RETIRED (op-qualifier phase 4, ruled 2026-12-24); the move /
+    # detach / delete reorder faces retired in passes 2-4 (user ruling
+    # 2026-12-26: base tokens) and the ruling-order TWIN is DROPPED in
+    # pass 5 -- the ADMIN log IS the complete parentage record (the
+    # gapless renumbering re-derives on replay by re-firing the verb).
+    # Rows mint NO
     # history_refs row -- the anchor is a pointer,
     # not a claim; the table sits outside the full-bijection subject
     # set. The ruling family mints ZERO historical_reblades rows under

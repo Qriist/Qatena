@@ -624,43 +624,18 @@ class SidecarDdl(unittest.TestCase):
             "AND name = 'vHistorical_blade_inserts'").fetchone()
         self.assertIsNotNone(view)
 
-    def test_historical_ruling_order_columns(self):
-        # the fourth ordering axis (ruled 2026-12-03): the ruling twin
-        # (UNAFFECTED by the blade-order twin's retirement -- user
-        # ruling 2026-12-26)
-        cols = {r["name"]: r["type"] for r in self.conn.execute(
-            "PRAGMA table_info(historical_ruling_order)")}
-        # walk-2 op 4: the write anchor is write_uuid_ordinal (INTEGER,
-        # NO FK -- the history-car rule; the blade-twin precedent)
-        # walk 2 pass E (2026-12-19): BOTH endpoint columns
-        # ordinalized -- parent_uuid_ordinal / ruling_uuid_ordinal, NO
-        # FKs (the history-car rule + the sidecar-registry resolution
-        # at the flush-dispatch boundary; the pass-D twin precedent)
-        self.assertEqual(
-            list(cols), ["history_ordinal", "write_uuid_ordinal",
-                         "parent_uuid_ordinal", "ruling_uuid_ordinal",
-                         "ruling_pos"])
-        self.assertEqual(cols["history_ordinal"], "INTEGER")
-        self.assertEqual(cols["write_uuid_ordinal"], "INTEGER")
-        self.assertEqual(cols["parent_uuid_ordinal"], "INTEGER")
-        self.assertEqual(cols["ruling_uuid_ordinal"], "INTEGER")
-        self.assertEqual(cols["ruling_pos"], "INTEGER")
-        notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
-            "PRAGMA table_info(historical_ruling_order)")}
-        self.assertEqual(notnull["history_ordinal"], 1)
-        self.assertEqual(notnull["write_uuid_ordinal"], 0)
-        self.assertEqual(notnull["parent_uuid_ordinal"], 0)
-        self.assertEqual(notnull["ruling_uuid_ordinal"], 0)
-        self.assertEqual(notnull["ruling_pos"], 1)
-
-    def test_historical_ruling_order_no_pk_no_index(self):
-        pk = [r["name"] for r in self.conn.execute(
-            "PRAGMA table_info(historical_ruling_order)") if r["pk"]]
-        self.assertEqual(pk, [])
-        idx = [r["name"] for r in self.conn.execute(
-            "SELECT name FROM sqlite_master WHERE type = 'index' "
-            "AND tbl_name = 'historical_ruling_order'")]
-        self.assertEqual(idx, [])
+    def test_historical_ruling_order_dropped(self):
+        # the ruling-order twin is RETIRED AND DROPPED (user ruling
+        # 2026-12-26, pass 5): the multi-pass ruling build retired its
+        # faces per verb (put -> admin; move/detach/delete reorder sets
+        # retired); ZERO writers remained -- the table + its view are
+        # gone. The LIVE ruling_order + its slot mechanics are
+        # unaffected (the fourth ordering axis lives on the live side).
+        gone = self.conn.execute(
+            "SELECT name FROM sqlite_master WHERE name IN "
+            "('historical_ruling_order', 'vHistorical_ruling_order')"
+        ).fetchall()
+        self.assertEqual(gone, [])
 
     def test_historical_vambrace_ops_columns(self):
         # the vambrace-ops family table (Phase 2 visit 1, ruled

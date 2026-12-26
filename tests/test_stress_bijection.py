@@ -106,26 +106,21 @@ Per write the test asserts:
       order. Anchors: the op's first minted row -- for chain_split
       that is the driver row (the ride-along rows, minted before it,
       anchor nothing).
-      historical_ruling_order + historical_ruling_admin: the 2026-12-20
-      recording redesign (scratch/RULING_RECORDING_SPEC.md), revised by
-      user ruling 2026-12-26 -- the twin's put PLACEMENT face is
-      RETIRED (put's gained-parent rows ride the ADMIN log: one row per
-      gained parent, extra NULL, anchored on the put's own row; the
-      slot pos is dead -- tail-only seating is derivable). The twin
-      carries the move/detach REORDER SETS (the departing parent's new
-      full post list, ONLY for a reordered departure -- the shift gate:
-      a tail departure gaps nothing; phase 4: the verb-level aggregate
-      rides the op token; a move's destination is always a tail
-      append and never reorders; chain_merge is ruling-TWIN-EXEMPT --
-      the relink only ever tail-appends) until the multi-pass ruling
-      build retires them per verb. historical_ruling_admin logs the
-      transfers (move = 1 row; detach = 1 row per popped parent,
-      extra NULL; the split's move dispositions anchor on the driver)
-      + the parentage PLACEMENTS (put gains: standalone / rescue /
-      clone; host-side ride-along placements ride the entry's own row
-      or the block anchor). All are sibling append-only logs outside
+      historical_ruling_admin: the 2026-12-20 recording redesign
+      (scratch/RULING_RECORDING_SPEC.md), revised by user rulings
+      2026-12-26 passes 1-5 -- the ruling-order TWIN is RETIRED AND
+      DROPPED (rulings have no list-insertion mechanics; tail-only
+      seating is derivable; the mid-list renumbering re-derives by
+      re-firing the verb). The ADMIN log is the complete parentage
+      record: put = one row per GAINED parent (extra NULL, anchored on
+      the put's own row); move = 1 row (from, to; the split's move
+      dispositions anchor on the driver); detach = N rows, one per
+      popped parent (extra NULL); delete = nothing beyond its claimed
+      row. A move's destination is always a tail append and never
+      reorders; chain_merge never touches rulings (the relink only
+      ever tail-appends). All are sibling append-only logs outside
       the bijection subject set (no history rows, no history_refs
-      mirror -- the order-twin parity).
+      mirror).
   (d) the reblade event rows == the EXPLICIT reblade_put / reblade_delete
       ops of the write (an idempotent duplicate add claims nothing; the
       autolink name-refs, the split's traveler refs, and the merge's
@@ -172,9 +167,9 @@ NONCE = [f"nonce{j:03d}" for j in range(300)]
 # bookkeeping/ledger (autoexport_registers, reblade_kinds, open_item_states,
 # ruling_states), deflected_writes (memory, not truth), the timeline
 # (history_refs, genesis, the sidecar), meta, and the order tables
-# (blade_order OUT of the subject set -- the live order re-derives on
-# replay by re-firing the verb; ruling_order the same, via
-# historical_ruling_order).
+# (blade_order + ruling_order BOTH out of the subject set -- the
+# twins are retired and dropped; the live orders re-derive on replay
+# by re-firing the verb).
 IN_SCOPE = {
     "chains": ("chain_id",),
     "intentions": ("intention_id",),
@@ -633,25 +628,9 @@ class StressBijection(unittest.TestCase):
             "WHERE u.uuid = ? ORDER BY f.rowid",
             (wid,))]
 
-    def _hro_rows(self, wid):
-        # walk-2 op 4: ordinal storage + registry resolution (the
-        # _hist_rows precedent)
-        return [dict(r) for r in self.hist.execute(
-            "SELECT t.history_ordinal, p.uuid AS parent_id, "
-            "g.uuid AS ruling_id, t.ruling_pos "
-            "FROM historical_ruling_order t "
-            "JOIN historical_uuids u "
-            "ON u.uuid_ordinal = t.write_uuid_ordinal "
-            "JOIN historical_uuids p "
-            "ON p.uuid_ordinal = t.parent_uuid_ordinal "
-            "JOIN historical_uuids g "
-            "ON g.uuid_ordinal = t.ruling_uuid_ordinal "
-            "WHERE u.uuid = ? ORDER BY t.rowid",
-            (wid,))]
-
     def _hra_rows(self, wid):
         # the ruling recording redesign (2026-12-20): the admin log --
-        # ordinal storage + registry resolution (the _hro_rows
+        # ordinal storage + registry resolution (the _hist_rows
         # precedent); extra is NULLable (a detach's extra is NULL).
         # Phase 4: no reordered column -- the verb-level aggregate
         # rides the op token; per-parent variance lives in the
@@ -1250,12 +1229,7 @@ class StressBijection(unittest.TestCase):
             # logs OUTSIDE the bijection subject set (no history rows,
             # no history_refs mirror -- the order-twin parity).
             hra = self._hra_rows(wid)
-            hro = self._hro_rows(wid)
             if not rows:
-                self.assertEqual(
-                    hro, [],
-                    f"{label}: a zero-event write leaves no ruling "
-                    "twin rows")
                 self.assertEqual(
                     hra, [],
                     f"{label}: a zero-event write leaves no admin rows")
@@ -1267,23 +1241,13 @@ class StressBijection(unittest.TestCase):
                     r_changed, r_touched_all,
                     f"{label}: a ruling list changed on an untouched "
                     f"parent {r_changed - r_touched_all}")
-                # structural: anchors are this write's rows; every twin
-                # row references a (parent, ruling) pair that EXISTS in
-                # the post state. Phase 4: the admin rows carry NO flag
-                # -- per-parent variance lives in the reorder-set
-                # PRESENCE (the coverage derivation below)
+                # structural: anchors are this write's rows. The ruling-
+                # order twin is DROPPED (user ruling 2026-12-26, pass 5);
+                # the admin rows carry NO flag -- per-parent variance
+                # lives in the reorder-set PRESENCE (the coverage
+                # derivation below)
                 hids_in_write = {r["history_ordinal"] for r in rows}
                 op_by_hid = {r["history_ordinal"]: r["op"] for r in rows}
-                post_pairs = {(p, rid) for p, l in post_ro.items()
-                              for rid in l}
-                for r in hro:
-                    self.assertIn(
-                        r["history_ordinal"], hids_in_write,
-                        f"{label}: twin row {r} anchors outside the write")
-                    self.assertIn(
-                        (r["parent_id"], r["ruling_id"]), post_pairs,
-                        f"{label}: twin row {r} references a pair absent "
-                        "from the post state")
                 for a in hra:
                     self.assertIn(
                         a["history_ordinal"], hids_in_write,
@@ -1433,16 +1397,9 @@ class StressBijection(unittest.TestCase):
                         or op in ("chain / put", "blade / insert",
                                   "open_item / put"),
                         f"{label}: admin row {a} anchors on a {op} row")
-                # the twin completeness: every twin row is a covered
-                # reorder set -- the placement face is RETIRED (user
-                # ruling 2026-12-26: put-family rows ride the admin log)
-                for r in hro:
-                    key = (r["history_ordinal"], r["parent_id"],
-                           r["ruling_id"], r["ruling_pos"])
-                    self.assertIn(
-                        key, covered,
-                        f"{label}: stray twin row {r} (the placement "
-                        "face is retired -- reorder sets only)")
+                # (the ruling-order twin is DROPPED -- user ruling
+                # 2026-12-26, pass 5: no twin rows to check; the admin
+                # log carries the ruling family's recording)
 
             # -- (d) the reblade rows == the explicit reblade ops --------
             # (ruled 2026-12-02: the autolink name-refs, the split's

@@ -21,17 +21,16 @@ deflected).
 delete = DEFAULT REJECTS not_empty returning ALL live parent UUIDs;
 force1 succeeds iff EXACTLY one (ONE forensic row - the sole death gate).
 
-The fourth ordering axis: ruling_order (main) + historical_ruling_order
-(sidecar) per the 2026-12-20 recording redesign
-(scratch/RULING_RECORDING_SPEC.md): the twin carries TWO styles --
-(a) put PLACEMENT rows (one per SUPPLIED parent: the ruling's slot
-under it, anchored on the put's own row) and (b) move/detach REORDER
-SETS (the departing parent's new full gapless list, ONLY for a
-reordered departure -- the shift gate: a tail departure changes no
-remaining positions; phase 4: the verb-level aggregate rides the op
-token -- `simple` / `reordered`). The transfers themselves log into historical_ruling_admin
-(move = 1 row: parent=moved-from, extra=moved-to; detach = N rows, one
-per popped parent, extra NULL). The cascade
+The fourth ordering axis: the LIVE ruling_order table ONLY -- the
+sidecar twin historical_ruling_order is RETIRED AND DROPPED (user
+rulings 2026-12-26 passes 1-5: rulings have no list-insertion
+mechanics, tail-only seating is derivable, and the mid-list
+renumbering re-derives by re-firing the verb). The recording is the
+ADMIN log (historical_ruling_admin, scratch/RULING_RECORDING_SPEC.md):
+put = one row per GAINED parent (parent + extra NULL, anchored on the
+put's own row); move = 1 row (parent=moved-from, extra=moved-to);
+detach = N rows, one per popped parent, extra NULL; delete = nothing
+beyond its claimed row. The cascade
 trigger set is EXACTLY the three delete verbs (chain_delete /
 blade_delete / open_item delete), reporting killed_rulings (uuid + name)
 at all three response sites. The reblade closure rejects kind ruled-at
@@ -379,8 +378,6 @@ class RulingMove(QatenaTestCase):
         # the twin: a tail departure gaps nothing (no reorder set) and
         # the moved-to parent is always a tail append (never reorders)
         # -- ZERO twin rows for this move
-        self.assertEqual(
-            self.ruling_order_snapshot_rows(write_id=wid), [])
         # the rulings row is UNMODIFIED (parentage is not content)
         post_updated = self.conn.execute(
             "SELECT updated FROM rulings WHERE ruling_uuid_ordinal = "
@@ -410,8 +407,6 @@ class RulingMove(QatenaTestCase):
         res = self.verb("ruling", action="move", ruling_id=rid, to_parent=c1)
         self.assertEqual(self.log_count(), before)  # zero rows
         self.assertEqual(res["parents"], [c1])
-        self.assertFalse(self.ruling_order_snapshot_rows(
-            write_id=res["write_id"]))
 
     def test_move_unresolvable_to_parent_not_found(self):
         c1 = self._chain("Alpha")
@@ -461,8 +456,6 @@ class RulingDetach(QatenaTestCase):
             [(rows[-1][0], res["write_id"], c1, None),
              (rows[-1][0], res["write_id"], c2, None)])
         # no reorder sets: tail departures gap nothing
-        self.assertEqual(
-            self.ruling_order_snapshot_rows(write_id=res["write_id"]), [])
         self.assertEqual(res["parents"], [c3])
         self.assertNotIn("orphaned", res)
         self.assertEqual(self.ruling_slots(c1), [])
@@ -717,8 +710,6 @@ class RulingDelete(QatenaTestCase):
         self.assertEqual(self.reblades(src_uuid=rid, kind="source"), [])
         # the sole slot drops; the parent ends EMPTY -> zero snapshot rows
         self.assertEqual(self.ruling_slots(c1), [])
-        self.assertFalse(self.ruling_order_snapshot_rows(
-            write_id=res["write_id"]))
 
     def test_force1_multi_parent_refused(self):
         c1, c2 = self._chain("A"), self._chain("B")
@@ -747,8 +738,6 @@ class RulingDelete(QatenaTestCase):
         self.assertEqual(self.log_count(), before + 1)
         # the parent retains r1 + r3 (gapless renumber on the LIVE
         # side); ZERO twin rows (the reorder face is retired)
-        self.assertEqual(
-            self.ruling_order_snapshot_rows(write_id=res["write_id"]), [])
         self.assertEqual(self.ruling_slots(c1), [r1, r3])
 
     def test_force1_tail_death_writes_no_reorder_set(self):
@@ -762,8 +751,6 @@ class RulingDelete(QatenaTestCase):
         before = self.log_count()
         res = self.verb("ruling", action="delete", ruling_id=r2, force1=True)
         self.assertEqual(self.log_count(), before + 1)
-        self.assertFalse(
-            self.ruling_order_snapshot_rows(write_id=res["write_id"]))
         self.assertEqual(self.ruling_slots(c1), [r1])
 
     def test_delete_unresolvable_not_found(self):
@@ -868,8 +855,6 @@ class IntentionParent(QatenaTestCase):
         self.assertEqual(
             self.ruling_admin_rows(history_id=anchor),
             [(anchor, wid, c1, i1)])
-        self.assertEqual(
-            self.ruling_order_snapshot_rows(write_id=wid), [])
         self.assertEqual(self.ruling_slots(c1), [])
         self.assertEqual(self.ruling_slots(i1), [rid])
 
@@ -1171,8 +1156,6 @@ class RulingOrder(QatenaTestCase):
         # ZERO twin rows (the reorder face is retired -- mid-list or
         # tail); the live side still reorders gapless ([r1, r2] under
         # c1), the moved-to parent tail-appends, c3 untouched
-        self.assertEqual(
-            self.ruling_order_snapshot_rows(write_id=wid), [])
         self.assertEqual(self.ruling_slots(c1), [r1, r2])
 
     def test_tail_move_writes_no_twin_rows(self):
@@ -1185,14 +1168,12 @@ class RulingOrder(QatenaTestCase):
                         parents=[c1])["ruling_id"]
         res = self.verb("ruling", action="move", ruling_id=rid,
                         to_parent=self.verb("chain_put", name="B")["chain_id"])
-        self.assertEqual(
-            self.ruling_order_snapshot_rows(write_id=res["write_id"]), [])
         self.assertEqual(len(self.ruling_admin_rows(
             write_id=res["write_id"])), 1)
 
     def test_snapshot_rows_mint_no_history_refs(self):
-        # the parity invariant: historical_ruling_order + admin rows
-        # carry an anchor pointer, never a history_refs mirror row
+        # the parity invariant: admin rows carry an anchor pointer,
+        # never a history_refs mirror row
         c1 = self.verb("chain_put", name="A")["chain_id"]
         self.verb("ruling", action="put", name="R1", parents=[c1])
         rid = self.verb("ruling", action="put", name="R",
@@ -1203,8 +1184,6 @@ class RulingOrder(QatenaTestCase):
         # the move; the admin log is the non-empty sibling log here)
         res = self.verb("ruling", action="move", ruling_id=rid,
                         to_parent=self.verb("chain_put", name="B")["chain_id"])
-        self.assertEqual(
-            self.ruling_order_snapshot_rows(write_id=res["write_id"]), [])
         self.assertTrue(self.ruling_admin_rows(write_id=res["write_id"]))
         # the write's history rows == the one claimed row (the move)
         self.assertEqual(len(self.history_ref_rows(res["write_id"])), 1)
@@ -1392,8 +1371,6 @@ class SplitRulings(QatenaTestCase):
         # ruling 2026-12-26)
         anchor = _anchor(self, pre, sid, "chain / split")
         self.assertEqual(
-            self.ruling_order_snapshot_rows(history_id=anchor), [])
-        self.assertEqual(
             self.split_travel_rows(history_id=anchor),
             [(anchor, res["write_id"], nid, blades[0], 1)])
 
@@ -1430,8 +1407,6 @@ class SplitRulings(QatenaTestCase):
         self.assertEqual(
             self.ruling_admin_rows(history_id=anchor),
             [(anchor, res["write_id"], sid, nid)])
-        self.assertEqual(
-            self.ruling_order_snapshot_rows(write_id=res["write_id"]), [])
         # the admin row anchors on the DRIVER (the block anchor); the
         # move row carries its own history_ordinal after it
         self.assertLess(anchor, move_hid)
@@ -1450,8 +1425,6 @@ class SplitRulings(QatenaTestCase):
         self.assertEqual(res["cloned"], [])
         self.assertEqual(res["moved"], [])
         self.assertEqual(self.ruling_parents(rid), [sid])
-        self.assertFalse(self.ruling_order_snapshot_rows(
-            write_id=res["write_id"]))
 
     def test_disjoint_rejected(self):
         sid, blades = self._src()

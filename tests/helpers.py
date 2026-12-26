@@ -291,47 +291,6 @@ class QatenaTestCase(unittest.TestCase):
         return [tuple(r) for r in
                 self.conn.execute(sql, args).fetchall()]
 
-    def ruling_order_snapshot_rows(self, history_id=None, write_id=None,
-                                   parent_id=None):
-        """The sidecar's historical_ruling_order rows as
-        (history_ordinal, write_id, parent_id, ruling_id, ruling_pos) in
-        rowid (insertion) order -- the fourth ordering axis (ruled
-        2026-12-03), the ruling twin -- UNAFFECTED by the blade-order
-        twin's retirement (user ruling 2026-12-26). Empty when
-        attach_sidecar was never called."""
-        if getattr(self, "_sidecar", None) is None:
-            return []
-        # walk-2 op 4: ordinal storage + registry JOIN-RENDER of the uuid
-        # string under the write_id slot (the blade-twin precedent);
-        # the write_id filter accepts a uuid string.
-        # walk 2 pass E: BOTH endpoint columns are sidecar-space
-        # ordinals -- JOIN-RENDER parent_id / ruling_id back to uuid
-        # strings (a second + third historical_uuids JOIN, the
-        # blade_move_rows precedent); the parent_id filter accepts
-        # a uuid string.
-        sql = ("SELECT t.history_ordinal, u.uuid, p.uuid AS parent_id, "
-               "g.uuid AS ruling_id, t.ruling_pos "
-               "FROM hist.historical_ruling_order t "
-               "JOIN hist.historical_uuids u "
-               "ON u.uuid_ordinal = t.write_uuid_ordinal "
-               "JOIN hist.historical_uuids p "
-               "ON p.uuid_ordinal = t.parent_uuid_ordinal "
-               "JOIN hist.historical_uuids g "
-               "ON g.uuid_ordinal = t.ruling_uuid_ordinal WHERE 1=1")
-        args = []
-        if history_id is not None:
-            sql += " AND t.history_ordinal=?"
-            args.append(history_id)
-        if write_id is not None:
-            sql += " AND u.uuid=?"
-            args.append(write_id)
-        if parent_id is not None:
-            sql += " AND p.uuid=?"
-            args.append(parent_id)
-        sql += " ORDER BY t.rowid"
-        return [tuple(r) for r in
-                self.conn.execute(sql, args).fetchall()]
-
     def log_count(self):
         """The stored-write count: DISTINCT write_id over the main
         history_refs (the mirror is 1:1, so the sidecar agrees). A

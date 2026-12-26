@@ -296,10 +296,9 @@ class _Tx:
     block carries the recording buffers of its verb instance
     (``split_travel``: the split's travel rows; ``blade_inserts``: the
     mid-chain inserts' positions; ``blade_moves``: the moves' landings
-    -- (dst_chain_id, landed_index) pairs; ``ruling_snapshots``: the
-    (parent_id, [post-verb ruling ids]) twin for the fourth ordering
-    axis; ``ruling_admin``: the (anchor_idx, parent_id, extra_id)
-    parentage-event rows -- landed by _mint_events) and the offset of
+    -- (dst_chain_id, landed_index) pairs; ``ruling_admin``: the
+    (anchor_idx, parent_id, extra_id) parentage-event rows -- landed by
+    _mint_events) and the offset of
     its ANCHOR revision -- the block's first minted history row by
     default; a verb may re-point the anchor (set_anchor) to a later row
     of its own (chain_split anchors the travel rows on its driver row)."""
@@ -330,7 +329,6 @@ class _Tx:
                          "split_travel": [],
                          "blade_inserts": [],
                          "blade_moves": [],
-                         "ruling_snapshots": [],
                          "ruling_admin": []}
         self.blocks.append(self._current)
 
@@ -374,24 +372,6 @@ class _Tx:
         it -- the table itself is dropped, user ruling 2026-12-26).
         """
         self._current["blade_inserts"].append(index)
-
-    def snapshot_ruling_order(self, conn, parent_ids):
-        """The ruling-order twin (the fourth ordering axis, ruled
-        2026-12-03 -- UNAFFECTED by the blade-order twin's retirement,
-        user ruling 2026-12-26): the complete POST-VERB slot lists of
-        the touched parents (the historical_ruling_order material,
-        landed by _mint_events in the same spanning tx, tagged with the
-        block's ANCHOR). A parent that ends a verb empty contributes
-        nothing; the parity invariants are verbatim."""
-        for pid in dict.fromkeys(parent_ids):
-            # walk 2 pass E: the ruling side renders as the uuid string
-            # (the twin landing resolves it back to a sidecar ordinal)
-            ids = [r["ruling_id"] for r in conn.execute(
-                "SELECT g.uuid AS ruling_id FROM ruling_order o "
-                "JOIN uuids g ON g.uuid_ordinal = o.ruling_uuid_ordinal "
-                "WHERE o.parent_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) "
-                "ORDER BY o.ruling_pos", (pid,))]
-            self._current["ruling_snapshots"].append((pid, ids))
 
     def admin_ruling(self, parent_id, extra_id, anchor_idx=None):
         """ONE historical_ruling_admin row (the parentage-event log).
@@ -663,7 +643,9 @@ def _mint_events(conn, write_id, tx, rank_offset=0):
     # (visit 5, 2026-12-07) survives as LIVE-side behavior only: the
     # gapless rebuild still fires on genuine shifts -- the RECORDING is
     # now the argument tables. The ruling-order twin
-    # (historical_ruling_order) is a separate axis, UNAFFECTED.
+    # (historical_ruling_order) is ALSO dropped (pass 5 -- the multi-pass
+    # ruling build retired its faces; the parentage-event log carries
+    # the ruling family's recording).
     for block in tx.blocks:
         if block["anchor"] >= len(tx.revisions):
             continue
@@ -709,24 +691,10 @@ def _mint_events(conn, write_id, tx, rank_offset=0):
                 "VALUES (?, ?, ?, ?)",
                 (anchor, hist_ord, _history_uuid_ordinal(conn, dst_cid),
                  landed))
-        # historical_ruling_order (the fourth ordering axis, ruled
-        # 2026-12-03): the same parity invariants verbatim -- the
-        # complete post-verb slot lists of the touched parents, every row
-        # tagged with the block's ANCHOR (+ the request's write_uuid_ordinal
-        # -- walk 2 op 4), strictly append-only, no history_refs mirror.
-        for pid, ids in block["ruling_snapshots"]:
-            for pos, rid in enumerate(ids):
-                conn.execute(
-                    "INSERT INTO hist.historical_ruling_order "
-                    "(history_ordinal, write_uuid_ordinal, parent_uuid_ordinal, ruling_uuid_ordinal, ruling_pos) "
-                    "VALUES (?, ?, ?, ?, ?)",
-                    # walk 2 pass C/D/E: BOTH endpoints are sidecar-space
-                    # ordinals (the historical_uuids registry)
-                    (anchor, hist_ord, _history_uuid_ordinal(conn, pid),
-                     _history_uuid_ordinal(conn, rid), pos))
-        # ruling REORDER SETS share the twin table (the recording
-        # redesign's style (b)): the snapshot rows above ARE the reorder
-        # sets -- fired only for reordered departures (the handlers gate).
+        # (the historical_ruling_order twin is RETIRED AND DROPPED --
+        # user ruling 2026-12-26, pass 5: the multi-pass ruling build
+        # retired its faces per verb; the parentage-event log below
+        # carries the ruling family's recording.)
         # historical_ruling_admin (the parentage-event log, 2026-12-20;
         # user ruling 2026-12-26: put's GAINED-parent rows ride here too
         # -- the twin's placement face is retired): one row per
@@ -1347,7 +1315,7 @@ def _h_chain_split(conn, args, tx):
     # parentage specifically; a ruling's other parents are untouched).
     # Default = automatic duplication (clone: keeps S, gains S', one
     # `ruling / put / parent` row); move_rulings = a parentage transfer S -> S'
-    # (one `ruling / move / simple|reordered` row); stay_rulings = zero rows (stays under S
+    # (one `ruling / move` row -- the BASE token, user ruling 2026-12-26 pass 2); stay_rulings = zero rows (stays under S
     # only). A split NEVER cascade-kills a ruling (every path ends with
     # >= 1 parent).
     def _check_ruling_list(value, what):
@@ -4289,8 +4257,10 @@ def _h_intention_delete(conn, args, tx):
 # ------------------------------------------------------------------- ruling
 #
 # The ruling verb family (ruled 2026-12-03): parent -> ruling `ruled-at`
-# edges, the fourth ordering axis (ruling_order / historical_ruling_order,
-# identical machinery to the chain -> blade axis), and the orphan rescue.
+# edges, the fourth ordering axis (the LIVE ruling_order table -- the
+# sidecar twin is RETIRED AND DROPPED, user rulings 2026-12-26 passes
+# 1-5: tail-only seating is derivable, the parentage events ride the
+# admin log), and the orphan rescue.
 # Rulings are never autolink targets; the only ruled-at edge ops live in
 # this family plus the structural verbs (the reblade closure rejects the
 # kind on the public reblade surface: protected_kind). NO state-machine
