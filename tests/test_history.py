@@ -2255,7 +2255,7 @@ class OpQualifier(Base):
             # nothing beyond its claimed row; every move writes the
             # SAME footprint)
             for base in ("blade / delete / ", "blade / move / ",
-                         "ruling / move / "):
+                         "ruling / move / ", "ruling / detach / "):
                 self.assertEqual(
                     verbs._op_id(conn, base),
                     self._register_op_id(conn, base))
@@ -2290,13 +2290,12 @@ class OpQualifier(Base):
             # VALUE; the guard is unchanged -- never inserts, never
             # defaults): ruling/put (phase 3) + the ordering
             # verbs' bases (phase 4; blade / delete's + blade / move's
-            # + ruling / move's bases are RESTORED -- user rulings
-            # 2026-12-26)
+            # + ruling / move's + ruling / detach's bases are RESTORED
+            # -- user rulings 2026-12-26)
             for absent in ("a / b / ", "ruling / put / ",
                            "ruling / put / archive",
                            "blade / insert / ",
-                           "ruling / delete / ",
-                           "ruling / detach / "):
+                           "ruling / delete / "):
                 with self.assertRaises(RuntimeError):
                     verbs._op_id(conn, absent)
         finally:

@@ -4940,11 +4940,12 @@ def _h_ruling_detach(conn, args, tx):
     admin rows, not the history rows); a listed parent that is not live
     is a no-op pop (nothing to detach: no row, no admin row, no error).
     The rulings row is UNMODIFIED (no updated bump). The recording
-    redesign (2026-12-20): each popped parent ALSO records ONE
-    historical_ruling_admin row (parent = popped, extra NULL) + a twin
-    reorder set for the reordered departures only (phase 4: the
-    any-shifted aggregate rides the op token; per-parent variance lives
-    in the reorder-set PRESENCE); ZERO historical_reblades rows. The ORPHAN
+    redesign (2026-12-20), revised by user ruling 2026-12-26 (pass 3):
+    each popped parent ALSO records ONE historical_ruling_admin row
+    (parent = popped, extra NULL); the BASE token `ruling / detach`
+    (every detach writes the SAME footprint) -- the twin REORDER SET is
+    RETIRED (each popped parent's gapless renumbering re-derives on
+    replay by re-firing the verb); ZERO historical_reblades rows. The ORPHAN
     RESCUE (ruled 2026-12-03; the pen migrated to an intention, user
     ruling 2026-12-18): a detach that would leave zero live
     parents, in the one spanning tx, in this emission order -- (1)
@@ -4962,8 +4963,8 @@ def _h_ruling_detach(conn, args, tx):
     rows + admin rows. R is never parentless at any point (the pen is
     gained BEFORE the old parents pop; the would-orphan condition is
     state-derivable at the boundary: replay re-derives the rescue
-    identically). The admin rows + reorder sets ride the detach row's
-    anchor. REFUSAL: popping the pen as the SOLE live parent (the
+    identically). The admin rows ride the detach row's anchor. REFUSAL:
+    popping the pen as the SOLE live parent (the
     rescue would cancel the detach) -- not_empty-shaped, deflected like
     every guard refusal; the response routes to ruling delete force1
     (the sole death gate)."""
@@ -5040,24 +5041,15 @@ def _h_ruling_detach(conn, args, tx):
     if rescue:
         detached = [p for p in detached if p != orphaned_id]
     if detached:
-        # the reorder gate (2026-12-20), per popped parent: the ruling
-        # sat mid-list in the departing parent iff it is NOT at the tail
-        # (its departure shifts the remaining slots); a tail departure
-        # gaps nothing. Computed against the PRE-detach lists -- and
-        # BEFORE the row append (phase 4, ruled 2026-12-24): the token
-        # carries the any-shifted aggregate.
-        admin = []
-        for p in detached:
-            pre = _parent_list(conn, p)
-            admin.append((p, pre.index(rid) < len(pre) - 1))
         # ONE history row per detach call (the 2026-12-20 recording
         # redesign: the per-parent fan-out moved OUT of the history rows
         # and into the admin rows below -- the verb fired once, the row
-        # records the fire). The anchor = this row.
+        # records the fire). The anchor = this row. User ruling 2026-12-26
+        # (pass 3): the BASE token + the reorder face RETIRED -- each
+        # popped parent's gapless renumbering re-derives on replay by
+        # re-firing the verb.
         tx.set_anchor()
-        tx.revisions.append((_op_token("ruling", "detach",
-                                       "reordered" if any(r for _, r in admin)
-                                       else "simple"), rid))
+        tx.revisions.append((_op_token("ruling", "detach", ""), rid))
         for p in detached:
             conn.execute(
                 "DELETE FROM reblades WHERE src_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) AND dst_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) "
@@ -5065,16 +5057,10 @@ def _h_ruling_detach(conn, args, tx):
                 (p, rid, _kind_ordinal(conn, RULED_AT)))
             _rebuild_ruling_order(
                 conn, p, [x for x in _parent_list(conn, p) if x != rid])
-        # the admin rows (one per popped parent, param order) + the twin
-        # reorder sets for the reordered departures ONLY (a tail
-        # departure changes no remaining positions -- the emptied parent
-        # contributes nothing regardless), all anchored on the detach
-        # row.
-        for p, reordered in admin:
+        # the admin rows (one per popped parent, param order), anchored
+        # on the detach row
+        for p in detached:
             tx.admin_ruling(p, None)
-        reorder_ps = [p for p, reordered in admin if reordered]
-        if reorder_ps:
-            tx.snapshot_ruling_order(conn, reorder_ps)
     return _ruling_response(
         conn, row, post + ([orphaned_id] if rescue else []),
         orphaned=ORPHAN_PEN if rescue else None)

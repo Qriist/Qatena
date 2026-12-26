@@ -47,8 +47,8 @@ rows there now: `ruling / put` rides the wide-snapshot
 `historical_rulings` (ruling_name / state / ruling_body -- the
 open_item precedent) ONLY when the body is involved (a fresh mint
 always; a content change); a parents-only put sets NO family row (its
-face rides the twin placement rows). `ruling / move|reordered`
-+ `ruling / detach / simple|reordered` mint ZERO family rows -- the
+face rides the admin log). `ruling / move`
++ `ruling / detach` mint ZERO family rows -- the
 transfers log into
 `historical_ruling_admin` + the twin reorder sets. `ruling / delete /
 simple|reordered` mints ZERO family rows (the visit-2 precedent).
@@ -449,10 +449,10 @@ class RulingDetach(QatenaTestCase):
         # rows) -- c5's no-op pop contributes nothing
         self.assertEqual(len(_rows_for_wid(self, res["write_id"])), 1)
         rows = [r for r in self.sidecar_history_rows(rid)
-                if r[3] == "ruling / detach / simple"]
+                if r[3] == "ruling / detach"]
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[-1][3:5],
-                         ("ruling / detach / simple", rid))
+                         ("ruling / detach", rid))
         # the admin rows carry the fan-out: ONE per popped parent,
         # PARAM order (c1 precedes c2), extra NULL. Phase 4: each
         # parent's list is the ruling alone -> tail departures -> the
@@ -513,7 +513,7 @@ class RulingDetach(QatenaTestCase):
         self.assertEqual(rows, [
             ("intention / put", pen),
             ("ruling / put / parent", rid),
-            ("ruling / detach / simple", rid)])
+            ("ruling / detach", rid)])
         # the redesign (2026-12-20, revised by user ruling 2026-12-26):
         # the rescue is a PREEMPTIVE put -- its parentage face is the
         # pen GAINED-PARENT admin row anchored on the put's OWN row;
@@ -523,7 +523,7 @@ class RulingDetach(QatenaTestCase):
         # historical_reblades rows (the family is
         # retired from the unified table)
         rescue_hid = _hids_for_op(self, wid, "ruling / put / parent")[0]
-        detach_hid = _hids_for_op(self, wid, "ruling / detach / simple")[0]
+        detach_hid = _hids_for_op(self, wid, "ruling / detach")[0]
         self.assertEqual(
             self.ruling_admin_rows(history_id=rescue_hid),
             [(rescue_hid, wid, pen, None)])
@@ -576,14 +576,14 @@ class RulingDetach(QatenaTestCase):
         self.assertEqual(len(rows), 2)
         self.assertEqual(rows, [
             ("ruling / put / parent", r2),
-            ("ruling / detach / simple", r2)])
+            ("ruling / detach", r2)])
         # the redesign (2026-12-20, revised by user ruling 2026-12-26):
         # the preemptive put's parentage face is the pen GAINED-PARENT
         # admin row on the put's own anchor; the detach logs ONE admin
         # row (c2's list is the ruling alone -> tail -> the token is
         # `simple`, no flag, no reorder set)
         rescue_hid = _hids_for_op(self, res["write_id"], "ruling / put / parent")[0]
-        detach_hid = _hids_for_op(self, res["write_id"], "ruling / detach / simple")[0]
+        detach_hid = _hids_for_op(self, res["write_id"], "ruling / detach")[0]
         self.assertEqual(
             self.ruling_admin_rows(history_id=rescue_hid),
             [(rescue_hid, res["write_id"], pen, None)])
@@ -651,7 +651,7 @@ class RulingDetach(QatenaTestCase):
         # c2's list is the ruling alone -> tail departure -> `simple`
         rows = _rows_for_wid(self, res["write_id"])
         self.assertEqual(rows,
-                         [("ruling / detach / simple", rid)])
+                         [("ruling / detach", rid)])
         self.assertEqual(res["parents"], [pen])
         self.assertEqual(res["orphaned"], ORPHAN_PEN)
         self.assertEqual(self.ruling_parents(rid), [pen])
@@ -923,7 +923,7 @@ class IntentionParent(QatenaTestCase):
         self.assertEqual(rows, [
             ("intention / put", pen),
             ("ruling / put / parent", rid),
-            ("ruling / detach / simple", rid)])
+            ("ruling / detach", rid)])
         # the redesign (2026-12-20, revised by user ruling 2026-12-26):
         # the preemptive put's parentage face is the pen GAINED-PARENT
         # admin row on the put's own anchor; the detach logs ONE admin
@@ -931,7 +931,7 @@ class IntentionParent(QatenaTestCase):
         # `simple`, no flag); ZERO historical_reblades rows
         wid = res["write_id"]
         rescue_hid = _hids_for_op(self, wid, "ruling / put / parent")[0]
-        detach_hid = _hids_for_op(self, wid, "ruling / detach / simple")[0]
+        detach_hid = _hids_for_op(self, wid, "ruling / detach")[0]
         self.assertEqual(
             self.ruling_admin_rows(history_id=rescue_hid),
             [(rescue_hid, wid, pen, None)])

@@ -981,7 +981,7 @@ class OrphanPenRescue(Base):
         self.assertEqual(
             self._write_ops(key, res["write_id"]),
             ["intention / put", "ruling / put / parent",
-             "ruling / detach / simple"])
+             "ruling / detach"])
         pen = self._pen_id(key)
         self.assertTrue(pen)
         # exactly one pen row
@@ -1030,7 +1030,7 @@ class OrphanPenRescue(Base):
         self.assertEqual(
             self._write_ops(key, res["write_id"]),
             ["intention / put", "ruling / put / parent",
-             "ruling / detach / simple"])
+             "ruling / detach"])
         # the reminted pen holds the ruling
         self.assertEqual(self._pen_id(key) is not None, True)
 

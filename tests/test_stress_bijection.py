@@ -1325,13 +1325,10 @@ class StressBijection(unittest.TestCase):
                                         if d == rid and (p, d) not in post_ra)
                         for p in popped:
                             exp_admin.append((p, None))
-                        hid = self._anchor_hid(rows, ov, oa, om)
-                        for p in popped:
-                            pre_l = pre_ro.get(p, [])
-                            if pre_l.index(rid) < len(pre_l) - 1 \
-                                    and post_ro.get(p):
-                                for pos, rid2 in enumerate(post_ro[p]):
-                                    covered.add((hid, p, rid2, pos))
+                        # user ruling 2026-12-26 (pass 3): the detach
+                        # reorder face is RETIRED -- the popped parents'
+                        # gapless renumbering re-derives on replay by
+                        # re-firing the verb (NO covered twin rows).
                         # the rescue's preemptive put: a NEW post edge
                         # (the pen) leads a ruling/put row whose anchor
                         # carries the pen's GAINED-PARENT admin row
