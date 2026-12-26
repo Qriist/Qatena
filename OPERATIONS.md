@@ -52,7 +52,10 @@ Both files are written in ONE transaction per request: a request's entity rows, 
   records its travel in `historical_split_travel` (ONE row per moved blade, travel_rank
   1-based) instead of `historical_blade_order` (M4, user ruling 2026-12-25); a
   mid-chain `blade_insert` records its position argument in `historical_blade_inserts`
-  (ONE row, `insert_at_index` verbatim) instead (user ruling 2026-12-26).
+  (ONE row, `insert_at_index` verbatim) instead (user ruling 2026-12-26); `blade_delete`
+  records NOTHING beyond its claimed row — no twin, no family row (user ruling
+  2026-12-26; the shift re-derives on replay). The blade-order twin's remaining
+  population is `blade_move` alone.
 - **Zero cases are cases.** A no-op (nothing on disk changed) mints no history row; the
   request's `write_id` is still minted but unrecorded. A refusal writes nothing at all
   and parks the failed call in the `deflected_writes` cache (main db) — memory for the
@@ -430,11 +433,13 @@ it.
 
 | where | what lands |
 |---|---|
-| `history` | exactly ONE forensic row: subject = the deleted blade, op `blade / delete` |
-| `historical_blades` | the family row carrying the DYING text — preserved here because the blade's own rows no longer will; the reorder flag set when the deletion shifted positions |
-| `historical_blade_order` | the chain's post-delete slot list — only when positions shifted |
+| `history` | exactly ONE row: subject = the deleted blade, op `blade / delete` (the BASE token — user ruling 2026-12-26: the claimed row is delete's ENTIRE recording) |
 
-**Not recorded:** the cascade deletions — inherent.
+**Not recorded:** everything else — the family row and the twin are RETIRED for
+delete (user ruling 2026-12-26): the replay contract is fully carried by the
+identity row (subject = the blade) + the verb's mechanics (the chain resolves
+from the blade, the gapless shift re-derives); the dying text stands in the
+blade's own insert/edit rows; the cascade deletions are inherent.
 
 ---
 

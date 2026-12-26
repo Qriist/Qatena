@@ -1392,9 +1392,13 @@ CREATE TABLE IF NOT EXISTS genesis (
 -- delete/detach/move -- dead under the shape rule: their footprints
 -- vary) and seeds each verb's qualified pair -- `simple` (no twin: the
 -- shift gate did not gap) and `reordered` (the rebuild recording: the
--- twin fires for move/delete; a mid-chain insert's position rides
+-- twin fires for move; a mid-chain insert's position rides
 -- historical_blade_inserts, user ruling 2026-12-26) -- 33 rows
--- total. The register is seeded at every sidecar bootstrap and FROZEN
+-- total. The base `blade / delete` is RESTORED (user ruling
+-- 2026-12-26): delete records NOTHING beyond its claimed row -- no
+-- family row, no twin -- so its footprint never varies and the
+-- qualified pair is dead under the shape rule (32 rows total).
+-- The register is seeded at every sidecar bootstrap and FROZEN
 -- per vambrace; the op value is SEEDED, not verb-aware. Old-shape sidecars
 -- are NOT altered by CREATE IF NOT EXISTS -- per the no-installed-base
 -- ruling the fix is direct (re-equip/rewrite); no migration machinery.
@@ -1406,7 +1410,7 @@ CREATE TABLE IF NOT EXISTS historical_ops (
   UNIQUE (op_class, op_action, op_qualifier)
 );
 INSERT OR IGNORE INTO historical_ops (op_class, op_action, op_qualifier) VALUES
-  ('blade', 'delete', 'reordered'), ('blade', 'delete', 'simple'),
+  ('blade', 'delete', ''),
   ('blade', 'edit', ''),
   ('blade', 'insert', 'reordered'), ('blade', 'insert', 'simple'),
   ('blade', 'move', 'reordered'), ('blade', 'move', 'simple'),
@@ -2185,10 +2189,11 @@ riding the row (the name derivable from the last snapshot)). The name slot is `c
 
 **Visit 5**
 (ruled 2026-12-07; BUILT 2026-12-07): `blade / insert`, `blade / edit`,
-`blade / move`, `blade / delete` → `historical_blades` (the live
+`blade / move` → `historical_blades` (the live
 blades value-address mirror + the `reordered` flag; EVERY claiming
 row gets exactly one family row — "the blade family uses the blade
-tables"). The body slot is `blade_body_ordinal` since content
+tables"). (`blade / delete` LEFT the family — user ruling
+2026-12-26: it mints NO family row; see below.) The body slot is `blade_body_ordinal` since content
 normalization walk 1, pass 2 (user rulings 2026-12-19 -- the body rides
 `historical_freeform`, NO FK; the view `vHistorical_blades`
 denormalizes back to `blade_body`). The twin (historical_blade_order) is SHIFT-GATED as of this
@@ -2200,7 +2205,9 @@ fanned quadratically). chain_split NO LONGER fires this twin (M4 recording,
 user ruling 2026-12-25 -- its travel rides `historical_split_travel`, ONE row
 per moved blade); mid-chain blade_insert NO LONGER fires it either (user ruling
 2026-12-26 -- the insert position rides `historical_blade_inserts`, ONE row per
-reordered insert); chain_merge is TWIN-EXEMPT (user ruling 2026-12-07: the
+reordered insert); mid-chain blade_delete NO LONGER fires it either (user ruling
+2026-12-26 -- delete records NOTHING beyond its claimed row; the shift
+re-derives on replay); chain_merge is TWIN-EXEMPT (user ruling 2026-12-07: the
 append is intrinsic -- the replay unit is the verb itself, a full automatic
 append deterministic from into/fold); both bypass the blade table entirely.
 
@@ -2418,12 +2425,14 @@ condensation):
   on a genuine shift (source departure not from the source's tail, or a
   landing that is not the destination's tail) — a tail→tail move writes
   ZERO order rows.
-- **`blade_delete`** — one forensic row (STAMPED — op + uuid only; the
-  dying text no longer rides the row) + the family row (the DYING text —
-  as its `blade_body_ordinal` since walk 1 pass 2 — minted specifically for the reorder flag; the lossless text copy stands
-  in the blade's own insert/edit rows); `reordered` = 1 iff the blade was
-  NOT at its chain's tail (mid-chain delete: the twin fires; tail delete:
-  ZERO order rows). The cascade (outgoing reblades) mints nothing.
+- **`blade_delete`** — the CLAIMED ROW ALONE (user ruling 2026-12-26:
+  delete records NOTHING beyond it — the BASE token `blade / delete`, no
+  family row, no twin; the dying text stands in the blade's own
+  insert/edit rows). The replay contract is fully carried by the
+  identity row (subject = the blade) + the verb's mechanics: the chain
+  resolves from the blade, the gapless shift re-derives (the live side
+  still reorders on a mid-chain death; the recording is silent on both
+  legs). The cascade (outgoing reblades) mints nothing.
 - **`reblade_put` / `reblade_delete`** — first-class rows, stamped (visit 6,
   ruled + built 2026-12-09): the row carries op + uuid (the src) only; the
   family row in `historical_reblades` carries the payload -- the kind (the
@@ -2614,8 +2623,9 @@ states of a batch's earlier ops. EXCEPTIONS (user rulings 2026-12-25 / 2026-12-2
 `chain_split` no longer writes this table — its travel rides
 `historical_split_travel` (below); mid-chain `blade_insert` no longer writes
 this table either — its position argument rides `historical_blade_inserts`
-(below); the shift-gated twin remains for the blade ops (move / reordered
-delete).
+(below); `blade_delete` no longer writes it either (user ruling 2026-12-26 —
+delete records NOTHING beyond its claimed row); the shift-gated twin remains
+for `blade_move` ALONE.
 
 Direct lookup: `SELECT … FROM
 historical_blade_order WHERE chain_uuid_ordinal = C AND write_uuid_ordinal = W ORDER BY blade_pos`
