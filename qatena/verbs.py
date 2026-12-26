@@ -329,6 +329,7 @@ class _Tx:
                          "anchor": len(self.revisions),
                          "snapshots": [],
                          "split_travel": [],
+                         "blade_inserts": [],
                          "ruling_snapshots": [],
                          "ruling_admin": [],
                          "ruling_placements": []}
@@ -366,6 +367,18 @@ class _Tx:
         under the block's ANCHOR (the driver row); travel_rank is assigned
         1-based in the buffered (argument) order at landing time."""
         self._current["split_travel"].append((new_chain_id, list(moved_ids)))
+
+    def record_blade_insert(self, index):
+        """Mid-chain-insert argument recording (user ruling 2026-12-26):
+        buffer the insert position argument of a blade_insert/reordered --
+        the argument is the verb's ONLY non-derivable datum (the shift
+        cascade re-derives on replay by re-firing). Landed by _mint_events
+        as ONE historical_blade_inserts row under the block anchor. The
+        chain/blade endpoints are NOT buffered: they JOIN off the
+        historical_blades family row at the same history_ordinal. REPLACES
+        the twin firing for the mid-chain insert (no snapshot_order here).
+        """
+        self._current["blade_inserts"].append(index)
 
     def snapshot_ruling_order(self, conn, parent_ids):
         """The ruling-order twin of snapshot_order (the fourth ordering
@@ -664,14 +677,18 @@ def _mint_events(conn, write_id, tx, rank_offset=0):
     # the table sits outside the 1:1 mirror.
     # SHIFT GATE (visit 5, ruled 2026-12-07): handlers register
     # snapshots ONLY for genuine rebuilds -- an existing blade's slot
-    # position changed (mid-chain insert, mid-chain delete, an
-    # order-shifting move). Tail appends / tail deletes / tail
-    # landings change no order and register nothing ("a write that
-    # changes no order writes nothing" -- Option B honored as written).
+    # position changed (mid-chain delete, an order-shifting move).
+    # Tail appends / tail deletes / tail landings change no order and
+    # register nothing ("a write that changes no order writes nothing"
+    # -- Option B honored as written).
     # chain_split NO LONGER fires this twin (M4 recording, user ruling
     # 2026-12-25): its travel rides historical_split_travel (ONE row per
     # moved blade -- the travel list is the split's only non-derivable
     # datum); the as-is post-state snapshot is retired for the split.
+    # Mid-chain blade_insert NO LONGER fires this twin either (user
+    # ruling 2026-12-26): the insert position rides
+    # historical_blade_inserts (ONE row per reordered insert -- the
+    # argument is the insert's only non-derivable datum).
     # chain_merge is EXEMPT (user ruling 2026-12-07: the append is
     # intrinsic -- the replay unit is the verb, a full automatic append
     # deterministic from into/fold).
@@ -704,6 +721,19 @@ def _mint_events(conn, write_id, tx, rank_offset=0):
                     "VALUES (?, ?, ?, ?, ?)",
                     (anchor, hist_ord, _history_uuid_ordinal(conn, cid),
                      _history_uuid_ordinal(conn, bid), pos + 1))
+        # historical_blade_inserts (mid-chain-insert argument family, user
+        # ruling 2026-12-26): ONE row per reordered blade_insert -- the
+        # insert position argument verbatim (0-based, pre-state). The
+        # chain/blade endpoints JOIN off the historical_blades family row at
+        # the same anchor (the family subject principle). Same double-anchor
+        # tagging; rows mint NO history_refs mirror. REPLACES the twin
+        # firing for the mid-chain insert.
+        for idx in block["blade_inserts"]:
+            conn.execute(
+                "INSERT INTO hist.historical_blade_inserts "
+                "(history_ordinal, write_uuid_ordinal, insert_at_index) "
+                "VALUES (?, ?, ?)",
+                (anchor, hist_ord, idx))
         # historical_ruling_order (the fourth ordering axis, ruled
         # 2026-12-03): the same parity invariants verbatim -- the
         # complete post-verb slot lists of the touched parents, every row
@@ -1762,9 +1792,11 @@ def _h_blade_insert(conn, args, tx):
         (bid_ord, _main_uuid_ordinal(conn, cid), text, tx.now, tx.now),
     )
     # Shift gate (visit 5, ruled 2026-12-07): a mid-chain insert shifts
-    # existing blades (full reorder + twin snapshot); a tail append
-    # (index == count) changes no order -- plain INSERT at pos=count,
-    # ZERO twin rows ("a write that changes no order writes nothing").
+    # existing blades (full live reorder; the RECORDING rides
+    # historical_blade_inserts -- user ruling 2026-12-26, the as-is twin
+    # retired for the insert); a tail append (index == count) changes no
+    # order -- plain INSERT at pos=count, ZERO recording rows ("a write
+    # that changes no order writes nothing").
     reordered = index < count
     idx = len(tx.revisions)
     # phase 4 (ruled 2026-12-24): the token carries the shift-gate
@@ -1786,9 +1818,12 @@ def _h_blade_insert(conn, args, tx):
     conn.execute("UPDATE chains SET updated = ? WHERE chain_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (tx.now, cid))
     _, minted, candidates = _autolink(conn, tx, bid, text)
     if reordered:
-        # the touched chain's post-verb slot list (mid-chain only; a
-        # tail append changes no order -> writes nothing)
-        tx.snapshot_order(conn, [cid])
+        # mid-chain insert (user ruling 2026-12-26): the insert position
+        # argument rides historical_blade_inserts (ONE row, anchor-tagged);
+        # the as-is twin snapshot is RETIRED for the insert -- the shift
+        # cascade re-derives on replay by re-firing the verb. A tail
+        # append changes no order -> writes nothing here either.
+        tx.record_blade_insert(index)
     # The host-side `rulings` array (ruled 2026-12-03, §4.2): the
     # ride-alongs FOLLOW the blade's primary row (array order); the
     # default block anchor (the primary) tags the host's placement rows.

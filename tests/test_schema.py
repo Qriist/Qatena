@@ -581,6 +581,43 @@ class SidecarDdl(unittest.TestCase):
             "AND tbl_name = 'historical_blade_order'")]
         self.assertEqual(idx, [])
 
+    def test_historical_blade_inserts_columns(self):
+        # the mid-chain-insert argument family (user ruling 2026-12-26):
+        # ONE row per reordered blade_insert -- the insert position
+        # argument verbatim. PK+FK on history_ordinal (the 1:1 table is
+        # self-describing -- the historical_blades precedent); the
+        # chain/blade endpoints are NOT repeated (they JOIN off the
+        # historical_blades family row at the same history_ordinal).
+        cols = {r["name"]: r["type"] for r in self.conn.execute(
+            "PRAGMA table_info(historical_blade_inserts)")}
+        self.assertEqual(
+            list(cols), ["history_ordinal", "write_uuid_ordinal",
+                         "insert_at_index"])
+        self.assertEqual(cols["history_ordinal"], "INTEGER")
+        self.assertEqual(cols["write_uuid_ordinal"], "INTEGER")
+        self.assertEqual(cols["insert_at_index"], "INTEGER")
+        notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
+            "PRAGMA table_info(historical_blade_inserts)")}
+        # history_ordinal reports notnull=0: a bare INTEGER PRIMARY KEY
+        # (the rowid alias) -- the historical_blades DDL precedent; PK
+        # uniqueness carries the constraint
+        self.assertEqual(notnull["history_ordinal"], 0)
+        self.assertEqual(notnull["write_uuid_ordinal"], 1)
+        self.assertEqual(notnull["insert_at_index"], 1)
+        pk = [r["name"] for r in self.conn.execute(
+            "PRAGMA table_info(historical_blade_inserts)") if r["pk"]]
+        self.assertEqual(pk, ["history_ordinal"])
+        fk = [r for r in self.conn.execute(
+            "PRAGMA foreign_key_list(historical_blade_inserts)")]
+        self.assertEqual([(r[2], r[3], r[4]) for r in fk],
+                         [("history", "history_ordinal", "history_ordinal")])
+        # the denormalized view renders the family row's endpoints as uuid
+        # strings + the argument as-is (view convention, the x_id ruling)
+        view = self.conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'view' "
+            "AND name = 'vHistorical_blade_inserts'").fetchone()
+        self.assertIsNotNone(view)
+
     def test_historical_ruling_order_columns(self):
         # the fourth ordering axis (ruled 2026-12-03): the kind-mirror of
         # historical_blade_order, verbatim

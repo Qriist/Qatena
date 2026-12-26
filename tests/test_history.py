@@ -191,6 +191,37 @@ class Base(unittest.TestCase):
         finally:
             conn.close()
 
+    def blade_insert_rows(self, key, history_id=None, write_id=None):
+        """The sidecar's historical_blade_inserts rows as
+        (history_ordinal, write_id, chain_id, blade_id, insert_at_index) in
+        rowid order -- the mid-chain-insert argument family (user ruling
+        2026-12-26): ONE row per blade_insert/reordered, the insert position
+        argument verbatim."""
+        conn = db.connect(self.sidecar_path(key))
+        try:
+            sql = ("SELECT f.history_ordinal, u.uuid, c.uuid AS chain_id, "
+                   "b.uuid AS blade_id, f.insert_at_index "
+                   "FROM historical_blade_inserts f "
+                   "JOIN historical_blades hb "
+                   "ON hb.history_ordinal = f.history_ordinal "
+                   "JOIN historical_uuids u "
+                   "ON u.uuid_ordinal = f.write_uuid_ordinal "
+                   "JOIN historical_uuids c "
+                   "ON c.uuid_ordinal = hb.chain_uuid_ordinal "
+                   "JOIN historical_uuids b "
+                   "ON b.uuid_ordinal = hb.blade_uuid_ordinal WHERE 1=1")
+            args = []
+            if history_id is not None:
+                sql += " AND f.history_ordinal=?"
+                args.append(history_id)
+            if write_id is not None:
+                sql += " AND u.uuid=?"
+                args.append(write_id)
+            return [tuple(r) for r in
+                    conn.execute(sql + " ORDER BY f.rowid", args)]
+        finally:
+            conn.close()
+
     # -- P4: routed writes ----------------------------------------------------
     def w(self, key, verb, **args):
         """Drive one routed write; assert success; return the payload."""
@@ -734,6 +765,34 @@ class BladeMinting(Base):
         # the twin gates on genuine rebuilds: a tail append changes no
         # order -> ZERO twin rows
         self.assertEqual(self.order_snapshots(key), [])
+
+    def test_mid_chain_insert_records_the_index_argument(self):
+        # user ruling 2026-12-26: a mid-chain insert's ONLY non-derivable
+        # datum is the insert position argument -- it rides
+        # historical_blade_inserts (ONE row, PK+FK on the history row);
+        # the as-is twin is RETIRED for the insert (the shift cascade
+        # re-derives on replay by re-firing the verb). The tail append
+        # (the test above) writes NOTHING here.
+        key = self.make()
+        chain = self.w(key, "chain_put", name="A")["chain_id"]
+        a = self.w(key, "blade_insert", chain=chain, text="first")["blade"]
+        c = self.w(key, "blade_insert", chain=chain, text="third")["blade"]
+        res = self.w(key, "blade_insert", chain=chain,
+                     text="second", index=1)
+        bid = res["blade"]["blade_id"]
+        rows = self.rows_for(key, bid)
+        self.assertEqual([(r[0], r[4]) for r in rows],
+                         [(bid, "blade / insert / reordered")])
+        hid = rows[0][1]
+        # the ONE argument row: the index verbatim (0-based, pre-state)
+        self.assertEqual(
+            self.blade_insert_rows(key, history_id=hid),
+            [(hid, res["write_id"], chain, bid, 1)])
+        # the twin does NOT fire for the insert anymore
+        self.assertEqual(self.order_snapshots(key, history_id=hid), [])
+        # the tail appends wrote no argument rows either
+        self.assertEqual(
+            [r for r in self.blade_insert_rows(key) if r[0] != hid], [])
 
     def test_edit_mints_identity_rows_and_noop_mints_nothing(self):
         key = self.make()

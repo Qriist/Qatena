@@ -664,7 +664,10 @@ JOIN historical_uuids s ON s.uuid_ordinal = h.subject_uuid_ordinal""",
     # post-list-per-verb reading fanned quadratically: a 37-blade
     # append-only chain occupied 703 rows). chain_split NO LONGER fires
     # this twin (M4 recording, user ruling 2026-12-25 -- its travel rides
-    # historical_split_travel, ONE row per moved blade). chain_merge is
+    # historical_split_travel, ONE row per moved blade). Mid-chain
+    # blade_insert NO LONGER fires this twin either (user ruling
+    # 2026-12-26 -- the insert position rides historical_blade_inserts,
+    # ONE row per reordered insert). chain_merge is
     # TWIN-EXEMPT (user ruling
     # 2026-12-07): the append is intrinsic behavior -- the replay unit is
     # the verb itself, a full automatic append deterministic from the
@@ -720,6 +723,38 @@ FROM historical_split_travel f
 JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal
 JOIN historical_uuids c ON c.uuid_ordinal = f.new_chain_uuid_ordinal
 JOIN historical_uuids b ON b.uuid_ordinal = f.blade_uuid_ordinal""",
+    # the mid-chain-insert argument family (user ruling 2026-12-26): ONE row
+    # per blade_insert/reordered event -- the insert position argument is the
+    # ONLY non-derivable datum of a mid-chain insert (the shift cascade and
+    # the post-state re-derive by re-firing the verb against the replayed
+    # pre-state). The chain/blade endpoints are NOT repeated here: they JOIN
+    # off the historical_blades family row at the SAME history_ordinal (the
+    # family subject principle -- the anchor row carries the subject). This
+    # REPLACES the twin firing for mid-chain inserts (a reordered insert no
+    # longer writes historical_blade_order); the tail append (simple) writes
+    # NOTHING here. PK+FK on history_ordinal (user ruling 2026-12-26: the
+    # 1:1 table is self-describing -- the historical_blades precedent);
+    # insert_at_index is the argument VERBATIM as passed (0-based,
+    # pre-state position -- the verb parameter's own name). Rows mint NO
+    # history_refs mirror (the anchor is a pointer, not a claim).
+    """CREATE TABLE IF NOT EXISTS historical_blade_inserts (
+    history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
+    write_uuid_ordinal INTEGER NOT NULL,
+    insert_at_index INTEGER NOT NULL
+)""",
+    # the denormalized CHECK/REVIEW surface (view convention): the chain/blade
+    # endpoints render as uuid strings via the historical_blades family row's
+    # ordinals (the x_id ruling); insert_at_index passes through as a plain
+    # integer (an argument value, not a registry reference -- it
+    # denormalizes to nothing).
+"""CREATE VIEW IF NOT EXISTS vHistorical_blade_inserts AS
+SELECT f.history_ordinal, w.uuid AS write_id, c.uuid AS chain_id,
+       b.uuid AS blade_id, f.insert_at_index
+FROM historical_blade_inserts f
+JOIN historical_blades hb ON hb.history_ordinal = f.history_ordinal
+JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal
+JOIN historical_uuids c ON c.uuid_ordinal = hb.chain_uuid_ordinal
+JOIN historical_uuids b ON b.uuid_ordinal = hb.blade_uuid_ordinal""",
     # The ruling-order twin of the blade-order log (the fourth ordering
     # axis, ruled 2026-12-03): strictly append-only, every row tagged
     # with the verb's ANCHOR history_ordinal (the verb's first OWN minted

@@ -613,6 +613,27 @@ class StressBijection(unittest.TestCase):
             "WHERE u.uuid = ? ORDER BY t.rowid",
             (wid,))]
 
+    def _blade_insert_rows(self, wid):
+        # mid-chain-insert argument family (user ruling 2026-12-26): ONE row
+        # per reordered blade_insert -- the insert position argument
+        # verbatim. The chain/blade endpoints JOIN off the historical_blades
+        # family row at the same history_ordinal (the family subject
+        # principle -- the anchor row carries the subject).
+        return [dict(r) for r in self.hist.execute(
+            "SELECT f.history_ordinal, c.uuid AS chain_id, "
+            "b.uuid AS blade_id, f.insert_at_index "
+            "FROM historical_blade_inserts f "
+            "JOIN historical_blades hb "
+            "ON hb.history_ordinal = f.history_ordinal "
+            "JOIN historical_uuids u "
+            "ON u.uuid_ordinal = f.write_uuid_ordinal "
+            "JOIN historical_uuids c "
+            "ON c.uuid_ordinal = hb.chain_uuid_ordinal "
+            "JOIN historical_uuids b "
+            "ON b.uuid_ordinal = hb.blade_uuid_ordinal "
+            "WHERE u.uuid = ? ORDER BY f.rowid",
+            (wid,))]
+
     def _hro_rows(self, wid):
         # walk-2 op 4: ordinal storage + registry resolution (the
         # _hbo_rows precedent)
@@ -1064,6 +1085,10 @@ class StressBijection(unittest.TestCase):
                     return limit if i is None else i
 
                 sim_expect = {}  # op index -> {chain_id: post-op list}
+                # the mid-chain inserts' expected argument rows (user
+                # ruling 2026-12-26): op index -> insert_at_index; the
+                # insert NO LONGER fires the twin (validated below)
+                bi_expect = {}
                 # a batch's per-op results (the inserted blade's REAL
                 # uuid rides op res -- the sim must place the actual id)
                 op_res = (res["ops"] if isinstance(res, dict)
@@ -1077,8 +1102,12 @@ class StressBijection(unittest.TestCase):
                         new_bid = (op_res[pos_i] if op_res else res
                                    )["blade"]["blade_id"]
                         work[c] = before[:idx] + [new_bid] + before[idx:]
-                        sim_expect[pos_i] = (
-                            {c: list(work[c])} if idx < len(before) else {})
+                        # the twin is RETIRED for the insert: a mid-chain
+                        # insert's position rides historical_blade_inserts
+                        # (bi_expect); a tail append writes NOTHING
+                        sim_expect[pos_i] = {}
+                        if idx < len(before):
+                            bi_expect[pos_i] = idx
                     elif ov == "blade_delete":
                         c = _chain_of(oa["blade_id"])
                         before = work[c]
@@ -1127,14 +1156,21 @@ class StressBijection(unittest.TestCase):
                 # per-op precision (stronger than the old write-level
                 # latest-equals-post check): every expected anchor group
                 # equals the SIMULATED post-op slot list for its chain --
-                # the recorded outcome carries the positions (the
-                # `reordered` twin copy resolves the unrecorded
-                # mid-chain index; phase 4: the token carries it)
+                # the recorded outcome carries the positions. The
+                # mid-chain insert's position argument rides
+                # historical_blade_inserts (user ruling 2026-12-26 --
+                # validated below); the twin carries the move/delete
+                # rebuilds.
                 expect_tagged = {}
                 for pos_i, ((ov, t), (_ov, oa, _om)) in enumerate(
                         zip(resolved, ops)):
-                    if ov in ("blade_insert", "blade_move", "blade_delete"):
+                    if ov in ("blade_move", "blade_delete"):
                         op_expect = sim_expect[pos_i]
+                    elif ov == "blade_insert":
+                        # the twin is RETIRED for the insert (user ruling
+                        # 2026-12-26): NO twin rows expected -- its position
+                        # argument rides historical_blade_inserts
+                        op_expect = {}
                     elif ov == "chain_split":
                         # M4 (user ruling 2026-12-25): the split no longer
                         # fires the historical_blade_order twin -- its travel
@@ -1196,6 +1232,39 @@ class StressBijection(unittest.TestCase):
                     self.assertNotIn(
                         anchor, groups,
                         f"{label}: split wrote blade-order twin rows")
+                # mid-chain-insert argument rows (user ruling 2026-12-26):
+                # ONE historical_blade_inserts row per reordered insert --
+                # the position argument verbatim (0-based, pre-state),
+                # anchored on the insert's OWN history row; the chain/blade
+                # endpoints resolve off the historical_blades family row.
+                # The twin does NOT fire for the insert (the group-equality
+                # check above already excludes its anchor from `groups`).
+                bi_groups = {}
+                for r in self._blade_insert_rows(wid):
+                    bi_groups.setdefault(r["history_ordinal"], []).append(r)
+                for pos_i, ((ov, t), (_ov, oa, _om)) in enumerate(
+                        zip(resolved, ops)):
+                    if ov != "blade_insert" or pos_i not in bi_expect:
+                        continue
+                    idx = bi_expect[pos_i]
+                    anchor = self._anchor_hid(rows, ov, oa, _om)
+                    got = [(r["chain_id"], r["blade_id"], r["insert_at_index"])
+                           for r in bi_groups.get(anchor, [])]
+                    new_bid = (op_res[pos_i] if op_res else res
+                               )["blade"]["blade_id"]
+                    want = [(oa["chain"], new_bid, idx)]
+                    self.assertEqual(
+                        got, want,
+                        f"{label}: blade-insert argument rows {got} != {want}")
+                # no orphan argument rows: every row's anchor is a
+                # mid-chain insert's own row
+                for hid in bi_groups:
+                    self.assertIn(
+                        hid,
+                        [r["history_ordinal"] for r in rows
+                         if r["op"] == "blade / insert / reordered"],
+                        f"{label}: blade-insert row anchored on "
+                        f"non-reordered-insert history {hid}")
 
             # -- (c2) the ruling twin log + the admin log -------------
             # the 2026-12-20 recording redesign

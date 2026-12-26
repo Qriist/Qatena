@@ -264,6 +264,38 @@ class QatenaTestCase(unittest.TestCase):
         return [tuple(r) for r in
                 self.conn.execute(sql, args).fetchall()]
 
+    def blade_insert_rows(self, history_id=None, write_id=None):
+        """The sidecar's historical_blade_inserts rows as
+        (history_ordinal, write_id, chain_id, blade_id, insert_at_index) in
+        rowid (insertion) order -- the mid-chain-insert argument family
+        (user ruling 2026-12-26): ONE row per blade_insert/reordered,
+        carrying the insert position argument verbatim. The chain/blade
+        endpoints JOIN off the historical_blades family row at the same
+        history_ordinal. Empty when attach_sidecar was never called."""
+        if getattr(self, "_sidecar", None) is None:
+            return []
+        sql = ("SELECT f.history_ordinal, u.uuid, c.uuid AS chain_id, "
+               "b.uuid AS blade_id, f.insert_at_index "
+               "FROM hist.historical_blade_inserts f "
+               "JOIN hist.historical_blades hb "
+               "ON hb.history_ordinal = f.history_ordinal "
+               "JOIN hist.historical_uuids u "
+               "ON u.uuid_ordinal = f.write_uuid_ordinal "
+               "JOIN hist.historical_uuids c "
+               "ON c.uuid_ordinal = hb.chain_uuid_ordinal "
+               "JOIN hist.historical_uuids b "
+               "ON b.uuid_ordinal = hb.blade_uuid_ordinal WHERE 1=1")
+        args = []
+        if history_id is not None:
+            sql += " AND f.history_ordinal=?"
+            args.append(history_id)
+        if write_id is not None:
+            sql += " AND u.uuid=?"
+            args.append(write_id)
+        sql += " ORDER BY f.rowid"
+        return [tuple(r) for r in
+                self.conn.execute(sql, args).fetchall()]
+
     def ruling_order_snapshot_rows(self, history_id=None, write_id=None,
                                    parent_id=None):
         """The sidecar's historical_ruling_order rows as
