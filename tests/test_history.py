@@ -2249,11 +2249,13 @@ class OpQualifier(Base):
             self.assertEqual(
                 verbs._op_id(conn, "chain / put / "),
                 self._register_op_id(conn, "chain / put / "))
-            # blade / delete + blade / move are SEEDED bases again
-            # (user rulings 2026-12-26 -- the qualified pairs are dead
-            # under the shape rule: delete records nothing beyond its
-            # claimed row; every move writes the SAME footprint)
-            for base in ("blade / delete / ", "blade / move / "):
+            # blade / delete + blade / move + ruling / move are SEEDED
+            # bases again (user rulings 2026-12-26 -- the qualified
+            # pairs are dead under the shape rule: delete records
+            # nothing beyond its claimed row; every move writes the
+            # SAME footprint)
+            for base in ("blade / delete / ", "blade / move / ",
+                         "ruling / move / "):
                 self.assertEqual(
                     verbs._op_id(conn, base),
                     self._register_op_id(conn, base))
@@ -2261,8 +2263,7 @@ class OpQualifier(Base):
             # register rows too (the ordering verbs' pairs + the
             # ruling/put trio)
             for token in ("ruling / put / body", "ruling / put / full",
-                          "ruling / put / parent",
-                          "ruling / move / simple"):
+                          "ruling / put / parent"):
                 self.assertEqual(verbs._op_id(conn, token),
                                  self._register_op_id(conn, token))
             # the helper mints the token form
@@ -2287,14 +2288,15 @@ class OpQualifier(Base):
             # including the empty-qualifier form on a bogus class AND
             # the dropped base forms (legal FORM, absent
             # VALUE; the guard is unchanged -- never inserts, never
-            # defaults): ruling/put (phase 3) + the four ordering
+            # defaults): ruling/put (phase 3) + the ordering
             # verbs' bases (phase 4; blade / delete's + blade / move's
-            # bases are RESTORED -- user rulings 2026-12-26)
+            # + ruling / move's bases are RESTORED -- user rulings
+            # 2026-12-26)
             for absent in ("a / b / ", "ruling / put / ",
                            "ruling / put / archive",
                            "blade / insert / ",
                            "ruling / delete / ",
-                           "ruling / detach / ", "ruling / move / "):
+                           "ruling / detach / "):
                 with self.assertRaises(RuntimeError):
                     verbs._op_id(conn, absent)
         finally:

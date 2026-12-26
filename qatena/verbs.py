@@ -1482,19 +1482,17 @@ def _h_chain_split(conn, args, tx):
         # the clone's gained parent rides the ADMIN log anchored on the
         # clone's own row (user ruling 2026-12-26)
         tx.admin_ruling(nid, None, anchor_idx=idx)
-    source_reordered = False
     for r in move_rulings:
-        pre = _parent_list(conn, sid)
-        reordered = pre.index(r) < len(pre) - 1
-        source_reordered = source_reordered or reordered
         idx = len(tx.revisions)
-        _rev(tx, r, op=_op_token("ruling", "move",
-                                 "reordered" if reordered else "simple"))
+        # user ruling 2026-12-26 (pass 2): the BASE token -- every move
+        # writes the SAME footprint (the admin row); the reorder face is
+        # retired (the departed parent's gapless renumbering re-derives
+        # on replay by re-firing the verb).
+        _rev(tx, r, op=_op_token("ruling", "move", ""))
         # the admin row (2026-12-20): the OLD parent rides `parent` (the
         # departing side), the new chain `extra` -- replacing the retired
         # note-on-historical_reblades datum (the transfer's lossless
-        # shape now lives here). Phase 4: no reordered flag -- the
-        # token carries the per-ruling aggregate.
+        # shape now lives here).
         tx.admin_ruling(sid, nid)
         conn.execute(
             "DELETE FROM reblades WHERE src_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) AND dst_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) "
@@ -1540,14 +1538,11 @@ def _h_chain_split(conn, args, tx):
     # source's post-state re-derives on replay (re-fire the verb), and the
     # new chain's order IS the blades[] argument order (travel_rank 1-based).
     tx.record_split_travel(nid, moved)
-    # the ruling-order recording (2026-12-20 redesign): the source's
-    # reorder set rides the SAME driver anchor, ONLY when a moved ruling
-    # left mid-list (a tail departure changes no remaining positions --
-    # the shift gate). The new chain's gained-parent faces ride the
-    # clones' own admin rows (user ruling 2026-12-26); moved rulings
-    # land as tail appends (never a reorder set).
-    if move_rulings and source_reordered:
-        tx.snapshot_ruling_order(conn, [sid])
+    # the ruling-order recording (2026-12-20 redesign, revised by user
+    # ruling 2026-12-26 pass 2): the move's reorder face is RETIRED --
+    # the source's gapless renumbering re-derives on replay by re-firing
+    # the verb (NO snapshot). The new chain's gained-parent faces ride
+    # the clones' own admin rows; moved rulings land as tail appends.
     return {
         "source": _chain_composite(conn, sid),
         "new": _chain_composite(conn, nid),
@@ -4879,17 +4874,16 @@ def _h_ruling_move(conn, args, tx):
     """move: {id/name, to_parent} -- the 1:1 parentage transfer (the
     sole-parent re-parent; the batch remove-then-add footgun on the
     public reblade surface is gone with the reblade closure). ONE row
-    claims the transfer (op `ruling / move / simple|reordered`,
-    identity-only: op +
-    subject); the
-    old edge dies, the new edge is minted (both disk-only), the slots
-    swap, and the rulings row is UNMODIFIED (parentage is not content:
-    no updated bump). The recording redesign (2026-12-20): the transfer
-    records ONE historical_ruling_admin row (parent = moved-from, extra
-    = moved-to) + a twin REORDER SET
-    for the moved-from parent ONLY on a reordered departure (phase 4,
-    ruled 2026-12-24: the aggregate rides the op token; the set is its
-    new full gapless list) -- the moved-to parent is always a tail append and
+    claims the transfer (op `ruling / move` -- the BASE token, user
+    ruling 2026-12-26 pass 2: every move writes the SAME footprint, the
+    admin row; identity-only: op + subject); the old edge dies, the new
+    edge is minted (both disk-only), the slots swap, and the rulings row
+    is UNMODIFIED (parentage is not content: no updated bump). The
+    recording (2026-12-20 redesign, revised by user ruling 2026-12-26):
+    the transfer records ONE historical_ruling_admin row (parent =
+    moved-from, extra = moved-to) -- the twin REORDER SET is RETIRED
+    (the departed parent's gapless renumbering re-derives on replay by
+    re-firing the verb); the moved-to parent is always a tail append and
     never reorders. ZERO historical_reblades rows. The cascade is NEVER
     invoked -- a transfer is not a death. Requires EXACTLY ONE live
     parent (a multi-parent transfer has no single old parent); a move
@@ -4915,13 +4909,9 @@ def _h_ruling_move(conn, args, tx):
         # true no-op (2026-12-01 ruling): the disk has not changed, so
         # there is literally nothing to record.
         return _ruling_response(conn, row, [old_parent])
-    # the reorder gate (2026-12-20): the ruling sits mid-list in the
-    # moved-from parent iff it is NOT at the tail -- removing it shifts
-    # the remaining slots (the token carries `reordered` -> the
-    # departing parent re-records its new full list); a tail departure
-    # gaps nothing.
-    old_list = _parent_list(conn, old_parent)
-    reordered = old_list.index(rid) < len(old_list) - 1
+    # (the reorder gate is RETIRED -- user ruling 2026-12-26, pass 2:
+    # the transfer's recording is the admin row + the verb's mechanics;
+    # the departed parent's gapless renumbering re-derives on replay.)
     conn.execute(
         "DELETE FROM reblades WHERE src_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) AND dst_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) "
         "AND reblade_kind_ordinal = ?",
@@ -4931,21 +4921,15 @@ def _h_ruling_move(conn, args, tx):
         conn, old_parent, [x for x in _parent_list(conn, old_parent) if x != rid])
     _rebuild_ruling_order(
         conn, to_parent, _parent_list(conn, to_parent) + [rid])
-    # phase 4 (ruled 2026-12-24): the token carries the reorder gate
-    # (mid-list departure -> `reordered`, the departing parent's twin
-    # fires; tail -> `simple`).
-    _rev(tx, rid, op=_op_token("ruling", "move",
-                               "reordered" if reordered else "simple"))
+    # user ruling 2026-12-26 (pass 2): the BASE token -- every move
+    # writes the SAME footprint (the admin row), so the qualified pair
+    # is dead under the shape rule.
+    _rev(tx, rid, op=_op_token("ruling", "move", ""))
     # the admin row (the recording redesign replaces the retired
     # note-on-historical_reblades move datum): the moved-from parent
     # rides `parent`, the moved-to `extra`; anchored on the move row
-    # (the block anchor). Phase 4: no reordered flag -- per-parent
-    # variance lives in the reorder-set PRESENCE below.
+    # (the block anchor).
     tx.admin_ruling(old_parent, to_parent)
-    # the moved-from parent's reorder set ONLY when it gapped; the
-    # emptied parent contributes nothing (the snapshot's parity rule)
-    if reordered:
-        tx.snapshot_ruling_order(conn, [old_parent])
     return _ruling_response(conn, row, [to_parent])
 
 

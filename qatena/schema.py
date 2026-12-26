@@ -563,13 +563,14 @@ SIDECAR_STATEMENTS = [
     # shift gate did not gap) and `reordered` (the rebuild recording:
     # a mid-chain insert's position
     # rides historical_blade_inserts, user ruling 2026-12-26) --
-    # 33 rows total. TWO bases are RESTORED (user rulings
+    # 33 rows total. THREE bases are RESTORED (user rulings
     # 2026-12-26): `blade / delete` (delete records NOTHING beyond
-    # its claimed row -- no family row, no twin) and `blade / move`
+    # its claimed row -- no family row, no twin), `blade / move`
     # (every move writes the SAME footprint -- ONE
-    # historical_blade_moves row -- so the qualified pair is dead
-    # under the shape rule) -- the qualified pairs never vary their
-    # footprints -- 31 rows total. The register
+    # historical_blade_moves row), and `ruling / move` (pass 2 of the
+    # multi-pass ruling build: the transfer's recording is the admin
+    # row + the verb's mechanics -- the reorder set is retired) -- the
+    # qualified pairs never vary their footprints -- 30 rows total. The register
     # is seeded at every sidecar bootstrap and FROZEN per vambrace;
     # the op value is SEEDED, not verb-aware. Old-shape sidecars are
     # NOT altered by CREATE IF NOT EXISTS -- per the no-installed-base
@@ -596,7 +597,7 @@ SIDECAR_STATEMENTS = [
   ('reblade', 'delete', ''), ('reblade', 'put', ''),
   ('ruling', 'delete', 'reordered'), ('ruling', 'delete', 'simple'),
   ('ruling', 'detach', 'reordered'), ('ruling', 'detach', 'simple'),
-  ('ruling', 'move', 'reordered'), ('ruling', 'move', 'simple'),
+  ('ruling', 'move', ''),
   ('ruling', 'put', 'body'), ('ruling', 'put', 'full'),
   ('ruling', 'put', 'parent'),
   ('vambrace', 'acquire', ''), ('vambrace', 'equip', ''),
@@ -777,15 +778,16 @@ JOIN historical_uuids b ON b.uuid_ordinal = hb.blade_uuid_ordinal""",
     # the event semantics carry: re-supplying an already-held parent
     # records nothing -- user ruling 2026-12-20), and the placement pos
     # is derivable (tail-only seating -- rulings have no list-insertion
-    # mechanics by design); (b) move / detach REORDER SETS -- the
-    # departing parent's NEW full gapless list, fired ONLY for a
+    # mechanics by design); (b) move / detach / DELETE REORDER SETS --
+    # the departing parent's NEW full gapless list, fired ONLY for a
     # reordered departure (the shift gate: a tail departure changes no
-    # remaining positions and writes nothing). Phase 4 (ruled
-    # 2026-12-24): the verb's op token carries the any-shifted
-    # aggregate (`ruling / move / simple|reordered` etc.) -- per-parent
-    # variance lives in the reorder-set PRESENCE. (The reorder sets are
-    # the table's remaining population -- the multi-pass ruling build
-    # retires them per verb, then drops the table.)
+    # remaining positions and writes nothing). The MOVE face is RETIRED
+    # (user ruling 2026-12-26, pass 2 -- the transfer's recording is the
+    # admin row + the verb's mechanics; the gapless renumbering
+    # re-derives on replay); the detach / delete faces remain until the
+    # later passes retire them. (The reorder sets are the table's
+    # remaining population -- the multi-pass ruling build retires them
+    # per verb, then drops the table.)
     """CREATE TABLE IF NOT EXISTS historical_ruling_order (
     history_ordinal INTEGER NOT NULL,
     write_uuid_ordinal INTEGER,

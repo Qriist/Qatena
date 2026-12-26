@@ -1313,13 +1313,12 @@ class StressBijection(unittest.TestCase):
                             f"{label}: a 1:1 move needs exactly one "
                             f"pre-parent, got {srcs}")
                         src = srcs[0]
-                        pre_l = pre_ro.get(src, [])
-                        reordered = pre_l.index(rid) < len(pre_l) - 1
+                        # user ruling 2026-12-26 (pass 2): the move's
+                        # reorder face is RETIRED -- the transfer's
+                        # recording is the admin row; the departed
+                        # parent's gapless renumbering re-derives on
+                        # replay (NO covered twin rows for the move).
                         exp_admin.append((src, oa["to_parent"]))
-                        hid = self._anchor_hid(rows, ov, oa, om)
-                        if reordered and post_ro.get(src):
-                            for pos, rid2 in enumerate(post_ro[src]):
-                                covered.add((hid, src, rid2, pos))
                     elif ov == "ruling" and oa.get("action") == "detach":
                         rid = oa["ruling_id"]
                         popped = sorted(p for (p, d) in pre_ra

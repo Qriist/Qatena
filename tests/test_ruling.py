@@ -47,7 +47,7 @@ rows there now: `ruling / put` rides the wide-snapshot
 `historical_rulings` (ruling_name / state / ruling_body -- the
 open_item precedent) ONLY when the body is involved (a fresh mint
 always; a content change); a parents-only put sets NO family row (its
-face rides the twin placement rows). `ruling / move / simple|reordered`
+face rides the twin placement rows). `ruling / move|reordered`
 + `ruling / detach / simple|reordered` mint ZERO family rows -- the
 transfers log into
 `historical_ruling_admin` + the twin reorder sets. `ruling / delete /
@@ -364,16 +364,16 @@ class RulingMove(QatenaTestCase):
         # stamped (visit 7); the transfer logs ONE admin row (the
         # 2026-12-20 redesign): parent = the moved-from, extra = the
         # moved-to. Phase 4: a SOLE parent's list is the ruling alone
-        # -> tail departure -> the token is `ruling / move / simple`
+        # -> tail departure -> the token is `ruling / move`
         # and the admin row carries no flag (per-parent variance lives
         # in the reorder-set presence)
         self.assertEqual(
             self.sidecar_rev_rows(rid)[-1],
-            ("ruling / move / simple", rid))
+            ("ruling / move", rid))
         self.assertEqual(res["parents"], [c2])
         self.assertEqual(self.ruling_parents(rid), [c2])
         wid = res["write_id"]
-        anchor = _anchor(self, pre, rid, "ruling / move / simple")
+        anchor = _anchor(self, pre, rid, "ruling / move")
         self.assertEqual(
             self.ruling_admin_rows(history_id=anchor),
             [(anchor, wid, c1, c2)])
@@ -864,14 +864,14 @@ class IntentionParent(QatenaTestCase):
         # 2026-12-20 redesign): parent = the moved-from, extra = the
         # moved-to (an intention parent -- the log is
         # parent-space-agnostic). Phase 4: a sole parent's tail
-        # departure gaps nothing -> `ruling / move / simple`, no flag,
+        # departure gaps nothing -> `ruling / move`, no flag,
         # no reorder set
         self.assertEqual(
             self.sidecar_rev_rows(rid)[-1],
-            ("ruling / move / simple", rid))
+            ("ruling / move", rid))
         self.assertEqual(res["parents"], [i1])
         wid = res["write_id"]
-        anchor = _anchor(self, pre, rid, "ruling / move / simple")
+        anchor = _anchor(self, pre, rid, "ruling / move")
         self.assertEqual(
             self.ruling_admin_rows(history_id=anchor),
             [(anchor, wid, c1, i1)])
@@ -1152,7 +1152,13 @@ class RulingOrder(QatenaTestCase):
             "ORDER BY ruling_pos", (c1,))]
         self.assertEqual(pos, [0, 1])
 
-    def test_move_midlist_reorder_set_anchored_by_move_row(self):
+    def test_move_midlist_writes_no_twin_rows(self):
+        # user ruling 2026-12-26 (pass 2): the move's reorder face is
+        # RETIRED -- a mid-list departure writes the admin row + the
+        # BASE token, and ZERO twin rows (the departed parent's
+        # gapless renumbering re-derives on replay by re-firing the
+        # verb). rid sits MID-LIST (pos 1 of 3): its departure shifts
+        # r2 up on the LIVE side, but the recording carries no twin.
         c1, c2, c3 = (self.verb("chain_put", name=n)["chain_id"]
                       for n in ("A", "B", "C"))
         r1 = self.verb("ruling", action="put", name="R1",
@@ -1162,23 +1168,19 @@ class RulingOrder(QatenaTestCase):
         r2 = self.verb("ruling", action="put", name="R3",
                        parents=[c1])["ruling_id"]
         pre = self.max_history_id()
-        # rid sits MID-LIST (pos 1 of 3): its departure shifts r2 up
         res = self.verb("ruling", action="move", ruling_id=rid, to_parent=c2)
-        anchor = _anchor(self, pre, rid, "ruling / move / reordered")
+        anchor = _anchor(self, pre, rid, "ruling / move")
         wid = res["write_id"]
-        # the admin row: parent = moved-from, extra = moved-to. Phase
-        # 4: no flag -- the token carries `reordered` (mid-list
-        # departure), the variance lives in the twin's PRESENCE
+        # the admin row: parent = moved-from, extra = moved-to
         self.assertEqual(
             self.ruling_admin_rows(history_id=anchor),
             [(anchor, wid, c1, c2)])
-        # the twin: the moved-from parent's NEW FULL gapless list
-        # ([r1, r2]); the moved-to parent never reorders; c3 untouched
+        # ZERO twin rows (the reorder face is retired -- mid-list or
+        # tail); the live side still reorders gapless ([r1, r2] under
+        # c1), the moved-to parent tail-appends, c3 untouched
         self.assertEqual(
-            self.ruling_order_snapshot_rows(write_id=wid),
-            [(anchor, wid, c1, r1, 0), (anchor, wid, c1, r2, 1)])
-        self.assertFalse(c3 in {r[2] for r in
-                                self.ruling_order_snapshot_rows(write_id=wid)})
+            self.ruling_order_snapshot_rows(write_id=wid), [])
+        self.assertEqual(self.ruling_slots(c1), [r1, r2])
 
     def test_tail_move_writes_no_twin_rows(self):
         # the shift gate's zero side: a tail departure gaps nothing --
@@ -1203,12 +1205,13 @@ class RulingOrder(QatenaTestCase):
         rid = self.verb("ruling", action="put", name="R",
                         parents=[c1])["ruling_id"]
         self.verb("ruling", action="put", name="R3", parents=[c1])
-        # rid is mid-list -> the move fires a reorder set (non-empty
-        # twin) + an admin row
+        # the move logs an admin row (user ruling 2026-12-26 pass 2:
+        # its reorder face is retired -- the twin carries NO rows for
+        # the move; the admin log is the non-empty sibling log here)
         res = self.verb("ruling", action="move", ruling_id=rid,
                         to_parent=self.verb("chain_put", name="B")["chain_id"])
-        snaps = self.ruling_order_snapshot_rows(write_id=res["write_id"])
-        self.assertTrue(snaps)
+        self.assertEqual(
+            self.ruling_order_snapshot_rows(write_id=res["write_id"]), [])
         self.assertTrue(self.ruling_admin_rows(write_id=res["write_id"]))
         # the write's history rows == the one claimed row (the move)
         self.assertEqual(len(self.history_ref_rows(res["write_id"])), 1)
@@ -1415,16 +1418,16 @@ class SplitRulings(QatenaTestCase):
         self.assertEqual(rows[0],
                          ("chain / split", sid))
         self.assertEqual(rows[1],
-                         ("ruling / move / simple", rid))
+                         ("ruling / move", rid))
         # the redesign (2026-12-20): the split's move disposition logs
         # ONE admin row per moved ruling (parent = the source chain,
         # extra = the new chain), anchored on the DRIVER. Phase 4: the
         # source's list is the ruling alone -> tail departure ->
-        # `ruling / move / simple`, no flag ->
+        # `ruling / move`, no flag ->
         # NO source reorder set; the new chain's landing is a tail
         # append (never a reorder set). ZERO historical_reblades rows
         move_hid = _hids_for_op(self, res["write_id"],
-                                "ruling / move / simple")[0]
+                                "ruling / move")[0]
         self.assertEqual(self.reblade_family_rows(move_hid), [])
         # the slot swap: S empties, S' gains the slot
         self.assertEqual(self.ruling_parents(rid), [nid])
@@ -1521,18 +1524,18 @@ class SplitRulings(QatenaTestCase):
         self.assertEqual(rows[3],
                          ("ruling / put / parent", r_clone))
         self.assertEqual(rows[4],
-                         ("ruling / move / simple", r_move))
+                         ("ruling / move", r_move))
         self.assertEqual(len(rows), 5)
         # the redesign (2026-12-20, revised by user ruling 2026-12-26):
         # the clone's parentage face is ONE admin row on the clone's
         # OWN row; the move logs ONE admin row on the DRIVER (parent =
         # the source, extra = the new chain; r_move sits at the TAIL of
-        # the source's list -> phase 4: `ruling / move / simple`, no
+        # the source's list -> phase 4: `ruling / move`, no
         # flag -> no reorder set). ZERO historical_reblades
         # rows for the disposition
         hids = [r[0] for r in self.sidecar_history_rows()
                 if r[1] == res["write_id"]
-                and r[3] in ("ruling / put / parent", "ruling / move / simple")]
+                and r[3] in ("ruling / put / parent", "ruling / move")]
         driver_hid = [r[0] for r in self.sidecar_history_rows()
                       if r[1] == res["write_id"]
                       and r[3] == "chain / split"][0]
