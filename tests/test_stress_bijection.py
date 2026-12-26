@@ -595,6 +595,24 @@ class StressBijection(unittest.TestCase):
             "WHERE u.uuid = ? ORDER BY t.rowid",
             (wid,))]
 
+    def _split_travel_rows(self, wid):
+        # M4 split-travel recording (user ruling 2026-12-25): the split's
+        # travel list -- ONE row per moved blade, travel_rank 1-based in the
+        # blades[] argument order. Ordinal storage + registry resolution (the
+        # _hbo_rows precedent).
+        return [dict(r) for r in self.hist.execute(
+            "SELECT t.history_ordinal, c.uuid AS new_chain_id, "
+            "b.uuid AS blade_id, t.travel_rank_ordinal AS travel_rank "
+            "FROM historical_split_travel t "
+            "JOIN historical_uuids u "
+            "ON u.uuid_ordinal = t.write_uuid_ordinal "
+            "JOIN historical_uuids c "
+            "ON c.uuid_ordinal = t.new_chain_uuid_ordinal "
+            "JOIN historical_uuids b "
+            "ON b.uuid_ordinal = t.blade_uuid_ordinal "
+            "WHERE u.uuid = ? ORDER BY t.rowid",
+            (wid,))]
+
     def _hro_rows(self, wid):
         # walk-2 op 4: ordinal storage + registry resolution (the
         # _hbo_rows precedent)
@@ -1118,10 +1136,11 @@ class StressBijection(unittest.TestCase):
                     if ov in ("blade_insert", "blade_move", "blade_delete"):
                         op_expect = sim_expect[pos_i]
                     elif ov == "chain_split":
-                        # as-is: the complete post-verb lists of the
-                        # changed, surviving touched chains (write-level)
-                        op_expect = {c: post_o[c] for c in t
-                                     if c in changed_order and post_o.get(c)}
+                        # M4 (user ruling 2026-12-25): the split no longer
+                        # fires the historical_blade_order twin -- its travel
+                        # rides historical_split_travel (validated in the
+                        # split-travel block below). NO twin rows expected.
+                        op_expect = {}
                     elif ov == "chain_merge":
                         # TWIN-EXEMPT (user ruling 2026-12-07): the append
                         # is intrinsic -- the replay unit is the verb
@@ -1150,6 +1169,33 @@ class StressBijection(unittest.TestCase):
                     set(groups), set(expect_tagged),
                     f"{label}: snapshot groups {set(groups)} != "
                     f"{set(expect_tagged)}")
+                # M4 split-travel recording (user ruling 2026-12-25): the
+                # split's travel rides historical_split_travel -- ONE row per
+                # moved blade, travel_rank 1-based in the blades[] argument
+                # order, anchored on the driver row, new_chain = the split's
+                # minted chain. The split fires NO historical_blade_order twin
+                # rows (checked per split below).
+                st_groups = {}
+                for r in self._split_travel_rows(wid):
+                    st_groups.setdefault(r["history_ordinal"], []).append(r)
+                for (ov, t), (_ov, oa, _om) in zip(resolved, ops):
+                    if ov != "chain_split":
+                        continue
+                    moved = oa["blades"]  # the argument order
+                    new_c = [c for c in t if c not in pre_hdr_ids]
+                    self.assertEqual(len(new_c), 1,
+                                     f"{label}: split chain")
+                    nid = new_c[0]
+                    anchor = self._anchor_hid(rows, ov, oa, _om)
+                    got = [(r["new_chain_id"], r["blade_id"], r["travel_rank"])
+                           for r in st_groups.get(anchor, [])]
+                    want = [(nid, b, i + 1) for i, b in enumerate(moved)]
+                    self.assertEqual(
+                        got, want,
+                        f"{label}: split-travel rows {got} != {want}")
+                    self.assertNotIn(
+                        anchor, groups,
+                        f"{label}: split wrote blade-order twin rows")
 
             # -- (c2) the ruling twin log + the admin log -------------
             # the 2026-12-20 recording redesign

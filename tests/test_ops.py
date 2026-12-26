@@ -48,10 +48,10 @@ class Split(QatenaTestCase):
         self.assertEqual([b["blade_id"] for b in self.verb("get", id=sid)["blades"]], [b1])
         # ruled 2026-12-02 (one verb = one history_id): the write's ONLY
         # row is the driver (subject = the source). The header birth and
-        # the travels are disk-only consequences. The historical_blade_
-        # order snapshot is anchored on the driver row: both touched
-        # chains' post-verb slot lists (the source may end EMPTY -> zero
-        # rows for it).
+        # the travels are disk-only consequences. The M4 split-travel
+        # recording (user ruling 2026-12-25) anchors on the driver row:
+        # ONE row per moved blade -- the source's post-state re-derives on
+        # replay, so the split fires NO historical_blade_order rows.
         self.assertEqual(self.sidecar_rev_rows(nid), [])
         rows = self.history_ref_rows(res["write_id"])
         self.assertEqual(
@@ -63,11 +63,14 @@ class Split(QatenaTestCase):
             [(r[4], r[3]) for r in wrows],
             [(sid, "chain / split")])
         anchor = rows[0][0]  # the driver row
+        # M4 split-travel (user ruling 2026-12-25): ONE row per moved
+        # blade, travel_rank 1-based in the blades[] order [b3, b2]; the
+        # source keeps b1 (its post-state re-derives on replay -- no twin).
         self.assertEqual(
-            self.order_snapshot_rows(history_id=anchor),
-            [(anchor, res["write_id"], sid, b1, 0),
-             (anchor, res["write_id"], nid, b3, 0),
-             (anchor, res["write_id"], nid, b2, 1)])
+            self.split_travel_rows(history_id=anchor),
+            [(anchor, res["write_id"], nid, b3, 1),
+             (anchor, res["write_id"], nid, b2, 2)])
+        self.assertEqual(self.order_snapshot_rows(history_id=anchor), [])
 
     def test_split_sections_option_upserted(self):
         sid = self.verb("chain_put", name="Source")["chain_id"]

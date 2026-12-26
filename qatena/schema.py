@@ -662,9 +662,10 @@ JOIN historical_uuids s ON s.uuid_ordinal = h.subject_uuid_ordinal""",
     # position changed. Tail appends, tail deletes, and tail landings
     # change no order and write ZERO rows here (the earlier complete-
     # post-list-per-verb reading fanned quadratically: a 37-blade
-    # append-only chain occupied 703 rows). chain_split is untouched
-    # (it snapshots [src, new] on its driver anchor -- the ONLY record
-    # of which blades traveled). chain_merge is TWIN-EXEMPT (user ruling
+    # append-only chain occupied 703 rows). chain_split NO LONGER fires
+    # this twin (M4 recording, user ruling 2026-12-25 -- its travel rides
+    # historical_split_travel, ONE row per moved blade). chain_merge is
+    # TWIN-EXEMPT (user ruling
     # 2026-12-07): the append is intrinsic behavior -- the replay unit is
     # the verb itself, a full automatic append deterministic from the
     # recorded into/fold parameters, so merge writes NO rows here
@@ -685,6 +686,39 @@ SELECT f.history_ordinal, w.uuid AS write_id, c.uuid AS chain_id,
 FROM historical_blade_order f
 JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal
 JOIN historical_uuids c ON c.uuid_ordinal = f.chain_uuid_ordinal
+JOIN historical_uuids b ON b.uuid_ordinal = f.blade_uuid_ordinal""",
+    # the split-travel family (M4 recording, user-ruled 2026-12-25): ONE row
+    # per MOVED blade of a chain_split -- the travel list is the ONLY
+    # non-derivable datum of a split. The source's post-state re-derives on
+    # replay (re-fire the verb); the moved blades' new-chain order IS the
+    # blades[] argument order, captured here as travel_rank. This REPLACES
+    # the as-is twin firing for chain_split (a split no longer writes
+    # historical_blade_order); the new-chain uuid rides
+    # new_chain_uuid_ordinal (the datum the historical_chain_merges note
+    # flags as twin-dependent -- now carried here). travel_rank is 1-BASED
+    # (the blade's rank within the travel -- the write_rank_ordinal
+    # precedent); the live blade_pos is 0-based (travel_rank - 1). Same log
+    # philosophy as the twins: no PK / index / constraint ceremony, rows mint
+    # NO history_refs (the anchor is a pointer, not a claim), tagged with the
+    # driver ANCHOR history_ordinal + the request's write_uuid_ordinal.
+    """CREATE TABLE IF NOT EXISTS historical_split_travel (
+    history_ordinal INTEGER NOT NULL,
+    write_uuid_ordinal INTEGER,
+    new_chain_uuid_ordinal INTEGER,
+    blade_uuid_ordinal INTEGER,
+    travel_rank_ordinal INTEGER NOT NULL
+)""",
+    # the denormalized CHECK/REVIEW surface (view convention): the registry
+    # references render as uuid strings under the EXISTING external keys (the
+    # x_id ruling). travel_rank_ordinal renders as travel_rank -- a dense
+    # rank, not a registry reference, so it denormalizes to nothing (just the
+    # value under the conceptual name; the user-ruled view moniker).
+"""CREATE VIEW IF NOT EXISTS vHistorical_split_travel AS
+SELECT f.history_ordinal, w.uuid AS write_id, c.uuid AS new_chain_id,
+       b.uuid AS blade_id, f.travel_rank_ordinal AS travel_rank
+FROM historical_split_travel f
+JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal
+JOIN historical_uuids c ON c.uuid_ordinal = f.new_chain_uuid_ordinal
 JOIN historical_uuids b ON b.uuid_ordinal = f.blade_uuid_ordinal""",
     # The ruling-order twin of the blade-order log (the fourth ordering
     # axis, ruled 2026-12-03): strictly append-only, every row tagged
@@ -1248,9 +1282,10 @@ JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal""",
     # ONLY history row); the controlled-fanning alternative (extra
     # historical_blade_order rows for the appended positions) was
     # rejected: a bunch of extra rows/columns when there is only one
-    # actual target. Split stays twin-dependent (the as-is firing is
-    # unconditional -- blades[] is required -- so its new-chain uuid
-    # rides the twin; noted, not changed).
+    # actual target. Split is NO LONGER twin-dependent (M4 recording,
+    # user ruling 2026-12-25): its new-chain uuid rides
+    # historical_split_travel.new_chain_uuid_ordinal -- the twin-dependency
+    # noted here is resolved by the M4 family.
     """CREATE TABLE IF NOT EXISTS historical_chain_merges (
     history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
     write_uuid_ordinal INTEGER NOT NULL,

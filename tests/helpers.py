@@ -230,6 +230,40 @@ class QatenaTestCase(unittest.TestCase):
         return [tuple(r) for r in
                 self.conn.execute(sql, args).fetchall()]
 
+    def split_travel_rows(self, history_id=None, write_id=None,
+                          new_chain_id=None):
+        """The sidecar's historical_split_travel rows as
+        (history_ordinal, write_id, new_chain_id, blade_id, travel_rank) in
+        rowid (insertion) order -- the M4 split-travel recording (user
+        ruling 2026-12-25): ONE row per MOVED blade, travel_rank 1-based in
+        the blades[] argument order. The split's travel list -- its only
+        non-derivable datum (the source's post-state re-derives on replay).
+        Empty when attach_sidecar was never called."""
+        if getattr(self, "_sidecar", None) is None:
+            return []
+        sql = ("SELECT t.history_ordinal, u.uuid, c.uuid AS new_chain_id, "
+               "b.uuid AS blade_id, t.travel_rank_ordinal "
+               "FROM hist.historical_split_travel t "
+               "JOIN hist.historical_uuids u "
+               "ON u.uuid_ordinal = t.write_uuid_ordinal "
+               "JOIN hist.historical_uuids c "
+               "ON c.uuid_ordinal = t.new_chain_uuid_ordinal "
+               "JOIN hist.historical_uuids b "
+               "ON b.uuid_ordinal = t.blade_uuid_ordinal WHERE 1=1")
+        args = []
+        if history_id is not None:
+            sql += " AND t.history_ordinal=?"
+            args.append(history_id)
+        if write_id is not None:
+            sql += " AND u.uuid=?"
+            args.append(write_id)
+        if new_chain_id is not None:
+            sql += " AND c.uuid=?"
+            args.append(new_chain_id)
+        sql += " ORDER BY t.rowid"
+        return [tuple(r) for r in
+                self.conn.execute(sql, args).fetchall()]
+
     def ruling_order_snapshot_rows(self, history_id=None, write_id=None,
                                    parent_id=None):
         """The sidecar's historical_ruling_order rows as

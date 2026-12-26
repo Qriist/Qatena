@@ -158,6 +158,39 @@ class Base(unittest.TestCase):
         finally:
             conn.close()
 
+    def split_travel_rows(self, key, history_id=None, write_id=None,
+                          new_chain_id=None):
+        """The sidecar's historical_split_travel rows as
+        (history_ordinal, write_id, new_chain_id, blade_id, travel_rank) in
+        rowid order -- the M4 split-travel recording (user ruling
+        2026-12-25): ONE row per MOVED blade, travel_rank 1-based in the
+        blades[] argument order (the split's only non-derivable datum)."""
+        conn = db.connect(self.sidecar_path(key))
+        try:
+            sql = ("SELECT t.history_ordinal, u.uuid, c.uuid AS new_chain_id, "
+                   "b.uuid AS blade_id, t.travel_rank_ordinal "
+                   "FROM historical_split_travel t "
+                   "JOIN historical_uuids u "
+                   "ON u.uuid_ordinal = t.write_uuid_ordinal "
+                   "JOIN historical_uuids c "
+                   "ON c.uuid_ordinal = t.new_chain_uuid_ordinal "
+                   "JOIN historical_uuids b "
+                   "ON b.uuid_ordinal = t.blade_uuid_ordinal WHERE 1=1")
+            args = []
+            if history_id is not None:
+                sql += " AND t.history_ordinal=?"
+                args.append(history_id)
+            if write_id is not None:
+                sql += " AND u.uuid=?"
+                args.append(write_id)
+            if new_chain_id is not None:
+                sql += " AND c.uuid=?"
+                args.append(new_chain_id)
+            return [tuple(r) for r in
+                    conn.execute(sql + " ORDER BY t.rowid", args)]
+        finally:
+            conn.close()
+
     # -- P4: routed writes ----------------------------------------------------
     def w(self, key, verb, **args):
         """Drive one routed write; assert success; return the payload."""
@@ -1025,16 +1058,18 @@ class ChainMinting(Base):
             [(r[0], r[4]) for r in self.rows_for(key, b1)
              if r[4].startswith("blade / move")],
             [])
-        # the snapshot: anchored on the DRIVER row, both touched chains'
-        # complete post-verb slot lists (the source lost b1, the new
-        # chain holds it)
+        # the M4 split-travel recording (user ruling 2026-12-25): anchored
+        # on the DRIVER row, ONE row per MOVED blade (b1 traveled to the
+        # new chain; travel_rank 1-based in the blades[] argument order).
+        # The source's post-state re-derives on replay -- the split fires
+        # NO historical_blade_order rows (the as-is twin is retired for it).
         # the driver is identified by its OP token
         driver = [r for r in self.rows_for(key, cid)
                   if r[4] == "chain / split"][0]
         self.assertEqual(
-            self.order_snapshots(key, history_id=driver[1]),
-            [(driver[1], res["write_id"], cid, b2, 0),
-             (driver[1], res["write_id"], nid, b1, 0)])
+            self.split_travel_rows(key, history_id=driver[1]),
+            [(driver[1], res["write_id"], nid, b1, 1)])
+        self.assertEqual(self.order_snapshots(key, history_id=driver[1]), [])
         # the family payload (user ruling 2026-12-07): the new chain's
         # name rides historical_chains on the DRIVER's
         # history_ordinal (the double anchor's write_id included) -- a

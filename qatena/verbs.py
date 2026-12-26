@@ -328,6 +328,7 @@ class _Tx:
         self._current = {"start": len(self.revisions),
                          "anchor": len(self.revisions),
                          "snapshots": [],
+                         "split_travel": [],
                          "ruling_snapshots": [],
                          "ruling_admin": [],
                          "ruling_placements": []}
@@ -354,6 +355,17 @@ class _Tx:
                 "WHERE o.chain_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) "
                 "ORDER BY o.blade_pos", (cid,))]
             self._current["snapshots"].append((cid, ids))
+
+    def record_split_travel(self, new_chain_id, moved_ids):
+        """M4 split-travel recording (user ruling 2026-12-25): buffer ONE row
+        per MOVED blade of a chain_split -- the travel list (the blades[]
+        argument order) is the split's ONLY non-derivable datum; the source's
+        post-state re-derives on replay by re-firing the verb. REPLACES the
+        as-is twin firing for the split (the split no longer snapshots
+        historical_blade_order -- see _h_chain_split). Landed by _mint_events
+        under the block's ANCHOR (the driver row); travel_rank is assigned
+        1-based in the buffered (argument) order at landing time."""
+        self._current["split_travel"].append((new_chain_id, list(moved_ids)))
 
     def snapshot_ruling_order(self, conn, parent_ids):
         """The ruling-order twin of snapshot_order (the fourth ordering
@@ -656,10 +668,13 @@ def _mint_events(conn, write_id, tx, rank_offset=0):
     # order-shifting move). Tail appends / tail deletes / tail
     # landings change no order and register nothing ("a write that
     # changes no order writes nothing" -- Option B honored as written).
-    # chain_split keeps its as-is firing (its twin is the ONLY record of
-    # which blades traveled); chain_merge is EXEMPT (user ruling
-    # 2026-12-07: the append is intrinsic -- the replay unit is the verb,
-    # a full automatic append deterministic from into/fold).
+    # chain_split NO LONGER fires this twin (M4 recording, user ruling
+    # 2026-12-25): its travel rides historical_split_travel (ONE row per
+    # moved blade -- the travel list is the split's only non-derivable
+    # datum); the as-is post-state snapshot is retired for the split.
+    # chain_merge is EXEMPT (user ruling 2026-12-07: the append is
+    # intrinsic -- the replay unit is the verb, a full automatic append
+    # deterministic from into/fold).
     for block in tx.blocks:
         if block["anchor"] >= len(tx.revisions):
             continue
@@ -674,6 +689,21 @@ def _mint_events(conn, write_id, tx, rank_offset=0):
                     # ordinals (the historical_uuids registry)
                     (anchor, hist_ord, _history_uuid_ordinal(conn, cid),
                      _history_uuid_ordinal(conn, bid), pos))
+        # historical_split_travel (M4 split recording, user ruling
+        # 2026-12-25): ONE row per MOVED blade, anchored on the split's
+        # DRIVER row (the block anchor), travel_rank 1-based in the blades[]
+        # argument order. Same double-anchor tagging + append-only log
+        # philosophy as the twins; rows mint NO history_refs mirror (the
+        # anchor is a pointer, not a claim). The source chain contributes
+        # NOTHING here -- its post-state re-derives on replay.
+        for cid, ids in block["split_travel"]:
+            for pos, bid in enumerate(ids):
+                conn.execute(
+                    "INSERT INTO hist.historical_split_travel "
+                    "(history_ordinal, write_uuid_ordinal, new_chain_uuid_ordinal, blade_uuid_ordinal, travel_rank_ordinal) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    (anchor, hist_ord, _history_uuid_ordinal(conn, cid),
+                     _history_uuid_ordinal(conn, bid), pos + 1))
         # historical_ruling_order (the fourth ordering axis, ruled
         # 2026-12-03): the same parity invariants verbatim -- the
         # complete post-verb slot lists of the touched parents, every row
@@ -1412,10 +1442,11 @@ def _h_chain_split(conn, args, tx):
     # IDENTITY-ONLY (the Phase-3 condensation dropped the value slots;
     # the new chain's uuid is re-derived on replay -- the verb is
     # deterministic from its recorded parameters). This row is the
-    # historical_blade_order anchor AND carries the new chain's name as
-    # its family payload (historical_chains, on this row's
-    # history_ordinal -- user ruling 2026-12-07: a standard header, no
-    # specialized table).
+    # historical_split_travel anchor (M4 recording, user ruling
+    # 2026-12-25 -- the split's travel rows pin to this driver) AND
+    # carries the new chain's name as its family payload
+    # (historical_chains, on this row's history_ordinal -- user ruling
+    # 2026-12-07: a standard header, no specialized table).
     tx.set_anchor()
     idx = len(tx.revisions)
     _rev(tx, sid, op=_op_token("chain_split", None, ""))
@@ -1501,9 +1532,12 @@ def _h_chain_split(conn, args, tx):
                                    _main_uuid_ordinal)
     _rebuild_order(conn, sid, [b["blade_id"] for b in by_id.values() if b["blade_id"] not in moved_set])
     _rebuild_order(conn, nid, moved)
-    # the post-verb slot lists of both touched chains (the source may end
-    # EMPTY -> zero rows for it; the new chain is never empty: >=1 blade)
-    tx.snapshot_order(conn, [sid, nid])
+    # M4 split-travel recording (user ruling 2026-12-25): ONE row per moved
+    # blade -- the travel list is the split's ONLY non-derivable datum. This
+    # REPLACES the as-is twin firing (tx.snapshot_order([sid, nid])): the
+    # source's post-state re-derives on replay (re-fire the verb), and the
+    # new chain's order IS the blades[] argument order (travel_rank 1-based).
+    tx.record_split_travel(nid, moved)
     # the ruling-order recording (2026-12-20 redesign): the source's
     # reorder set rides the SAME driver anchor, ONLY when a moved ruling
     # left mid-list (a tail departure changes no remaining positions --
