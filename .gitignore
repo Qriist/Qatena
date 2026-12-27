@@ -7,6 +7,10 @@ import_reference/
 # Scratch space for local experiments and throwaway files
 scratch/
 
+# Permutator matrix workspace (external repo junction -> F:\Projects\Qatena-matrix;
+# kept out of the main repo so pip's git-clone install never downloads it)
+matrix/
+
 # Python
 __pycache__/
 *.pyc
