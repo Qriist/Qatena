@@ -352,7 +352,7 @@ surface reads `vRulings` / `vHistorical_rulings` (the pass-0 convention; `ruling
   writes nothing here.
 - `historical_vambrace_ops` — the family table (Phase 2 visit 1).
 - `historical_open_items` — the family table (Phase 2 visit 2: the open_item put's wide
-  snapshot, the write_id double anchor; pass 1, user rulings 2026-12-19: the state slot
+  snapshot, the write_id double anchor RETIRED -- the write anchor rides the anchor history row, user ruling 2026-12-27; pass 1, user rulings 2026-12-19: the state slot
   is `open_item_state_ordinal`, FK onto the sidecar's own seeded register
   `historical_open_item_states`; pass 5, user rulings 2026-12-19: the nine content
   columns EXCEPT state are `*_ordinal` -- they ride `historical_freeform` as verb-aware
@@ -629,7 +629,7 @@ Clone (the split disposition) = a put (an admin row for the new chain's gain); t
 
 The twin `historical_ruling_order` is RETIRED AND DROPPED (user ruling 2026-12-26, pass 5): it carried TWO styles and both faces retired — the put PLACEMENT face rides `historical_ruling_admin` (pass 1), and the move/detach/delete reorder faces are RETIRED (passes 2-4 — the gapless renumbering re-derives on replay by re-firing the verb). `historical_ruling_admin` IS the complete parentage record; `ruling / delete` mints NO admin row.
 
-`historical_ruling_admin`: the anchor is NOT unique (detach fans out), write_uuid_ordinal double anchor, NO FKs (the history-car rule), append-only; the view `vHistorical_ruling_admin` renders the denormalized names.
+`historical_ruling_admin`: the anchor is NOT unique (detach fans out), NO FKs (the history-car rule), append-only; the request's write anchor rides the anchor history row (the table's own `write_uuid_ordinal` column DROPPED -- user ruling 2026-12-27); the view `vHistorical_ruling_admin` renders the denormalized names.
 
 The API surface is UNCHANGED (a historical-recording change, not an API change).
 
@@ -754,7 +754,7 @@ The armory verb `vambrace` (multi-vambrace routing, above) hosts **12 actions**:
 ## Concretization (spec pass, 2026-11-27)
 
 - **`write_id`** — a UUIDv7 minted once per MCP-level request (a `batch` = one request); every event of the request shares it, with a 1-based `write_rank_ordinal` ordinal (renamed from `write_ordinal`, walk 2 op 1).
-  - STORAGE (walk 2, user rulings 2026-12-19): the write uuid is registered per db and stored as `write_uuid_ordinal` — WITH FKs onto each db's own registry in `history` / `history_refs` (main `uuids` / sidecar `historical_uuids`), but NO FK on the family/twin tables' anchors (the history-car rule); the readers render the uuid string back.
+  - STORAGE (walk 2, user rulings 2026-12-19): the write uuid is registered per db and stored as `write_uuid_ordinal` — WITH FKs onto each db's own registry in `history` / `history_refs` (main `uuids` / sidecar `historical_uuids`); the family/log tables carry NO copy at all -- every family row is recorded in the same request as its anchor history row, so the write uuid is derivable off it (the column DROPPED from the family tables, user ruling 2026-12-27); the readers render the uuid string back.
   - (`history_ordinal`, the dense per-event integer, is the global emission order — the `history` PK, mirrored 1:1 in `history_refs`.)
   - Every sidecar table anchoring on a history row — the two order twins, the ten family tables, and `genesis` — carries that anchor as its `history_ordinal` column (user directive 2026-12-18, Stage 1b naming pass: columns that directly correspond share the exact name); the tool surface's response KEYS (`history_id` / `write_index` / `write_id` / `uuid`) are unchanged (SPEC §3.17, "Response keys vs storage columns").
 - **Timestamps** — stored as Unix epoch **nanoseconds** (`INTEGER`); the tool surface renders and accepts ISO-8601 UTC. Precision outranks human readability of the raw value.
@@ -764,7 +764,7 @@ The armory verb `vambrace` (multi-vambrace routing, above) hosts **12 actions**:
 
 ## Open items
 
-- `history` mechanism — settled, built: the history layer is SPEC §3.17 (per-vambrace sidecar `<key>.history.db`: the `history` event timeline — one row per row-modifying event, three-id model — + the `genesis` birth frames + the `historical_vambrace_ops` family table (Phase 2 visit 1: the spun-out vambrace ops) + the `historical_open_items` family table (Phase 2 visit 2: the open_item put's wide snapshot, the write_id double anchor); the main db keeps the 1:1 `history_refs` event mirror).
+- `history` mechanism — settled, built: the history layer is SPEC §3.17 (per-vambrace sidecar `<key>.history.db`: the `history` event timeline — one row per row-modifying event, three-id model — + the `genesis` birth frames + the `historical_vambrace_ops` family table (Phase 2 visit 1: the spun-out vambrace ops) + the `historical_open_items` family table (Phase 2 visit 2: the open_item put's wide snapshot; the write_id double anchor retired -- the write anchor rides the anchor history row, user ruling 2026-12-27); the main db keeps the 1:1 `history_refs` event mirror).
   - The one-verb mint law (primary + ride-alongs only) is the row shape.
   - The companion read-surface keys (`count` / `emit_path` / `emit_format`) on the six Reads-group verbs are the section after it.
 - UUID storage → `BLOB(16)` — DEFERRED (ruled 2026-12-02): stays TEXT until the features get properly fixed up; not a scheduled finalizing step.

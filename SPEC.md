@@ -1514,7 +1514,6 @@ JOIN historical_uuids s ON s.uuid_ordinal = h.subject_uuid_ordinal;
 -- one row; the J1 true no-op writes nothing at all).
 CREATE TABLE IF NOT EXISTS historical_blade_moves (
   history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
-  write_uuid_ordinal INTEGER NOT NULL,
   dst_chain_uuid_ordinal INTEGER NOT NULL,
   move_at_index INTEGER NOT NULL
 );
@@ -1523,7 +1522,7 @@ SELECT f.history_ordinal, w.uuid AS write_id, s.uuid AS blade_id,
        c.uuid AS dst_chain_id, f.move_at_index
 FROM historical_blade_moves f
 JOIN history h ON h.history_ordinal = f.history_ordinal
-JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal
+JOIN historical_uuids w ON w.uuid_ordinal = h.write_uuid_ordinal
 JOIN historical_uuids s ON s.uuid_ordinal = h.subject_uuid_ordinal
 JOIN historical_uuids c ON c.uuid_ordinal = f.dst_chain_uuid_ordinal;
 -- The ruling-order twin (historical_ruling_order, the fourth ordering axis,
@@ -1571,11 +1570,10 @@ CREATE TABLE IF NOT EXISTS historical_vambrace_ops (
 -- rides as an integer, "soon" as text. id / created / updated excluded
 -- (the anchor row carries the uuid and created; updated is a
 -- machine-timestamp sidekick, never an independent claim).
--- history_ordinal = the claiming row's history_ordinal, 1:1; write_uuid_ordinal = the
--- request's write uuid as a regular column (the double anchor, ruled 2026-12-05 - the
--- pair catches a whole payload; walk 2 op 4, user rulings 2026-12-19:
--- write_id TEXT(36) -> write_uuid_ordinal INTEGER, NO FK -- the history-car
--- rule). open_item / delete mints ZERO rows
+-- history_ordinal = the claiming row's history_ordinal, 1:1. The request's write
+-- uuid is NOT a column here: every family row is recorded in the same request as
+-- its anchor history row, so the write uuid is derivable off it (the
+-- write_uuid_ordinal column DROPPED -- user ruling 2026-12-27). open_item / delete mints ZERO rows
 -- here (replay walks the main history as the source of truth; the
 -- delete's single STAMPED row is the record - the delete token joins
 -- the family's stamping lifecycle, ruled 2026-12-05). No history rows
@@ -1594,7 +1592,6 @@ INSERT INTO historical_open_item_states (open_item_state_ordinal, open_item_stat
 
 CREATE TABLE IF NOT EXISTS historical_open_items (
   history_ordinal INTEGER PRIMARY KEY,
-  write_uuid_ordinal INTEGER,
   open_item_name_ordinal      INTEGER,
   open_item_state_ordinal INTEGER REFERENCES historical_open_item_states(open_item_state_ordinal),
   open_item_body_ordinal      INTEGER,
@@ -1631,7 +1628,8 @@ LEFT JOIN historical_freeform f_nx ON f_nx.freeform_ordinal = f.freeform_next_or
 LEFT JOIN historical_freeform f_la ON f_la.freeform_ordinal = f.freeform_last_ordinal
 LEFT JOIN historical_freeform f_du ON f_du.freeform_ordinal = f.freeform_due_ordinal
 LEFT JOIN historical_freeform f_pr ON f_pr.freeform_ordinal = f.freeform_priority_ordinal
-JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal;
+JOIN history h ON h.history_ordinal = f.history_ordinal
+JOIN historical_uuids w ON w.uuid_ordinal = h.write_uuid_ordinal;
 
 -- the intention-entity family table (Phase 2 visit 3, ruled 2026-12-06;
 -- put + delete first): the COMPLETE POST-PUT image of the
@@ -1650,9 +1648,9 @@ JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal;
 -- here (the visit-2 precedent - replay re-fires delete by uuid off the
 -- anchor; the forensic name no longer rides the row); rename / detach
 -- join at their own visits. history_ordinal = the claiming row's history_ordinal, 1:1
--- (REFERENCES per the ruling-#5 anchor mechanic); write_uuid_ordinal = the
--- request's write uuid as a regular column (the double anchor; walk 2
--- op 4 -- NO FK, the history-car rule). No history
+-- (REFERENCES per the ruling-#5 anchor mechanic). The request's write uuid is NOT a
+-- column here -- derivable off the anchor history row (the write_uuid_ordinal
+-- column DROPPED -- user ruling 2026-12-27). No history
 -- rows and no history_refs mirror -- the anchor is a pointer, not a
 -- claim; the table sits outside the full-bijection subject set.
 -- Content normalization (walk 1, pass 3; user rulings 2026-12-19):
@@ -1668,7 +1666,6 @@ JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal;
 -- other value).
 CREATE TABLE IF NOT EXISTS historical_intentions (
   history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
-  write_uuid_ordinal INTEGER NOT NULL,
   intention_name_ordinal INTEGER NOT NULL,
   no_autolink INTEGER NOT NULL DEFAULT 0
 );
@@ -1685,7 +1682,8 @@ SELECT f.history_ordinal, w.uuid AS write_id,
   fr.freeform_value AS intention_name, f.no_autolink
 FROM historical_intentions f
 LEFT JOIN historical_freeform fr ON fr.freeform_ordinal = f.intention_name_ordinal
-JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal;
+JOIN history h ON h.history_ordinal = f.history_ordinal
+JOIN historical_uuids w ON w.uuid_ordinal = h.write_uuid_ordinal;
 -- the membership-event family table (Phase 2 visit 3, ruled 2026-12-06;
 -- the detach visit + the attach op): the chain endpoint of every
 -- `intention / detach` AND `intention / attach` history row - the
@@ -1696,14 +1694,13 @@ JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal;
 -- map-ADD row mints its `intention / attach` ride-along UNDER THE
 -- INTENTION (the hook, ruled + BUILT 2026-12-06; an already-mapped
 -- membership mints nothing -- the no-op check). history_ordinal = the claiming row's history_ordinal,
--- 1:1 (REFERENCES per the ruling-#5 anchor mechanic); write_uuid_ordinal = the
--- request's write uuid as a regular column (the double anchor; walk 2
--- op 4 -- NO FK, the history-car rule). No history
+-- 1:1 (REFERENCES per the ruling-#5 anchor mechanic). The request's write uuid is
+-- NOT a column here -- derivable off the anchor history row (the
+-- write_uuid_ordinal column DROPPED -- user ruling 2026-12-27). No history
 -- rows and no history_refs mirror -- the anchor is a pointer, not a
 -- claim; the table sits outside the full-bijection subject set.
 CREATE TABLE IF NOT EXISTS historical_chain_intention_map (
   history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
-  write_uuid_ordinal INTEGER NOT NULL,
   chain_uuid_ordinal INTEGER NOT NULL
 );
 -- the intention-move family table (Phase 2 visit-3 extension, ruled
@@ -1718,7 +1715,6 @@ CREATE TABLE IF NOT EXISTS historical_chain_intention_map (
 -- table sits outside the full-bijection subject set.
 CREATE TABLE IF NOT EXISTS historical_intention_moves (
   history_ordinal      INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
-  write_uuid_ordinal INTEGER NOT NULL,
   chain_uuid_ordinal        INTEGER NOT NULL,
   to_intention_uuid_ordinal INTEGER NOT NULL
 );
@@ -1742,9 +1738,9 @@ CREATE TABLE IF NOT EXISTS historical_intention_moves (
 -- ZERO rows here (the visit-2 precedent #5: the forensic row carries the
 -- stamp -- op + uuid only; the name no longer rides the row; replay
 -- re-fires the delete by uuid). history_ordinal = the claiming row's history_ordinal, 1:1
--- (REFERENCES per the ruling-#5 anchor mechanic); write_uuid_ordinal = the
--- request's write uuid as a regular column (the double anchor; walk 2
--- op 4 -- NO FK, the history-car rule). No history
+-- (REFERENCES per the ruling-#5 anchor mechanic). The request's write uuid is NOT a
+-- column here -- derivable off the anchor history row (the write_uuid_ordinal
+-- column DROPPED -- user ruling 2026-12-27). No history
 -- rows and no history_refs mirror -- the anchor is a pointer, not a
 -- claim; the table sits outside the full-bijection subject set.
 -- Content normalization (walk 1, pass 4; user rulings 2026-12-19):
@@ -1760,7 +1756,6 @@ CREATE TABLE IF NOT EXISTS historical_intention_moves (
 -- intention family by the carrier work).
 CREATE TABLE IF NOT EXISTS historical_chains (
   history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
-  write_uuid_ordinal INTEGER NOT NULL,
   chain_name_ordinal INTEGER NOT NULL
 );
 
@@ -1775,7 +1770,8 @@ SELECT f.history_ordinal, w.uuid AS write_id,
   fr.freeform_value AS chain_name
 FROM historical_chains f
 LEFT JOIN historical_freeform fr ON fr.freeform_ordinal = f.chain_name_ordinal
-JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal;
+JOIN history h ON h.history_ordinal = f.history_ordinal
+JOIN historical_uuids w ON w.uuid_ordinal = h.write_uuid_ordinal;
 -- the blade value-address family table (Phase 2 blade-family visit, ruled
 -- 2026-12-07): mirrors the live `blades` row -- a VALUE ADDRESS
 -- table "just like in the live db" (membership and the text value are
@@ -1815,7 +1811,6 @@ JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal;
 -- the ruling's substance stands, its storage changed).
 CREATE TABLE IF NOT EXISTS historical_blades (
   history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
-  write_uuid_ordinal INTEGER NOT NULL,
   chain_uuid_ordinal INTEGER NOT NULL,
   blade_uuid_ordinal INTEGER NOT NULL,
   blade_body_ordinal INTEGER NOT NULL
@@ -1833,7 +1828,8 @@ SELECT f.history_ordinal, w.uuid AS write_id, c.uuid AS chain_id, g.uuid AS blad
   fr.freeform_value AS blade_body
 FROM historical_blades f
 LEFT JOIN historical_freeform fr ON fr.freeform_ordinal = f.blade_body_ordinal
-JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal
+JOIN history h ON h.history_ordinal = f.history_ordinal
+JOIN historical_uuids w ON w.uuid_ordinal = h.write_uuid_ordinal
 JOIN historical_uuids c ON c.uuid_ordinal = f.chain_uuid_ordinal
 JOIN historical_uuids g ON g.uuid_ordinal = f.blade_uuid_ordinal;
 
@@ -1942,7 +1938,6 @@ CREATE TABLE IF NOT EXISTS historical_uuids (
 -- history-car rule -- verb-aware ordinals).
 CREATE TABLE IF NOT EXISTS historical_reblades (
   history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
-  write_uuid_ordinal INTEGER NOT NULL,
   reblade_kind_ordinal INTEGER NOT NULL REFERENCES historical_reblade_kinds(reblade_kind_ordinal),
   dst_uuid_ordinal INTEGER NOT NULL,
                                              -- walk 2 pass F: the non-subject endpoint's
@@ -1978,7 +1973,8 @@ FROM historical_reblades f
 JOIN historical_reblade_kinds k ON k.reblade_kind_ordinal = f.reblade_kind_ordinal
 LEFT JOIN historical_freeform fr ON fr.freeform_ordinal = f.note_ordinal
 LEFT JOIN historical_uuids u ON u.uuid_ordinal = f.note_ordinal
-JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal
+JOIN history h ON h.history_ordinal = f.history_ordinal
+JOIN historical_uuids w ON w.uuid_ordinal = h.write_uuid_ordinal
 JOIN historical_uuids dd ON dd.uuid_ordinal = f.dst_uuid_ordinal;
 
 -- Phase 2 visit 7 (the ruling family, ruled 2026-12-18): the WIDE
@@ -2019,7 +2015,6 @@ INSERT OR IGNORE INTO historical_ruling_states (ruling_state) VALUES ('active'),
 
 CREATE TABLE IF NOT EXISTS historical_rulings (
   history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
-  write_uuid_ordinal INTEGER NOT NULL,
   ruling_name_ordinal INTEGER NOT NULL,
   ruling_state_ordinal INTEGER NOT NULL REFERENCES historical_ruling_states(ruling_state_ordinal),
   ruling_body_ordinal INTEGER
@@ -2037,7 +2032,8 @@ FROM historical_rulings f
 JOIN historical_ruling_states k ON k.ruling_state_ordinal = f.ruling_state_ordinal
 LEFT JOIN historical_freeform f_n ON f_n.freeform_ordinal = f.ruling_name_ordinal
 LEFT JOIN historical_freeform f_b ON f_b.freeform_ordinal = f.ruling_body_ordinal
-JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal;
+JOIN history h ON h.history_ordinal = f.history_ordinal
+JOIN historical_uuids w ON w.uuid_ordinal = h.write_uuid_ordinal;
 
 -- The ruling-family ADMIN log (ruling recording redesign, settled + BUILT
 -- 2026-12-20 -- scratch/RULING_RECORDING_SPEC.md, the authoritative spec):
@@ -2063,9 +2059,6 @@ JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal;
 -- rows under this design (the F5-UNIFIED borrowing is retired).
 CREATE TABLE IF NOT EXISTS historical_ruling_admin (
   history_ordinal INTEGER NOT NULL,       -- the anchor; NOT unique (detach fans out)
-  write_uuid_ordinal INTEGER,             -- the request's write uuid ordinal (the
-                                          -- double-anchor precedent; NO FK -- the
-                                          -- history-car rule)
   parent_uuid_ordinal INTEGER,            -- the DEPARTING parent (moved-from /
                                           -- detaching; NO FK)
   extra_uuid_ordinal INTEGER,             -- move: the moved-to parent; detach:
@@ -2079,7 +2072,8 @@ CREATE VIEW IF NOT EXISTS vHistorical_ruling_admin AS
 SELECT f.history_ordinal, w.uuid AS write_id, p.uuid AS parent_id,
        e.uuid AS extra_id
 FROM historical_ruling_admin f
-JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal
+JOIN history h ON h.history_ordinal = f.history_ordinal
+JOIN historical_uuids w ON w.uuid_ordinal = h.write_uuid_ordinal
 JOIN historical_uuids p ON p.uuid_ordinal = f.parent_uuid_ordinal
 LEFT JOIN historical_uuids e ON e.uuid_ordinal = f.extra_uuid_ordinal;
 
@@ -2102,7 +2096,6 @@ LEFT JOIN historical_uuids e ON e.uuid_ordinal = f.extra_uuid_ordinal;
 -- subject set.
 CREATE TABLE IF NOT EXISTS historical_chain_merges (
   history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
-  write_uuid_ordinal INTEGER NOT NULL,
   into_uuid_ordinal INTEGER NOT NULL
 );
 ```
@@ -2144,7 +2137,7 @@ denormalizes all nine back); the state slot rides `open_item_state_ordinal`
 (FK onto the sidecar's own seeded register `historical_open_item_states`)
 since normalization pass 1, user rulings 2026-12-19; the double anchor: the
 claiming row's `history_ordinal` (the family table's own `history_ordinal`
-PK) + the request's `write_uuid_ordinal` as a regular column — walk 2 op 4); `open_item / delete` mints NO family
+PK) + the request's `write_uuid_ordinal` as a regular column — walk 2 op 4 -- the write-side column DROPPED, user ruling 2026-12-27, derivable off the anchor's history row); `open_item / delete` mints NO family
 row (replay walks the main `history` as the source of truth), and its
 single row carries the family stamp (ruled 2026-12-05: a family's
 delete token joins the stamping lifecycle - `--->[PHASE 2]` during the
@@ -2480,7 +2473,7 @@ condensation):
   NO clear-tracking), the state slot on its seeded register since pass 1 --
   the view `vHistorical_open_items` denormalizes back (the double anchor:
   the claiming row's `history_ordinal` (the family table's own `history_ordinal` PK) + the request's `write_uuid_ordinal`
-  as a regular column — walk 2 op 4).
+  as a regular column — walk 2 op 4 -- the write-side column DROPPED, user ruling 2026-12-27, derivable off the anchor's history row).
   **`open_item` `delete`** — one
   row, STAMPED like the put's (ruled 2026-12-05: a family's delete
   token joins the stamping lifecycle - the value slots carry the stamp,
@@ -2656,14 +2649,16 @@ index = tail -- the verb resolves it pre-branch). The blade rides the
 anchor row's subject (the family subject principle); the source chain
 re-derives from the live data at replay. Columns: `history_ordinal`
 (PK + FK onto the history row -- the 1:1 table is self-describing, the
-`historical_blade_inserts` precedent), `write_uuid_ordinal`,
+`historical_blade_inserts` precedent),
 `dst_chain_uuid_ordinal` (sidecar-space registry ordinal),
 `move_at_index`. The BASE token `blade / move` never varies its footprint
 (every move writes exactly one row; the J1 true no-op writes nothing at
 all). Rows mint NO `history_refs` mirror. The view
 `vHistorical_blade_moves` renders `dst_chain_id` + the anchor's subject
-(the blade) as uuid strings + the index as-is. Direct lookup:
-`SELECT … FROM historical_blade_moves WHERE write_uuid_ordinal = W`.
+(the blade) as uuid strings + the index as-is. Direct lookup: `SELECT … FROM historical_blade_moves f JOIN history h ON
+ h.history_ordinal = f.history_ordinal WHERE h.write_uuid_ordinal = W` (the request's
+ write anchor rides the anchor history row -- the table's own `write_uuid_ordinal`
+ column DROPPED, user ruling 2026-12-27).
 Replay: re-fire the verb with the recorded dst + index -- both gaps
 re-derive (the source's close-ranks are mechanical).
 
@@ -2674,7 +2669,7 @@ re-derive (the source's close-ranks are mechanical).
 non-derivable datum: the source's post-state re-derives on replay by re-firing
 the verb, and the new chain's order IS the argument order. It records ONE row
 per MOVED blade — `history_ordinal` (anchored on the split's DRIVER row),
-`write_uuid_ordinal`, `new_chain_uuid_ordinal` (the minted chain — the datum the
+`new_chain_uuid_ordinal` (the minted chain — the datum the
 old twin-dependency note flagged, now carried here), `blade_uuid_ordinal`, and
 `travel_rank_ordinal` (1-BASED, the blade's rank within the travel — the
 `write_rank_ordinal` precedent; the live `blade_pos` is 0-based, travel_rank -
@@ -2683,7 +2678,9 @@ mint NO `history_refs` (the anchor is a pointer, not a claim), append-only. The
 view `vHistorical_split_travel` renders `travel_rank_ordinal` AS `travel_rank`
 (a dense rank, not a registry reference — it denormalizes to nothing). Direct
 lookup: `SELECT … FROM historical_split_travel WHERE new_chain_uuid_ordinal = C
-AND write_uuid_ordinal = W ORDER BY travel_rank_ordinal`.
+ORDER BY travel_rank_ordinal` (the request's write anchor rides the
+ anchor history row -- the table's own `write_uuid_ordinal` column DROPPED,
+ user ruling 2026-12-27).
 
 **`historical_blade_inserts` — the mid-chain-insert argument family (user ruling
 2026-12-26).** A mid-chain `blade_insert` is the ONE order-changing blade verb
@@ -2692,7 +2689,7 @@ non-derivable datum (the shift cascade and the post-state re-derive on replay
 by re-firing the verb against the replayed pre-state). It records ONE row per
 `blade / insert / reordered` event — `history_ordinal` (PK + FK onto the
 history row: the 1:1 table is self-describing, the `historical_blades`
-precedent), `write_uuid_ordinal`, and `insert_at_index` (the argument VERBATIM
+precedent), and `insert_at_index` (the argument VERBATIM
 as passed — 0-based, pre-state position, the verb parameter's own name). The
 chain/blade endpoints are NOT repeated: they JOIN off the `historical_blades`
 family row at the same `history_ordinal` (the family subject principle — the
@@ -2701,8 +2698,10 @@ writes NOTHING here. Rows mint NO `history_refs` (the anchor is a pointer, not
 a claim). The view `vHistorical_blade_inserts` renders the family row's
 endpoints as uuid strings (`chain_id` / `blade_id`) + `insert_at_index` as-is
 (an argument value, not a registry reference — it denormalizes to nothing).
-Direct lookup: `SELECT … FROM historical_blade_inserts WHERE
-write_uuid_ordinal = W`. Replay: re-fire the verb with the recorded index —
+Direct lookup: `SELECT … FROM historical_blade_inserts f JOIN history h ON
+ f.history_ordinal = h.history_ordinal WHERE h.write_uuid_ordinal = W` (the request's
+ write anchor rides the anchor history row -- the table's own `write_uuid_ordinal`
+ column DROPPED, user ruling 2026-12-27). Replay: re-fire the verb with the recorded index —
 the cascade re-derives identically (replay doesn't happen in a vacuum).
 
 **`historical_ruling_order` — RETIRED AND DROPPED (user ruling 2026-12-26,
