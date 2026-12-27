@@ -689,13 +689,15 @@ JOIN historical_uuids s ON s.uuid_ordinal = h.subject_uuid_ordinal""",
     # the denormalized CHECK/REVIEW surface (view convention): the
     # registry references render as uuid strings under the EXISTING
     # external keys (the x_id ruling); the blade side JOINs off the
-    # anchor history row's subject. source_uuid (user ruling
-    # 2026-12-27): EVERY family view renders the anchor history
-    # row's SUBJECT as source_uuid, right after write_id -- resolved
+    # anchor history row's subject. subject_uuid (user ruling
+    # 2026-12-27, renamed from source_uuid the same day to align
+    # with vHistory's rendering): EVERY family view renders the
+    # anchor history row's SUBJECT as subject_uuid, right after
+    # write_id -- resolved
     # via the history row's subject_uuid_ordinal (the family-subject
     # principle made visible on the review surface).
 """CREATE VIEW IF NOT EXISTS vHistorical_blade_moves AS
-SELECT f.history_ordinal, w.uuid AS write_id, s.uuid AS source_uuid,
+SELECT f.history_ordinal, w.uuid AS write_id, s.uuid AS subject_uuid,
        s.uuid AS blade_id, c.uuid AS dst_chain_id, f.move_at_index
 FROM historical_blade_moves f
 JOIN history h ON h.history_ordinal = f.history_ordinal
@@ -729,7 +731,7 @@ JOIN historical_uuids c ON c.uuid_ordinal = f.dst_chain_uuid_ordinal""",
     # rank, not a registry reference, so it denormalizes to nothing (just the
     # value under the conceptual name; the user-ruled view moniker).
 """CREATE VIEW IF NOT EXISTS vHistorical_split_travel AS
-SELECT f.history_ordinal, w.uuid AS write_id, s.uuid AS source_uuid,
+SELECT f.history_ordinal, w.uuid AS write_id, s.uuid AS subject_uuid,
        c.uuid AS new_chain_id, b.uuid AS blade_id,
        f.travel_rank_ordinal AS travel_rank
 FROM historical_split_travel f
@@ -763,7 +765,7 @@ JOIN historical_uuids b ON b.uuid_ordinal = f.blade_uuid_ordinal""",
     # integer (an argument value, not a registry reference -- it
     # denormalizes to nothing).
 """CREATE VIEW IF NOT EXISTS vHistorical_blade_inserts AS
-SELECT f.history_ordinal, w.uuid AS write_id, s.uuid AS source_uuid,
+SELECT f.history_ordinal, w.uuid AS write_id, s.uuid AS subject_uuid,
        c.uuid AS chain_id, b.uuid AS blade_id, f.insert_at_index
 FROM historical_blade_inserts f
 JOIN history h ON h.history_ordinal = f.history_ordinal
@@ -820,7 +822,7 @@ JOIN historical_uuids b ON b.uuid_ordinal = hb.blade_uuid_ordinal""",
     # external keys (parent_id / extra_id / write_id); extra is a LEFT
     # join (a detach's extra is NULL).
     """CREATE VIEW IF NOT EXISTS vHistorical_ruling_admin AS
-SELECT f.history_ordinal, w.uuid AS write_id, s.uuid AS source_uuid,
+SELECT f.history_ordinal, w.uuid AS write_id, s.uuid AS subject_uuid,
        p.uuid AS parent_id, e.uuid AS extra_id
 FROM historical_ruling_admin f
 JOIN history h ON h.history_ordinal = f.history_ordinal
@@ -909,7 +911,7 @@ LEFT JOIN historical_uuids e ON e.uuid_ordinal = f.extra_uuid_ordinal""",
     # NO stripping aliases (the register's disambiguated column name
     # is exposed as-is).
     """CREATE VIEW IF NOT EXISTS vHistorical_open_items AS
-SELECT f.history_ordinal, w.uuid AS write_id, s.uuid AS source_uuid,
+SELECT f.history_ordinal, w.uuid AS write_id, s.uuid AS subject_uuid,
        f_n.freeform_value AS open_item_name,
        k.open_item_state, f_b.freeform_value AS open_item_body,
        f_cu.freeform_value AS freeform_current, f_pe.freeform_value AS freeform_pending,
@@ -971,7 +973,7 @@ JOIN historical_uuids s ON s.uuid_ordinal = h.subject_uuid_ordinal""",
     # pre-normalization name (intention_name) -- the vHistorical_blades
     # precedent; no_autolink renders as-is.
     """CREATE VIEW IF NOT EXISTS vHistorical_intentions AS
-SELECT f.history_ordinal, w.uuid AS write_id, s.uuid AS source_uuid,
+SELECT f.history_ordinal, w.uuid AS write_id, s.uuid AS subject_uuid,
   fr.freeform_value AS intention_name, f.no_autolink
 FROM historical_intentions f
 LEFT JOIN historical_freeform fr ON fr.freeform_ordinal = f.intention_name_ordinal
@@ -998,7 +1000,7 @@ JOIN historical_uuids s ON s.uuid_ordinal = h.subject_uuid_ordinal""",
     # registry references render as uuid strings under the EXISTING
     # external keys (the x_id ruling).
 """CREATE VIEW IF NOT EXISTS vHistorical_chain_intention_map AS
-SELECT f.history_ordinal, w.uuid AS write_id, s.uuid AS source_uuid,
+SELECT f.history_ordinal, w.uuid AS write_id, s.uuid AS subject_uuid,
        c.uuid AS chain_id
 FROM historical_chain_intention_map f
 JOIN history h ON h.history_ordinal = f.history_ordinal
@@ -1024,7 +1026,7 @@ JOIN historical_uuids c ON c.uuid_ordinal = f.chain_uuid_ordinal""",
     # registry references render as uuid strings under the EXISTING
     # external keys (the x_id ruling).
 """CREATE VIEW IF NOT EXISTS vHistorical_intention_moves AS
-SELECT f.history_ordinal, w.uuid AS write_id, s.uuid AS source_uuid,
+SELECT f.history_ordinal, w.uuid AS write_id, s.uuid AS subject_uuid,
        c.uuid AS chain_id, t.uuid AS to_intention_id
 FROM historical_intention_moves f
 JOIN history h ON h.history_ordinal = f.history_ordinal
@@ -1068,7 +1070,7 @@ JOIN historical_uuids t ON t.uuid_ordinal = f.to_intention_uuid_ordinal""",
     # pre-normalization name (chain_name) -- the vHistorical_intentions
     # precedent; no stripping aliases.
     """CREATE VIEW IF NOT EXISTS vHistorical_chains AS
-SELECT f.history_ordinal, w.uuid AS write_id, s.uuid AS source_uuid,
+SELECT f.history_ordinal, w.uuid AS write_id, s.uuid AS subject_uuid,
   fr.freeform_value AS chain_name
 FROM historical_chains f
 LEFT JOIN historical_freeform fr ON fr.freeform_ordinal = f.chain_name_ordinal
@@ -1130,7 +1132,7 @@ JOIN historical_uuids s ON s.uuid_ordinal = h.subject_uuid_ordinal""",
     # the rendering column keeps the pre-normalization name (blade_body)
     # -- the vHistorical_reblades precedent.
     """CREATE VIEW IF NOT EXISTS vHistorical_blades AS
-SELECT f.history_ordinal, w.uuid AS write_id, s.uuid AS source_uuid,
+SELECT f.history_ordinal, w.uuid AS write_id, s.uuid AS subject_uuid,
        c.uuid AS chain_id, g.uuid AS blade_id,
        fr.freeform_value AS blade_body
 FROM historical_blades f
@@ -1255,7 +1257,7 @@ ON historical_freeform (typeof(freeform_value), freeform_value)""",
     # row renders the freeform text from historical_freeform. A
     # CLEARED note (note_ordinal = 0) misses both joins -> NULL.
     """CREATE VIEW IF NOT EXISTS vHistorical_reblades AS
-SELECT f.history_ordinal, w.uuid AS write_id, s.uuid AS source_uuid,
+SELECT f.history_ordinal, w.uuid AS write_id, s.uuid AS subject_uuid,
        k.reblade_kind, dd.uuid AS dst_uuid,
   CASE WHEN k.reblade_kind = 'ruled-at' AND f.note_ordinal IS NOT NULL
        THEN u.uuid ELSE fr.freeform_value END AS note
@@ -1317,7 +1319,7 @@ JOIN historical_uuids s ON s.uuid_ordinal = h.subject_uuid_ordinal""",
     # NO stripping aliases (the register's disambiguated column name is
     # exposed as-is).
     """CREATE VIEW IF NOT EXISTS vHistorical_rulings AS
-SELECT f.history_ordinal, w.uuid AS write_id, s.uuid AS source_uuid,
+SELECT f.history_ordinal, w.uuid AS write_id, s.uuid AS subject_uuid,
        f_n.freeform_value AS ruling_name, k.ruling_state,
        f_b.freeform_value AS ruling_body
 FROM historical_rulings f
@@ -1353,7 +1355,7 @@ JOIN historical_uuids s ON s.uuid_ordinal = h.subject_uuid_ordinal""",
     # registry references render as uuid strings under the EXISTING
     # external keys (the x_id ruling).
 """CREATE VIEW IF NOT EXISTS vHistorical_chain_merges AS
-SELECT f.history_ordinal, w.uuid AS write_id, s.uuid AS source_uuid,
+SELECT f.history_ordinal, w.uuid AS write_id, s.uuid AS subject_uuid,
        i.uuid AS into_uuid
 FROM historical_chain_merges f
 JOIN history h ON h.history_ordinal = f.history_ordinal
