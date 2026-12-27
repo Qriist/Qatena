@@ -115,7 +115,7 @@ TOOLS = [
                             "name"
                         ]
                     },
-                    "description": "Rulings created/updated by NAME, riding this write: each named entry makes the host a live parent of that ruling (a disk-only `ruled-at` edge + ruling_order slot when absent); a fresh entry additionally mints one `ruling / put` ride-along row following the host's primary row (array order); an existing entry's state/body change claims one history row; absent = no ruling change. The response carries the upserted rulings (uuid + name)."
+                    "description": "Rulings created/updated by NAME, riding this write: each named entry makes the host a live parent of that ruling (a disk-only `ruled-at` edge + ruling_order slot when absent); a fresh entry additionally mints one `ruling / put` ride-along row following the host's primary row (array order); an existing entry's state/body change -- or a FRESH host edge (a parent-gain; the uniform-shape fix, user ruling 2026-12-27) -- claims one history row; absent = no ruling change. The response carries the upserted rulings (uuid + name)."
                 }
             },
             "minProperties": 1,
@@ -309,7 +309,7 @@ TOOLS = [
                             "name"
                         ]
                     },
-                    "description": "Rulings created/updated by NAME, riding this write: each named entry makes the host a live parent of that ruling (a disk-only `ruled-at` edge + ruling_order slot when absent); a fresh entry additionally mints one `ruling / put` ride-along row following the host's primary row (array order); an existing entry's state/body change claims one history row; absent = no ruling change. The response carries the upserted rulings (uuid + name)."
+                    "description": "Rulings created/updated by NAME, riding this write: each named entry makes the host a live parent of that ruling (a disk-only `ruled-at` edge + ruling_order slot when absent); a fresh entry additionally mints one `ruling / put` ride-along row following the host's primary row (array order); an existing entry's state/body change -- or a FRESH host edge (a parent-gain; the uniform-shape fix, user ruling 2026-12-27) -- claims one history row; absent = no ruling change. The response carries the upserted rulings (uuid + name)."
                 }
             },
             "required": [
@@ -980,7 +980,7 @@ TOOLS = [
                             "name"
                         ]
                     },
-                    "description": "Rulings created/updated by NAME, riding this write: each named entry makes the host a live parent of that ruling (a disk-only `ruled-at` edge + ruling_order slot when absent); a fresh entry additionally mints one `ruling / put` ride-along row following the host's primary row (array order); an existing entry's state/body change claims one history row; absent = no ruling change. The response carries the upserted rulings (uuid + name)."
+                    "description": "Rulings created/updated by NAME, riding this write: each named entry makes the host a live parent of that ruling (a disk-only `ruled-at` edge + ruling_order slot when absent); a fresh entry additionally mints one `ruling / put` ride-along row following the host's primary row (array order); an existing entry's state/body change -- or a FRESH host edge (a parent-gain; the uniform-shape fix, user ruling 2026-12-27) -- claims one history row; absent = no ruling change. The response carries the upserted rulings (uuid + name)."
                 }
             },
             "required": [

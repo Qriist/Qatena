@@ -655,10 +655,12 @@ class StressBijection(unittest.TestCase):
         own row: a ruling put/move/delete is its own row, a detach is
         its SINGLE row (the redesign moved the per-parent fan-out into
         the admin rows -- the rescue's preemptive put row leads it and
-        anchors nothing), a split's dispositions anchor on the driver,
-        a host-side `rulings` array's parentage rows ride the entry's
-        own row (or the block anchor for an unchanged entry's fresh
-        edge; user ruling 2026-12-26)."""
+        anchors nothing), a split's dispositions anchor on their OWN
+        rows (clone + move -- user ruling 2026-12-26), a host-side
+        `rulings` array's parentage rows ride the entry's own row
+        (uniform-shape fix, user ruling 2026-12-27: EVERY fresh-edge
+        entry claims its own row -- the block-anchor fallback is
+        gone)."""
         if ov == "ruling":
             action = oa.get("action")
             for r in rows:  # emission order: the first of the op's own
@@ -1222,10 +1224,11 @@ class StressBijection(unittest.TestCase):
             # reorders) until the multi-pass ruling build retires them
             # per verb. historical_ruling_admin logs the parentage
             # TRANSFERS (move = 1 row; detach = 1 row per popped parent;
-            # the split's move dispositions anchor on the driver) + the
-            # parentage PLACEMENTS (put gains: standalone / rescue /
-            # clone; host-side ride-along placements ride the entry's
-            # own row or the block anchor). All are sibling append-only
+            # the split's move dispositions anchor on the MOVE'S OWN row
+            # -- user ruling 2026-12-26) + the parentage PLACEMENTS
+            # (put gains: standalone / rescue / clone; host-side
+            # ride-along placements ride the entry's own row --
+            # uniform-shape fix, user ruling 2026-12-27). All are sibling append-only
             # logs OUTSIDE the bijection subject set (no history rows,
             # no history_refs mirror -- the order-twin parity).
             hra = self._hra_rows(wid)

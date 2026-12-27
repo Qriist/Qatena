@@ -919,7 +919,7 @@ following the primary row (§3.17, §3.22) — the host→ruling edge + the host
           },
           "required": ["name"]
         },
-        "description": "Rulings created/updated by NAME, riding this write: each named entry makes the host a live parent of that ruling (a disk-only `ruled-at` edge + ruling_order slot when absent); a fresh entry additionally mints one `ruling / put` ride-along row following the host's primary row (array order); an existing entry's state/body change claims one history row; absent = no ruling change. The response carries the upserted rulings (uuid + name)."
+        "description": "Rulings created/updated by NAME, riding this write: each named entry makes the host a live parent of that ruling (a disk-only `ruled-at` edge + ruling_order slot when absent); a fresh entry additionally mints one `ruling / put` ride-along row following the host's primary row (array order); an existing entry's state/body change -- or a FRESH host edge (a parent-gain; the uniform-shape fix, user ruling 2026-12-27) -- claims one history row; absent = no ruling change. The response carries the upserted rulings (uuid + name)."
       }
     },
     "minProperties": 1,
@@ -1048,7 +1048,7 @@ An optional `rulings` array rides the insert as on `chain_put` (§3.1, §3.22).
           },
           "required": ["name"]
         },
-        "description": "Rulings created/updated by NAME, riding this write: each named entry makes the host a live parent of that ruling (a disk-only `ruled-at` edge + ruling_order slot when absent); a fresh entry additionally mints one `ruling / put` ride-along row following the host's primary row (array order); an existing entry's state/body change claims one history row; absent = no ruling change. The response carries the upserted rulings (uuid + name)."
+        "description": "Rulings created/updated by NAME, riding this write: each named entry makes the host a live parent of that ruling (a disk-only `ruled-at` edge + ruling_order slot when absent); a fresh entry additionally mints one `ruling / put` ride-along row following the host's primary row (array order); an existing entry's state/body change -- or a FRESH host edge (a parent-gain; the uniform-shape fix, user ruling 2026-12-27) -- claims one history row; absent = no ruling change. The response carries the upserted rulings (uuid + name)."
       }
     },
     "required": ["vambrace", "chain", "text"]
@@ -2588,8 +2588,10 @@ condensation):
   on replay by re-firing the delete — the reorder set is RETIRED).
   The host-side `rulings` array on `chain_put` / `blade_insert` / `open_item` put
   rides as `ruling / put` ride-alongs FOLLOWING the host's primary row (array
-  order); a FRESH entry's parentage face is ONE admin row (the gained
-  parent = the host, extra NULL). UNCLAIMED: the `ruled-at` parent edges (disk-only — replay
+  order); a FRESH edge's parentage face is ONE admin row (the gained
+  parent = the host, extra NULL) -- the uniform-shape fix (user ruling
+  2026-12-27) gives the unchanged entry + fresh-edge case its OWN row
+  (`ruling / put / parent`); the block-anchor fallback is gone. UNCLAIMED: the `ruled-at` parent edges (disk-only — replay
   re-fires the ruling verb), the cascade-killed ruling deaths (the three delete
   verbs), and the `chain_merge`'s ruling relink (tail-append — twin-exempt).
   The split's dispositions ride their own verbs: clone = `ruling / put` (an
@@ -3307,7 +3309,7 @@ and a `delete` claims its one forensic row — and the post-commit autoexport ch
           },
           "required": ["name"]
         },
-        "description": "Rulings created/updated by NAME, riding this write: each named entry makes the host a live parent of that ruling (a disk-only `ruled-at` edge + ruling_order slot when absent); a fresh entry additionally mints one `ruling / put` ride-along row following the host's primary row (array order); an existing entry's state/body change claims one history row; absent = no ruling change. The response carries the upserted rulings (uuid + name)."
+        "description": "Rulings created/updated by NAME, riding this write: each named entry makes the host a live parent of that ruling (a disk-only `ruled-at` edge + ruling_order slot when absent); a fresh entry additionally mints one `ruling / put` ride-along row following the host's primary row (array order); an existing entry's state/body change -- or a FRESH host edge (a parent-gain; the uniform-shape fix, user ruling 2026-12-27) -- claims one history row; absent = no ruling change. The response carries the upserted rulings (uuid + name)."
       }
     },
     "required": ["vambrace", "action"]
@@ -3670,9 +3672,14 @@ gated intention never joins the trigger set by dying.
 take an optional `rulings` array: entries upserted by name, each fresh entry =
 one `ruling / put` ride-along row FOLLOWING the host's primary row (array order)
 + a disk-only host→ruling edge + a host `ruling_order` slot; an existing entry's
-`state` / `body` change claims one history row — a FRESH entry's twin face is
-ONE placement row for the host (the ruling's slot under it), anchored on the
-entry's own row (redesign 2026-12-20). (The symmetry: rulings are created
+`state` / `body` change claims one history row, AND a FRESH host edge (a
+parent-gain) claims one too -- the unchanged entry + fresh-edge case claims
+`ruling / put / parent`, mirroring the standalone parent-gain (the
+uniform-shape fix, user ruling 2026-12-27); only an entry with NEITHER change
+is a deduped no-op. A fresh edge's parentage face is ONE admin row (the gained
+parent = the host, extra NULL), anchored on the entry's own row -- every
+fresh-edge entry claims one now (the twin's placement face retired in its
+favor; the block-anchor fallback gone, user ruling 2026-12-27). (The symmetry: rulings are created
 by name, host side; the `ruling` put's `parents` are parent ENTITIES, by UUID.)
 
 ```json

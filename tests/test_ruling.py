@@ -1532,9 +1532,12 @@ class HostSideRulings(QatenaTestCase):
     """_3 §4.2: the `rulings` array on chain_put / blade_insert /
     open_item put; entries upserted by NAME; each fresh entry = one
     ruling / put ride-along FOLLOWING the host's primary (array order);
-    an existing entry's change claims its O1 row; an unchanged entry is
-    a deduped no-op; the response 'rulings' key is present only when the
-    param is supplied."""
+    an existing entry claims its row on EITHER face changing (a
+    state/body change, or a FRESH host edge -- the unchanged entry +
+    fresh-edge case claims `ruling / put / parent`, the uniform-shape
+    fix user ruling 2026-12-27); only an entry with NEITHER change is
+    a deduped no-op; the response 'rulings' key is present only when
+    the param is supplied."""
 
     def setUp(self):
         super().setUp()
@@ -1641,6 +1644,37 @@ class HostSideRulings(QatenaTestCase):
         self.assertEqual(self.log_count(), before)
         self.assertEqual(res2["rulings"][0]["ruling_id"], rid)
         self.assertEqual(self.ruling_slots(cid), [rid])  # no duplicate slot
+
+    def test_host_rulings_unchanged_entry_fresh_edge_claims_parent(self):
+        # the uniform-shape fix (user ruling 2026-12-27): an existing
+        # entry with NO content change but a FRESH host edge is a
+        # parent-gain in its own right -- it claims its OWN
+        # `ruling / put / parent` row (mirroring the standalone
+        # parent-gain) + the admin row anchored on it; the old
+        # zero-history-row block-anchor shape is gone
+        res1 = self.verb("chain_put", name="Host1",
+                         rulings=[{"name": "Rule A"}])
+        cid1, rid = res1["chain_id"], res1["rulings"][0]["ruling_id"]
+        res2 = self.verb("chain_put", name="Host2",
+                         rulings=[{"name": "Rule A"}])
+        cid2 = res2["chain_id"]
+        self.assertNotEqual(cid1, cid2)
+        # the claimed rows: the host's primary FIRST, then the
+        # parent-gain ride-along (array order)
+        self.assertEqual(_rows_for_wid(self, res2["write_id"]), [
+            ("chain / put", cid2),
+            ("ruling / put / parent", rid)])
+        # the admin row: the gained parent (Host2) + extra NULL,
+        # anchored on the entry's OWN row
+        phid = _hids_for_op(self, res2["write_id"],
+                            "ruling / put / parent")[0]
+        self.assertEqual(self.ruling_admin_rows(history_id=phid),
+                         [(phid, res2["write_id"], cid2, None)])
+        # the edge + slot on disk
+        self.assertEqual(
+            self.pkeys(src_uuid=cid2, kind="ruled-at"),
+            {(cid2, rid, "ruled-at")})
+        self.assertEqual(self.ruling_slots(cid2), [rid])
 
     def test_host_rulings_existing_state_change_claims_o1(self):
         res1 = self.verb("chain_put", name="Host",

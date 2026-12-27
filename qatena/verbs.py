@@ -4495,15 +4495,18 @@ def _host_rulings(conn, tx, host_id, entries):
     `ruling / put / full` ride-along row (identity-only: op + subject; the
     content rides the family row) FOLLOWING the host's primary row
     (array order) + a disk-only host -> ruling
-    ruled-at edge + a host ruling_order slot. An EXISTING entry's
-    state/body change claims its one history row (the _intention_entries
-    precedent); an unchanged entry is a deduped idempotent upsert (zero
-    rows). The recording redesign (2026-12-20), revised by user ruling
-    2026-12-26: a FRESH entry's parentage face is ONE admin row (the
-    gained parent = the host, extra NULL) anchored on the entry's own
-    ride-along row (an unchanged entry's fresh edge anchors on the
-    block anchor -- the host's primary row); the host's full-list
-    snapshot is retired. Returns the upserted rulings (uuid + name)."""
+    ruled-at edge + a host ruling_order slot. An EXISTING entry claims
+    its history row on EITHER face changing (the _intention_entries
+    precedent; the uniform-shape fix, user ruling 2026-12-27): a
+    state/body change (content), a FRESH host edge (parentage -- the
+    unchanged entry + fresh-edge case claims `ruling / put / parent`,
+    mirroring the standalone parent-gain), or both; only an entry with
+    NEITHER change is the deduped idempotent upsert (zero rows). The
+    parentage face of a fresh edge is ONE admin row (the gained parent
+    = the host, extra NULL) anchored on the entry's OWN row (every
+    fresh-edge entry claims one now -- the block-anchor fallback is
+    gone); the host's full-list snapshot is retired. Returns the
+    upserted rulings (uuid + name)."""
     if not isinstance(entries, list):
         raise VerbError("validation_failed", "rulings must be an array")
     out = []
@@ -4549,35 +4552,43 @@ def _host_rulings(conn, tx, host_id, entries):
                     changed.append(("ruling_state_ordinal", ru_state_ord))
             if body is not None and row["ruling_body"] != body:
                 changed.append(("ruling_body", body))
-            if changed:
-                cols = ", ".join(c + " = ?" for c, _ in changed)
-                conn.execute(
-                    f"UPDATE rulings SET {cols}, updated = ? "
-                    "WHERE ruling_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)",
-                    [v for _, v in changed] + [tx.now, rid])
-                # the modified row claims its ONE history row
-                # (identity-only: op + subject -- the payload rides
-                # the family row). The SHAPE (op-token shape rule):
-                # the host edge below is FRESH (a parent-gain) when it
-                # does not pre-exist -> content + parentage -> FULL;
-                # the edge pre-exists -> content only -> BODY.
-                edge_pre_exists = conn.execute(
-                    "SELECT 1 FROM reblades WHERE src_uuid_ordinal = ? "
-                    "AND dst_uuid_ordinal = ? AND reblade_kind_ordinal = ?",
-                    (_main_uuid_ordinal(conn, host_id),
-                     _main_uuid_ordinal(conn, rid),
-                     _kind_ordinal(conn, RULED_AT))).fetchone() is not None
+            # the host edge's freshness -- determined REGARDLESS of
+            # content change: a parent-gain is a change in its own
+            # right (the uniform-shape fix, user ruling 2026-12-27:
+            # the unchanged-entry + fresh-edge case claims its OWN
+            # `ruling / put / parent` row, mirroring the standalone
+            # parent-gain -- the zero-history-row block-anchor shape
+            # is gone)
+            edge_pre_exists = conn.execute(
+                "SELECT 1 FROM reblades WHERE src_uuid_ordinal = ? "
+                "AND dst_uuid_ordinal = ? AND reblade_kind_ordinal = ?",
+                (_main_uuid_ordinal(conn, host_id),
+                 _main_uuid_ordinal(conn, rid),
+                 _kind_ordinal(conn, RULED_AT))).fetchone() is not None
+            if changed or not edge_pre_exists:
+                if changed:
+                    cols = ", ".join(c + " = ?" for c, _ in changed)
+                    conn.execute(
+                        f"UPDATE rulings SET {cols}, updated = ? "
+                        "WHERE ruling_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)",
+                        [v for _, v in changed] + [tx.now, rid])
+                # the claimed row's token (op-token shape rule):
+                # content + parent-gain -> FULL; content only ->
+                # BODY; parent-gain only -> PARENT. The family row
+                # rides a CONTENT claim only (a parent-gain claims
+                # no content snapshot).
+                variant = ("full" if not edge_pre_exists else "body") if changed else "parent"
                 entry_idx = len(tx.revisions)
-                tx.revisions.append(
-                    (_ruling_put_token("body" if edge_pre_exists else "full"),
-                     rid))
-                tx.families[entry_idx] = _ruling_family_row(conn, conn.execute(
-                    "SELECT * FROM rulings WHERE ruling_uuid_ordinal = "
-                    "(SELECT uuid_ordinal FROM uuids WHERE uuid = ?)",
-                    (rid,)).fetchone())
+                tx.revisions.append((_ruling_put_token(variant), rid))
+                if changed:
+                    tx.families[entry_idx] = _ruling_family_row(conn, conn.execute(
+                        "SELECT * FROM rulings WHERE ruling_uuid_ordinal = "
+                        "(SELECT uuid_ordinal FROM uuids WHERE uuid = ?)",
+                        (rid,)).fetchone())
         # the host edge + slot: disk-only; a FRESH edge's gained-parent
-        # row rides the ADMIN log (the entry's own row when it has one,
-        # else the block anchor -- user ruling 2026-12-26)
+        # row rides the ADMIN log anchored on the entry's OWN row
+        # (every fresh-edge entry claims one now -- user ruling
+        # 2026-12-27)
         if _ruled_at_edge(conn, host_id, rid, tx.now):
             _rebuild_ruling_order(
                 conn, host_id, _parent_list(conn, host_id) + [rid])
