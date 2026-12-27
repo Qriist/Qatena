@@ -682,7 +682,6 @@ JOIN historical_uuids s ON s.uuid_ordinal = h.subject_uuid_ordinal""",
     # nothing at all).
     """CREATE TABLE IF NOT EXISTS historical_blade_moves (
     history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
-    write_uuid_ordinal INTEGER NOT NULL,
     dst_chain_uuid_ordinal INTEGER NOT NULL,
     move_at_index INTEGER NOT NULL
 )""",
@@ -701,7 +700,7 @@ SELECT f.history_ordinal, w.uuid AS write_id, s.uuid AS subject_uuid,
        s.uuid AS blade_id, c.uuid AS dst_chain_id, f.move_at_index
 FROM historical_blade_moves f
 JOIN history h ON h.history_ordinal = f.history_ordinal
-JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal
+JOIN historical_uuids w ON w.uuid_ordinal = h.write_uuid_ordinal
 JOIN historical_uuids s ON s.uuid_ordinal = h.subject_uuid_ordinal
 JOIN historical_uuids c ON c.uuid_ordinal = f.dst_chain_uuid_ordinal""",
     # the split-travel family (M4 recording, user-ruled 2026-12-25): ONE row
@@ -717,10 +716,10 @@ JOIN historical_uuids c ON c.uuid_ordinal = f.dst_chain_uuid_ordinal""",
     # precedent); the live blade_pos is 0-based (travel_rank - 1). Same log
     # philosophy as the twins: no PK / index / constraint ceremony, rows mint
     # NO history_refs (the anchor is a pointer, not a claim), tagged with the
-    # driver ANCHOR history_ordinal + the request's write_uuid_ordinal.
+    # driver ANCHOR history_ordinal (write_id derives off the anchor history
+    # row -- the write_uuid_ordinal column dropped, user ruling 2026-12-27).
     """CREATE TABLE IF NOT EXISTS historical_split_travel (
     history_ordinal INTEGER NOT NULL,
-    write_uuid_ordinal INTEGER,
     new_chain_uuid_ordinal INTEGER,
     blade_uuid_ordinal INTEGER,
     travel_rank_ordinal INTEGER NOT NULL
@@ -737,7 +736,7 @@ SELECT f.history_ordinal, w.uuid AS write_id, s.uuid AS subject_uuid,
 FROM historical_split_travel f
 JOIN history h ON h.history_ordinal = f.history_ordinal
 JOIN historical_uuids s ON s.uuid_ordinal = h.subject_uuid_ordinal
-JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal
+JOIN historical_uuids w ON w.uuid_ordinal = h.write_uuid_ordinal
 JOIN historical_uuids c ON c.uuid_ordinal = f.new_chain_uuid_ordinal
 JOIN historical_uuids b ON b.uuid_ordinal = f.blade_uuid_ordinal""",
     # the mid-chain-insert argument family (user ruling 2026-12-26): ONE row
@@ -756,7 +755,6 @@ JOIN historical_uuids b ON b.uuid_ordinal = f.blade_uuid_ordinal""",
     # history_refs mirror (the anchor is a pointer, not a claim).
     """CREATE TABLE IF NOT EXISTS historical_blade_inserts (
     history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
-    write_uuid_ordinal INTEGER NOT NULL,
     insert_at_index INTEGER NOT NULL
 )""",
     # the denormalized CHECK/REVIEW surface (view convention): the chain/blade
@@ -771,7 +769,7 @@ FROM historical_blade_inserts f
 JOIN history h ON h.history_ordinal = f.history_ordinal
 JOIN historical_uuids s ON s.uuid_ordinal = h.subject_uuid_ordinal
 JOIN historical_blades hb ON hb.history_ordinal = f.history_ordinal
-JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal
+JOIN historical_uuids w ON w.uuid_ordinal = h.write_uuid_ordinal
 JOIN historical_uuids c ON c.uuid_ordinal = hb.chain_uuid_ordinal
 JOIN historical_uuids b ON b.uuid_ordinal = hb.blade_uuid_ordinal""",
     # The ruling-order twin (historical_ruling_order, the fourth ordering
@@ -813,7 +811,6 @@ JOIN historical_uuids b ON b.uuid_ordinal = hb.blade_uuid_ordinal""",
     # this design (the F5-UNIFIED borrowing is retired).
     """CREATE TABLE IF NOT EXISTS historical_ruling_admin (
     history_ordinal INTEGER NOT NULL,
-    write_uuid_ordinal INTEGER,
     parent_uuid_ordinal INTEGER,
     extra_uuid_ordinal INTEGER
 )""",
@@ -827,7 +824,7 @@ SELECT f.history_ordinal, w.uuid AS write_id, s.uuid AS subject_uuid,
 FROM historical_ruling_admin f
 JOIN history h ON h.history_ordinal = f.history_ordinal
 JOIN historical_uuids s ON s.uuid_ordinal = h.subject_uuid_ordinal
-JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal
+JOIN historical_uuids w ON w.uuid_ordinal = h.write_uuid_ordinal
 JOIN historical_uuids p ON p.uuid_ordinal = f.parent_uuid_ordinal
 LEFT JOIN historical_uuids e ON e.uuid_ordinal = f.extra_uuid_ordinal""",
     # the vambrace-ops family table (Phase 2 visit 1, ruled 2026-12-05):
@@ -865,9 +862,9 @@ LEFT JOIN historical_uuids e ON e.uuid_ordinal = f.extra_uuid_ordinal""",
     # columns exactly; id / created / updated excluded (the anchor row
     # carries the uuid and created; updated is a machine-timestamp
     # sidekick, never an independent claim). history_ordinal = the
-    # claiming row's PK, 1:1; write_uuid_ordinal = the request's
-    # UUIDv7 as a regular column (the double anchor, ruled 2026-12-05
-    # -- the pair catches a whole payload). open_item / delete mints
+    # claiming row's PK, 1:1 (the request's UUIDv7 -- write_id -- derives
+    # off the anchor history row; the double-anchor write_uuid_ordinal
+    # column dropped, user ruling 2026-12-27). open_item / delete mints
     # ZERO rows here (replay walks the main history as the source of
     # truth; the delete's single identity-only row is the record --
     # ruled 2026-12-05). Rows mint NO history_refs mirror (the anchor
@@ -894,7 +891,6 @@ LEFT JOIN historical_uuids e ON e.uuid_ordinal = f.extra_uuid_ordinal""",
     # denormalizes all nine back to text.
     """CREATE TABLE IF NOT EXISTS historical_open_items (
     history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
-    write_uuid_ordinal INTEGER,
     open_item_name_ordinal      INTEGER,
     open_item_state_ordinal INTEGER REFERENCES historical_open_item_states(open_item_state_ordinal),
     open_item_body_ordinal      INTEGER,
@@ -929,7 +925,7 @@ LEFT JOIN historical_freeform f_nx ON f_nx.freeform_ordinal = f.freeform_next_or
 LEFT JOIN historical_freeform f_la ON f_la.freeform_ordinal = f.freeform_last_ordinal
 LEFT JOIN historical_freeform f_du ON f_du.freeform_ordinal = f.freeform_due_ordinal
 LEFT JOIN historical_freeform f_pr ON f_pr.freeform_ordinal = f.freeform_priority_ordinal
-JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal
+JOIN historical_uuids w ON w.uuid_ordinal = h.write_uuid_ordinal
 JOIN history h ON h.history_ordinal = f.history_ordinal
 JOIN historical_uuids s ON s.uuid_ordinal = h.subject_uuid_ordinal""",
     # the intention-entity family table (Phase 2 visit 3, ruled
@@ -964,7 +960,6 @@ JOIN historical_uuids s ON s.uuid_ordinal = h.subject_uuid_ordinal""",
     # (vHistorical_intentions) denormalizes the ordinal back to text.
     """CREATE TABLE IF NOT EXISTS historical_intentions (
     history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
-    write_uuid_ordinal INTEGER NOT NULL,
     intention_name_ordinal INTEGER NOT NULL,
     no_autolink INTEGER NOT NULL DEFAULT 0
 )""",
@@ -977,7 +972,7 @@ SELECT f.history_ordinal, w.uuid AS write_id, s.uuid AS subject_uuid,
   fr.freeform_value AS intention_name, f.no_autolink
 FROM historical_intentions f
 LEFT JOIN historical_freeform fr ON fr.freeform_ordinal = f.intention_name_ordinal
-JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal
+JOIN historical_uuids w ON w.uuid_ordinal = h.write_uuid_ordinal
 JOIN history h ON h.history_ordinal = f.history_ordinal
 JOIN historical_uuids s ON s.uuid_ordinal = h.subject_uuid_ordinal""",
     # the membership-event family table (Phase 2 visit 3, ruled
@@ -993,7 +988,6 @@ JOIN historical_uuids s ON s.uuid_ordinal = h.subject_uuid_ordinal""",
     # table sits outside the full-bijection subject set.
     """CREATE TABLE IF NOT EXISTS historical_chain_intention_map (
     history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
-    write_uuid_ordinal INTEGER NOT NULL,
     chain_uuid_ordinal INTEGER NOT NULL
 )""",
     # the denormalized CHECK/REVIEW surface (view convention): the
@@ -1005,7 +999,7 @@ SELECT f.history_ordinal, w.uuid AS write_id, s.uuid AS subject_uuid,
 FROM historical_chain_intention_map f
 JOIN history h ON h.history_ordinal = f.history_ordinal
 JOIN historical_uuids s ON s.uuid_ordinal = h.subject_uuid_ordinal
-JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal
+JOIN historical_uuids w ON w.uuid_ordinal = h.write_uuid_ordinal
 JOIN historical_uuids c ON c.uuid_ordinal = f.chain_uuid_ordinal""",
     # the intention-move family table (Phase 2 visit-3 extension, ruled
     # 2026-12-06): the two NON-SUBJECT endpoints of every `intention /
@@ -1018,7 +1012,6 @@ JOIN historical_uuids c ON c.uuid_ordinal = f.chain_uuid_ordinal""",
     # claim); the table sits outside the full-bijection subject set.
     """CREATE TABLE IF NOT EXISTS historical_intention_moves (
     history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
-    write_uuid_ordinal INTEGER NOT NULL,
     chain_uuid_ordinal        INTEGER NOT NULL,
     to_intention_uuid_ordinal INTEGER NOT NULL
 )""",
@@ -1031,7 +1024,7 @@ SELECT f.history_ordinal, w.uuid AS write_id, s.uuid AS subject_uuid,
 FROM historical_intention_moves f
 JOIN history h ON h.history_ordinal = f.history_ordinal
 JOIN historical_uuids s ON s.uuid_ordinal = h.subject_uuid_ordinal
-JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal
+JOIN historical_uuids w ON w.uuid_ordinal = h.write_uuid_ordinal
 JOIN historical_uuids c ON c.uuid_ordinal = f.chain_uuid_ordinal
 JOIN historical_uuids t ON t.uuid_ordinal = f.to_intention_uuid_ordinal""",
     # the chain-header family table (Phase 2 chain-family visit, ruled
@@ -1062,7 +1055,6 @@ JOIN historical_uuids t ON t.uuid_ordinal = f.to_intention_uuid_ordinal""",
     # view (vHistorical_chains) denormalizes the ordinal back to text.
     """CREATE TABLE IF NOT EXISTS historical_chains (
     history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
-    write_uuid_ordinal INTEGER NOT NULL,
     chain_name_ordinal INTEGER NOT NULL
 )""",
     # The view convention (user ruling 2026-12-19): `v<Table>` -- the
@@ -1074,7 +1066,7 @@ SELECT f.history_ordinal, w.uuid AS write_id, s.uuid AS subject_uuid,
   fr.freeform_value AS chain_name
 FROM historical_chains f
 LEFT JOIN historical_freeform fr ON fr.freeform_ordinal = f.chain_name_ordinal
-JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal
+JOIN historical_uuids w ON w.uuid_ordinal = h.write_uuid_ordinal
 JOIN history h ON h.history_ordinal = f.history_ordinal
 JOIN historical_uuids s ON s.uuid_ordinal = h.subject_uuid_ordinal""",
     # the blade value-address family table (Phase 2 blade-family visit,
@@ -1121,7 +1113,6 @@ JOIN historical_uuids s ON s.uuid_ordinal = h.subject_uuid_ordinal""",
     # denormalizes the ordinal back to text for the check surfaces.
     """CREATE TABLE IF NOT EXISTS historical_blades (
     history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
-    write_uuid_ordinal INTEGER NOT NULL,
     chain_uuid_ordinal INTEGER NOT NULL,
     blade_uuid_ordinal INTEGER NOT NULL,
     blade_body_ordinal INTEGER NOT NULL
@@ -1137,7 +1128,7 @@ SELECT f.history_ordinal, w.uuid AS write_id, s.uuid AS subject_uuid,
        fr.freeform_value AS blade_body
 FROM historical_blades f
 LEFT JOIN historical_freeform fr ON fr.freeform_ordinal = f.blade_body_ordinal
-JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal
+JOIN historical_uuids w ON w.uuid_ordinal = h.write_uuid_ordinal
 JOIN historical_uuids c ON c.uuid_ordinal = f.chain_uuid_ordinal
 JOIN historical_uuids g ON g.uuid_ordinal = f.blade_uuid_ordinal
 JOIN history h ON h.history_ordinal = f.history_ordinal
@@ -1234,7 +1225,6 @@ ON historical_freeform (typeof(freeform_value), freeform_value)""",
     # (the history-car rule -- verb-aware ordinals).
     """CREATE TABLE IF NOT EXISTS historical_reblades (
     history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
-    write_uuid_ordinal INTEGER NOT NULL,
     reblade_kind_ordinal INTEGER NOT NULL REFERENCES historical_reblade_kinds(reblade_kind_ordinal),
     dst_uuid_ordinal INTEGER NOT NULL,
                                              -- walk 2 pass F: the non-subject
@@ -1265,7 +1255,7 @@ FROM historical_reblades f
 JOIN historical_reblade_kinds k ON k.reblade_kind_ordinal = f.reblade_kind_ordinal
 LEFT JOIN historical_freeform fr ON fr.freeform_ordinal = f.note_ordinal
 LEFT JOIN historical_uuids u ON u.uuid_ordinal = f.note_ordinal
-JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal
+JOIN historical_uuids w ON w.uuid_ordinal = h.write_uuid_ordinal
 JOIN historical_uuids dd ON dd.uuid_ordinal = f.dst_uuid_ordinal
 JOIN history h ON h.history_ordinal = f.history_ordinal
 JOIN historical_uuids s ON s.uuid_ordinal = h.subject_uuid_ordinal""",
@@ -1309,7 +1299,6 @@ JOIN historical_uuids s ON s.uuid_ordinal = h.subject_uuid_ordinal""",
     # freeform ordinals (the history-car rule).
     """CREATE TABLE IF NOT EXISTS historical_rulings (
     history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
-    write_uuid_ordinal INTEGER NOT NULL,
     ruling_name_ordinal       INTEGER NOT NULL,
     ruling_state_ordinal INTEGER NOT NULL REFERENCES historical_ruling_states(ruling_state_ordinal),
     ruling_body_ordinal       INTEGER
@@ -1326,7 +1315,7 @@ FROM historical_rulings f
 JOIN historical_ruling_states k ON k.ruling_state_ordinal = f.ruling_state_ordinal
 LEFT JOIN historical_freeform f_n ON f_n.freeform_ordinal = f.ruling_name_ordinal
 LEFT JOIN historical_freeform f_b ON f_b.freeform_ordinal = f.ruling_body_ordinal
-JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal
+JOIN historical_uuids w ON w.uuid_ordinal = h.write_uuid_ordinal
 JOIN history h ON h.history_ordinal = f.history_ordinal
 JOIN historical_uuids s ON s.uuid_ordinal = h.subject_uuid_ordinal""",
     # The field sweep (2026-12-18, scratch/HISTORY_FIELD_SWEEP.md) found
@@ -1348,7 +1337,6 @@ JOIN historical_uuids s ON s.uuid_ordinal = h.subject_uuid_ordinal""",
     # noted here is resolved by the M4 family.
     """CREATE TABLE IF NOT EXISTS historical_chain_merges (
     history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
-    write_uuid_ordinal INTEGER NOT NULL,
     into_uuid_ordinal INTEGER NOT NULL
 )""",
     # the denormalized CHECK/REVIEW surface (view convention): the
@@ -1360,7 +1348,7 @@ SELECT f.history_ordinal, w.uuid AS write_id, s.uuid AS subject_uuid,
 FROM historical_chain_merges f
 JOIN history h ON h.history_ordinal = f.history_ordinal
 JOIN historical_uuids s ON s.uuid_ordinal = h.subject_uuid_ordinal
-JOIN historical_uuids w ON w.uuid_ordinal = f.write_uuid_ordinal
+JOIN historical_uuids w ON w.uuid_ordinal = h.write_uuid_ordinal
 JOIN historical_uuids i ON i.uuid_ordinal = f.into_uuid_ordinal""",
 ]
 

@@ -206,7 +206,7 @@ class QatenaTestCase(unittest.TestCase):
                "FROM hist.historical_blade_moves f "
                "JOIN hist.history h ON h.history_ordinal = f.history_ordinal "
                "JOIN hist.historical_uuids u "
-               "ON u.uuid_ordinal = f.write_uuid_ordinal "
+               "ON u.uuid_ordinal = h.write_uuid_ordinal "
                "JOIN hist.historical_uuids s "
                "ON s.uuid_ordinal = h.subject_uuid_ordinal "
                "JOIN hist.historical_uuids c "
@@ -239,8 +239,9 @@ class QatenaTestCase(unittest.TestCase):
         sql = ("SELECT t.history_ordinal, u.uuid, c.uuid AS new_chain_id, "
                "b.uuid AS blade_id, t.travel_rank_ordinal "
                "FROM hist.historical_split_travel t "
+               "JOIN hist.history h ON h.history_ordinal = t.history_ordinal "
                "JOIN hist.historical_uuids u "
-               "ON u.uuid_ordinal = t.write_uuid_ordinal "
+               "ON u.uuid_ordinal = h.write_uuid_ordinal "
                "JOIN hist.historical_uuids c "
                "ON c.uuid_ordinal = t.new_chain_uuid_ordinal "
                "JOIN hist.historical_uuids b "
@@ -274,8 +275,9 @@ class QatenaTestCase(unittest.TestCase):
                "FROM hist.historical_blade_inserts f "
                "JOIN hist.historical_blades hb "
                "ON hb.history_ordinal = f.history_ordinal "
+               "JOIN hist.history h ON h.history_ordinal = f.history_ordinal "
                "JOIN hist.historical_uuids u "
-               "ON u.uuid_ordinal = f.write_uuid_ordinal "
+               "ON u.uuid_ordinal = h.write_uuid_ordinal "
                "JOIN hist.historical_uuids c "
                "ON c.uuid_ordinal = hb.chain_uuid_ordinal "
                "JOIN hist.historical_uuids b "
@@ -355,8 +357,9 @@ class QatenaTestCase(unittest.TestCase):
                 self.conn.execute(sql, args).fetchall()]
 
     def open_item_family_write_ids(self, history_id=None):
-        """The family rows' write_id column (the double anchor's second
-        half, ruled 2026-12-05) in rowid (insertion) order -- each must
+        """The family rows' write_id (derived off the anchor history row --
+        the write_uuid_ordinal column dropped, user ruling 2026-12-27) in
+        rowid (insertion) order -- each must
         equal the request that minted its anchor main row."""
         if getattr(self, "_sidecar", None) is None:
             return []
@@ -365,11 +368,13 @@ class QatenaTestCase(unittest.TestCase):
         # pins compare the responses' write_id strings; the ordinal-side
         # anchor equality lives in the battery / stress checks).
         sql = ("SELECT u.uuid FROM hist.historical_open_items f "
+               "JOIN hist.history h "
+               "ON h.history_ordinal = f.history_ordinal "
                "JOIN hist.historical_uuids u "
-               "ON u.uuid_ordinal = f.write_uuid_ordinal WHERE 1=1")
+               "ON u.uuid_ordinal = h.write_uuid_ordinal WHERE 1=1")
         args = []
         if history_id is not None:
-            sql += " AND history_ordinal=?"
+            sql += " AND f.history_ordinal=?"
             args.append(history_id)
         sql += " ORDER BY f.rowid"
         return [r[0] for r in self.conn.execute(sql, args).fetchall()]
@@ -382,9 +387,9 @@ class QatenaTestCase(unittest.TestCase):
         claimed intentions row's ENTIRE content surface (intention_name
         + no_autolink; the subject uuid rides the anchor row -- "derived
         on the JOIN walk", so the table carries no intention_id), 1:1
-        with the claiming main row via the history_ordinal PK. The double
-        anchor's second half (the request's write_id) is a regular
-        column, read via intention_family_write_ids. Row-level lookups
+        with the claiming main row via the history_ordinal PK. The request's
+        write_id derives off the anchor history row, read via
+        intention_family_write_ids. Row-level lookups
         filter on the anchor (ruled 2026-12-05). Empty when
         attach_sidecar was never called."""
         if getattr(self, "_sidecar", None) is None:
@@ -406,19 +411,22 @@ class QatenaTestCase(unittest.TestCase):
                 self.conn.execute(sql, args).fetchall()]
 
     def intention_family_write_ids(self, history_id=None):
-        """The family rows' write_id column (the double anchor's second
-        half, ruled 2026-12-05) in rowid (insertion) order -- each must
+        """The family rows' write_id (derived off the anchor history row --
+        the write_uuid_ordinal column dropped, user ruling 2026-12-27) in
+        rowid (insertion) order -- each must
         equal the request that minted its anchor main row."""
         if getattr(self, "_sidecar", None) is None:
             return []
         # walk-2 op 4: ordinal storage + registry JOIN-RENDER of the uuid
         # string (the open_item-family precedent).
         sql = ("SELECT u.uuid FROM hist.historical_intentions f "
+               "JOIN hist.history h "
+               "ON h.history_ordinal = f.history_ordinal "
                "JOIN hist.historical_uuids u "
-               "ON u.uuid_ordinal = f.write_uuid_ordinal WHERE 1=1")
+               "ON u.uuid_ordinal = h.write_uuid_ordinal WHERE 1=1")
         args = []
         if history_id is not None:
-            sql += " AND history_ordinal=?"
+            sql += " AND f.history_ordinal=?"
             args.append(history_id)
         sql += " ORDER BY f.rowid"
         return [r[0] for r in self.conn.execute(sql, args).fetchall()]
@@ -450,19 +458,22 @@ class QatenaTestCase(unittest.TestCase):
                 self.conn.execute(sql, args).fetchall()]
 
     def intention_map_write_ids(self, history_id=None):
-        """The map rows' write_id column (the double anchor's second
-        half, ruled 2026-12-05) in rowid (insertion) order -- each must
+        """The map rows' write_id (derived off the anchor history row --
+        the write_uuid_ordinal column dropped, user ruling 2026-12-27) in
+        rowid (insertion) order -- each must
         equal the request that minted its anchor main row."""
         if getattr(self, "_sidecar", None) is None:
             return []
         # walk-2 op 4: ordinal storage + registry JOIN-RENDER of the uuid
         # string (the open_item-family precedent).
         sql = ("SELECT u.uuid FROM hist.historical_chain_intention_map f "
+               "JOIN hist.history h "
+               "ON h.history_ordinal = f.history_ordinal "
                "JOIN hist.historical_uuids u "
-               "ON u.uuid_ordinal = f.write_uuid_ordinal WHERE 1=1")
+               "ON u.uuid_ordinal = h.write_uuid_ordinal WHERE 1=1")
         args = []
         if history_id is not None:
-            sql += " AND history_ordinal=?"
+            sql += " AND f.history_ordinal=?"
             args.append(history_id)
         sql += " ORDER BY f.rowid"
         return [r[0] for r in self.conn.execute(sql, args).fetchall()]
@@ -475,9 +486,9 @@ class QatenaTestCase(unittest.TestCase):
         (the subject -- the SOURCE intention -- rides the anchor row's
         uuid, "derived on the JOIN walk", so the table carries the mover
         chain_id + the destination to_intention_id), 1:1 with the
-        claiming main row via the history_ordinal PK. The double anchor's
-        second half (the request's write_id) is a regular column, read
-        via intention_moves_write_ids. Row-level lookups filter on the
+        claiming main row via the history_ordinal PK. The request's write_id
+        derives off the anchor history row, read via
+        intention_moves_write_ids. Row-level lookups filter on the
         anchor (ruled 2026-12-05). Empty when attach_sidecar was never
         called."""
         if getattr(self, "_sidecar", None) is None:
@@ -494,8 +505,9 @@ class QatenaTestCase(unittest.TestCase):
         sql = ("SELECT m.history_ordinal, u.uuid, c.uuid AS chain_id, "
                "d.uuid AS to_intention_id "
                "FROM hist.historical_intention_moves m "
+               "JOIN hist.history h ON h.history_ordinal = m.history_ordinal "
                "JOIN hist.historical_uuids u "
-               "ON u.uuid_ordinal = m.write_uuid_ordinal "
+               "ON u.uuid_ordinal = h.write_uuid_ordinal "
                "JOIN hist.historical_uuids c "
                "ON c.uuid_ordinal = m.chain_uuid_ordinal "
                "JOIN hist.historical_uuids d "
@@ -509,19 +521,22 @@ class QatenaTestCase(unittest.TestCase):
                 self.conn.execute(sql, args).fetchall()]
 
     def intention_moves_write_ids(self, history_id=None):
-        """The move rows' write_id column (the double anchor's second
-        half, ruled 2026-12-05) in rowid (insertion) order -- each must
+        """The move rows' write_id (derived off the anchor history row --
+        the write_uuid_ordinal column dropped, user ruling 2026-12-27) in
+        rowid (insertion) order -- each must
         equal the request that minted its anchor main row."""
         if getattr(self, "_sidecar", None) is None:
             return []
         # walk-2 op 4: ordinal storage + registry JOIN-RENDER of the uuid
         # string (the open_item-family precedent).
         sql = ("SELECT u.uuid FROM hist.historical_intention_moves f "
+               "JOIN hist.history h "
+               "ON h.history_ordinal = f.history_ordinal "
                "JOIN hist.historical_uuids u "
-               "ON u.uuid_ordinal = f.write_uuid_ordinal WHERE 1=1")
+               "ON u.uuid_ordinal = h.write_uuid_ordinal WHERE 1=1")
         args = []
         if history_id is not None:
-            sql += " AND history_ordinal=?"
+            sql += " AND f.history_ordinal=?"
             args.append(history_id)
         sql += " ORDER BY f.rowid"
         return [r[0] for r in self.conn.execute(sql, args).fetchall()]
@@ -533,8 +548,8 @@ class QatenaTestCase(unittest.TestCase):
         COMPLETE POST-PUT name image of the claimed chains row
         (the subject uuid rides the anchor row -- "derived on the JOIN
         walk", so the table carries no chain_id), 1:1 with the claiming
-        main row via the history_ordinal PK. The double anchor's second half
-        (the request's write_id) is a regular column, read via
+        main row via the history_ordinal PK. The request's write_id derives
+        off the anchor history row, read via
         chain_header_family_write_ids. Row-level lookups filter on the
         anchor (ruled 2026-12-05). Empty when attach_sidecar was never
         called."""
@@ -557,19 +572,22 @@ class QatenaTestCase(unittest.TestCase):
                 self.conn.execute(sql, args).fetchall()]
 
     def chain_header_family_write_ids(self, history_id=None):
-        """The family rows' write_id column (the double anchor's second
-        half, ruled 2026-12-05) in rowid (insertion) order -- each must
+        """The family rows' write_id (derived off the anchor history row --
+        the write_uuid_ordinal column dropped, user ruling 2026-12-27) in
+        rowid (insertion) order -- each must
         equal the request that minted its anchor main row."""
         if getattr(self, "_sidecar", None) is None:
             return []
         # walk-2 op 4: ordinal storage + registry JOIN-RENDER of the uuid
         # string (the open_item-family precedent).
         sql = ("SELECT u.uuid FROM hist.historical_chains f "
+               "JOIN hist.history h "
+               "ON h.history_ordinal = f.history_ordinal "
                "JOIN hist.historical_uuids u "
-               "ON u.uuid_ordinal = f.write_uuid_ordinal WHERE 1=1")
+               "ON u.uuid_ordinal = h.write_uuid_ordinal WHERE 1=1")
         args = []
         if history_id is not None:
-            sql += " AND history_ordinal=?"
+            sql += " AND f.history_ordinal=?"
             args.append(history_id)
         sql += " ORDER BY f.rowid"
         return [r[0] for r in self.conn.execute(sql, args).fetchall()]
@@ -582,9 +600,8 @@ class QatenaTestCase(unittest.TestCase):
         `reordered` flag retired by op-qualifier phase 4 -- the
         twin-firing variance rides the op token), 1:1 with the claiming
         main row via the
-        history_ordinal PK. The double anchor's second half (the request's
-        write_id) is a regular column, read via
-        blade_family_write_ids. Row-level lookups filter on the anchor
+        history_ordinal PK. The request's write_id derives off the anchor
+        history row, read via blade_family_write_ids. Row-level lookups filter on the anchor
         (ruled 2026-12-05). Empty when attach_sidecar was never called."""
         if getattr(self, "_sidecar", None) is None:
             return []
@@ -605,19 +622,22 @@ class QatenaTestCase(unittest.TestCase):
                 self.conn.execute(sql, args).fetchall()]
 
     def blade_family_write_ids(self, history_id=None):
-        """The family rows' write_id column (the double anchor's second
-        half, ruled 2026-12-05) in rowid (insertion) order -- each must
+        """The family rows' write_id (derived off the anchor history row --
+        the write_uuid_ordinal column dropped, user ruling 2026-12-27) in
+        rowid (insertion) order -- each must
         equal the request that minted its anchor main row."""
         if getattr(self, "_sidecar", None) is None:
             return []
         # walk-2 op 4: ordinal storage + registry JOIN-RENDER of the uuid
         # string (the open_item-family precedent).
         sql = ("SELECT u.uuid FROM hist.historical_blades f "
+               "JOIN hist.history h "
+               "ON h.history_ordinal = f.history_ordinal "
                "JOIN hist.historical_uuids u "
-               "ON u.uuid_ordinal = f.write_uuid_ordinal WHERE 1=1")
+               "ON u.uuid_ordinal = h.write_uuid_ordinal WHERE 1=1")
         args = []
         if history_id is not None:
-            sql += " AND history_ordinal=?"
+            sql += " AND f.history_ordinal=?"
             args.append(history_id)
         sql += " ORDER BY f.rowid"
         return [r[0] for r in self.conn.execute(sql, args).fetchall()]
@@ -630,8 +650,8 @@ class QatenaTestCase(unittest.TestCase):
         ignored this pass), 1:1 with the claiming main row via the
         history_ordinal PK. The subject (src) rides the anchor, never
         repeated; dst_uuid serves both verbs (born / dead endpoint).
-        The double anchor's second half (the request's write_id) is a
-        regular column, read via reblade_family_write_ids. Row-level
+        The request's write_id derives off the anchor history row,
+        read via reblade_family_write_ids. Row-level
         lookups filter on the anchor (ruled 2026-12-05). Empty when
         attach_sidecar was never called."""
         if getattr(self, "_sidecar", None) is None:
@@ -653,19 +673,22 @@ class QatenaTestCase(unittest.TestCase):
                 self.conn.execute(sql, args).fetchall()]
 
     def reblade_family_write_ids(self, history_id=None):
-        """The family rows' write_id column (the double anchor's second
-        half, ruled 2026-12-05) in rowid (insertion) order -- each must
+        """The family rows' write_id (derived off the anchor history row --
+        the write_uuid_ordinal column dropped, user ruling 2026-12-27) in
+        rowid (insertion) order -- each must
         equal the request that minted its anchor main row."""
         if getattr(self, "_sidecar", None) is None:
             return []
         # walk-2 op 4: ordinal storage + registry JOIN-RENDER of the uuid
         # string (the open_item-family precedent).
         sql = ("SELECT u.uuid FROM hist.historical_reblades f "
+               "JOIN hist.history h "
+               "ON h.history_ordinal = f.history_ordinal "
                "JOIN hist.historical_uuids u "
-               "ON u.uuid_ordinal = f.write_uuid_ordinal WHERE 1=1")
+               "ON u.uuid_ordinal = h.write_uuid_ordinal WHERE 1=1")
         args = []
         if history_id is not None:
-            sql += " AND history_ordinal=?"
+            sql += " AND f.history_ordinal=?"
             args.append(history_id)
         sql += " ORDER BY f.rowid"
         return [r[0] for r in self.conn.execute(sql, args).fetchall()]
@@ -681,8 +704,8 @@ class QatenaTestCase(unittest.TestCase):
         historical_reblades with kind='ruled-at', read via
         reblade_family_rows). 1:1 with the claiming main row via the
         history_ordinal PK; the subject rides the anchor, never repeated.
-        The double anchor's second half (the request's write_id) is a
-        regular column, read via ruling_family_write_ids. Row-level
+        The request's write_id derives off the anchor history row,
+        read via ruling_family_write_ids. Row-level
         lookups filter on the anchor (ruled 2026-12-05). Empty when
         attach_sidecar was never called."""
         if getattr(self, "_sidecar", None) is None:
@@ -705,19 +728,22 @@ class QatenaTestCase(unittest.TestCase):
                 self.conn.execute(sql, args).fetchall()]
 
     def ruling_family_write_ids(self, history_id=None):
-        """The family rows' write_id column (the double anchor's second
-        half, ruled 2026-12-05) in rowid (insertion) order -- each must
+        """The family rows' write_id (derived off the anchor history row --
+        the write_uuid_ordinal column dropped, user ruling 2026-12-27) in
+        rowid (insertion) order -- each must
         equal the request that minted its anchor main row."""
         if getattr(self, "_sidecar", None) is None:
             return []
         # walk-2 op 4: ordinal storage + registry JOIN-RENDER of the uuid
         # string (the open_item-family precedent).
         sql = ("SELECT u.uuid FROM hist.historical_rulings f "
+               "JOIN hist.history h "
+               "ON h.history_ordinal = f.history_ordinal "
                "JOIN hist.historical_uuids u "
-               "ON u.uuid_ordinal = f.write_uuid_ordinal WHERE 1=1")
+               "ON u.uuid_ordinal = h.write_uuid_ordinal WHERE 1=1")
         args = []
         if history_id is not None:
-            sql += " AND history_ordinal=?"
+            sql += " AND f.history_ordinal=?"
             args.append(history_id)
         sql += " ORDER BY f.rowid"
         return [r[0] for r in self.conn.execute(sql, args).fetchall()]
@@ -744,8 +770,9 @@ class QatenaTestCase(unittest.TestCase):
         sql = ("SELECT f.history_ordinal, w.uuid, p.uuid AS parent_id, "
                "e.uuid AS extra_id "
                "FROM hist.historical_ruling_admin f "
+               "JOIN hist.history h ON h.history_ordinal = f.history_ordinal "
                "JOIN hist.historical_uuids w "
-               "ON w.uuid_ordinal = f.write_uuid_ordinal "
+               "ON w.uuid_ordinal = h.write_uuid_ordinal "
                "JOIN hist.historical_uuids p "
                "ON p.uuid_ordinal = f.parent_uuid_ordinal "
                "LEFT JOIN hist.historical_uuids e "

@@ -221,8 +221,9 @@ class Merge(QatenaTestCase):
             [tuple(r) for r in self.conn.execute(
                 "SELECT m.history_ordinal, u.uuid, i.uuid AS into_uuid "
                 "FROM hist.historical_chain_merges m "
+                "JOIN hist.history h ON h.history_ordinal = m.history_ordinal "
                 "JOIN hist.historical_uuids u "
-                "ON u.uuid_ordinal = m.write_uuid_ordinal "
+                "ON u.uuid_ordinal = h.write_uuid_ordinal "
                 "JOIN hist.historical_uuids i "
                 "ON i.uuid_ordinal = m.into_uuid_ordinal").fetchall()],
             [(self.history_ref_rows(res["write_id"])[0][0],
@@ -262,8 +263,9 @@ class Merge(QatenaTestCase):
             [tuple(r) for r in self.conn.execute(
                 "SELECT m.history_ordinal, u.uuid, i.uuid AS into_uuid "
                 "FROM hist.historical_chain_merges m "
+                "JOIN hist.history h ON h.history_ordinal = m.history_ordinal "
                 "JOIN hist.historical_uuids u "
-                "ON u.uuid_ordinal = m.write_uuid_ordinal "
+                "ON u.uuid_ordinal = h.write_uuid_ordinal "
                 "JOIN hist.historical_uuids i "
                 "ON i.uuid_ordinal = m.into_uuid_ordinal").fetchall()],
             [(self.history_ref_rows(res["write_id"])[0][0],

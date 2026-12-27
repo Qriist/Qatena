@@ -136,7 +136,7 @@ class Base(unittest.TestCase):
                    "FROM historical_blade_moves f "
                    "JOIN history h ON h.history_ordinal = f.history_ordinal "
                    "JOIN historical_uuids u "
-                   "ON u.uuid_ordinal = f.write_uuid_ordinal "
+                   "ON u.uuid_ordinal = h.write_uuid_ordinal "
                    "JOIN historical_uuids s "
                    "ON s.uuid_ordinal = h.subject_uuid_ordinal "
                    "JOIN historical_uuids c "
@@ -168,8 +168,9 @@ class Base(unittest.TestCase):
             sql = ("SELECT t.history_ordinal, u.uuid, c.uuid AS new_chain_id, "
                    "b.uuid AS blade_id, t.travel_rank_ordinal "
                    "FROM historical_split_travel t "
+                   "JOIN history h ON h.history_ordinal = t.history_ordinal "
                    "JOIN historical_uuids u "
-                   "ON u.uuid_ordinal = t.write_uuid_ordinal "
+                   "ON u.uuid_ordinal = h.write_uuid_ordinal "
                    "JOIN historical_uuids c "
                    "ON c.uuid_ordinal = t.new_chain_uuid_ordinal "
                    "JOIN historical_uuids b "
@@ -202,8 +203,9 @@ class Base(unittest.TestCase):
                    "FROM historical_blade_inserts f "
                    "JOIN historical_blades hb "
                    "ON hb.history_ordinal = f.history_ordinal "
+                   "JOIN history h ON h.history_ordinal = f.history_ordinal "
                    "JOIN historical_uuids u "
-                   "ON u.uuid_ordinal = f.write_uuid_ordinal "
+                   "ON u.uuid_ordinal = h.write_uuid_ordinal "
                    "JOIN historical_uuids c "
                    "ON c.uuid_ordinal = hb.chain_uuid_ordinal "
                    "JOIN historical_uuids b "
@@ -273,13 +275,14 @@ class Base(unittest.TestCase):
             # uuid string under the write_id slot (the twin precedent).
             sql = ("SELECT m.history_ordinal, u.uuid, i.uuid AS into_uuid "
                    "FROM historical_chain_merges m "
+                   "JOIN history h ON h.history_ordinal = m.history_ordinal "
                    "JOIN historical_uuids u "
-                   "ON u.uuid_ordinal = m.write_uuid_ordinal "
+                   "ON u.uuid_ordinal = h.write_uuid_ordinal "
                    "JOIN historical_uuids i "
                    "ON i.uuid_ordinal = m.into_uuid_ordinal WHERE 1=1")
             args = []
             if history_id is not None:
-                sql += " AND history_ordinal=?"
+                sql += " AND m.history_ordinal=?"
                 args.append(history_id)
             return [tuple(r) for r in conn.execute(
                 sql + " ORDER BY m.rowid", args).fetchall()]
@@ -287,18 +290,20 @@ class Base(unittest.TestCase):
             conn.close()
 
     def chain_header_family_write_ids(self, key, history_id=None):
-        """The family rows' write_id column (the double anchor's
-        second half) in rowid (insertion) order."""
+        """The family rows' write_id (derived off the anchor history
+        row -- the write_uuid_ordinal column dropped, user ruling
+        2026-12-27) in rowid (insertion) order."""
         conn = db.connect(self.sidecar_path(key))
         try:
             # walk-2 op 4: ordinal storage + registry JOIN-RENDER of the
             # uuid string (the twin precedent).
             sql = ("SELECT u.uuid FROM historical_chains f "
+                   "JOIN history h ON h.history_ordinal = f.history_ordinal "
                    "JOIN historical_uuids u "
-                   "ON u.uuid_ordinal = f.write_uuid_ordinal WHERE 1=1")
+                   "ON u.uuid_ordinal = h.write_uuid_ordinal WHERE 1=1")
             args = []
             if history_id is not None:
-                sql += " AND history_ordinal=?"
+                sql += " AND f.history_ordinal=?"
                 args.append(history_id)
             return [r[0] for r in conn.execute(
                 sql + " ORDER BY f.rowid", args).fetchall()]
@@ -332,18 +337,20 @@ class Base(unittest.TestCase):
             conn.close()
 
     def blade_family_write_ids(self, key, history_id=None):
-        """The family rows' write_id column (the double anchor's
-        second half) in rowid (insertion) order."""
+        """The family rows' write_id (derived off the anchor history
+        row -- the write_uuid_ordinal column dropped, user ruling
+        2026-12-27) in rowid (insertion) order."""
         conn = db.connect(self.sidecar_path(key))
         try:
             # walk-2 op 4: ordinal storage + registry JOIN-RENDER of the
             # uuid string (the twin precedent).
             sql = ("SELECT u.uuid FROM historical_blades f "
+                   "JOIN history h ON h.history_ordinal = f.history_ordinal "
                    "JOIN historical_uuids u "
-                   "ON u.uuid_ordinal = f.write_uuid_ordinal WHERE 1=1")
+                   "ON u.uuid_ordinal = h.write_uuid_ordinal WHERE 1=1")
             args = []
             if history_id is not None:
-                sql += " AND history_ordinal=?"
+                sql += " AND f.history_ordinal=?"
                 args.append(history_id)
             return [r[0] for r in conn.execute(
                 sql + " ORDER BY f.rowid", args).fetchall()]
@@ -376,18 +383,20 @@ class Base(unittest.TestCase):
             conn.close()
 
     def reblade_family_write_ids(self, key, history_id=None):
-        """The family rows' write_id column (the double anchor's
-        second half) in rowid (insertion) order."""
+        """The family rows' write_id (derived off the anchor history
+        row -- the write_uuid_ordinal column dropped, user ruling
+        2026-12-27) in rowid (insertion) order."""
         conn = db.connect(self.sidecar_path(key))
         try:
             # walk-2 op 4: ordinal storage + registry JOIN-RENDER of the
             # uuid string (the twin precedent).
             sql = ("SELECT u.uuid FROM historical_reblades f "
+                   "JOIN history h ON h.history_ordinal = f.history_ordinal "
                    "JOIN historical_uuids u "
-                   "ON u.uuid_ordinal = f.write_uuid_ordinal WHERE 1=1")
+                   "ON u.uuid_ordinal = h.write_uuid_ordinal WHERE 1=1")
             args = []
             if history_id is not None:
-                sql += " AND history_ordinal=?"
+                sql += " AND f.history_ordinal=?"
                 args.append(history_id)
             return [r[0] for r in conn.execute(
                 sql + " ORDER BY f.rowid", args).fetchall()]
@@ -1319,8 +1328,9 @@ class IntentionMoveMinting(Base):
                 "SELECT m.history_ordinal, u.uuid, c.uuid AS chain_id, "
                 "d.uuid AS to_intention_id "
                 "FROM historical_intention_moves m "
+                "JOIN history h ON h.history_ordinal = m.history_ordinal "
                 "JOIN historical_uuids u "
-                "ON u.uuid_ordinal = m.write_uuid_ordinal "
+                "ON u.uuid_ordinal = h.write_uuid_ordinal "
                 "JOIN historical_uuids c "
                 "ON c.uuid_ordinal = m.chain_uuid_ordinal "
                 "JOIN historical_uuids d "

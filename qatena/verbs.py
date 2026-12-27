@@ -317,9 +317,10 @@ class _Tx:
         # visit 3: intention / put -> historical_intentions, the
         # wide snapshot of intention_name + no_autolink), landed by _mint_events
         # in the same spanning tx, anchored on the revision's minted
-        # history_ordinal (+ the request's write_uuid_ordinal -- walk 2 op
-        # 4: the double anchor is ordinal-to-ordinal --). A
-        # revision with no payload mints no family row.
+        # history_ordinal (the request's write_uuid is derivable off the
+        # anchor history row -- the family-table write_uuid_ordinal column
+        # dropped, user ruling 2026-12-27). A revision with no payload
+        # mints no family row.
         self.families = {}
 
     def start_block(self):
@@ -456,9 +457,9 @@ def _mint_events(conn, write_id, tx, rank_offset=0):
             "subject_uuid_ordinal) VALUES (?, ?, ?, ?)",
             (hid, main_ord, i, _main_uuid_ordinal(conn, uuid)))
         # family row (the spun-out op's wide snapshot), anchored on this
-        # revision's minted history_ordinal + the request's write_uuid_ordinal
-        # (the double anchor -- ordinal-to-ordinal, walk 2 op 4), landed in the
-        # same spanning tx. 1:1 with the
+        # revision's minted history_ordinal (write_id renders off the anchor
+        # history row -- the double-anchor write_uuid_ordinal column dropped,
+        # user ruling 2026-12-27), landed in the same spanning tx. 1:1 with the
         # claiming row via the history_ordinal PK. No history_refs mirror --
         # the anchor is a pointer, not a claim; the table sits outside
         # the full-bijection subject set. The op picks the table:
@@ -520,41 +521,41 @@ def _mint_events(conn, write_id, tx, rank_offset=0):
                       _op_token("intention", "rename", "")):
                 conn.execute(
                     "INSERT INTO hist.historical_intentions "
-                    "(history_ordinal, write_uuid_ordinal, intention_name_ordinal, no_autolink) "
-                    "VALUES (?, ?, ?, ?)",
-                    (hid, hist_ord, *family))
+                    "(history_ordinal, intention_name_ordinal, no_autolink) "
+                    "VALUES (?, ?, ?)",
+                    (hid, *family))
             elif op in (_op_token("intention", "detach", ""),
                         _op_token("intention", "attach", "")):
                 conn.execute(
                     "INSERT INTO hist.historical_chain_intention_map "
-                    "(history_ordinal, write_uuid_ordinal, chain_uuid_ordinal) "
-                    "VALUES (?, ?, ?)",
+                    "(history_ordinal, chain_uuid_ordinal) "
+                    "VALUES (?, ?)",
                     # walk 2 pass C: the chain endpoint is a sidecar-space
                     # ordinal (the move-note precedent -- historical_uuids)
-                    (hid, hist_ord, _history_uuid_ordinal(conn, family[0])))
+                    (hid, _history_uuid_ordinal(conn, family[0])))
             elif op == _op_token("intention", "move", ""):
                 conn.execute(
                     "INSERT INTO hist.historical_intention_moves "
-                    "(history_ordinal, write_uuid_ordinal, chain_uuid_ordinal, to_intention_uuid_ordinal) "
-                    "VALUES (?, ?, ?, ?)",
+                    "(history_ordinal, chain_uuid_ordinal, to_intention_uuid_ordinal) "
+                    "VALUES (?, ?, ?)",
                     # walk 2 pass C: both non-subject endpoints are
                     # sidecar-space ordinals (the historical_uuids registry)
-                    (hid, hist_ord, _history_uuid_ordinal(conn, family[0]),
+                    (hid, _history_uuid_ordinal(conn, family[0]),
                      _history_uuid_ordinal(conn, family[1])))
             elif op == _op_token("open_item", "put", ""):
                 conn.execute(
                     "INSERT INTO hist.historical_open_items "
-                    "(history_ordinal, write_uuid_ordinal, open_item_name_ordinal, open_item_state_ordinal, open_item_body_ordinal, "
+                    "(history_ordinal, open_item_name_ordinal, open_item_state_ordinal, open_item_body_ordinal, "
                     "freeform_current_ordinal, freeform_pending_ordinal, freeform_total_ordinal, "
                     "freeform_next_ordinal, freeform_last_ordinal, freeform_due_ordinal, "
                     "freeform_priority_ordinal) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (hid, hist_ord, *family))
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (hid, *family))
             elif op in (_op_token("chain_put", None, ""), _op_token("chain_split", None, "")):
                 conn.execute(
                     "INSERT INTO hist.historical_chains "
-                    "(history_ordinal, write_uuid_ordinal, chain_name_ordinal) VALUES (?, ?, ?)",
-                    (hid, hist_ord, *family))
+                    "(history_ordinal, chain_name_ordinal) VALUES (?, ?)",
+                    (hid, *family))
             elif op == _op_token("chain_merge", None, ""):
                 # the field sweep's gap-fix (2026-12-18): the driver's
                 # family row carries the survivor's uuid -- the merge's
@@ -564,11 +565,11 @@ def _mint_events(conn, write_id, tx, rank_offset=0):
                 # row); replay re-fires the verb with `into` recovered.
                 conn.execute(
                     "INSERT INTO hist.historical_chain_merges "
-                    "(history_ordinal, write_uuid_ordinal, into_uuid_ordinal) "
-                    "VALUES (?, ?, ?)",
+                    "(history_ordinal, into_uuid_ordinal) "
+                    "VALUES (?, ?)",
                     # walk 2 pass C: the survivor's uuid is a sidecar-space
                     # ordinal (the historical_uuids registry)
-                    (hid, hist_ord, _history_uuid_ordinal(conn, family[0])))
+                    (hid, _history_uuid_ordinal(conn, family[0])))
             elif op in (_op_token("blade_edit", None, ""),
                         _op_token("blade_insert", None, "simple"),
                         _op_token("blade_insert", None, "reordered")):
@@ -583,24 +584,24 @@ def _mint_events(conn, write_id, tx, rank_offset=0):
                 # its landing rides historical_blade_moves.
                 conn.execute(
                     "INSERT INTO hist.historical_blades "
-                    "(history_ordinal, write_uuid_ordinal, chain_uuid_ordinal, blade_uuid_ordinal, "
-                    "blade_body_ordinal) VALUES (?, ?, ?, ?, ?)",
+                    "(history_ordinal, chain_uuid_ordinal, blade_uuid_ordinal, "
+                    "blade_body_ordinal) VALUES (?, ?, ?, ?)",
                     # walk 2 pass D: BOTH endpoints are sidecar-space
                     # ordinals (the historical_uuids registry); the
                     # family tuple keeps uuid strings (pass C precedent)
-                    (hid, hist_ord, _history_uuid_ordinal(conn, family[0]),
+                    (hid, _history_uuid_ordinal(conn, family[0]),
                      _history_uuid_ordinal(conn, family[1]),
                      family[2]))
             elif op in (_op_token("reblade_put", None, ""),
                         _op_token("reblade_delete", None, "")):
                 conn.execute(
                     "INSERT INTO hist.historical_reblades "
-                    "(history_ordinal, write_uuid_ordinal, reblade_kind_ordinal, dst_uuid_ordinal, note_ordinal) "
-                    "VALUES (?, ?, ?, ?, ?)",
+                    "(history_ordinal, reblade_kind_ordinal, dst_uuid_ordinal, note_ordinal) "
+                    "VALUES (?, ?, ?, ?)",
                     # walk 2 pass F: dst is a sidecar-space ordinal (the
                     # historical_uuids registry); the family tuple keeps the
                     # uuid string (pass C precedent)
-                    (hid, hist_ord, family[0],
+                    (hid, family[0],
                      _history_uuid_ordinal(conn, family[1]), family[2]))
             elif op in (_ruling_put_token("full"),
                         _ruling_put_token("body"),
@@ -619,9 +620,9 @@ def _mint_events(conn, write_id, tx, rank_offset=0):
                 # (its face rides the twin).
                 conn.execute(
                     "INSERT INTO hist.historical_rulings "
-                    "(history_ordinal, write_uuid_ordinal, ruling_name_ordinal, ruling_state_ordinal, ruling_body_ordinal) "
-                    "VALUES (?, ?, ?, ?, ?)",
-                    (hid, hist_ord, *family))
+                    "(history_ordinal, ruling_name_ordinal, ruling_state_ordinal, ruling_body_ordinal) "
+                    "VALUES (?, ?, ?, ?)",
+                    (hid, *family))
             else:
                 # NO silent default (user ruling 2026-12-06): a family
                 # payload recorded for an op the dispatch does not route
@@ -654,7 +655,8 @@ def _mint_events(conn, write_id, tx, rank_offset=0):
         # historical_split_travel (M4 split recording, user ruling
         # 2026-12-25): ONE row per MOVED blade, anchored on the split's
         # DRIVER row (the block anchor), travel_rank 1-based in the blades[]
-        # argument order. Same double-anchor tagging + append-only log
+        # argument order. Same anchored tagging (write_uuid derives off the
+        # anchor history row) + append-only log
         # philosophy as the twins; rows mint NO history_refs mirror (the
         # anchor is a pointer, not a claim). The source chain contributes
         # NOTHING here -- its post-state re-derives on replay.
@@ -662,35 +664,36 @@ def _mint_events(conn, write_id, tx, rank_offset=0):
             for pos, bid in enumerate(ids):
                 conn.execute(
                     "INSERT INTO hist.historical_split_travel "
-                    "(history_ordinal, write_uuid_ordinal, new_chain_uuid_ordinal, blade_uuid_ordinal, travel_rank_ordinal) "
-                    "VALUES (?, ?, ?, ?, ?)",
-                    (anchor, hist_ord, _history_uuid_ordinal(conn, cid),
+                    "(history_ordinal, new_chain_uuid_ordinal, blade_uuid_ordinal, travel_rank_ordinal) "
+                    "VALUES (?, ?, ?, ?)",
+                    (anchor, _history_uuid_ordinal(conn, cid),
                      _history_uuid_ordinal(conn, bid), pos + 1))
         # historical_blade_inserts (mid-chain-insert argument family, user
         # ruling 2026-12-26): ONE row per reordered blade_insert -- the
         # insert position argument verbatim (0-based, pre-state). The
         # chain/blade endpoints JOIN off the historical_blades family row at
-        # the same anchor (the family subject principle). Same double-anchor
-        # tagging; rows mint NO history_refs mirror. REPLACES the twin
+        # the same anchor (the family subject principle). Anchored tagging
+        # (write_uuid derives off the anchor history row); rows mint NO
+        # history_refs mirror. REPLACES the twin
         # firing for the mid-chain insert.
         for idx in block["blade_inserts"]:
             conn.execute(
                 "INSERT INTO hist.historical_blade_inserts "
-                "(history_ordinal, write_uuid_ordinal, insert_at_index) "
-                "VALUES (?, ?, ?)",
-                (anchor, hist_ord, idx))
+                "(history_ordinal, insert_at_index) "
+                "VALUES (?, ?)",
+                (anchor, idx))
         # historical_blade_moves (move-landing recording, user ruling
         # 2026-12-26): ONE row per blade_move -- the destination chain
         # (sidecar-space ordinal) + the RESOLVED landing index. The
         # blade rides the anchor's subject; the source chain re-derives
-        # from the live data at replay. Same double-anchor tagging;
-        # rows mint NO history_refs mirror.
+        # from the live data at replay. Anchored tagging (write_uuid derives
+        # off the anchor history row); rows mint NO history_refs mirror.
         for dst_cid, landed in block["blade_moves"]:
             conn.execute(
                 "INSERT INTO hist.historical_blade_moves "
-                "(history_ordinal, write_uuid_ordinal, dst_chain_uuid_ordinal, move_at_index) "
-                "VALUES (?, ?, ?, ?)",
-                (anchor, hist_ord, _history_uuid_ordinal(conn, dst_cid),
+                "(history_ordinal, dst_chain_uuid_ordinal, move_at_index) "
+                "VALUES (?, ?, ?)",
+                (anchor, _history_uuid_ordinal(conn, dst_cid),
                  landed))
         # (the historical_ruling_order twin is RETIRED AND DROPPED --
         # user ruling 2026-12-26, pass 5: the multi-pass ruling build
@@ -700,8 +703,8 @@ def _mint_events(conn, write_id, tx, rank_offset=0):
         # user ruling 2026-12-26: put's GAINED-parent rows ride here too
         # -- the twin's placement face is retired): one row per
         # parentage EVENT (move = from+to; detach = popped; put = gained,
-        # extra NULL). Double anchor (the request's write_uuid_ordinal);
-        # append-only, NOT 1:1 with history rows (a detach / a multi-
+        # extra NULL). Anchored on the history row (write_uuid derives off
+        # it); append-only, NOT 1:1 with history rows (a detach / a multi-
         # parent put fans out to N under one anchor). anchor_idx: the
         # block's anchor when None; an explicit revision INDEX when the
         # put's own row anchors it. No history_refs mirror -- the anchor
@@ -711,12 +714,12 @@ def _mint_events(conn, write_id, tx, rank_offset=0):
             a_anchor = first + anchor_idx if anchor_idx is not None else anchor
             conn.execute(
                 "INSERT INTO hist.historical_ruling_admin "
-                "(history_ordinal, write_uuid_ordinal, parent_uuid_ordinal, extra_uuid_ordinal) "
-                "VALUES (?, ?, ?, ?)",
+                "(history_ordinal, parent_uuid_ordinal, extra_uuid_ordinal) "
+                "VALUES (?, ?, ?)",
                 # the endpoints are sidecar-space ordinals (the
                 # historical_uuids registry); extra is NULL on detaches
                 # and put gains
-                (a_anchor, hist_ord, _history_uuid_ordinal(conn, pid),
+                (a_anchor, _history_uuid_ordinal(conn, pid),
                  _history_uuid_ordinal(conn, extra) if extra is not None else None))
 
 

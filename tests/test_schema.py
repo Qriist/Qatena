@@ -552,10 +552,9 @@ class SidecarDdl(unittest.TestCase):
         cols = {r["name"]: r["type"] for r in self.conn.execute(
             "PRAGMA table_info(historical_blade_moves)")}
         self.assertEqual(
-            list(cols), ["history_ordinal", "write_uuid_ordinal",
+            list(cols), ["history_ordinal",
                          "dst_chain_uuid_ordinal", "move_at_index"])
         self.assertEqual(cols["history_ordinal"], "INTEGER")
-        self.assertEqual(cols["write_uuid_ordinal"], "INTEGER")
         self.assertEqual(cols["dst_chain_uuid_ordinal"], "INTEGER")
         self.assertEqual(cols["move_at_index"], "INTEGER")
         notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
@@ -564,7 +563,6 @@ class SidecarDdl(unittest.TestCase):
         # (the rowid alias) -- the historical_blades DDL precedent; PK
         # uniqueness carries the constraint
         self.assertEqual(notnull["history_ordinal"], 0)
-        self.assertEqual(notnull["write_uuid_ordinal"], 1)
         self.assertEqual(notnull["dst_chain_uuid_ordinal"], 1)
         self.assertEqual(notnull["move_at_index"], 1)
         pk = [r["name"] for r in self.conn.execute(
@@ -597,10 +595,9 @@ class SidecarDdl(unittest.TestCase):
         cols = {r["name"]: r["type"] for r in self.conn.execute(
             "PRAGMA table_info(historical_blade_inserts)")}
         self.assertEqual(
-            list(cols), ["history_ordinal", "write_uuid_ordinal",
+            list(cols), ["history_ordinal",
                          "insert_at_index"])
         self.assertEqual(cols["history_ordinal"], "INTEGER")
-        self.assertEqual(cols["write_uuid_ordinal"], "INTEGER")
         self.assertEqual(cols["insert_at_index"], "INTEGER")
         notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
             "PRAGMA table_info(historical_blade_inserts)")}
@@ -608,7 +605,6 @@ class SidecarDdl(unittest.TestCase):
         # (the rowid alias) -- the historical_blades DDL precedent; PK
         # uniqueness carries the constraint
         self.assertEqual(notnull["history_ordinal"], 0)
-        self.assertEqual(notnull["write_uuid_ordinal"], 1)
         self.assertEqual(notnull["insert_at_index"], 1)
         pk = [r["name"] for r in self.conn.execute(
             "PRAGMA table_info(historical_blade_inserts)") if r["pk"]]
@@ -672,22 +668,19 @@ class SidecarDdl(unittest.TestCase):
         # register; NO FK -- the history-car rule
         cols = {r["name"]: r["type"] for r in self.conn.execute(
             "PRAGMA table_info(historical_intentions)")}
-        # walk-2 op 4: the write anchor is write_uuid_ordinal (INTEGER,
-        # NO FK -- the history-car rule)
+        # the write_uuid_ordinal column DROPPED (user ruling
+        # 2026-12-27): write_id derives off the anchor history row
         self.assertEqual(
             list(cols),
-            ["history_ordinal", "write_uuid_ordinal", "intention_name_ordinal",
+            ["history_ordinal", "intention_name_ordinal",
              "no_autolink"])
-        self.assertEqual(cols["write_uuid_ordinal"], "INTEGER")
         self.assertEqual(cols["intention_name_ordinal"], "INTEGER")
         notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
             "PRAGMA table_info(historical_intentions)")}
-        self.assertEqual(notnull["write_uuid_ordinal"], 1)
         self.assertEqual(notnull["intention_name_ordinal"], 1)
         self.assertEqual(notnull["no_autolink"], 1)
         # intention_name_ordinal carries NO FK (verb-aware -- the
-        # history-car rule); write_uuid_ordinal carries NO FK either
-        # (op 4: ordinal without FK by design)
+        # history-car rule)
         sql = self.conn.execute(
             "SELECT sql FROM sqlite_master WHERE type = 'table' "
             "AND name = 'historical_intentions'").fetchone()["sql"]
@@ -713,14 +706,13 @@ class SidecarDdl(unittest.TestCase):
         # only; the user-penned DDL minus intention_id)
         cols = {r["name"]: r["type"] for r in self.conn.execute(
             "PRAGMA table_info(historical_chain_intention_map)")}
-        # walk-2 op 4: the write anchor is write_uuid_ordinal (INTEGER,
-        # NO FK -- the history-car rule)
+        # the write_uuid_ordinal column DROPPED (user ruling
+        # 2026-12-27): write_id derives off the anchor history row
         self.assertEqual(
-            list(cols), ["history_ordinal", "write_uuid_ordinal",
+            list(cols), ["history_ordinal",
                          "chain_uuid_ordinal"])
         notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
             "PRAGMA table_info(historical_chain_intention_map)")}
-        self.assertEqual(notnull["write_uuid_ordinal"], 1)
         self.assertEqual(notnull["chain_uuid_ordinal"], 1)
 
     def test_historical_chain_intention_map_pk_and_fk(self):
@@ -743,20 +735,17 @@ class SidecarDdl(unittest.TestCase):
         # register; NO FK -- the history-car rule
         cols = {r["name"]: r["type"] for r in self.conn.execute(
             "PRAGMA table_info(historical_chains)")}
-        # walk-2 op 4: the write anchor is write_uuid_ordinal (INTEGER,
-        # NO FK -- the history-car rule)
+        # the write_uuid_ordinal column DROPPED (user ruling
+        # 2026-12-27): write_id derives off the anchor history row
         self.assertEqual(list(cols),
-                         ["history_ordinal", "write_uuid_ordinal",
+                         ["history_ordinal",
                           "chain_name_ordinal"])
-        self.assertEqual(cols["write_uuid_ordinal"], "INTEGER")
         self.assertEqual(cols["chain_name_ordinal"], "INTEGER")
         notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
             "PRAGMA table_info(historical_chains)")}
-        self.assertEqual(notnull["write_uuid_ordinal"], 1)
         self.assertEqual(notnull["chain_name_ordinal"], 1)
         # chain_name_ordinal carries NO FK (verb-aware -- the
-        # history-car rule); write_uuid_ordinal carries NO FK either
-        # (op 4: ordinal without FK by design)
+        # history-car rule)
         sql = self.conn.execute(
             "SELECT sql FROM sqlite_master WHERE type = 'table' "
             "AND name = 'historical_chains'").fetchone()["sql"]
@@ -786,28 +775,25 @@ class SidecarDdl(unittest.TestCase):
         # 2026-12-24): the twin-firing variance rides the op token.
         cols = {r["name"]: r["type"] for r in self.conn.execute(
             "PRAGMA table_info(historical_blades)")}
-        # walk-2 op 4: the write anchor is write_uuid_ordinal (INTEGER,
-        # NO FK -- the history-car rule)
+        # the write_uuid_ordinal column DROPPED (user ruling
+        # 2026-12-27): write_id derives off the anchor history row
         # walk 2 pass D (2026-12-19): the blade side ordinalized --
         # blade_uuid_ordinal, NO FK (the history-car rule)
         self.assertEqual(
             list(cols),
-            ["history_ordinal", "write_uuid_ordinal", "chain_uuid_ordinal",
+            ["history_ordinal", "chain_uuid_ordinal",
              "blade_uuid_ordinal",
              "blade_body_ordinal"])
-        self.assertEqual(cols["write_uuid_ordinal"], "INTEGER")
         self.assertEqual(cols["chain_uuid_ordinal"], "INTEGER")
         self.assertEqual(cols["blade_uuid_ordinal"], "INTEGER")
         self.assertEqual(cols["blade_body_ordinal"], "INTEGER")
         notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
             "PRAGMA table_info(historical_blades)")}
-        self.assertEqual(notnull["write_uuid_ordinal"], 1)
         self.assertEqual(notnull["chain_uuid_ordinal"], 1)
         self.assertEqual(notnull["blade_uuid_ordinal"], 1)
         self.assertEqual(notnull["blade_body_ordinal"], 1)
         # blade_body_ordinal carries NO FK (verb-aware -- the
-        # history-car rule); write_uuid_ordinal carries NO FK either
-        # (op 4: ordinal without FK by design)
+        # history-car rule)
         sql = self.conn.execute(
             "SELECT sql FROM sqlite_master WHERE type = 'table' "
             "AND name = 'historical_blades'").fetchone()["sql"]
@@ -839,13 +825,12 @@ class SidecarDdl(unittest.TestCase):
         # exactly one family row
         cols = {r["name"]: r["type"] for r in self.conn.execute(
             "PRAGMA table_info(historical_reblades)")}
-        # walk-2 op 4: the write anchor is write_uuid_ordinal (INTEGER,
-        # NO FK -- the history-car rule)
+        # the write_uuid_ordinal column DROPPED (user ruling
+        # 2026-12-27): write_id derives off the anchor history row
         self.assertEqual(
             list(cols),
-            ["history_ordinal", "write_uuid_ordinal", "reblade_kind_ordinal",
+            ["history_ordinal", "reblade_kind_ordinal",
              "dst_uuid_ordinal", "note_ordinal"])
-        self.assertEqual(cols["write_uuid_ordinal"], "INTEGER")
         self.assertEqual(cols["reblade_kind_ordinal"], "INTEGER")
         # walk 2 pass F (2026-12-19): the dst endpoint ordinalizes --
         # INTEGER, NO FK (the history-car rule; the sidecar resolves via
@@ -854,7 +839,6 @@ class SidecarDdl(unittest.TestCase):
         self.assertEqual(cols["note_ordinal"], "INTEGER")
         notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
             "PRAGMA table_info(historical_reblades)")}
-        self.assertEqual(notnull["write_uuid_ordinal"], 1)
         self.assertEqual(notnull["reblade_kind_ordinal"], 1)
         self.assertEqual(notnull["dst_uuid_ordinal"], 1)
         self.assertEqual(notnull["note_ordinal"], 0)
@@ -1089,19 +1073,17 @@ class SidecarDdl(unittest.TestCase):
         # historical_freeform via verb-aware ordinals
         cols = {r["name"]: r["type"] for r in self.conn.execute(
             "PRAGMA table_info(historical_rulings)")}
-        # walk-2 op 4: the write anchor is write_uuid_ordinal (INTEGER,
-        # NO FK -- the history-car rule)
+        # the write_uuid_ordinal column DROPPED (user ruling
+        # 2026-12-27): write_id derives off the anchor history row
         self.assertEqual(
             list(cols),
-            ["history_ordinal", "write_uuid_ordinal", "ruling_name_ordinal",
+            ["history_ordinal", "ruling_name_ordinal",
              "ruling_state_ordinal", "ruling_body_ordinal"])
-        self.assertEqual(cols["write_uuid_ordinal"], "INTEGER")
         self.assertEqual(cols["ruling_name_ordinal"], "INTEGER")
         self.assertEqual(cols["ruling_state_ordinal"], "INTEGER")
         self.assertEqual(cols["ruling_body_ordinal"], "INTEGER")
         notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
             "PRAGMA table_info(historical_rulings)")}
-        self.assertEqual(notnull["write_uuid_ordinal"], 1)
         self.assertEqual(notnull["ruling_name_ordinal"], 1)
         self.assertEqual(notnull["ruling_state_ordinal"], 1)
         self.assertEqual(notnull["ruling_body_ordinal"], 0)
@@ -1156,16 +1138,14 @@ class SidecarDdl(unittest.TestCase):
         # history row); one family row per merge via the history_ordinal PK.
         cols = {r["name"]: r["type"] for r in self.conn.execute(
             "PRAGMA table_info(historical_chain_merges)")}
-        # walk-2 op 4: the write anchor is write_uuid_ordinal (INTEGER,
-        # NO FK -- the history-car rule)
+        # the write_uuid_ordinal column DROPPED (user ruling
+        # 2026-12-27): write_id derives off the anchor history row
         self.assertEqual(
             list(cols),
-            ["history_ordinal", "write_uuid_ordinal", "into_uuid_ordinal"])
-        self.assertEqual(cols["write_uuid_ordinal"], "INTEGER")
+            ["history_ordinal", "into_uuid_ordinal"])
         self.assertEqual(cols["into_uuid_ordinal"], "INTEGER")
         notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
             "PRAGMA table_info(historical_chain_merges)")}
-        self.assertEqual(notnull["write_uuid_ordinal"], 1)
         self.assertEqual(notnull["into_uuid_ordinal"], 1)
 
     def test_historical_chain_merges_pk_and_fk(self):
@@ -1195,15 +1175,15 @@ class SidecarDdl(unittest.TestCase):
             "PRAGMA table_info(historical_open_items)")}
         self.assertEqual(
             list(cols),
-            ["history_ordinal", "write_uuid_ordinal",
+            ["history_ordinal",
              "open_item_name_ordinal", "open_item_state_ordinal",
              "open_item_body_ordinal",
              "freeform_current_ordinal", "freeform_pending_ordinal",
              "freeform_total_ordinal", "freeform_next_ordinal",
              "freeform_last_ordinal", "freeform_due_ordinal",
              "freeform_priority_ordinal"])
-        # walk-2 op 4: the write anchor is write_uuid_ordinal (INTEGER,
-        # NO FK -- the history-car rule); EVERY column is now INTEGER
+        # the write_uuid_ordinal column DROPPED (user ruling
+        # 2026-12-27); EVERY column is now INTEGER
         for name in cols:
             self.assertEqual(cols[name], "INTEGER", name)
         pk = [r["name"] for r in self.conn.execute(
