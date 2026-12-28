@@ -90,6 +90,18 @@ Themed after a chain weapon system in the project that prompted this design. The
   API surface was UNCHANGED during that pass -- the write verbs' bare `id` keys were
   renamed to the actual types by the later API pass (2026-12-20, above).
 - UUIDv7 gives creation-time ordering and global uniqueness without a central counter.
+- **Core key identity is UUIDv7-STRICT** (user ruling 2026-12-28, 3da69b6): every uuid-shaped
+  pattern checker site validates the version nibble, not just the 36-char lowercase shape —
+  "core key identity" must not be sloppy, and every tracked uuid is a minted UUIDv7. ONE
+  reference (`^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$`) across all of
+  it: the entity-id schema properties on BOTH surfaces (the standalone schemas + the batch
+  `args_<verb>` blocks — TWO-PLACE), the `vambrace` routing key, and the compiled runtime
+  checkers (`verbs._UUID_RE` at the six verb-site shape checks, `server._ANY_UUID_RE` at the
+  furnish root gate — its former any-version / any-case looseness retired: its rationale died
+  once every tracked uuid is v7). A wrong-version uuid is therefore `validation_failed`, never
+  `not_found`. The schema patterns are CLIENT-SIDE ADVISORY (the MCP client enforces them; the
+  server does not re-validate schema patterns at runtime) — the compiled checkers are the
+  runtime enforcement points, and all of them are pinned.
 - **Names are aliases, not identity**: every named entity carries a human-facing name that is queryable and renameable. Nothing structural references a name.
 - **The epithet is NOT an alias** (user ruling 2026-12-28): a blade's optional key-like
   working-reference label — stored normalized (`blades.blade_epithet_ordinal` → the
@@ -160,6 +172,20 @@ blade:
 Four codecs render the same stack: `md` (human), `csv` (flat), `json` and `ndjson`
 (machine).
 
+**The blade epithet rides every rendering** (user ruling 2026-12-28, 26691cf): a blade's
+optional epithet is exported alongside its body — the file mirrors the API's
+`{blade_epithet, blade_body}` — and a blade WITHOUT one renders exactly as it always did (the
+common case: no key, an empty cell, no comment line). The export-local key is `epithet`: the
+payload's own vocabulary, where `text` is the body key.
+
+- `json` / `ndjson` — the key is present ONLY when the blade carries an epithet
+  (key-present-only-when-set, the reblade-`note` convention)
+- `csv` — an `epithet` column after `text`
+- `md` — an `<!-- epithet: X -->` field-comment line under the blade
+
+The root `name` of a blade root stays the blade's TEXT: the epithet is a working label, not an
+alias (Identity and addressing, above).
+
 **The reblade layer.** An optional `reblade_fidelity` (`none` | `in` | `out` | `both`,
 default `out`) selects which reblade rows the file carries, against the stack's
 **endpoint set** `E` = the root UUID + every chain UUID + every blade UUID in the stack.
@@ -180,8 +206,8 @@ Each row appears exactly once, sorted by `(src, dst, kind, note)`. Per format:
 - `json` gains top-level `reblade_fidelity` + `reblades`
 - `ndjson` appends `{"space": "reblade", "src", "dst", "kind"(, "note")}` lines after
   the entity lines
-- `csv` is `space,uuid,name,src,dst,kind,pos,text,note` (reblade rows leave
-  `uuid`/`name` blank)
+- `csv` is `space,uuid,name,src,dst,kind,pos,text,epithet,note` (reblade rows leave
+  `uuid`/`name`/`epithet` blank)
 - `md` renders outgoing rows as `<!-- kind -> dst -->` comment lines under the owning
   entity (plus `<!-- note: ... -->`), and `in` / `both` add a trailing `## Inbound`
   block of `- src [kind] -> dst` rows — in `both`, a row with both endpoints inside
@@ -205,7 +231,11 @@ Excluded by design: `deflected_writes` (declared memory, not truth) and
 One codec, two directions: the same `md` / `csv` / `json` / `ndjson` render serves
 `furnish` (root = `'mythos'`) out and `acquire` in; a mythos round-trip is identical
 in all four formats except `exported_at`, the new key, and the acquired db's birth
-(write 1 + its genesis row). `reblade_fidelity` is inapplicable to mythos (the whole
+(write 1 + its genesis row). The BLADE EPITHET round-trips LOSSLESSLY (user ruling
+2026-12-28, 3da69b6): the blade record carries `epithet` when set (NULLs omitted), the `md`
+codec renders AND parses it back as a field comment, `csv` carries it in its column (`extra`
+staying the lossless carrier), and `acquire` restores it into `blade_epithet_ordinal` through
+the verb-assigned register growth. `reblade_fidelity` is inapplicable to mythos (the whole
 db is the scope) and is rejected if supplied.
 
 Autoexport (below) is this same render, kept current by the server.
@@ -223,8 +253,11 @@ against its stored `last_sig`.
 
 The signature is a stable content-only hash over the ordered stack and the register's
 reblade layer: `(root uuid, root space, root name, fidelity mode)` + per chain
-`(uuid, name, sorted intention names, [(blade uuid, text)] in pos order)` + the sorted
-reblade rows (SPEC 3.18).
+`(uuid, name, sorted intention names, [(blade uuid, text, epithet)] in pos order)` + the sorted
+reblade rows (SPEC 3.18). The epithet is signed alongside the text (user ruling 2026-12-28: it
+is CONTENT — an epithet-only change must re-export; absent signs as `""` so the canonical form
+stays uniform), so an existing register whose stored `last_sig` predates the change re-exports
+once on the next write — self-healing, no migration.
 
 On change, a detached child process (`python -m qatena.autoexport <vambrace> <root>
 <path> <format>`) re-reads committed truth and re-lands the file with the exact furnish
@@ -240,7 +273,7 @@ in any way" and costs nothing measurable at this scale.
 Timestamps, `history` rows are excluded, so no-op upserts don't re-export — but a chain
 refiled into / out of a registered intention does (membership is content), and the
 chain's own register re-exports too (its intention list is in its signature). A blade
-root's stack is `(uuid, text)` only, so moving a registered blade between chains does
+root's stack is `(uuid, text, epithet)` only, so moving a registered blade between chains does
 not re-export it (a move changes no reblade row).
 
 **The fidelity mode is signed.** Changing the register's `reblade_fidelity` re-exports, and
@@ -279,7 +312,7 @@ never reused.
 | `intentions` | intention_uuid_ordinal (UUIDv7 registry ordinal -- PK, FK `uuids`; walk 2 pass B), intention_name, no_autolink flag | 1 = excluded from the autolink alias registry entirely |
 | `chain_intention_map` | chain_uuid_ordinal, intention_uuid_ordinal (the intention side FKs `uuids` -- walk 2 pass B; the CASCADE intent covered by the delete GATE) | M2M — independent and **overlapping** groups |
 | `blades` | blade_uuid_ordinal (UUIDv7 registry ordinal -- PK, FK `uuids`), chain_uuid_ordinal (FK `chains`), blade_body, blade_epithet_ordinal (FK `epithets`, NULL = absent); walk 2 pass D | `UNIQUE (chain_uuid_ordinal, blade_epithet_ordinal)` -- the per-chain epithet uniqueness (user ruling 2026-12-28), CASE-SENSITIVE via the register's BINARY equality; a collision retries verb-side with the epithet mangled to `epithet::blade_id` (the dedupe retry; the `epithet_deduped` response flag on insert/edit/move, a LIST of mangled blade ids on chain_merge) |
-| `epithets` | epithet_ordinal (dense INTEGER PK, verb-assigned rowid alias), epithet (NOT NULL UNIQUE -- BINARY collation, case-SENSITIVE) | The blade epithet register (user ruling 2026-12-28): VERB-ASSIGNED growth, NOT seeded -- the register starts empty and each write registers a new distinct epithet on demand (the resolvers `_epithet_ordinal` / `_hist_epithet_ordinal`); the sidecar carries its OWN twin `historical_epithets` -- the self-contained-lookup pattern; case-sensitivity is a DELIBERATE break from the house NOCASE (the whole-project case-sensitivity move is a separate future consideration) |
+| `epithets` | epithet_ordinal (dense INTEGER PK, verb-assigned rowid alias), epithet (NOT NULL UNIQUE -- BINARY collation, case-SENSITIVE) | The blade epithet register (user ruling 2026-12-28): VERB-ASSIGNED growth, NOT seeded -- the register starts empty and each write registers a new distinct epithet on demand (the resolvers `_epithet_ordinal` / `_hist_epithet_ordinal`); an `acquire` import grows it from the snapshot's blades too (live db only, user ruling 2026-12-28); the sidecar carries its OWN twin `historical_epithets` -- the self-contained-lookup pattern; case-sensitivity is a DELIBERATE break from the house NOCASE (the whole-project case-sensitivity move is a separate future consideration) |
 | `blade_order` | chain_uuid_ordinal, blade_uuid_ordinal, blade_pos (walk 2 pass D) | One total order per chain (gapless 0..n−1) |
 | `ruling_order` | parent_uuid_ordinal, ruling_uuid_ordinal, ruling_pos (walk 2 pass E) | The fourth ordering axis: a ruling's per-parent slot list, essentially identical to `blade_order` (gapless 0..n−1 per parent); the ruling side FKs `rulings(ruling_uuid_ordinal) ON DELETE CASCADE` (item 16, user ruling 2026-12-20 — declarative only: every ruling death was already preceded by its slot rows dropping, so the cascade never fires at runtime — the slot rows BELONG to the ruling); the parent side carries NO FK — the parent is polymorphic (chain / blade / open item / intention; the `uuids` registry is the shared namespace), and the three delete verbs sweep a dying parent's slots explicitly (intention delete GATES on ruling parents — user ruling 2026-12-18 — so it never sweeps) |
 | `reblades` | src_uuid_ordinal, dst_uuid_ordinal (FKs `uuids` -- walk 2 pass F), reblade_kind_ordinal, note?, created | No UUID of its own — the `(src, dst, kind)` VALUE triple is the identity (the PK, stored as `(src_uuid_ordinal, dst_uuid_ordinal, reblade_kind_ordinal)` — Phase 3 normalization step 2, user ruling 2026-12-18: the edge carries the `reblade_kinds` register's ORDINAL, not the value string); polymorphic over the whole UUID space |
@@ -707,9 +740,11 @@ The armory verb `vambrace` (multi-vambrace routing, above) hosts **12 actions**:
   blade with NO epithet returns the body string (the common case); WITH one, the
   two-key object `{blade_epithet, blade_body}` — applied at the blade-body slot
   across the verb responses, `get` (blade record), `get(chain)` composites, and
-  `list` include_blades. RECORDING: the `blade_epithet_ordinal` post-image rides the
+  `list` include_blades. EXPORTS: the epithet rides every rendering alongside the body (Furnish
+  above, per format) and the mythos round trip is LOSSLESS — `acquire` restores it. RECORDING:
+  the `blade_epithet_ordinal` post-image rides the
   EXISTING `historical_blades` family rows — the footprint is UNCHANGED, NO new op
-  token. (NOT summonable — Identity and addressing, above.)
+  token. (NOT summonable — Identity and addressing, above; search does not probe it either.)
 
 **Reblade writes**
 - `reblade_put` — explicit src/dst UUID + `kind` + optional note
@@ -801,6 +836,6 @@ The armory verb `vambrace` (multi-vambrace routing, above) hosts **12 actions**:
 - Autoexport use case example (docs): add a use case example to the Autoexport section — core worldbuilding information kept up to date via a register, immediately available for agent orientation.
 - Make setup pip-able — RESOLVED (2026-12-23, packaging branch): root `pyproject.toml` (setuptools, flat layout, dynamic version, console script `qatena`); installed via pip from the branch.
 - Make Qatena available to goose with a sensible default `QATENA_ARMORY` — RESOLVED (2026-12-23, packaging branch): the armory default is now stable/absolute (`%LOCALAPPDATA%\Qatena`, `./.qatena` fallback when `LOCALAPPDATA` is unset), `QATENA_ARMORY` is an optional override, and the goose extension config is decoupled (PYTHONPATH dropped; installed package on PATH).
-- Epithet export rendering — OPEN question (surfaced 2026-12-28, deliberately unresolved): the export renderings (autoexport stacks, the mythos snapshot, search) were intentionally left untouched at build time per minimal scope — epithets do NOT currently round-trip through mythos exports, and search does not probe epithets (consistent with not-summonable). Should exports render epithets, now that they are blade attributes? For the user to adjudicate.
-- Pre-existing quirk (noted, out of scope): the batch `args_blade_edit` schema's `blade_id` pattern lacks the UUID version nibble (looser than the standalone schemas' patterns).
+- Epithet export rendering — RESOLVED (user ruling 2026-12-28): YES, exports render it. Shipped in 26691cf (the renderings — all four formats, the stack signature) + 3da69b6 (the mythos IMPORT restores it, closing the round trip). Documented in Furnish / Autoexport above and in the verb-surface epithet bullet; the frozen equip/acquire/saga surface got a NARROW unfreeze for the epithet-related updates only. Search still does NOT probe epithets (the not-summonable stance) — a separate deferred item, not this ruling.
+- The batch `args_blade_edit` pattern "quirk" — RETRACTED (audited 2026-12-28, before the ruling): the batch and standalone schemas' `blade_id` patterns were BYTE-IDENTICAL generic; the divergence never existed. What the audit actually found was the AXIS-BASED SPLIT — the routing keys strict (the version nibble), the entity ids generic — resolved by the pattern conform (3da69b6): ALL uuid-shaped patterns are now UUIDv7-strict (Identity and addressing, above).
 - Sensible filters: the notes-as-blades pattern (agent notes under a designated intention) has no time-window query today — chain-list filters are `intention`/`name_prefix` only. Settle which list/search filters make on-demand in-scope summoning practical (e.g. `since`/`until` over `created`).

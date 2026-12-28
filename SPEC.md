@@ -19,6 +19,23 @@ the autoexport child process' single small per-export transaction (§3.18).
 - The only non-UUID ID: the sidecar timeline's dense `history_ordinal` (per event, global emission
   order). `write_id` is a UUIDv7 minted per request (§1.5). Timeline rows are never reblade
   endpoints.
+- Validation is **UUIDv7-strict** (user ruling 2026-12-28, the pattern conform): every
+  uuid-shaped pattern and every compiled checker validates the VERSION NIBBLE (the third group's
+  leading `7`), not just the 36-char lowercase shape — "core key identity" is not sloppy, and
+  every tracked uuid is a minted UUIDv7. Consequence: a well-formed but wrong-version (or
+  upper-case) uuid is `validation_failed`, never `not_found`. One reference, every site: the
+  entity-id properties on BOTH surfaces (the standalone schemas + the batch `args_<verb>`
+  blocks, §3.9 — TWO-PLACE), the `vambrace` routing key (§1.9), and the runtime checkers
+  (`verbs._UUID_RE` at the six verb-site shape checks, `server._ANY_UUID_RE` at the furnish root
+  gate — its former any-version / any-case looseness retired, every tracked uuid being v7).
+  The schema patterns are CLIENT-SIDE ADVISORY (the MCP client enforces them; the server does
+  not re-validate schema patterns at runtime) — the compiled checkers are the runtime
+  enforcement points.
+  - One behavior shift follows for the id-or-name resolvers: a wrong-version string that
+    previously matched the loose shape and took the ID branch (resolving to `not_found` when
+    unknown) now falls through to the NAME branch — e.g. an `intention` move's `to_intention`
+    would mint an intention NAMED by that string. Pathological input only: every real uuid is
+    v7 lowercase, so no live address is affected.
 
 ### 1.2 Timestamps
 
@@ -875,8 +892,10 @@ open) applies it to whatever db files are present — no separate migration code
 
 **Shared field definitions** (used throughout the schemas below):
 
-- **uuid** — `string`, canonical hyphenated UUIDv7;
-  pattern `^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`
+- **uuid** — `string`, canonical hyphenated UUIDv7, version nibble validated (§1.1);
+  pattern `^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$` — the SAME
+  reference as the `vambrace` routing key below, on both surfaces (the standalone schemas and
+  the batch `args_<verb>` blocks, §3.9)
 - **iso** — `string`, ISO-8601 UTC with milliseconds (`2026-11-27T06:31:00.123Z`)
 - **kind enum** — `["name-ref", "supersedes", "part-of", "source", "see", "conflict",
   "depends-on", "ruled-at"]`. The `ruled-at` kind (ruling parentage, direction
@@ -937,7 +956,7 @@ following the primary row (§3.17, §3.22) — the host→ruling edge + the host
     "type": "object",
     "properties": {
       "vambrace": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$", "description": "Routing key: the UUIDv7 returned by vambrace (action=equip). Required — calls without a known key fail closed; there is no default vambrace." },
-      "chain_id": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", "description": "Chain uuid. Takes precedence over name." },
+      "chain_id": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$", "description": "Chain uuid. Takes precedence over name." },
       "name": { "type": "string", "minLength": 1, "description": "Chain name (alias). Unique within the chain space, case-insensitive." },
       "intentions": {
         "type": "array",
@@ -985,7 +1004,7 @@ verbs; the death is inherent and unclaimed, §3.17 / §3.22).
     "type": "object",
     "properties": {
       "vambrace": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$", "description": "Routing key: the UUIDv7 returned by vambrace (action=equip). Required — calls without a known key fail closed; there is no default vambrace." },
-      "chain_id": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" },
+      "chain_id": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$" },
       "name": { "type": "string", "minLength": 1 }
     },
     "minProperties": 1,
@@ -1123,7 +1142,7 @@ as `epithet::blade_id` and the response carries `epithet_deduped: true`.
     "type": "object",
     "properties": {
       "vambrace": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$", "description": "Routing key: the UUIDv7 returned by vambrace (action=equip). Required — calls without a known key fail closed; there is no default vambrace." },
-      "blade_id": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", "description": "Blade UUID." },
+      "blade_id": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$", "description": "Blade UUID." },
       "text": { "type": "string", "minLength": 1 },
       "epithet": { "type": "string", "description": "Optional working-reference label for the blade (NOT summonable content -- no alias entry, no name-ref target, no name-based resolution; addressing stays uuid + position). Unique per chain, CASE-SENSITIVE; empty/whitespace-only == absent. On a per-chain collision the stored epithet auto-dedupes to `epithet::blade_id` and the response carries the epithet_deduped flag. A blade WITH an epithet renders its text slot as {blade_epithet, blade_body}; without one, the body string." }
     },
@@ -1146,7 +1165,7 @@ contract, user ruling 2026-12-28).
     "type": "object",
     "properties": {
       "vambrace": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$", "description": "Routing key: the UUIDv7 returned by vambrace (action=equip). Required — calls without a known key fail closed; there is no default vambrace." },
-      "blade_id": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", "description": "Blade UUID." },
+      "blade_id": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$", "description": "Blade UUID." },
       "to_chain": { "type": "string", "description": "Destination chain id or name; omitted = same chain." },
       "index": { "type": "integer", "minimum": 0, "description": "0-based destination position, measured after removal; omitted = end." }
     },
@@ -1168,7 +1187,7 @@ by the death — one of the three cascade sites (§3.17 / §3.22).
     "type": "object",
     "properties": {
       "vambrace": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$", "description": "Routing key: the UUIDv7 returned by vambrace (action=equip). Required — calls without a known key fail closed; there is no default vambrace." },
-      "blade_id": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", "description": "Blade UUID." }
+      "blade_id": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$", "description": "Blade UUID." }
     },
     "required": ["vambrace", "blade_id"]
   }
@@ -1228,8 +1247,8 @@ The verb is CREATE-OR-UPDATE (ruled 2026-12-09): on an existing (src, dst, kind)
     "type": "object",
     "properties": {
       "vambrace": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$", "description": "Routing key: the UUIDv7 returned by vambrace (action=equip). Required — calls without a known key fail closed; there is no default vambrace." },
-      "src": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" },
-      "dst": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" },
+      "src": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$" },
+      "dst": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$" },
       "kind": { "type": "string", "enum": ["name-ref", "supersedes", "part-of", "source", "see", "conflict", "depends-on"] },
       "note": { "type": ["string", "null"], "description": "Link note. On a fresh add: recorded as given (omitted = NULL). On an existing (src, dst, kind): presence-masked -- omit to leave unchanged, explicit null clears, a string sets it; a changed note claims one history row + the family row's post-image (ruled 2026-12-09)." }
     },
@@ -1248,8 +1267,8 @@ The verb is CREATE-OR-UPDATE (ruled 2026-12-09): on an existing (src, dst, kind)
     "type": "object",
     "properties": {
       "vambrace": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$", "description": "Routing key: the UUIDv7 returned by vambrace (action=equip). Required — calls without a known key fail closed; there is no default vambrace." },
-      "src": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" },
-      "dst": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" },
+      "src": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$" },
+      "dst": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$" },
       "kind": { "type": "string", "enum": ["name-ref", "supersedes", "part-of", "source", "see", "conflict", "depends-on"] }
     },
     "required": ["vambrace", "src", "dst", "kind"]
@@ -1267,7 +1286,7 @@ The verb is CREATE-OR-UPDATE (ruled 2026-12-09): on an existing (src, dst, kind)
     "type": "object",
     "properties": {
       "vambrace": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$", "description": "Routing key: the UUIDv7 returned by vambrace (action=equip). Required — calls without a known key fail closed; there is no default vambrace." },
-      "id": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" },
+      "id": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$" },
       "count": {"type": "boolean", "description": "Optional. When present, the response is {count, total} instead of the record: count = the response's size (a chain composite → its blade count, a bare record → 1, an unresolved UUID → 0; for get, total = count). Read-surface keys — the section after this one."},
       "emit_path": {"type": "string", "minLength": 1, "description": "Optional. Emit the result set to this file instead of returning it (parent directory must exist; atomic temp + os.replace); read-only against the armory — no timeline row, no signature, no register, no vambrace mutation. Not with count. Read-surface keys — the section after this one."},
       "emit_format": {"type": "string", "enum": ["json", "ndjson"], "description": "With emit_path: json | ndjson only (md/csv stay with furnish stack renders); the emitted file is the bare payload — no envelope, no exported_at. Read-surface keys — the section after this one."}
@@ -1325,7 +1344,7 @@ The verb is CREATE-OR-UPDATE (ruled 2026-12-09): on an existing (src, dst, kind)
         "properties": {
           "intention": { "type": "string" },
           "state": { "type": "string" },
-          "uuid": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" },
+          "uuid": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$" },
           "since": { "type": "string", "description": "iso, inclusive" },
           "until": { "type": "string", "description": "iso, inclusive" },
           "name_prefix": { "type": "string" }
@@ -1353,7 +1372,7 @@ The verb is CREATE-OR-UPDATE (ruled 2026-12-09): on an existing (src, dst, kind)
     "type": "object",
     "properties": {
       "vambrace": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$", "description": "Routing key: the UUIDv7 returned by vambrace (action=equip). Required — calls without a known key fail closed; there is no default vambrace." },
-      "id": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" },
+      "id": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$" },
       "direction": { "type": "string", "enum": ["in", "out", "both"], "description": "Default both." },
       "kind": {"type": "string", "enum": ["name-ref", "supersedes", "part-of", "source", "see", "conflict", "depends-on", "ruled-at"]},
       "count": {"type": "boolean", "description": "Optional. When present, the response is {count, total} instead of the edges: count = edges (no limit today, so count = total). Read-surface keys — the section after this one."},
@@ -1375,7 +1394,7 @@ The verb is CREATE-OR-UPDATE (ruled 2026-12-09): on an existing (src, dst, kind)
     "type": "object",
     "properties": {
       "vambrace": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$", "description": "Routing key: the UUIDv7 returned by vambrace (action=equip). Required — calls without a known key fail closed; there is no default vambrace." },
-      "from": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" },
+      "from": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$" },
       "direction": { "type": "string", "enum": ["out", "in", "both"], "description": "Default out." },
       "kinds": {
         "type": "array",
@@ -2841,7 +2860,7 @@ stands on this.
     "type": "object",
     "properties": {
       "vambrace": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$", "description": "Routing key: the UUIDv7 returned by vambrace (action=equip). Required — calls without a known key fail closed; there is no default vambrace." },
-      "id": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" },
+      "id": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$" },
       "limit": { "type": "integer", "minimum": 1, "description": "Default 20." },
       "count": { "type": "boolean", "description": "Optional. When present, the response is {count, total} instead of {genesis, history, trace}: count = history rows in the window (the genesis frames are never counted), total = unwindowed. Read-surface keys — the section after this one." },
       "emit_path": { "type": "string", "minLength": 1, "description": "Optional. Emit the result set to this file instead of returning it (parent directory must exist; atomic temp + os.replace); read-only against the armory — no timeline row, no signature, no register, no vambrace mutation. Not with count. Read-surface keys — the section after this one." },
@@ -3061,7 +3080,12 @@ rejects `duplicate_name` naming the offending key; (5) mint a NEW UUIDv7 + boots
 (`snapshot.import_mythos`) lands all six spaces verbatim in ONE RW tx: entity UUIDs preserved —
 reblades and the graph land intact; reblade endpoints NOT resolved (polymorphic by
 design); value registers `reblade_kinds` / `open_item_states` / `ruling_states` upserted from
-imported rows (import extends a register, never fails on an unknown value).
+imported rows (import extends a register, never fails on an unknown value). The BLADE
+EPITHET is restored too (user ruling 2026-12-28, 3da69b6 — a NARROW unfreeze of the frozen
+equip/acquire/saga surface, epithet-related updates ONLY): each snapshot blade record's
+`epithet` resolves through the verb-assigned register growth (`verbs._epithet_ordinal` —
+register on demand, live db only, never the sidecar) and lands as `blade_epithet_ordinal`;
+absent / empty == NULL. The export/import round trip is LOSSLESS.
 
 Then the **birth
 frame** in the same tx: the birth `history` event under the new key (`op` `vambrace / acquire`)
@@ -3073,7 +3097,10 @@ exported key) — one `write_id`.
 The import mints NO per-entity rows and NO
 saga row: the export already exists and the import itself is a new timeline — nothing
 changed in the acquired vambrace, so nothing is recorded beyond the birth; subsequent
-writes replay against the imported state. The source's own timeline is NOT
+writes replay against the imported state. The epithet restoration is LIVE-ONLY in the same
+spirit: it writes the `epithets` register + the imported blade's `blade_epithet_ordinal`
+inside the spanning tx, and the sidecar timeline stays birth-only — no `historical_*` row,
+no buffer, no ride-along. The source's own timeline is NOT
 imported — the mythos payload carries no history layer; it is provenance of the source
 file.
 
@@ -3100,15 +3127,20 @@ write path; `batch` = one check for the whole transaction; read verbs and the re
 deregister actions themselves are excluded). For each active register the server compares the
 **stack signature** — a stable content-only hash over the ordered stack and the register's
 **reblade layer**: `(root uuid, root space, root name, fidelity mode)` + per chain `(uuid,
-name, sorted intention names, [(blade uuid, text)] in pos order)` + the sorted reblade rows —
+name, sorted intention names, [(blade uuid, text, epithet)] in pos order)` + the sorted reblade rows —
 against the stored `last_sig`. On change, the child process
 (`python -m qatena.autoexport <vambrace> <root> <path> <format>`) is spawned detached; it
 re-reads committed truth, renders the format, and atomically rewrites the file. Timestamps,
 `history` rows are excluded, so no-op upserts do not re-export — but a chain
 refiled into / out of a registered intention does (membership is content), and the chain's own
 register re-exports too (its intention list is in its signature). A blade root's stack is
-`(uuid, text)` only, so moving a registered blade between chains does not re-export it (a
+`(uuid, text, epithet)` only, so moving a registered blade between chains does not re-export it (a
 move changes no reblade row).
+
+**The blade epithet rides the signature** (user ruling 2026-12-28, 26691cf): the epithet is
+CONTENT, signed alongside the text — an epithet-only change re-exports. Absent signs as `""`,
+so the canonical form stays uniform. Existing registers whose stored `last_sig` predates the
+change re-export once on the next write (self-healing, §"Export lifecycle" below).
 
 **Reblade layer (`reblade_fidelity`).** Each register selects which reblade rows the export
 carries, against the stack's **endpoint set** `E` = the root UUID + every chain UUID + every
@@ -3131,9 +3163,26 @@ nothing (no endpoint name is carried). Liveness caveat: the file carries reblade
 not endpoint liveness — a deleted external endpoint leaves its UUID in the file until the
 reblade row itself changes.
 
+**The blade epithet in the render** (user ruling 2026-12-28, 26691cf): a blade's optional
+epithet is exported alongside its body in all four formats — the file mirrors the API's
+`{blade_epithet, blade_body}`. A blade WITHOUT an epithet renders exactly as it always did (the
+common case): no key, an empty cell, no comment line. The export-local key is `epithet` — the
+payload's own vocabulary, where `text` is the body key.
+
+- `json` — the stack payload's blade entries carry `epithet` when set (key-present-only-when-set,
+  the reblade-`note` convention); a blade root's entry carries it too (alongside its
+  `chain_id` / `chain_name` context)
+- `ndjson` — a blade line gains the `epithet` key when set
+- `csv` — an `epithet` column after `text`
+- `md` — an `<!-- epithet: X -->` field-comment line under the blade
+
+The root `name` of a BLADE root stays the blade's TEXT: the epithet is a working label, not an
+alias (§1.3, §1.6), so it never becomes the root name.
+
 Renderers: `json` gains top-level `reblade_fidelity` + `reblades`; `ndjson` appends
 `{"space": "reblade", "src", "dst", "kind"(, "note")}` lines after the entity lines; `csv`
-`space,uuid,name,src,dst,kind,pos,text,note` (reblade rows leave `uuid`/`name` blank); `md`
+`space,uuid,name,src,dst,kind,pos,text,epithet,note` (reblade rows leave `uuid`/`name`/
+`epithet` blank); `md`
 renders outgoing rows as `<!-- kind -> dst -->` comment lines under the owning entity
 (plus `<!-- note: ... -->`), and modes `in` / `both` add a trailing `## Inbound` block of
 `- src [kind] -> dst` rows — in `both`, a row with both endpoints inside the stack renders
@@ -3211,6 +3260,11 @@ meta) is rejected, and corrupt input fails cleanly (`validation_failed`), never 
 
 **Round-trip**: `furnish(mythos)` → `acquire` → `furnish(mythos)` is identical in all four
 formats except `exported_at`, the new key, and the acquired db's birth frame (the birth event + its genesis row).
+The blade epithet is part of that round trip (user ruling 2026-12-28, 26691cf + 3da69b6): the
+blade record carries `epithet` when set (NULLs omitted, as everywhere in the payload), the `md`
+codec renders it AND parses it back as a field comment, the `csv` codec carries it in its
+`epithet` column (`extra` remaining the lossless carrier), and `acquire` restores it into
+`blade_epithet_ordinal` — lossless in all four formats.
 
 **Export lifecycle (convention).** Re-exports are sig-gated: the file is rewritten only when
 the stack signature actually changed. Self-healing: any failed export (disk full, path lost,
@@ -3383,7 +3437,7 @@ and a `delete` claims its one forensic row — and the post-commit autoexport ch
     "properties": {
       "vambrace": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$", "description": "Routing key: the UUIDv7 returned by vambrace (action=equip). Required — calls without a known key fail closed; there is no default vambrace." },
       "action": { "type": "string", "enum": ["put", "delete"], "description": "put = create-or-update presence-masked with explicit-null-clears; idempotent name-addressed put (always-present created marker on that path only); hard guard: missing/empty name + unresolvable open_item_id -> not_found. delete = by open_item_id or name, incoming reblades preserved and reported." },
-      "open_item_id": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", "description": "Open item uuid. Takes precedence over name." },
+      "open_item_id": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$", "description": "Open item uuid. Takes precedence over name." },
       "name": { "type": "string", "minLength": 1, "description": "Open item name. Creation key on a mint; a rename when supplied on an id-addressed put." },
       "state": { "type": "string", "enum": ["open", "shelved", "resolved"], "description": "Item state (default open on mint; validated against the open_item_states register)." },
       "text": { "type": ["string", "null"], "description": "Item body. Optional - a pure tracking row has no body. Omit to leave unchanged; explicit null clears." },
@@ -3623,7 +3677,7 @@ chain-side effect.
     "properties": {
       "vambrace": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$", "description": "Routing key: the UUIDv7 returned by vambrace (action=equip). Required — calls without a known key fail closed; there is no default vambrace."},
       "action": {"type": "string", "enum": ["put", "rename", "detach", "attach", "move", "delete"]},
-      "intention_id": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", "description": "Intention uuid. Takes precedence over name." },
+      "intention_id": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$", "description": "Intention uuid. Takes precedence over name." },
       "name": {"type": "string", "minLength": 1, "description": "Intention name (creation key on a put mint; addresses the intention otherwise)."},
       "new_name": {"type": "string", "minLength": 1, "description": "rename only: the new name."},
       "chain": {"anyOf": [{"type": "string", "minLength": 1}, {"type": "array", "items": {"type": "string", "minLength": 1}, "minItems": 1}], "description": "detach/attach: a single member chain, by id or name. move: a single chain OR an array of them (batch move), each by id or name."},
@@ -3787,7 +3841,7 @@ by name, host side; the `ruling` put's `parents` are parent ENTITIES, by UUID.)
     "properties": {
       "vambrace": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$", "description": "Routing key: the UUIDv7 returned by vambrace (action=equip). Required — calls without a known key fail closed; there is no default vambrace."},
       "action": {"type": "string", "enum": ["put", "move", "detach", "delete"]},
-      "ruling_id": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", "description": "Ruling uuid. Takes precedence over name."},
+      "ruling_id": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$", "description": "Ruling uuid. Takes precedence over name."},
       "name": {"type": "string", "minLength": 1, "description": "Ruling name (the creation key on a put; addresses the ruling otherwise)."},
       "state": {"type": "string", "enum": ["active", "corrected", "deferred", "final", "obsolete", "proposed", "rejected", "retracted", "superseded"], "description": "put only: presence-masked; default active on mint; validated against the ruling_states register (a plain value - no transition logic)."},
       "body": {"type": "string", "description": "put only: the ruling's body."},
@@ -3797,7 +3851,7 @@ by name, host side; the `ruling` put's `parents` are parent ENTITIES, by UUID.)
         "minItems": 1,
         "description": "put: the ruling's parents (chain / blade / open-item / intention UUIDs, deduped; REQUIRED on a fresh mint, optional on an update). detach: the parents to pop (rows mint in param order)."
       },
-      "to_parent": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", "description": "move only: the target parent uuid (a chain / blade / open item / intention). A 1:1 transfer - the ruling must carry exactly one live parent."},
+      "to_parent": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$", "description": "move only: the target parent uuid (a chain / blade / open item / intention). A 1:1 transfer - the ruling must carry exactly one live parent."},
       "force1": {"type": "boolean", "description": "delete only: permit the death iff the ruling carries EXACTLY one live parent; the default refusal returns the live parent list."}
     },
     "required": ["vambrace", "action"]

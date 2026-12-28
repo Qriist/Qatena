@@ -50,7 +50,8 @@ Both files are written in ONE transaction per request: a request's entity rows, 
   ops); the `epithets` register is not (user ruling 2026-12-28) — it starts EMPTY
   and grows at write time: a new distinct epithet text mints a new ordinal in the
   same write transaction. The sidecar twin `historical_epithets` follows the same
-  growth (registered at recording time, same spanning tx).
+  growth (registered at recording time, same spanning tx). An `acquire` import grows the
+  LIVE register from the snapshot's blades too (live-only — see `acquire` below).
 - **Order twins — both DROPPED.** The BLADE-order twin
   (`historical_blade_order`) is RETIRED AND DROPPED (user ruling 2026-12-26):
   the blade ops' recordings are argument tables — `chain_split`'s travel rides
@@ -124,8 +125,8 @@ values. The source's own timeline is NOT imported: the mythos carries no history
 
 | where | what lands | when |
 |---|---|---|
-| `<newkey>.db` | the new file, bootstrapped; then the imported entities: `chains`, `blades`, `blade_order`, `intentions`, `chain_intention_map`, `open_items`, `rulings`, `reblades` — every imported uuid registered in `uuids`. Ruling parentage arrives as its `ruled-at` reblade rows (the snapshot carries no `ruling_order` — the ordering axis rebuilds as the ruling verbs touch the imported rulings) | always |
-| registers | `reblade_kinds` / `open_item_states` / `ruling_states` upserted from the imported rows (an import extends a register; it never fails on an unknown value) | per imported value |
+| `<newkey>.db` | the new file, bootstrapped; then the imported entities: `chains`, `blades`, `blade_order`, `intentions`, `chain_intention_map`, `open_items`, `rulings`, `reblades` — every imported uuid registered in `uuids`. Ruling parentage arrives as its `ruled-at` reblade rows (the snapshot carries no `ruling_order` — the ordering axis rebuilds as the ruling verbs touch the imported rulings). An imported blade carrying an epithet lands `blade_epithet_ordinal` (user ruling 2026-12-28 — the export/import round trip is lossless); absent / empty == NULL | always |
+| registers | `reblade_kinds` / `open_item_states` / `ruling_states` upserted from the imported rows (an import extends a register; it never fails on an unknown value). The `epithets` register GROWS on demand from the imported blades' epithets — a verb-assigned register, never seeded, live db only (`verbs._epithet_ordinal`) | per imported value |
 | `meta` | the effective saga (supplied > file-carried > none) | when any |
 | `armory.db` | the registry row (the DEFAULT path — acquire's `path` argument is the source file; inserted after the import tx) | always |
 
@@ -133,7 +134,7 @@ values. The source's own timeline is NOT imported: the mythos carries no history
 
 | where | what lands |
 |---|---|
-| `history` | the BIRTH row only — write 1 of the new lineage: subject = the new key, op `vambrace / acquire`. No per-entity import rows, and no saga row even when a saga is set: the import itself changed nothing in the acquired vambrace, so nothing beyond the birth is recorded |
+| `history` | the BIRTH row only — write 1 of the new lineage: subject = the new key, op `vambrace / acquire`. No per-entity import rows, and no saga row even when a saga is set: the import itself changed nothing in the acquired vambrace, so nothing beyond the birth is recorded. The epithet restoration is LIVE-ONLY in the same spirit — the `epithets` growth + the blade column ride the spanning tx, and NO `historical_*` row, buffer, or ride-along is minted |
 | `genesis` | the birth frame: kind `acquire`, detail = the mythos source path |
 | `historical_vambrace_ops` | the family row: `source_uuid` = the SOURCE vambrace's key (carried in the mythos payload — provenance) |
 | `history_refs` | the mirrors |
