@@ -35,6 +35,11 @@ the autoexport child process' single small per-export transaction (§3.18).
   carry real meaning at multiple strata). Consequence for auto-linking: an exact name match mints
   a `name-ref` to *every* entity bearing that name (at most one per space), and the response
   enumerates each minted reblade.
+- **The exception — a blade's epithet** (user ruling 2026-12-28): the blade's optional key-like
+  label is NOT an alias. Its per-chain uniqueness is **CASE-SENSITIVE** (the `epithets` register
+  keys on exact text — `Name` and `name` are distinct entries; a deliberate break from the house
+  NOCASE — the whole-project case-sensitivity move is a separate future consideration). Epithets
+  are never autolink targets and never resolve by name (§1.6).
 
 ### 1.4 Transactions
 
@@ -80,6 +85,10 @@ The timeline is system-minted and lives in TWO files of the vambrace:
   - `historical_blade_moves` — move-landing family, user ruling 2026-12-26: ONE row
     per `blade_move` (dst chain + the resolved landing index) — the twin's last
     writer left; `historical_blade_order` is DROPPED in the same ruling
+  - `historical_epithets` — epithet twin, user ruling 2026-12-28: the sidecar's
+    OWN leg of the `epithets` register (same shape, verb-assigned growth — NOT
+    seeded, BINARY case-sensitive): registers each blade epithet post-image
+    ordinal at recording time, same spanning write transaction
   - `historical_ruling_order` — RETIRED AND DROPPED (pass 5, user ruling 2026-12-26):
     the ruling-order twin; its writers were retired by the multi-pass ruling build
     (put placement rides `historical_ruling_admin`; the move / detach / delete reorder
@@ -159,6 +168,11 @@ to drive the timeline at all — the system's own footprint.
   Rulings are NEVER autolink targets (ruled 2026-12-03): ruling parentage is the
   explicit `ruled-at` edge family (the `ruling` verb, §3.22), never word-boundary
   matching.
+- **Epithets are NEVER autolink targets** (user ruling 2026-12-28): a blade's
+  optional epithet mints no alias-registry entry, is never a name-ref target,
+  and never resolves by name — addressing stays uuid + position. An epithet
+  matching an entity name mints nothing; the blade BODY's autolink is
+  undisturbed.
 
 ### 1.7 Reblade endpoints
 
@@ -260,6 +274,22 @@ CREATE TABLE chain_intention_map (
 );
 CREATE INDEX idx_csm_intention ON chain_intention_map (intention_uuid_ordinal);
 
+-- The epithets register (user ruling 2026-12-28): the blade's optional
+-- key-like label, ordinalized like every normalized value -- but
+-- VERB-ASSIGNED GROWTH, NOT a seeded register: no seeds, the register
+-- starts empty, each write registers a new distinct epithet on demand
+-- (the resolvers `_epithet_ordinal` / `_hist_epithet_ordinal`).
+-- CASE-SENSITIVE -- a DELIBERATE break from the house NOCASE: the UNIQUE
+-- keeps SQLite's default BINARY collation, so "Name" and "name" are
+-- DISTINCT register entries (the other strata keep NOCASE; the
+-- whole-project case-sensitivity move is a separate consideration).
+-- The sidecar carries its OWN twin `historical_epithets` (the
+-- self-contained-lookup pattern).
+CREATE TABLE epithets (
+  epithet_ordinal INTEGER PRIMARY KEY,  -- dense, verb-assigned (rowid alias)
+  epithet         TEXT NOT NULL UNIQUE  -- BINARY collation: case-SENSITIVE
+);
+
 CREATE TABLE blades (
   blade_uuid_ordinal INTEGER PRIMARY KEY REFERENCES uuids(uuid_ordinal),
                                              -- entity PK = the uuid registry's ordinal (walk 2 pass D;
@@ -267,8 +297,19 @@ CREATE TABLE blades (
                                              -- boundaries keep the external key `blade_id`
   chain_uuid_ordinal INTEGER NOT NULL REFERENCES chains(chain_uuid_ordinal) ON DELETE CASCADE,
   blade_body TEXT    NOT NULL,
+  blade_epithet_ordinal INTEGER REFERENCES epithets(epithet_ordinal),
+                                             -- the optional working-reference label (user ruling
+                                             -- 2026-12-28): NULL is the ABSENT sentinel (an
+                                             -- empty/whitespace-only epithet records as NULL);
+                                             -- the per-chain UNIQUE below gives the label its
+                                             -- key-like scope; a collision retries once
+                                             -- verb-side with the epithet mangled to
+                                             -- `epithet::blade_id` (the dedupe retry; NULLs are
+                                             -- distinct in SQLite UNIQUE, so unlabeled blades
+                                             -- never collide)
   created  INTEGER NOT NULL,
-  updated  INTEGER NOT NULL
+  updated  INTEGER NOT NULL,
+  UNIQUE (chain_uuid_ordinal, blade_epithet_ordinal)
 );
 CREATE INDEX idx_blades_chain ON blades (chain_uuid_ordinal);
 
@@ -364,10 +405,12 @@ SELECT u.uuid AS chain_id, c.chain_name, c.created, c.updated
 FROM chains c JOIN uuids u ON u.uuid_ordinal = c.chain_uuid_ordinal;
 
 CREATE VIEW vBlades AS
-SELECT g.uuid AS blade_id, u.uuid AS chain_id, b.blade_body, b.created, b.updated
+SELECT g.uuid AS blade_id, u.uuid AS chain_id, b.blade_body,
+       e.epithet AS blade_epithet, b.created, b.updated
 FROM blades b
 JOIN uuids u ON u.uuid_ordinal = b.chain_uuid_ordinal
-JOIN uuids g ON g.uuid_ordinal = b.blade_uuid_ordinal;
+JOIN uuids g ON g.uuid_ordinal = b.blade_uuid_ordinal
+LEFT JOIN epithets e ON e.epithet_ordinal = b.blade_epithet_ordinal;
 
 CREATE VIEW vIntentions AS
 SELECT u.uuid AS intention_id, i.intention_name, i.no_autolink, i.created, i.updated
@@ -1009,7 +1052,7 @@ A split never cascade-kills a ruling. Response: the two chain composites + the
 ```json
 {
   "name": "chain_merge",
-  "description": "Fold one chain into a survivor. The dissolved chain's blades are appended to the survivor in their order; intention memberships are unioned into the survivor; reblades aimed at the dissolved header are retargeted onto the survivor AND the dissolved chain's outgoing reblades are re-sourced onto the survivor (user ruling 2026-12-07); the dissolved header's UUID stops resolving (recoverable via history on that UUID). Blade UUIDs and their reblades are unchanged. Returns the survivor composite, the retargeted reblades, and the minted write id.",
+  "description": "Fold one chain into a survivor. The dissolved chain's blades are appended to the survivor in their order; intention memberships are unioned into the survivor; reblades aimed at the dissolved header are retargeted onto the survivor AND the dissolved chain's outgoing reblades are re-sourced onto the survivor (user ruling 2026-12-07); the dissolved header's UUID stops resolving (recoverable via history on that UUID). Blade UUIDs and their reblades are unchanged. Folded blades whose epithets collide in the survivor auto-dedupe to `epithet::blade_id`; the response then carries epithet_deduped (the mangled blade ids). Returns the survivor composite, the retargeted reblades, and the minted write id.",
   "inputSchema": {
     "type": "object",
     "properties": {
@@ -1024,12 +1067,20 @@ A split never cascade-kills a ruling. Response: the two chain composites + the
 
 ### 3.5 `blade_insert`
 
-An optional `rulings` array rides the insert as on `chain_put` (§3.1, §3.22).
+An optional `rulings` array rides the insert as on `chain_put` (§3.1, §3.22). An optional
+`epithet` gives the blade its key-like working-reference label (user ruling 2026-12-28;
+the §1.3 exception): unique per chain, CASE-SENSITIVE; empty/whitespace == absent (NULL
+is the absent sentinel). A per-chain collision auto-dedupes the stored epithet to
+`epithet::blade_id` and the response carries `epithet_deduped: true`. RETURN SHAPE: a
+blade WITHOUT an epithet returns its body string (the common case); WITH one, the
+two-key object `{blade_epithet, blade_body}` — applied at the blade-body slot across
+the verb responses, `get` (blade record), `get(chain)` composites, and `list`
+include_blades.
 
 ```json
 {
   "name": "blade_insert",
-  "description": "Insert a blade into a chain at a 0-based index (default: end). Runs auto-linking: exact name matches mint name-ref reblades; near-matches are returned as candidates (never linked). Rulings, if present, ride the write: each entry is upserted by name and gains the new blade as a live parent (a fresh ruling mints its `ruling / put` ride-along row). Returns the new blade UUID, its index, minted reblades, candidates, the upserted rulings (when supplied), and the minted write id.",
+  "description": "Insert a blade into a chain at a 0-based index (default: end). Runs auto-linking: exact name matches mint name-ref reblades; near-matches are returned as candidates (never linked). Rulings, if present, ride the write: each entry is upserted by name and gains the new blade as a live parent (a fresh ruling mints its `ruling / put` ride-along row). Optional `epithet`: a key-like working-reference label, unique per chain (case-sensitive; empty/whitespace == absent); a per-chain collision auto-dedupes to `epithet::blade_id` and sets the response flag epithet_deduped. A blade with an epithet renders its text slot as {blade_epithet, blade_body}. Returns the new blade UUID, its index, minted reblades, candidates, the upserted rulings (when supplied), and the minted write id.",
   "inputSchema": {
     "type": "object",
     "properties": {
@@ -1037,6 +1088,7 @@ An optional `rulings` array rides the insert as on `chain_put` (§3.1, §3.22).
       "chain": { "type": "string", "description": "Target chain id or name." },
       "text": { "type": "string", "minLength": 1 },
       "index": { "type": "integer", "minimum": 0, "description": "0-based position; omitted = append. Must be <= current blade count." },
+      "epithet": { "type": "string", "description": "Optional working-reference label for the blade (NOT summonable content -- no alias entry, no name-ref target, no name-based resolution; addressing stays uuid + position). Unique per chain, CASE-SENSITIVE; empty/whitespace-only == absent. On a per-chain collision the stored epithet auto-dedupes to `epithet::blade_id` and the response carries the epithet_deduped flag. A blade WITH an epithet renders its text slot as {blade_epithet, blade_body}; without one, the body string." },
       "rulings": {
         "type": "array",
         "items": {
@@ -1058,16 +1110,22 @@ An optional `rulings` array rides the insert as on `chain_put` (§3.1, §3.22).
 
 ### 3.6 `blade_edit`
 
+An optional `epithet` renames the blade's working-reference label: a CONTENT change
+(claims the row; blank/whitespace clears it; omitted = unchanged — the presence-mask
+convention). The same per-chain case-sensitive dedupe applies — a collision retries
+as `epithet::blade_id` and the response carries `epithet_deduped: true`.
+
 ```json
 {
   "name": "blade_edit",
-  "description": "Replace a blade's text by UUID. Reconciles the blade's outgoing name-ref reblades: stale ones are deleted, new exact matches minted; near-matches returned as candidates. Returns the updated blade, minted/deleted reblades, candidates, and the minted write id.",
+  "description": "Replace a blade's text by UUID. Reconciles the blade's outgoing name-ref reblades: stale ones are deleted, new exact matches minted; near-matches returned as candidates. Optional `epithet`: renames the blade's working-reference label (a content change; empty/whitespace clears it); the same per-chain case-sensitive dedupe applies -- a collision retries as `epithet::blade_id` and sets the response flag epithet_deduped. Returns the updated blade, minted/deleted reblades, candidates, and the minted write id.",
   "inputSchema": {
     "type": "object",
     "properties": {
       "vambrace": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$", "description": "Routing key: the UUIDv7 returned by vambrace (action=equip). Required — calls without a known key fail closed; there is no default vambrace." },
       "blade_id": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", "description": "Blade UUID." },
-      "text": { "type": "string", "minLength": 1 }
+      "text": { "type": "string", "minLength": 1 },
+      "epithet": { "type": "string", "description": "Optional working-reference label for the blade (NOT summonable content -- no alias entry, no name-ref target, no name-based resolution; addressing stays uuid + position). Unique per chain, CASE-SENSITIVE; empty/whitespace-only == absent. On a per-chain collision the stored epithet auto-dedupes to `epithet::blade_id` and the response carries the epithet_deduped flag. A blade WITH an epithet renders its text slot as {blade_epithet, blade_body}; without one, the body string." }
     },
     "required": ["vambrace", "blade_id", "text"]
   }
@@ -1076,10 +1134,14 @@ An optional `rulings` array rides the insert as on `chain_put` (§3.1, §3.22).
 
 ### 3.7 `blade_move`
 
+A cross-chain travel whose epithet collides in the destination auto-dedupes to
+`epithet::blade_id`; the response then carries `epithet_deduped: true` (§3.5's dedupe
+contract, user ruling 2026-12-28).
+
 ```json
 {
   "name": "blade_move",
-  "description": "Move a blade to a new position within its chain, or to another chain. blade_order is re-established gapless in the same transaction. The blade's UUID and reblades are unchanged. Returns the blade's new chain and index and the minted write id.",
+  "description": "Move a blade to a new position within its chain, or to another chain. blade_order is re-established gapless in the same transaction. The blade's UUID and reblades are unchanged. A cross-chain travel whose epithet collides in the destination auto-dedupes to `epithet::blade_id`; the response then carries the epithet_deduped flag. Returns the blade's new chain and index and the minted write id.",
   "inputSchema": {
     "type": "object",
     "properties": {
@@ -1809,11 +1871,30 @@ JOIN historical_uuids w ON w.uuid_ordinal = h.write_uuid_ordinal;
 -- post-image) / move (both branches, the post-move body) / delete
 -- (the DYING text -- preserved losslessly per the visit-5 ruling;
 -- the ruling's substance stands, its storage changed).
+-- The epithet post-image (user ruling 2026-12-28): `blade_epithet_ordinal`
+-- rides the SAME family row -- NULL = absent; the verb-aware ordinal
+-- rides historical_epithets (NO FK -- the history-car rule, the
+-- blade_body_ordinal precedent). The RECORDING FOOTPRINT is UNCHANGED:
+-- no new op token, the ordinal is just one more post-image column on
+-- the existing row (proven by test: the op-token lists are identical
+-- with/without epithet for simple AND reordered inserts).
 CREATE TABLE IF NOT EXISTS historical_blades (
   history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
   chain_uuid_ordinal INTEGER NOT NULL,
   blade_uuid_ordinal INTEGER NOT NULL,
-  blade_body_ordinal INTEGER NOT NULL
+  blade_body_ordinal INTEGER NOT NULL,
+  blade_epithet_ordinal INTEGER
+);
+
+-- The epithets twin (user ruling 2026-12-28): the sidecar leg of the
+-- blade epithet register -- same shape, same BINARY (case-sensitive)
+-- uniqueness; VERB-ASSIGNED growth (no seeds -- the verb registers at
+-- write time, the _hist_epithet_ordinal resolver). Self-contained within
+-- the history db (the self-contained-lookup pattern); NEVER cross-file
+-- (sidecar reads join this register, main reads join `epithets`).
+CREATE TABLE IF NOT EXISTS historical_epithets (
+  epithet_ordinal INTEGER PRIMARY KEY,
+  epithet         TEXT NOT NULL UNIQUE  -- BINARY collation: case-SENSITIVE
 );
 
 -- The view convention (user ruling 2026-12-19) extends to the blade
@@ -1822,12 +1903,16 @@ CREATE TABLE IF NOT EXISTS historical_blades (
 -- pre-normalization name `blade_body` (the vHistorical_reblades
 -- precedent; NO stripping aliases -- `blade_body` IS the
 -- disambiguated name). The CHECK/REVIEW surfaces read the view;
--- production rendering keeps the register JOIN shape.
+-- production rendering keeps the register JOIN shape. The epithet
+-- post-image denormalizes through the twin the same way (user ruling
+-- 2026-12-28).
 CREATE VIEW IF NOT EXISTS vHistorical_blades AS
 SELECT f.history_ordinal, w.uuid AS write_id, c.uuid AS chain_id, g.uuid AS blade_id,
-  fr.freeform_value AS blade_body
+  fr.freeform_value AS blade_body,
+  e.epithet AS blade_epithet
 FROM historical_blades f
 LEFT JOIN historical_freeform fr ON fr.freeform_ordinal = f.blade_body_ordinal
+LEFT JOIN historical_epithets e ON e.epithet_ordinal = f.blade_epithet_ordinal
 JOIN history h ON h.history_ordinal = f.history_ordinal
 JOIN historical_uuids w ON w.uuid_ordinal = h.write_uuid_ordinal
 JOIN historical_uuids c ON c.uuid_ordinal = f.chain_uuid_ordinal
@@ -2193,7 +2278,10 @@ rulings 2026-12-26: delete mints NO family row; move's landing rides
 `historical_blade_moves`; see below.) The body slot is `blade_body_ordinal` since content
 normalization walk 1, pass 2 (user rulings 2026-12-19 -- the body rides
 `historical_freeform`, NO FK; the view `vHistorical_blades`
-denormalizes back to `blade_body`). The twin (historical_blade_order) is SHIFT-GATED as of this
+denormalizes back to `blade_body`). The epithet post-image
+(`blade_epithet_ordinal` → `historical_epithets`) rides the SAME row
+since user ruling 2026-12-28 -- the footprint is unchanged, no new op
+token. The twin (historical_blade_order) is SHIFT-GATED as of this
 visit: it fires only on genuine rebuilds (an existing blade's slot
 position changed) — tail appends / tail deletes / tail landings write
 zero order rows (Option B's "a write that changes no order writes
@@ -2392,13 +2480,15 @@ condensation):
   carrier remained (twin-exempt + the conditional ruling-order twin), while
   replay still needs `into` to re-fire the verb — the row SET is unchanged,
   the driver remains the merge's ONLY history row. UNCLAIMED: the travels, the map
-  union (inserts under the survivor, deaths under the fold), and the reblade
+  union (inserts under the survivor, deaths under the fold), the reblade
   moves — incoming links (aimed at the fold) retarget onto the survivor AND
   the fold's OUTGOING reblades are re-sourced onto the survivor (user ruling
   2026-12-07: "Otherwise it's not actually a merge" — the incoming treatment
   mirrored outward; clash-dedupe both ways: a pair already present under the
   survivor keeps it, the remove half only; old link dies, new link born —
-  both disk-only). An empty-fold merge is still exactly 1 row —
+  both disk-only), and the epithet dedupe manglings (a consequence of the
+  collision state — user ruling 2026-12-28; replay re-fires the merge and
+  re-derives). An empty-fold merge is still exactly 1 row —
   timeline-visible.
 - **`chain_delete`** — one forensic row; Phase 2 visit 4 (ruled + built
   2026-12-06): the row is STAMPED (ruled 2026-12-05, the visit-2 #5
@@ -2414,13 +2504,17 @@ condensation):
 - **`blade_insert`** — the blade row (STAMPED, visit 5) + its
   `historical_blades` family row (chain_uuid_ordinal, blade_uuid_ordinal, the new text —
   as its `blade_body_ordinal` since walk 1 pass 2, user rulings
-  2026-12-19 — `reordered`); the autolink `name-ref` mints mint nothing — replay re-fires
+  2026-12-19 — `reordered`; the epithet post-image `blade_epithet_ordinal`
+  rides the same row since user ruling 2026-12-28, NULL = absent —
+  footprint unchanged, no new token); the autolink `name-ref` mints mint nothing — replay re-fires
   the blade write and re-derives them. The twin does NOT fire for the insert
   (user ruling 2026-12-26 — retired): a mid-chain insert's position argument
   rides `historical_blade_inserts` (ONE row, `insert_at_index` verbatim); a
   tail append writes ZERO recording rows (the shift gate, ruled 2026-12-07).
 - **`blade_edit`** — the blade row (STAMPED) + the family row (the
-  post-text — as its `blade_body_ordinal` —, `reordered` always 0 — "nothing changes except text value");
+  post-text — as its `blade_body_ordinal` —, `reordered` always 0 — "nothing changes except text value";
+  an epithet change rides the same row as the `blade_epithet_ordinal`
+  post-image — user ruling 2026-12-28);
   a STATE-CHANGING identical-text edit (stale-ref reconciliation only)
   claims its row in the O1 shape AND its family row. The autolink mints +
   stale removals mint nothing. No order axis: the twin never fires.
@@ -2430,7 +2524,10 @@ condensation):
   `historical_blade_moves` row (the DESTINATION chain + the RESOLVED
   landing index -- omitted index = tail). NO family row (move LEFT
   `historical_blades` -- the text stands in the blade's own insert/edit
-  rows); the twin is dropped. A same-chain move to the blade's current
+  rows); the twin is dropped. A cross-chain travel whose epithet
+  collides in the destination auto-dedupes live (user ruling
+  2026-12-28) — a consequence of the collision state, unclaimed: replay
+  re-fires the move and re-derives. A same-chain move to the blade's current
   position is a TRUE NO-OP: zero rows, no `updated` bump. The live side
   still reorders gapless per side on genuine shifts (the shift gate
   survives as LIVE-side behavior).

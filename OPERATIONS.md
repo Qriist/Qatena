@@ -46,6 +46,11 @@ Both files are written in ONE transaction per request: a request's entity rows, 
   `historical_open_items`, `historical_rulings`, `historical_reblades`,
   `historical_vambrace_ops`, ...), keyed 1:1 on the claiming history row. Text and
   names ride the shared `historical_freeform` register as ordinals.
+- **Verb-assigned registers.** Most registers are SEEDED at equip (kinds, states,
+  ops); the `epithets` register is not (user ruling 2026-12-28) — it starts EMPTY
+  and grows at write time: a new distinct epithet text mints a new ordinal in the
+  same write transaction. The sidecar twin `historical_epithets` follows the same
+  growth (registered at recording time, same spanning tx).
 - **Order twins — both DROPPED.** The BLADE-order twin
   (`historical_blade_order`) is RETIRED AND DROPPED (user ruling 2026-12-26):
   the blade ops' recordings are argument tables — `chain_split`'s travel rides
@@ -316,6 +321,7 @@ memberships union in, links aimed at it retarget, and its rulings relink.
 | table | what lands | when |
 |---|---|---|
 | `blades` + `blade_order` | the fold's blades appended to the survivor's list, in order | always |
+| `blades` (+ `epithets`) | a folded blade whose epithet collides in the survivor is re-labelled `epithet::blade_id` (the dedupe retry; the mangled form registers in `epithets`); the response carries `epithet_deduped` — the LIST of mangled blade ids | per collision (user ruling 2026-12-28) |
 | `chain_intention_map` | the fold's memberships unioned into the survivor (duplicates collapse); the fold's map rows die with the chain | always |
 | `reblades` | reblades aimed at the fold's header retarget onto the survivor (both directions: incoming retargeted, outgoing re-sourced); a pair already present under the survivor keeps its place | per affected link |
 | `ruled-at` edges + `ruling_order` | the fold's rulings relink onto the survivor (duplicate slots keep the survivor's position) | per affected ruling |
@@ -329,8 +335,8 @@ memberships union in, links aimed at it retarget, and its rulings relink.
 | `historical_chain_merges` | the family row on the driver: the survivor's uuid (`into_uuid_ordinal`) — the one datum the row set can't otherwise yield |
 | `history_refs` | the mirror |
 
-**Not recorded:** the travels, the map union, the retarget pairs, the ruling relinks —
-all inherent, re-derived on replay.
+**Not recorded:** the travels, the map union, the retarget pairs, the ruling relinks,
+the epithet dedupe manglings — all inherent, re-derived on replay.
 
 ---
 
@@ -339,14 +345,17 @@ all inherent, re-derived on replay.
 ### `blade_insert` — insert a blade
 
 Insert a blade into a chain at an index (default: the end); runs auto-linking on the
-text. An optional `rulings` array rides the write (host-side ride-alongs).
+text. An optional `rulings` array rides the write (host-side ride-alongs). An optional
+`epithet` gives the blade its key-like working-reference label (user ruling
+2026-12-28): unique per chain, case-sensitive; empty/whitespace == absent.
 
 **Live writes — main db**
 
 | table | what lands | when |
 |---|---|---|
 | `uuids` | the new blade's UUIDv7 is registered, gaining its `uuid_ordinal` | always — the registry seats the uuid before the blade row references it |
-| `blades` | a new row: the blade's uuid ordinal, its chain, the body text, `created` and `updated` both set to now | always |
+| `epithets` | a new ordinal for the supplied epithet (first use — the register is verb-assigned, not seeded); a per-chain collision retries once with the epithet mangled to `epithet::blade_id` and the response carries `epithet_deduped: true` | when an epithet is supplied |
+| `blades` | a new row: the blade's uuid ordinal, its chain, the body text, `created` and `updated` both set to now — plus the `blade_epithet_ordinal` (NULL = absent) when supplied | always |
 | `blade_order` | the new blade takes the chain's last position — a plain insert, nothing else moves | when the index is omitted or points past the last existing blade; a tail append changes no order, so no rebuild happens |
 | `blade_order` | the chain's whole slot list is rebuilt gapless, because existing blades shifted down | when the index lands mid-chain |
 | `chains` | the owning chain's `updated` timestamp bumps (its content changed) | always |
@@ -358,7 +367,7 @@ text. An optional `rulings` array rides the write (host-side ride-alongs).
 |---|---|
 | `history` | exactly one row: the subject is the new blade, the op is `blade / insert` — the verb's primary row (the one-verb law, SPEC §3.17) |
 | `history_refs` | the mirror |
-| `historical_blades` | the family row for this blade: its chain, its uuid ordinal, the body text (via `historical_freeform`) — the shift-gate aggregate rides the op token (`simple` / `reordered`), not a flag column |
+| `historical_blades` | the family row for this blade: its chain, its uuid ordinal, the body text (via `historical_freeform`), and — when supplied — the `blade_epithet_ordinal` post-image (NULL = absent; registered in `historical_epithets` in the same tx; the RECORDING FOOTPRINT is unchanged — no new op token) — the shift-gate aggregate rides the op token (`simple` / `reordered`), not a flag column |
 | `historical_blade_inserts` | ONE row when the insert landed mid-chain (`reordered`): `insert_at_index` — the index argument verbatim (0-based), anchored on the blade's own history row; the chain/blade endpoints JOIN off the family row. A tail append writes no recording rows (the twin is retired for the insert — user ruling 2026-12-26) |
 
 **Not recorded:** the auto-link `name-ref` rows — a consequence of writing the blade;
@@ -370,13 +379,15 @@ any write; the refusal parks in the deflected-write cache.
 ### `blade_edit` — replace a blade's text
 
 Replaces the text by blade id and reconciles the blade's `name-ref` links against the
-new text.
+new text. An optional `epithet` renames the blade's label: a CONTENT change;
+blank/whitespace clears it; omitted = unchanged (the presence-mask convention).
 
 **Live writes**
 
 | table | what lands | when |
 |---|---|---|
-| `blades` | `blade_body` replaced, `updated` bumped | on any text change |
+| `blades` | `blade_body` replaced, `updated` bumped; an epithet change (or clear) retargets `blade_epithet_ordinal` — on a per-chain collision the epithet retries as `epithet::blade_id` and the response carries `epithet_deduped: true` | on any text change, or an epithet change (user ruling 2026-12-28) |
+| `epithets` | the (possibly new, possibly mangled) epithet text registers its ordinal | when an epithet is supplied |
 | `reblades` | the blade's stale `name-ref` rows (names the new text no longer mentions) deleted; new exact matches minted; near-misses returned as candidates | per reconciliation outcome |
 | `chains` | the owning chain's `updated` bumps | only when the blade's text actually changed |
 
@@ -384,13 +395,15 @@ new text.
 
 | where | what lands |
 |---|---|
-| `history` | one row: subject = the blade, op `blade / edit` — including a state-changing edit with identical text (the reconciliation alone changed the links) |
-| `historical_blades` | the family row: the POST-edit text (an edit has no order axis) |
+| `history` | one row: subject = the blade, op `blade / edit` — including a state-changing edit with identical text (the reconciliation alone changed the links) — and an epithet change (a content change, user ruling 2026-12-28) |
+| `historical_blades` | the family row: the POST-edit text (an edit has no order axis) + the `blade_epithet_ordinal` post-image (NULL = absent; registered in `historical_epithets` in the same tx — footprint unchanged, no new token) |
 
 **Not recorded:** the stale-ref deletions and new name-ref mints — inherent.
 
-**Zero cases:** an edit with identical text and no stale refs changes nothing on disk
-and mints nothing.
+**Zero cases:** an edit with identical text, no stale refs, and no epithet change
+changes nothing on disk and mints nothing (an epithet SUPPLY that changes the label
+is a content change and claims its row; an unchanged epithet — omitted or
+identical — changes nothing).
 
 ### `blade_move` — reposition a blade
 
@@ -401,6 +414,7 @@ Moves a blade within its chain or across chains.
 | table | what lands | when |
 |---|---|---|
 | `blades` | `chain_uuid_ordinal` retargeted | on a cross-chain move |
+| `blades` (+ `epithets`) | a cross-chain travel whose epithet collides in the destination is re-labelled `epithet::blade_id` (the dedupe retry; the mangled form registers in `epithets`); the response carries `epithet_deduped: true` | per collision (user ruling 2026-12-28) |
 | `blade_order` | the source chain's list closes its gaps | when the blade leaves somewhere other than the source's tail |
 | `blade_order` | the destination chain's list re-established with the blade at its landing position | when the landing shifts existing blades (a tail landing doesn't) |
 | `chains` | both chains' `updated` bump (one on a same-chain move) | when the move is real |
@@ -414,7 +428,9 @@ Moves a blade within its chain or across chains.
 
 **Not recorded:** the family row and the twin are RETIRED for move (user ruling
 2026-12-26): the text stands in the blade's own insert/edit rows (move doesn't
-change text); the blade-order twin is dropped entirely.
+change text); the blade-order twin is dropped entirely. The epithet dedupe
+mangling is likewise unclaimed — a consequence of the collision state; replay
+re-fires the move and re-derives (user ruling 2026-12-28).
 
 **Zero cases:** a same-chain move to the blade's current position is a true no-op —
 zero rows, no timestamp bumps. A tail-to-tail cross-chain move claims its history
