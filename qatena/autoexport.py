@@ -55,18 +55,31 @@ def _chain_stack(conn, chain_id):
             (chain_id,),
         )
     ]
-    blades = [
-        {"id": b["id"], "pos": b["pos"], "text": b["text"]}
-        for b in conn.execute(
-            "SELECT g.uuid AS id, b.blade_body AS text, o.blade_pos AS pos "
-            "FROM blades b "
-            "JOIN blade_order o ON o.chain_uuid_ordinal = b.chain_uuid_ordinal AND o.blade_uuid_ordinal = b.blade_uuid_ordinal "
-            "JOIN uuids g ON g.uuid_ordinal = b.blade_uuid_ordinal "
-            "WHERE b.chain_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) ORDER BY o.blade_pos",
-            (chain_id,),
-        )
-    ]
+    blades = []
+    for b in conn.execute(
+        "SELECT g.uuid AS id, b.blade_body AS text, o.blade_pos AS pos, "
+        "e.epithet AS epithet "
+        "FROM blades b "
+        "JOIN blade_order o ON o.chain_uuid_ordinal = b.chain_uuid_ordinal AND o.blade_uuid_ordinal = b.blade_uuid_ordinal "
+        "JOIN uuids g ON g.uuid_ordinal = b.blade_uuid_ordinal "
+        "LEFT JOIN epithets e ON e.epithet_ordinal = b.blade_epithet_ordinal "
+        "WHERE b.chain_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) ORDER BY o.blade_pos",
+        (chain_id,),
+    ):
+        blades.append(_blade_entry(b))
     return {"id": h["id"], "name": h["name"], "intentions": secs, "blades": blades}
+
+
+def _blade_entry(row):
+    """One blade payload entry: id + pos + text, plus `epithet` ONLY when the
+    blade carries one (user ruling 2026-12-28: exports render the epithet,
+    mirroring the API's {blade_epithet, blade_body} return shape -- the common
+    case, no epithet, stays the plain body string). Key order is stable:
+    id, pos, text, epithet."""
+    entry = {"id": row["id"], "pos": row["pos"], "text": row["text"]}
+    if row["epithet"] is not None:
+        entry["epithet"] = row["epithet"]
+    return entry
 
 
 def _endpoint_set(payload):
@@ -204,24 +217,23 @@ def _compute_stack_base(conn, root_uuid):
 
     row = conn.execute(
         "SELECT g.uuid AS id, b.blade_body AS text, w.uuid AS chain_id, "
-        "o.blade_pos AS pos, h.chain_name AS chain_name "
+        "o.blade_pos AS pos, h.chain_name AS chain_name, "
+        "e.epithet AS epithet "
         "FROM blades b "
         "JOIN blade_order o ON o.chain_uuid_ordinal = b.chain_uuid_ordinal AND o.blade_uuid_ordinal = b.blade_uuid_ordinal "
         "JOIN chains h ON h.chain_uuid_ordinal = b.chain_uuid_ordinal "
         "JOIN uuids w ON w.uuid_ordinal = b.chain_uuid_ordinal "
         "JOIN uuids g ON g.uuid_ordinal = b.blade_uuid_ordinal "
+        "LEFT JOIN epithets e ON e.epithet_ordinal = b.blade_epithet_ordinal "
         "WHERE b.blade_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)",
         (root_uuid,),
     ).fetchone()
     if row is not None:
-        blade = {
-            "id": row["id"],
-            "pos": row["pos"],
-            "text": row["text"],
-            "chain_id": row["chain_id"],
-            "chain_name": row["chain_name"],
-        }
-        # root name = the blade's own text: the blade carries no alias
+        blade = _blade_entry(row)
+        blade["chain_id"] = row["chain_id"]
+        blade["chain_name"] = row["chain_name"]
+        # root name = the blade's own text: the blade carries no alias (the
+        # epithet is a working label, not an alias -- it rides the entry)
         return {
             "root": {"uuid": row["id"], "space": "blade", "name": row["text"]},
             "stack": {"intentions": [], "chains": [], "blades": [blade]},
@@ -237,19 +249,21 @@ def stack_signature(payload):
     """Stable content-only hash over the ordered stack + reblade layer.
 
     (root uuid, root space, root name, MODE) + per chain (uuid, name, sorted
-    intention names, [(blade uuid, text)] in pos order) + the sorted reblade
-    rows. The mode is deliberately signed so that changing the mode on a
-    re-register re-exports. Excluded: timestamps, the timeline.
+    intention names, [(blade uuid, text, epithet)] in pos order) + the sorted
+    reblade rows. The mode is deliberately signed so that changing the mode on a
+    re-register re-exports. Excluded: timestamps, the timeline. The epithet is
+    signed alongside the text (it is content: an epithet-only change must
+    re-export); absent renders as "" so the canonical form stays uniform.
     """
     root = payload["root"]
     parts = [root["uuid"], root["space"], root["name"], payload["reblade_fidelity"]]
     for ch in payload["stack"]["chains"]:
         parts.append([
             "chain", ch["id"], ch["name"], ch["intentions"],
-            [[b["id"], b["text"]] for b in ch["blades"]],
+            [[b["id"], b["text"], b.get("epithet", "")] for b in ch["blades"]],
         ])
     for b in payload["stack"]["blades"]:
-        parts.append(["blade", b["id"], b["text"]])
+        parts.append(["blade", b["id"], b["text"], b.get("epithet", "")])
     parts.append(payload["reblades"])  # already sorted (src, dst, kind, note or "")
     canon = json.dumps(parts, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canon.encode("utf-8")).hexdigest()
@@ -279,15 +293,19 @@ def _ndjson_lines(payload):
     for ch in payload["stack"]["chains"]:
         lines.append({"space": "chain", "uuid": ch["id"], "name": ch["name"]})
         for b in ch["blades"]:
-            lines.append({
+            line = {
                 "space": "blade", "uuid": b["id"], "name": ch["name"],
                 "pos": b["pos"], "text": b["text"],
-            })
+            }
+            _with_epithet(line, b)
+            lines.append(line)
     for b in payload["stack"]["blades"]:
-        lines.append({
+        line = {
             "space": "blade", "uuid": b["id"], "name": b["chain_name"],
             "pos": b["pos"], "text": b["text"],
-        })
+        }
+        _with_epithet(line, b)
+        lines.append(line)
     for r in payload["reblades"]:
         line = {"space": "reblade", "src": r["src"], "dst": r["dst"],
                 "kind": r["kind"]}
@@ -295,6 +313,13 @@ def _ndjson_lines(payload):
             line["note"] = r["note"]
         lines.append(line)
     return lines
+
+
+def _with_epithet(line, blade):
+    """The epithet rides the line only when the blade carries one (the same
+    key-present-only-when-set convention the reblade `note` uses)."""
+    if "epithet" in blade:
+        line["epithet"] = blade["epithet"]
 
 
 def _render_ndjson(payload, exported_at):
@@ -307,16 +332,18 @@ def _render_ndjson(payload, exported_at):
 def _render_csv(payload, exported_at):
     buf = io.StringIO()
     writer = csv.writer(buf, lineterminator="\n")
+    # the epithet column rides the body's (user ruling 2026-12-28); empty for
+    # every row whose entity carries no epithet (all non-blade rows)
     writer.writerow(["space", "uuid", "name", "src", "dst", "kind",
-                     "pos", "text", "note"])
+                     "pos", "text", "epithet", "note"])
     for line in _ndjson_lines(payload):
         if line["space"] == "reblade":
             writer.writerow([line["space"], "", "", line["src"], line["dst"],
-                             line["kind"], "", "", line.get("note", "")])
+                             line["kind"], "", "", "", line.get("note", "")])
         else:
             writer.writerow([line["space"], line["uuid"], line["name"],
                              "", "", "", line.get("pos", ""),
-                             line.get("text", ""), ""])
+                             line.get("text", ""), line.get("epithet", ""), ""])
     return buf.getvalue()
 
 
@@ -347,6 +374,15 @@ def _md_inbound_rows(payload):
             if r["dst"] in e and r["src"] not in e]
 
 
+def _md_epithet_line(blade):
+    """The md epithet field-comment (the mythos md convention: one field per
+    line, so a label with spaces stays machine-parseable). Empty when the
+    blade carries no epithet."""
+    if "epithet" not in blade:
+        return []
+    return [f"<!-- epithet: {blade['epithet']} -->"]
+
+
 def _chain_block(out, ch, top_level, md_out):
     """One chain's lines; top-level chains are '##', the root chain itself
     renders directly under the root heading."""
@@ -361,6 +397,7 @@ def _chain_block(out, ch, top_level, md_out):
         out.append("*intentions: " + ", ".join(ch["intentions"]) + "*")
     for b in ch["blades"]:
         out.append(f"- {b['text']} <!-- uuid: {b['id']} -->")
+        out.extend(_md_epithet_line(b))
         out.extend(md_out(b["id"]))
 
 
@@ -383,6 +420,7 @@ def _render_md(payload, exported_at):
         out.append("")
         out.append(f"*chain: {b['chain_name']}*")
         out.append(f"- {b['text']} <!-- uuid: {b['id']} pos: {b['pos']} -->")
+        out.extend(_md_epithet_line(b))
         out.extend(_md_out_lines(payload, b["id"]))
     inbound = _md_inbound_rows(payload)
     if inbound:

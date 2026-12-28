@@ -105,12 +105,13 @@ def compute_mythos(conn, key):
     for r in conn.execute(
         "SELECT g.uuid AS id, w.uuid AS chain_id, b.blade_body AS text, "
         "b.created AS created, b.updated AS updated, o.blade_pos AS pos, "
-        "h.chain_name AS chain_name "
+        "h.chain_name AS chain_name, e.epithet AS epithet "
         "FROM blades b "
         "JOIN blade_order o ON o.chain_uuid_ordinal = b.chain_uuid_ordinal AND o.blade_uuid_ordinal = b.blade_uuid_ordinal "
         "JOIN chains h ON h.chain_uuid_ordinal = b.chain_uuid_ordinal "
         "JOIN uuids w ON w.uuid_ordinal = b.chain_uuid_ordinal "
         "JOIN uuids g ON g.uuid_ordinal = b.blade_uuid_ordinal "
+        "LEFT JOIN epithets e ON e.epithet_ordinal = b.blade_epithet_ordinal "
         "ORDER BY h.created, h.chain_uuid_ordinal, o.blade_pos"
     ):
         rec = _rec(r)
@@ -207,7 +208,10 @@ def _render_md(payload):
     out += ["", "## blades"]
     for b in spaces["blades"]:
         out.append(f"- {b['text']} <!-- uuid: {b['id']} pos: {b['pos']} -->")
-        out.extend(_field_lines(b, ("chain_id", "chain", "created", "updated")))
+        # the epithet rides as its own field comment when present (user
+        # ruling 2026-12-28: exports render it alongside the body)
+        out.extend(_field_lines(b, ("epithet", "chain_id", "chain",
+                                    "created", "updated")))
     out += ["", "## reblades"]
     for r in spaces["reblades"]:
         out.append(f"- {r['src_uuid']} [{r['kind']}] -> {r['dst_uuid']}")
@@ -232,40 +236,41 @@ def _render_md(payload):
 
 
 _CSV_COLUMNS = ["space", "uuid", "name", "src", "dst", "kind", "pos",
-                "text", "note", "extra"]
+                "text", "epithet", "note", "extra"]
 
 
 def _render_csv(payload):
     """Extends the stack-csv framing (space column) with the added spaces:
     the human-readable core columns stay as the stack csv writes them, and
     ``extra`` carries the full record as canonical JSON so the codec stays
-    lossless (draft 6.4). Meta rows first."""
+    lossless (draft 6.4). Meta rows first. The ``epithet`` column rides the
+    body (user ruling 2026-12-28); ``extra`` stays the lossless carrier."""
     buf = io.StringIO()
     w = csv.writer(buf, lineterminator="\n")
     w.writerow(_CSV_COLUMNS)
     meta = _meta_doc(payload, payload["exported_at"])
     for k in ("key", "saga", "exported_at"):
         if k in meta:
-            w.writerow(["meta", k, meta[k]] + [""] * 7)
+            w.writerow(["meta", k, meta[k]] + [""] * 8)
     spaces = payload["spaces"]
     for ch in spaces["chains"]:
         w.writerow(["chain", ch["id"], ch["name"], "", "", "", "", "",
-                    "", _canon(ch)])
+                    "", "", _canon(ch)])
     for b in spaces["blades"]:
         w.writerow(["blade", b["id"], b["chain"], "", "", "", str(b["pos"]),
-                    b["text"], "", _canon(b)])
+                    b["text"], b.get("epithet", ""), "", _canon(b)])
     for r in spaces["reblades"]:
         w.writerow(["reblade", "", "", r["src_uuid"], r["dst_uuid"], r["kind"],
-                    "", "", r.get("note", ""), _canon(r)])
+                    "", "", "", r.get("note", ""), _canon(r)])
     for s in spaces["intentions"]:
         w.writerow(["intention", s["id"], s["name"], "", "", "", "", "",
-                    "", _canon(s)])
+                    "", "", _canon(s)])
     for o in spaces["open_items"]:
         w.writerow(["open_item", o["id"], o["name"], "", "", "", "",
-                    o.get("text", ""), "", _canon(o)])
+                    o.get("text", ""), "", "", _canon(o)])
     for r in spaces["rulings"]:
         w.writerow(["ruling", r["id"], r["name"], "", "", "", "",
-                    r.get("body", ""), "", _canon(r)])
+                    r.get("body", ""), "", "", _canon(r)])
     return buf.getvalue()
 
 
@@ -348,10 +353,15 @@ def _md_record(section, cur):
                "intentions": cur.get("intentions", [])}
         return rec
     if section == "blades":
-        return {"id": f["uuid"], "chain_id": f["chain_id"],
-                "chain": f["chain"], "text": cur["name"],
-                "pos": int(f["pos"]), "created": f["created"],
-                "updated": f["updated"]}
+        rec = {"id": f["uuid"], "chain_id": f["chain_id"],
+               "chain": f["chain"], "text": cur["name"],
+               "pos": int(f["pos"]), "created": f["created"],
+               "updated": f["updated"]}
+        # optional: a blade with no epithet carries no comment (the common
+        # case renders exactly as it always did)
+        if "epithet" in f:
+            rec["epithet"] = f["epithet"]
+        return rec
     if section == "reblades":
         m = _REBLADE_LINE_RE.match(cur["name"])
         if m is None:

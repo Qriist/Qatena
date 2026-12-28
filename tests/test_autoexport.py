@@ -476,6 +476,73 @@ class AutoexportTests(QatenaTestCase):
                 autoexport.compute_stack(self.conn, cid, "out"))
             self.assertNotEqual(o1, o2)
 
+    # -- the epithet in the export (user ruling 2026-12-28: exports render it) ---------
+    def test_epithet_renders_in_every_format(self):
+        cid = self._make_chain("Delta")
+        self.verb("blade_insert", chain=cid, text="labelled line",
+                  epithet="Delta Key")
+        self.verb("blade_insert", chain=cid, text="plain line")
+        for fmt in ("json", "ndjson", "csv", "md"):
+            with self.subTest(fmt):
+                out = os.path.join(self._tmp, "epi.%s" % fmt)
+                p, e = self._register(cid, out, emit_format=fmt)
+                self.assertFalse(e, p)
+                body = self._read(out)
+                # both blades render; the epithet rides the labelled one only
+                self.assertIn("labelled line", body)
+                self.assertIn("plain line", body)
+                self.assertIn("Delta Key", body)
+                self.assertEqual(body.count("Delta Key"), 1)
+                if fmt == "json":
+                    blades = json.loads(body)["stack"]["chains"][0]["blades"]
+                    self.assertEqual(blades[0]["epithet"], "Delta Key")
+                    self.assertNotIn("epithet", blades[1])
+                elif fmt == "ndjson":
+                    rows = [json.loads(n) for n in body.splitlines()]
+                    by_text = {r["text"]: r for r in rows
+                               if r["space"] == "blade"}
+                    self.assertEqual(by_text["labelled line"]["epithet"],
+                                     "Delta Key")
+                    self.assertNotIn("epithet", by_text["plain line"])
+                elif fmt == "csv":
+                    rows = body.splitlines()
+                    self.assertEqual(
+                        rows[0],
+                        "space,uuid,name,src,dst,kind,pos,text,epithet,note")
+                    self.assertIn("labelled line,Delta Key,", body)
+                    self.assertIn("plain line,,", body)
+                else:  # md
+                    self.assertIn("<!-- epithet: Delta Key -->", body)
+
+    def test_epithet_renders_on_a_blade_root(self):
+        cid = self._make_chain("Echo")
+        res = self.verb("blade_insert", chain=cid, text="echo line",
+                        epithet="Echo Key")
+        bid = res["blade"]["blade_id"]
+        for fmt in ("json", "md"):
+            with self.subTest(fmt):
+                out = os.path.join(self._tmp, "root.%s" % fmt)
+                p, e = self._register(bid, out, emit_format=fmt)
+                self.assertFalse(e, p)
+                body = self._read(out)
+                self.assertIn("echo line", body)
+                self.assertIn("Echo Key", body)
+
+    def test_epithet_change_reexports(self):
+        # the epithet is CONTENT: it rides the signature alongside the text,
+        # so an epithet-only change trips the sig gate (SPEC 3.18)
+        cid = self._make_chain("Foxtrot", ("a foxtrot line",))
+        bid = self._blade_id(cid)
+
+        def sig():
+            return autoexport.stack_signature(
+                autoexport.compute_stack(self.conn, cid, "none"))
+
+        s1 = sig()
+        self.verb("blade_edit", blade_id=bid, text="a foxtrot line",
+                  epithet="Foxtrot Key")
+        self.assertNotEqual(sig(), s1)
+
     # -- the exporter child, standalone -----------------------------------------------------
     def test_child_entrypoint_standalone(self):
         cid = self._make_chain("Gamma", ("a gamma line",))
@@ -493,7 +560,7 @@ class AutoexportTests(QatenaTestCase):
         body = self._read(out)
         self.assertIn("a gamma line", body)
         self.assertTrue(body.startswith(
-            "space,uuid,name,src,dst,kind,pos,text,note\n"))
+            "space,uuid,name,src,dst,kind,pos,text,epithet,note\n"))
         # the child's small tx stores the sig only: a sig-gated
         # re-export mints no timeline row
         self.assertEqual(self._stored_writes(), writes_after_register)
@@ -838,31 +905,31 @@ class RendererSnapshots(unittest.TestCase):
         u = SNAP_UUIDS
         self.assertEqual(
             autoexport.render(self.intention, "csv", SNAP_ISO),
-            "space,uuid,name,src,dst,kind,pos,text,note\n"
-            "intention,%s,Arc,,,,,,\n"
-            "chain,%s,Alpha,,,,,,\n"
-            "blade,%s,Alpha,,,,0,first line,\n"
-            "blade,%s,Alpha,,,,1,second line,\n"
-            "chain,%s,Beta,,,,,,\n"
-            "blade,%s,Beta,,,,0,beta blade,\n"
-            "reblade,,,%s,%s,see,,,\n"
-            "reblade,,,%s,%s,name-ref,,,exact alias match\n"
-            "reblade,,,%s,%s,see,,,\n"
+            "space,uuid,name,src,dst,kind,pos,text,epithet,note\n"
+            "intention,%s,Arc,,,,,,,\n"
+            "chain,%s,Alpha,,,,,,,\n"
+            "blade,%s,Alpha,,,,0,first line,,\n"
+            "blade,%s,Alpha,,,,1,second line,,\n"
+            "chain,%s,Beta,,,,,,,\n"
+            "blade,%s,Beta,,,,0,beta blade,,\n"
+            "reblade,,,%s,%s,see,,,,\n"
+            "reblade,,,%s,%s,name-ref,,,,exact alias match\n"
+            "reblade,,,%s,%s,see,,,,\n"
             % (u["arc"], u["alpha"], u["a1"], u["a2"], u["beta"], u["b1"],
                u["alpha"], u["beta"], u["a1"], u["ext1"], u["ext2"], u["b1"]))
         self.assertEqual(
             autoexport.render(self.chain, "csv", SNAP_ISO),
-            "space,uuid,name,src,dst,kind,pos,text,note\n"
-            "chain,%s,Alpha,,,,,,\n"
-            "blade,%s,Alpha,,,,0,first line,\n"
-            "blade,%s,Alpha,,,,1,second line,\n"
-            "reblade,,,%s,%s,see,,,\n"
+            "space,uuid,name,src,dst,kind,pos,text,epithet,note\n"
+            "chain,%s,Alpha,,,,,,,\n"
+            "blade,%s,Alpha,,,,0,first line,,\n"
+            "blade,%s,Alpha,,,,1,second line,,\n"
+            "reblade,,,%s,%s,see,,,,\n"
             % (u["alpha"], u["a1"], u["a2"], u["alpha"], u["beta"]))
         self.assertEqual(
             autoexport.render(self.blade, "csv", SNAP_ISO),
-            "space,uuid,name,src,dst,kind,pos,text,note\n"
-            "blade,%s,Beta,,,,0,beta blade,\n"
-            "reblade,,,%s,%s,name-ref,,,\n"
+            "space,uuid,name,src,dst,kind,pos,text,epithet,note\n"
+            "blade,%s,Beta,,,,0,beta blade,,\n"
+            "reblade,,,%s,%s,name-ref,,,,\n"
             % (u["b1"], u["b1"], u["ext1"]))
 
     def test_md(self):

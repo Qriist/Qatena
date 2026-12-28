@@ -9,6 +9,8 @@ as tests/test_one_shot_export.py): furnish root='mythos' end-to-end,
 mythos + reblade_fidelity rejected, malformed root rejected, missing root
 rejected as before, register_autoexport mythos rejected.
 """
+import csv
+import io
 import json
 import os
 import shutil
@@ -384,10 +386,72 @@ class RoundTrip(Base):
             snapshot.compute_mythos(self.conn, self.key), "csv")
         lines = text.splitlines()
         self.assertEqual(
-            lines[0], "space,uuid,name,src,dst,kind,pos,text,note,extra")
+            lines[0], "space,uuid,name,src,dst,kind,pos,text,epithet,note,extra")
         self.assertTrue(lines[1].startswith("meta,key," + self.key))
         self.assertTrue(lines[2].startswith("meta,saga,The Mythos"))
         self.assertTrue(lines[3].startswith("meta,exported_at,"))
+
+
+class EpithetExport(Base):
+    """The epithet rides the mythos export in every format (user ruling
+    2026-12-28): a blade WITH an epithet renders it alongside the body; a
+    blade without renders exactly as it always did."""
+
+    def _label(self, f, blade_key, epithet):
+        """Plant an epithet on one of the fixture's blades (direct SQL: the
+        register ordinal is DISCOVERED, never hardcoded)."""
+        self.conn.execute("INSERT INTO epithets (epithet) VALUES (?)",
+                          (epithet,))
+        ordinal = self.conn.execute(
+            "SELECT epithet_ordinal FROM epithets WHERE epithet = ?",
+            (epithet,)).fetchone()["epithet_ordinal"]
+        self.conn.execute(
+            "UPDATE blades SET blade_epithet_ordinal = ? "
+            "WHERE blade_uuid_ordinal = ?",
+            (ordinal, register_uuid(self.conn, f[blade_key])))
+        self.conn.commit()
+
+    def test_epithet_renders_and_round_trips_in_every_format(self):
+        f = self.plant()
+        self._label(f, "blade2", "Second Key")
+        p = snapshot.compute_mythos(self.conn, self.key)
+        blades = p["spaces"]["blades"]
+        self.assertNotIn("epithet", blades[0])          # NULLs omitted
+        self.assertEqual(blades[1]["epithet"], "Second Key")
+        for fmt in snapshot.ALLOWED_FORMATS:
+            with self.subTest(fmt):
+                text = snapshot.render_mythos(p, fmt)
+                self.assertIn("Second Key", text)
+                self.assertIn("second blade", text)
+                # the codec stays lossless: the label comes back out
+                back = snapshot.parse_mythos(text, fmt)
+                labelled = [b for b in back["spaces"]["blades"]
+                            if b["id"] == f["blade2"]][0]
+                self.assertEqual(labelled["epithet"], "Second Key")
+                self.assertEqual(back, p)
+
+    def test_md_renders_the_epithet_as_a_field_comment(self):
+        f = self.plant()
+        self._label(f, "blade2", "Second Key")
+        text = snapshot.render_mythos(
+            snapshot.compute_mythos(self.conn, self.key), "md")
+        self.assertIn("<!-- epithet: Second Key -->", text)
+        # the unlabelled blade carries no epithet comment at all
+        self.assertEqual(text.count("<!-- epithet:"), 1)
+
+    def test_csv_epithet_column(self):
+        f = self.plant()
+        self._label(f, "blade2", "Second Key")
+        text = snapshot.render_mythos(
+            snapshot.compute_mythos(self.conn, self.key), "csv")
+        rows = list(csv.reader(io.StringIO(text)))
+        self.assertEqual(
+            rows[0], ["space", "uuid", "name", "src", "dst", "kind", "pos",
+                      "text", "epithet", "note", "extra"])
+        blades = [r for r in rows if r and r[0] == "blade"]
+        self.assertEqual([r[7] for r in blades], ["first blade", "second blade"])
+        # the epithet column: empty for the unlabelled blade (the common case)
+        self.assertEqual([r[8] for r in blades], ["", "Second Key"])
 
 
 class ParseRejections(Base):

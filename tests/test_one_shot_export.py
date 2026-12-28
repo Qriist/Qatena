@@ -291,7 +291,7 @@ class OneShotExportTests(QatenaTestCase):
                 elif fmt == "csv":
                     self.assertEqual(
                         body.splitlines()[0],
-                        "space,uuid,name,src,dst,kind,pos,text,note")
+                        "space,uuid,name,src,dst,kind,pos,text,epithet,note")
                 else:
                     first = json.loads(body.splitlines()[0])
                     self.assertEqual(first["space"], "chain")
