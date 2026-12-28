@@ -153,6 +153,34 @@ def _like_escaped(text):
     return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
+def _norm_epithet(value):
+    """The epithet's absent normalization (user ruling 2026-12-28):
+    None stays None; an empty / whitespace-only string IS the absent
+    sentinel (None -- the NULL ordinal); any other value passes through
+    VERBATIM (the strip is the absent test only -- face value otherwise).
+    Non-strings raise."""
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise VerbError("validation_failed", "epithet must be a string")
+    return value if value.strip() else None
+
+
+def _mangle_epithet(epithet, blade_id):
+    """The dedupe retry form (user ruling 2026-12-28): `epithet::blade_id`
+    -- the uuid tail makes the mangled label unique by construction."""
+    return f"{epithet}::{blade_id}"
+
+
+def _blade_text_payload(text, epithet):
+    """The blade return shape (user ruling 2026-12-28): no epithet ->
+    the basic body string (the common case); epithet present -> the
+    two-key object {blade_epithet, blade_body}."""
+    if epithet is None:
+        return text
+    return {"blade_epithet": epithet, "blade_body": text}
+
+
 def _bare(row):
     """All columns of a row; created/updated rendered as ISO-8601 (SPEC 1.2)."""
     rec = {}
@@ -186,10 +214,12 @@ def _reblade_dict(row):
 
 def _ordered_blades(conn, chain_id):
     return conn.execute(
-        "SELECT w.uuid AS blade_id, b.blade_body AS text, o.blade_pos AS pos "
+        "SELECT w.uuid AS blade_id, b.blade_body AS text, o.blade_pos AS pos, "
+        "e.epithet AS epithet "
         "FROM blades b "
         "JOIN blade_order o ON o.chain_uuid_ordinal = b.chain_uuid_ordinal AND o.blade_uuid_ordinal = b.blade_uuid_ordinal "
         "JOIN uuids w ON w.uuid_ordinal = b.blade_uuid_ordinal "
+        "LEFT JOIN epithets e ON e.epithet_ordinal = b.blade_epithet_ordinal "
         "WHERE b.chain_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) "
         "ORDER BY o.blade_pos",
         (chain_id,),
@@ -231,7 +261,8 @@ def _chain_composite(conn, chain_id):
         "updated": ns_to_iso(h["updated"]),
         "intentions": _intention_names(conn, chain_id),
         "blades": [
-            {"blade_id": b["blade_id"], "pos": b["pos"], "text": b["text"]}
+            {"blade_id": b["blade_id"], "pos": b["pos"],
+                  "text": _blade_text_payload(b["text"], b["epithet"])}
             for b in _ordered_blades(conn, chain_id)
         ],
     }
@@ -585,13 +616,17 @@ def _mint_events(conn, write_id, tx, rank_offset=0):
                 conn.execute(
                     "INSERT INTO hist.historical_blades "
                     "(history_ordinal, chain_uuid_ordinal, blade_uuid_ordinal, "
-                    "blade_body_ordinal) VALUES (?, ?, ?, ?)",
+                    "blade_body_ordinal, blade_epithet_ordinal) "
+                    "VALUES (?, ?, ?, ?, ?)",
                     # walk 2 pass D: BOTH endpoints are sidecar-space
                     # ordinals (the historical_uuids registry); the
-                    # family tuple keeps uuid strings (pass C precedent)
+                    # family tuple keeps uuid strings (pass C precedent).
+                    # The epithet ordinal (user ruling 2026-12-28) rides
+                    # the SAME family row -- the footprint is unchanged,
+                    # no new op token; NULL = absent.
                     (hid, _history_uuid_ordinal(conn, family[0]),
                      _history_uuid_ordinal(conn, family[1]),
-                     family[2]))
+                     family[2], family[3]))
             elif op in (_op_token("reblade_put", None, ""),
                         _op_token("reblade_delete", None, "")):
                 conn.execute(
@@ -1564,13 +1599,34 @@ def _h_chain_merge(conn, args, tx):
     tx.families[idx] = (vid,)
     vid_ids = [b["blade_id"] for b in _ordered_blades(conn, vid)]
     did_ids = [b["blade_id"] for b in _ordered_blades(conn, did)]
+    epithet_deduped = []
     for bid in did_ids:  # appended in the dissolved chain's order
         # (the travel is a derived consequence -- NO rows, ruled 2026-12-02)
-        conn.execute(
-            "UPDATE blades SET chain_uuid_ordinal = ?, updated = ? "
-            "WHERE blade_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)",
-            (_main_uuid_ordinal(conn, vid), tx.now, bid),
-        )
+        # The DDL UNIQUE attempts each travel ONCE: a folded blade whose
+        # epithet collides in the survivor retries with `epithet::blade_id`;
+        # the mangled ids flag the response (user ruling 2026-12-28).
+        try:
+            conn.execute(
+                "UPDATE blades SET chain_uuid_ordinal = ?, updated = ? "
+                "WHERE blade_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)",
+                (_main_uuid_ordinal(conn, vid), tx.now, bid),
+            )
+        except sqlite3.IntegrityError:
+            ep = conn.execute(
+                "SELECT e.epithet AS epithet FROM blades b "
+                "LEFT JOIN epithets e ON e.epithet_ordinal = b.blade_epithet_ordinal "
+                "WHERE b.blade_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)",
+                (bid,)).fetchone()["epithet"]
+            if ep is None:
+                raise  # NULL never collides -- a different fault
+            mangled = _mangle_epithet(ep, bid)
+            conn.execute(
+                "UPDATE blades SET chain_uuid_ordinal = ?, blade_epithet_ordinal = ?, updated = ? "
+                "WHERE blade_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)",
+                (_main_uuid_ordinal(conn, vid), _epithet_ordinal(conn, mangled),
+                 tx.now, bid),
+            )
+            epithet_deduped.append(bid)
     _rebuild_order(conn, vid, vid_ids + did_ids)
     # intention memberships are unioned into the survivor
     fold_secs = [
@@ -1709,7 +1765,10 @@ def _h_chain_merge(conn, args, tx):
     # survivor's post-merge slot list carries nothing replay needs.
     # (Supersedes the as-is did_ids-conditional snapshot; split's twins
     # stay -- they are the ONLY record of which blades traveled.)
-    return {"survivor": _chain_composite(conn, vid), "retargeted": retargeted}
+    out = {"survivor": _chain_composite(conn, vid), "retargeted": retargeted}
+    if epithet_deduped:
+        out["epithet_deduped"] = epithet_deduped
+    return out
 
 
 def _h_blade_insert(conn, args, tx):
@@ -1731,10 +1790,27 @@ def _h_blade_insert(conn, args, tx):
     # walk 2 pass D: lockstep registration -- the new blade's uuid
     # seats in the registry before the row references it
     bid_ord = _main_uuid_ordinal(conn, bid)
-    conn.execute(
-        "INSERT INTO blades (blade_uuid_ordinal, chain_uuid_ordinal, blade_body, created, updated) VALUES (?, ?, ?, ?, ?)",
-        (bid_ord, _main_uuid_ordinal(conn, cid), text, tx.now, tx.now),
-    )
+    # the epithet (user ruling 2026-12-28): absent normalization (empty /
+    # whitespace-only == None), the register ordinal resolves in-tx
+    # (verb-assigned growth), and the DDL UNIQUE attempts the write ONCE --
+    # a per-chain collision retries with `epithet::blade_id` and flags
+    # the response.
+    epithet = _norm_epithet(args.get("epithet"))
+    epithet_deduped = False
+    epithet_ord = _epithet_ordinal(conn, epithet) if epithet is not None else None
+    _ins = ("INSERT INTO blades (blade_uuid_ordinal, chain_uuid_ordinal, blade_body, "
+            "blade_epithet_ordinal, created, updated) VALUES (?, ?, ?, ?, ?, ?)")
+    try:
+        conn.execute(_ins, (bid_ord, _main_uuid_ordinal(conn, cid), text,
+                            epithet_ord, tx.now, tx.now))
+    except sqlite3.IntegrityError:
+        if epithet is None:
+            raise  # NULL never collides (SQLite UNIQUE) -- a different fault
+        epithet = _mangle_epithet(epithet, bid)
+        epithet_ord = _epithet_ordinal(conn, epithet)
+        epithet_deduped = True
+        conn.execute(_ins, (bid_ord, _main_uuid_ordinal(conn, cid), text,
+                            epithet_ord, tx.now, tx.now))
     # Shift gate (visit 5, ruled 2026-12-07): a mid-chain insert shifts
     # existing blades (full live reorder; the RECORDING rides
     # historical_blade_inserts -- user ruling 2026-12-26, the as-is twin
@@ -1749,7 +1825,9 @@ def _h_blade_insert(conn, args, tx):
                                "reordered" if reordered else "simple"))
     # walk 1 pass 2: the body rides historical_freeform as a verb-aware
     # ordinal (the reblade pass's note_ordinal precedent)
-    tx.families[idx] = (cid, bid, _freeform_ordinal(conn, text))
+    tx.families[idx] = (cid, bid, _freeform_ordinal(conn, text),
+                        _hist_epithet_ordinal(conn, epithet)
+                        if epithet is not None else None)
     ids = [b["blade_id"] for b in ordered]
     if reordered:
         ids.insert(index, bid)
@@ -1773,10 +1851,13 @@ def _h_blade_insert(conn, args, tx):
     # default block anchor (the primary) tags the host's ride-along
     # admin rows (the gained-parent faces; user ruling 2026-12-26).
     out = {
-        "blade": {"blade_id": bid, "pos": index, "text": text, "chain_id": cid},
+        "blade": {"blade_id": bid, "pos": index,
+                  "text": _blade_text_payload(text, epithet), "chain_id": cid},
         "minted": minted,
         "candidates": candidates,
     }
+    if epithet_deduped:
+        out["epithet_deduped"] = True
     if args.get("rulings") is not None:
         out["rulings"] = _host_rulings(conn, tx, bid, args["rulings"])
     return out
@@ -1786,12 +1867,21 @@ def _h_blade_edit(conn, args, tx):
     bid = args.get("blade_id")
     if not isinstance(bid, str) or not bid:
         raise VerbError("validation_failed", "blade_id is required")
-    row = conn.execute("SELECT b.*, u.uuid AS chain_id FROM blades b JOIN uuids u ON u.uuid_ordinal = b.chain_uuid_ordinal WHERE b.blade_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (bid,)).fetchone()
+    row = conn.execute("SELECT b.*, u.uuid AS chain_id, e.epithet AS epithet FROM blades b JOIN uuids u ON u.uuid_ordinal = b.chain_uuid_ordinal LEFT JOIN epithets e ON e.epithet_ordinal = b.blade_epithet_ordinal WHERE b.blade_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (bid,)).fetchone()
     if row is None:
         raise VerbError("not_found", f"blade {bid} not found")
     text = args.get("text")
     _need_str(text, "text")
     cid = row["chain_id"]
+    # the epithet (user ruling 2026-12-28): a supplied epithet is a CONTENT
+    # change (the rename's natural home); an empty/whitespace-only supply
+    # CLEARS it (absent == the NULL ordinal); an omitted parameter leaves
+    # it unchanged. Case-sensitive comparison -- the register's BINARY keys.
+    if "epithet" in args:
+        new_epithet = _norm_epithet(args.get("epithet"))
+    else:
+        new_epithet = row["epithet"]
+    epithet_changed = new_epithet != row["epithet"]
     # Reconciliation (SPEC 1.6): outgoing name-refs recomputed from scratch.
     old_dsts = [
         r["dst_uuid"]
@@ -1817,55 +1907,80 @@ def _h_blade_edit(conn, args, tx):
             "AND reblade_kind_ordinal = ?",
             (p["src"], p["dst"], _kind_ordinal(conn, "name-ref")),
         )
-    # Timestamp guard (2026-12-01, the CHANGEREQ wart): the text UPDATE
-    # runs only when the text actually differs (a stale-ref deletion
-    # still counts as a change); text identical with no stale refs is a
-    # ZERO-EVENT write -- nothing updates, nothing mints (a successful
-    # write modifying no in-scope row). The header `updated` sidekick
-    # rides only on that actual change.
+    # Timestamp guard (2026-12-01, the CHANGEREQ wart): the UPDATE runs
+    # only when the text or the epithet actually differs (user ruling
+    # 2026-12-28: an epithet change is a CONTENT change; a stale-ref
+    # deletion still counts as a change); text AND epithet identical
+    # with no stale refs is a ZERO-EVENT write -- nothing updates,
+    # nothing mints (a successful write modifying no in-scope row). The
+    # header `updated` sidekick rides only on that actual change.
     text_changed = row["blade_body"] != text
-    if text_changed or deleted:
-        conn.execute(
-            "UPDATE blades SET blade_body = ?, updated = ? "
-            "WHERE blade_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)",
-            (text, tx.now, bid))
+    epithet_deduped = False
+    if text_changed or epithet_changed or deleted:
+        # the DDL UNIQUE attempts the write ONCE: a rename onto a
+        # colliding per-chain epithet retries with `epithet::blade_id`
+        # and flags the response (user ruling 2026-12-28).
+        epithet_ord = (_epithet_ordinal(conn, new_epithet)
+                       if new_epithet is not None else None)
+        _upd = ("UPDATE blades SET blade_body = ?, blade_epithet_ordinal = ?, updated = ? "
+                "WHERE blade_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)")
+        try:
+            conn.execute(_upd, (text, epithet_ord, tx.now, bid))
+        except sqlite3.IntegrityError:
+            if new_epithet is None:
+                raise  # NULL never collides -- a different fault
+            new_epithet = _mangle_epithet(new_epithet, bid)
+            epithet_ord = _epithet_ordinal(conn, new_epithet)
+            epithet_deduped = True
+            conn.execute(_upd, (text, epithet_ord, tx.now, bid))
         idx = len(tx.revisions)
-        if text_changed:
+        if text_changed or epithet_changed:
             _rev(tx, bid)   # the primary
         else:
-            # a state-changing edit with identical text (stale-ref
-            # reconciliation only): the row was modified -> the verb still
-            # claims its ONE history_id (ruled 2026-12-02; identity-only
-            # since the Phase-3 condensation -- op + subject)
+            # a state-changing edit with identical text AND epithet
+            # (stale-ref reconciliation only): the row was modified -> the
+            # verb still claims its ONE history_id (ruled 2026-12-02;
+            # identity-only since the Phase-3 condensation -- op + subject)
             tx.revisions.append((tx.op, bid))
         # family row (visit 5, ruled 2026-12-07): edit ALWAYS mints a
         # history row + a family row -- "nothing changes except text
         # value". No order axis: the base `blade / edit` token stands
         # (phase 4 retired the flag column; an edit never twins).
         # walk 1 pass 2: the body rides historical_freeform.
-        tx.families[idx] = (cid, bid, _freeform_ordinal(conn, text))
+        tx.families[idx] = (cid, bid, _freeform_ordinal(conn, text),
+                            _hist_epithet_ordinal(conn, new_epithet)
+                            if new_epithet is not None else None)
         conn.execute(
             "UPDATE chains SET updated = ? WHERE chain_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (tx.now, cid))
     pos = conn.execute(
         "SELECT blade_pos FROM blade_order WHERE chain_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?) "
         "AND blade_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (cid, bid)
     ).fetchone()["blade_pos"]
-    return {
-        "blade": {"blade_id": bid, "pos": pos, "text": text, "chain_id": cid},
+    out = {
+        "blade": {"blade_id": bid, "pos": pos,
+                  "text": _blade_text_payload(text, new_epithet), "chain_id": cid},
         "minted": minted,
         "deleted": deleted,
         "candidates": candidates,
     }
+    if epithet_deduped:
+        out["epithet_deduped"] = True
+    return out
 
 
 def _h_blade_move(conn, args, tx):
     bid = args.get("blade_id")
     if not isinstance(bid, str) or not bid:
         raise VerbError("validation_failed", "blade_id is required")
-    row = conn.execute("SELECT b.*, u.uuid AS chain_id FROM blades b JOIN uuids u ON u.uuid_ordinal = b.chain_uuid_ordinal WHERE b.blade_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (bid,)).fetchone()
+    row = conn.execute("SELECT b.*, u.uuid AS chain_id, e.epithet AS epithet FROM blades b JOIN uuids u ON u.uuid_ordinal = b.chain_uuid_ordinal LEFT JOIN epithets e ON e.epithet_ordinal = b.blade_epithet_ordinal WHERE b.blade_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (bid,)).fetchone()
     if row is None:
         raise VerbError("not_found", f"blade {bid} not found")
     src_cid = row["chain_id"]
+    # the epithet (user ruling 2026-12-28): a cross-chain travel can
+    # collide with a destination-chain label; stored_epithet tracks the
+    # post-dedupe value for the response.
+    stored_epithet = row["epithet"]
+    epithet_deduped = False
     to = args.get("to_chain")
     if to is None:
         dst_cid = src_cid
@@ -1892,14 +2007,32 @@ def _h_blade_move(conn, args, tx):
         # no timestamp bumps. The zero-event shape of the no-op
         # chain_put / identical-text blade_edit: the write_id stays
         # minted-but-unrecorded and is returned by _run_write.
-        return {"blade": {"blade_id": bid, "pos": index, "text": row["blade_body"],
+        return {"blade": {"blade_id": bid, "pos": index,
+                          "text": _blade_text_payload(row["blade_body"],
+                                                      stored_epithet),
                           "chain_id": dst_cid}}
     if dst_cid != src_cid:
-        conn.execute(
-            "UPDATE blades SET chain_uuid_ordinal = ?, updated = ? "
-            "WHERE blade_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)",
-            (_main_uuid_ordinal(conn, dst_cid), tx.now, bid),
-        )
+        # the DDL UNIQUE attempts the travel ONCE: a collision with a
+        # destination-chain epithet retries with `epithet::blade_id` and
+        # flags the response (user ruling 2026-12-28).
+        try:
+            conn.execute(
+                "UPDATE blades SET chain_uuid_ordinal = ?, updated = ? "
+                "WHERE blade_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)",
+                (_main_uuid_ordinal(conn, dst_cid), tx.now, bid),
+            )
+        except sqlite3.IntegrityError:
+            if stored_epithet is None:
+                raise  # NULL never collides -- a different fault
+            mangled = _mangle_epithet(stored_epithet, bid)
+            conn.execute(
+                "UPDATE blades SET chain_uuid_ordinal = ?, blade_epithet_ordinal = ?, updated = ? "
+                "WHERE blade_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)",
+                (_main_uuid_ordinal(conn, dst_cid), _epithet_ordinal(conn, mangled),
+                 tx.now, bid),
+            )
+            stored_epithet = mangled
+            epithet_deduped = True
         # the travel: the blade row claims the move (identity-only:
         # op + subject). User ruling 2026-12-26: the BASE token --
         # every move writes the SAME footprint (ONE
@@ -1954,7 +2087,12 @@ def _h_blade_move(conn, args, tx):
         # the landing rides ONE historical_blade_moves row (dst chain +
         # the resolved index); no family row, no twin.
         tx.record_blade_move(dst_cid, index)
-    return {"blade": {"blade_id": bid, "pos": index, "text": row["blade_body"], "chain_id": dst_cid}}
+    out = {"blade": {"blade_id": bid, "pos": index,
+                     "text": _blade_text_payload(row["blade_body"], stored_epithet),
+                     "chain_id": dst_cid}}
+    if epithet_deduped:
+        out["epithet_deduped"] = True
+    return out
 
 
 def _h_blade_delete(conn, args, tx):
@@ -1972,7 +2110,7 @@ def _h_blade_delete(conn, args, tx):
     bid = args.get("blade_id")
     if not isinstance(bid, str) or not bid:
         raise VerbError("validation_failed", "blade_id is required")
-    row = conn.execute("SELECT b.*, u.uuid AS chain_id FROM blades b JOIN uuids u ON u.uuid_ordinal = b.chain_uuid_ordinal WHERE b.blade_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (bid,)).fetchone()
+    row = conn.execute("SELECT b.*, u.uuid AS chain_id, e.epithet AS epithet FROM blades b JOIN uuids u ON u.uuid_ordinal = b.chain_uuid_ordinal LEFT JOIN epithets e ON e.epithet_ordinal = b.blade_epithet_ordinal WHERE b.blade_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (bid,)).fetchone()
     if row is None:
         raise VerbError("not_found", f"blade {bid} not found")
     cid = row["chain_id"]
@@ -2191,6 +2329,54 @@ def _main_uuid_ordinal(conn, value):
         ordinal = conn.execute(
             "SELECT uuid_ordinal FROM uuids WHERE uuid = ?",
             (value,)).fetchone()["uuid_ordinal"]
+        cache[value] = ordinal
+    return ordinal
+
+
+# The MAIN-db epithet resolver (user ruling 2026-12-28): the pair with
+# _hist_epithet_ordinal mirrors the db aliases (main / hist). VERB-ASSIGNED
+# GROWTH (the _main_uuid_ordinal shape, NOT a seeded register): the resolver
+# REGISTERS the value on demand inside the spanning tx and looks it up --
+# per-vambrace cache, register-specific (the resolver discipline: no
+# generic funnel). CASE-SENSITIVE: the register keys on exact text (BINARY
+# -- "Name" and "name" are distinct entries; Python str equality is
+# case-sensitive, so the cache key inherits it).
+_EPITHET_CACHE = {}
+
+
+def _epithet_ordinal(conn, value):
+    path = conn.execute("PRAGMA database_list").fetchone()[2]
+    cache = _EPITHET_CACHE.setdefault(path, {})
+    ordinal = cache.get(value)
+    if ordinal is None:
+        conn.execute("INSERT OR IGNORE INTO epithets (epithet) VALUES (?)", (value,))
+        ordinal = conn.execute(
+            "SELECT epithet_ordinal FROM epithets WHERE epithet = ?",
+            (value,)).fetchone()["epithet_ordinal"]
+        cache[value] = ordinal
+    return ordinal
+
+
+# The SIDECAR epithet resolver: the twin of _epithet_ordinal for the
+# history db's historical_epithets register -- verb-aware registration
+# (the _history_uuid_ordinal shape), NEVER cross-file (the two uuid
+# registries' independence lesson applies to every register pair).
+_HIST_EPITHET_CACHE = {}
+
+
+def _hist_epithet_ordinal(conn, value):
+    if not _hist_attached(conn):
+        return None  # bare unit-level conn: no family row mints anyway
+    path = conn.execute("PRAGMA database_list").fetchone()[2]
+    cache = _HIST_EPITHET_CACHE.setdefault(path, {})
+    ordinal = cache.get(value)
+    if ordinal is None:
+        conn.execute(
+            "INSERT OR IGNORE INTO hist.historical_epithets (epithet) VALUES (?)",
+            (value,))
+        ordinal = conn.execute(
+            "SELECT epithet_ordinal FROM hist.historical_epithets "
+            "WHERE epithet = ?", (value,)).fetchone()["epithet_ordinal"]
         cache[value] = ordinal
     return ordinal
 
@@ -2912,15 +3098,17 @@ def _h_get(conn, args):
         size = len(rec["blades"])
     else:
         row = conn.execute(
-            "SELECT g.uuid AS id, w.uuid AS chain_id, b.blade_body AS text, b.created, b.updated, h.chain_name AS chain_name "
+            "SELECT g.uuid AS id, w.uuid AS chain_id, b.blade_body AS text, e.epithet AS epithet, b.created, b.updated, h.chain_name AS chain_name "
             "FROM blades b JOIN chains h ON h.chain_uuid_ordinal = b.chain_uuid_ordinal "
             "JOIN uuids w ON w.uuid_ordinal = b.chain_uuid_ordinal "
             "JOIN uuids g ON g.uuid_ordinal = b.blade_uuid_ordinal "
+            "LEFT JOIN epithets e ON e.epithet_ordinal = b.blade_epithet_ordinal "
             "WHERE b.blade_uuid_ordinal = (SELECT uuid_ordinal FROM uuids WHERE uuid = ?)",
             (uid,),
         ).fetchone()
         if row is not None:
             rec = _bare(row)
+            rec["text"] = _blade_text_payload(rec["text"], rec.pop("epithet"))
             rec = {"id": rec["id"], "space": "blade",
                    **{k: v for k, v in rec.items() if k != "id"}}
             size = 1
@@ -3173,7 +3361,8 @@ def _h_list(conn, args):
             rec["intentions"] = _intention_names(conn, r["chain_id"])
             if include_blades:
                 rec["blades"] = [
-                    {"blade_id": b["blade_id"], "pos": b["pos"], "text": b["text"]}
+                    {"blade_id": b["blade_id"], "pos": b["pos"],
+                  "text": _blade_text_payload(b["text"], b["epithet"])}
                     for b in _ordered_blades(conn, r["chain_id"])
                 ]
             return rec

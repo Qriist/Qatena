@@ -474,3 +474,348 @@ class AutoLink(QatenaTestCase):
         self.assertEqual(len(edge), 1)
         # the row shape: (src, dst, kind, note, created)
         self.assertEqual(edge[0][3], "synced at mint")
+
+
+class Epithet(QatenaTestCase):
+    """The epithet (user ruling 2026-12-28): an optional key-like
+    working-reference label on a blade -- NOT summonable content, no
+    alias/name-ref/addressing. Per-chain CASE-SENSITIVE uniqueness (the
+    BINARY register); empty/whitespace == absent (the NULL ordinal);
+    collisions auto-dedupe to `epithet::blade_id` with a response flag
+    on all four verbs; the return shape splits: no epithet -> the body
+    string, epithet present -> {blade_epithet, blade_body}."""
+
+    def _chain(self, name):
+        return self.verb("chain_put", name=name)["chain_id"]
+
+    def _register(self):
+        return dict(self.conn.execute(
+            "SELECT epithet, epithet_ordinal FROM epithets").fetchall())
+
+    def _live_ordinal(self, bid):
+        return self.conn.execute(
+            "SELECT blade_epithet_ordinal FROM blades WHERE blade_uuid_ordinal = "
+            "(SELECT uuid_ordinal FROM uuids WHERE uuid = ?)", (bid,)).fetchone()[0]
+
+    # -- insert -------------------------------------------------------------
+
+    def test_insert_with_epithet_round_trips(self):
+        cid = self._chain("Alpha")
+        r = self.verb("blade_insert", chain=cid, text="the body", epithet="Key")
+        self.assertEqual(r["blade"]["text"],
+                         {"blade_epithet": "Key", "blade_body": "the body"})
+        self.assertNotIn("epithet_deduped", r)
+        bid = r["blade"]["blade_id"]
+        # the register grew (verb-assigned); the live ordinal points at it
+        reg = self._register()
+        self.assertEqual(list(reg), ["Key"])
+        self.assertEqual(self._live_ordinal(bid), reg["Key"])
+        # every blade-returning read surface renders the payload
+        g = self.verb("get", id=bid)
+        self.assertEqual(g["text"],
+                         {"blade_epithet": "Key", "blade_body": "the body"})
+        comp = self.verb("get", id=cid)
+        self.assertEqual(comp["blades"][0]["text"],
+                         {"blade_epithet": "Key", "blade_body": "the body"})
+        lst = self.verb("list", space="chain", include_blades=True)
+        self.assertEqual(lst["items"][0]["blades"][0]["text"],
+                         {"blade_epithet": "Key", "blade_body": "the body"})
+
+    def test_insert_without_epithet_returns_the_body_string(self):
+        cid = self._chain("Alpha")
+        r = self.verb("blade_insert", chain=cid, text="the body")
+        self.assertEqual(r["blade"]["text"], "the body")
+        self.assertIsNone(self._live_ordinal(r["blade"]["blade_id"]))
+        self.assertEqual(self._register(), {})  # verb-assigned: nothing registered
+
+    def test_blank_epithet_is_absent(self):
+        cid = self._chain("Alpha")
+        r = self.verb("blade_insert", chain=cid, text="the body",
+                      epithet="   ")
+        self.assertEqual(r["blade"]["text"], "the body")
+        self.assertIsNone(self._live_ordinal(r["blade"]["blade_id"]))
+        self.assertEqual(self._register(), {})
+
+    def test_epithet_scope_is_per_chain_and_case_sensitive(self):
+        c1 = self._chain("Alpha")
+        c2 = self._chain("Beta")
+        a = self.verb("blade_insert", chain=c1, text="a", epithet="Key")
+        b = self.verb("blade_insert", chain=c2, text="b", epithet="Key")
+        c = self.verb("blade_insert", chain=c1, text="c", epithet="key")
+        # no dedupe on any of them: per-chain scope + BINARY register
+        for r in (a, b, c):
+            self.assertNotIn("epithet_deduped", r)
+        reg = self._register()
+        self.assertEqual(set(reg), {"Key", "key"})
+        self.assertNotEqual(reg["Key"], reg["key"])
+        self.assertEqual(self._live_ordinal(a["blade"]["blade_id"]), reg["Key"])
+        self.assertEqual(self._live_ordinal(c["blade"]["blade_id"]), reg["key"])
+
+    def test_insert_collision_dedupes_and_flags(self):
+        cid = self._chain("Alpha")
+        first = self.verb("blade_insert", chain=cid, text="a", epithet="Key")
+        second = self.verb("blade_insert", chain=cid, text="b", epithet="Key")
+        self.assertNotIn("epithet_deduped", first)
+        self.assertTrue(second["epithet_deduped"])
+        bid2 = second["blade"]["blade_id"]
+        # the stored epithet is the mangled form; the response shows it
+        self.assertEqual(second["blade"]["text"],
+                         {"blade_epithet": f"Key::{bid2}", "blade_body": "b"})
+        self.assertEqual(self._live_ordinal(bid2), self._register()[f"Key::{bid2}"])
+        # the first blade is untouched
+        self.assertEqual(first["blade"]["text"],
+                         {"blade_epithet": "Key", "blade_body": "a"})
+
+    # -- edit -----------------------------------------------------------------
+
+    def test_edit_rename_is_a_content_change(self):
+        self.attach_sidecar()
+        cid = self._chain("Alpha")
+        bid = self.verb("blade_insert", chain=cid, text="the body",
+                        epithet="A")["blade"]["blade_id"]
+        n = self.log_count()
+        r = self.verb("blade_edit", blade_id=bid, text="the body", epithet="B")
+        self.assertEqual(r["blade"]["text"],
+                         {"blade_epithet": "B", "blade_body": "the body"})
+        # an epithet change CLAIMS the row (content) -- same one-row shape
+        self.assertEqual(self.log_count(), n + 1)
+        # the family row's post-image renders the new epithet
+        rows = self.conn.execute(
+            "SELECT blade_epithet FROM hist.vHistorical_blades "
+            "WHERE blade_id = ? ORDER BY history_ordinal", (bid,)).fetchall()
+        self.assertEqual([x["blade_epithet"] for x in rows], ["A", "B"])
+
+    def test_edit_omitted_epithet_leaves_it_unchanged(self):
+        cid = self._chain("Alpha")
+        bid = self.verb("blade_insert", chain=cid, text="a",
+                        epithet="Key")["blade"]["blade_id"]
+        r = self.verb("blade_edit", blade_id=bid, text="a2")
+        self.assertEqual(r["blade"]["text"],
+                         {"blade_epithet": "Key", "blade_body": "a2"})
+
+    def test_edit_blank_epithet_clears_it(self):
+        self.attach_sidecar()
+        cid = self._chain("Alpha")
+        bid = self.verb("blade_insert", chain=cid, text="a",
+                        epithet="Key")["blade"]["blade_id"]
+        r = self.verb("blade_edit", blade_id=bid, text="a", epithet="")
+        self.assertEqual(r["blade"]["text"], "a")
+        self.assertIsNone(self._live_ordinal(bid))
+        # the family post-image records the clear (NULL)
+        rows = self.conn.execute(
+            "SELECT blade_epithet FROM hist.vHistorical_blades "
+            "WHERE blade_id = ? ORDER BY history_ordinal", (bid,)).fetchall()
+        self.assertEqual([x["blade_epithet"] for x in rows], ["Key", None])
+
+    def test_edit_epithet_only_change_claims_the_row(self):
+        self.attach_sidecar()
+        cid = self._chain("Alpha")
+        bid = self.verb("blade_insert", chain=cid, text="a",
+                        epithet="A")["blade"]["blade_id"]
+        n = self.log_count()
+        r = self.verb("blade_edit", blade_id=bid, text="a", epithet="B")
+        # identical text + changed epithet: the row is still claimed
+        self.assertEqual(self.log_count(), n + 1)
+        self.assertEqual(r["blade"]["text"],
+                         {"blade_epithet": "B", "blade_body": "a"})
+
+    def test_edit_collision_dedupes_and_flags(self):
+        cid = self._chain("Alpha")
+        b1 = self.verb("blade_insert", chain=cid, text="a", epithet="X")["blade"]["blade_id"]
+        b2 = self.verb("blade_insert", chain=cid, text="b", epithet="Y")["blade"]["blade_id"]
+        r = self.verb("blade_edit", blade_id=b2, text="b", epithet="X")
+        self.assertTrue(r["epithet_deduped"])
+        self.assertEqual(r["blade"]["text"],
+                         {"blade_epithet": f"X::{b2}", "blade_body": "b"})
+        # the incumbent keeps X
+        g = self.verb("get", id=b1)
+        self.assertEqual(g["text"]["blade_epithet"], "X")
+
+    # -- move -----------------------------------------------------------------
+
+    def test_move_cross_chain_collision_dedupes_and_flags(self):
+        c1 = self._chain("Alpha")
+        c2 = self._chain("Beta")
+        b1 = self.verb("blade_insert", chain=c1, text="a", epithet="K")["blade"]["blade_id"]
+        self.verb("blade_insert", chain=c2, text="b", epithet="K")
+        r = self.verb("blade_move", blade_id=b1, to_chain=c2)
+        self.assertTrue(r["epithet_deduped"])
+        self.assertEqual(r["blade"]["text"],
+                         {"blade_epithet": f"K::{b1}", "blade_body": "a"})
+
+    def test_move_without_collision_has_no_flag(self):
+        c1 = self._chain("Alpha")
+        c2 = self._chain("Beta")
+        b1 = self.verb("blade_insert", chain=c1, text="a", epithet="K")["blade"]["blade_id"]
+        self.verb("blade_insert", chain=c2, text="b", epithet="Z")
+        r = self.verb("blade_move", blade_id=b1, to_chain=c2)
+        self.assertNotIn("epithet_deduped", r)
+        self.assertEqual(r["blade"]["text"],
+                         {"blade_epithet": "K", "blade_body": "a"})
+
+    def test_move_same_chain_never_flags(self):
+        cid = self._chain("Alpha")
+        b1 = self.verb("blade_insert", chain=cid, text="a", epithet="K")["blade"]["blade_id"]
+        self.verb("blade_insert", chain=cid, text="b", epithet="Z")
+        r = self.verb("blade_move", blade_id=b1, index=1)
+        self.assertNotIn("epithet_deduped", r)
+        self.assertEqual(r["blade"]["text"],
+                         {"blade_epithet": "K", "blade_body": "a"})
+
+    # -- merge ----------------------------------------------------------------
+
+    def test_merge_collision_dedupes_and_flags(self):
+        survivor = self._chain("Survivor")
+        fold = self._chain("Fold")
+        s_blade = self.verb("blade_insert", chain=survivor, text="s",
+                            epithet="K")["blade"]["blade_id"]
+        f_key = self.verb("blade_insert", chain=fold, text="f1",
+                          epithet="K")["blade"]["blade_id"]
+        f_other = self.verb("blade_insert", chain=fold, text="f2",
+                            epithet="U")["blade"]["blade_id"]
+        r = self.verb("chain_merge", into=survivor, fold=fold)
+        self.assertEqual(r["epithet_deduped"], [f_key])
+        texts = {b["blade_id"]: b["text"] for b in r["survivor"]["blades"]}
+        self.assertEqual(texts[f_key],
+                         {"blade_epithet": f"K::{f_key}", "blade_body": "f1"})
+        self.assertEqual(texts[f_other], {"blade_epithet": "U", "blade_body": "f2"})
+        self.assertEqual(texts[s_blade], {"blade_epithet": "K", "blade_body": "s"})
+
+    def test_merge_without_collision_has_no_flag(self):
+        survivor = self._chain("Survivor")
+        fold = self._chain("Fold")
+        self.verb("blade_insert", chain=survivor, text="s", epithet="K")
+        f = self.verb("blade_insert", chain=fold, text="f", epithet="U")
+        r = self.verb("chain_merge", into=survivor, fold=fold)
+        self.assertNotIn("epithet_deduped", r)
+        texts = {b["blade_id"]: b["text"] for b in r["survivor"]["blades"]}
+        self.assertEqual(texts[f["blade"]["blade_id"]],
+                         {"blade_epithet": "U", "blade_body": "f"})
+
+    # -- batch (TWO-PLACE) ------------------------------------------------------
+
+    def test_batch_epithet_param_and_flag(self):
+        cid = self._chain("Alpha")
+        r = self.verb("batch", ops=[
+            {"op": "blade_insert",
+             "args_blade_insert": {"chain": cid, "text": "a", "epithet": "Key"}},
+            {"op": "blade_insert",
+             "args_blade_insert": {"chain": cid, "text": "b", "epithet": "Key"}},
+        ])
+        first, second = r["ops"]
+        self.assertEqual(first["blade"]["text"],
+                         {"blade_epithet": "Key", "blade_body": "a"})
+        self.assertNotIn("epithet_deduped", first)
+        self.assertTrue(second["epithet_deduped"])
+        bid2 = second["blade"]["blade_id"]
+        self.assertEqual(second["blade"]["text"]["blade_epithet"], f"Key::{bid2}")
+        # the nested `args` shape works identically (the wire fallback)
+        cid2 = self._chain("Beta")
+        r2 = self.verb("batch", ops=[
+            {"op": "blade_insert", "args": {"chain": cid2, "text": "x", "epithet": "K"}},
+        ])
+        self.assertEqual(r2["ops"][0]["blade"]["text"],
+                         {"blade_epithet": "K", "blade_body": "x"})
+
+    def test_batch_edit_epithet_param(self):
+        cid = self._chain("Alpha")
+        bid = self.verb("blade_insert", chain=cid, text="a")["blade"]["blade_id"]
+        r = self.verb("batch", ops=[
+            {"op": "blade_edit",
+             "args_blade_edit": {"blade_id": bid, "text": "a", "epithet": "K"}},
+        ])
+        self.assertEqual(r["ops"][0]["blade"]["text"],
+                         {"blade_epithet": "K", "blade_body": "a"})
+
+    # -- not summonable ---------------------------------------------------------
+
+    def test_epithet_is_not_summonable(self):
+        cid = self._chain("Alpha")
+        self.verb("chain_put", name="Widget")  # an alias-registry entity
+        # a blade WHOSE EPITHET matches the entity's name: no name-ref
+        # mints (the epithet never enters the alias registry)
+        r = self.verb("blade_insert", chain=cid, text="unrelated words",
+                      epithet="Widget")
+        self.assertEqual(r["minted"], [])
+        self.assertEqual(self.reblades(), [])
+        # the epithet is not an address: name-based resolution finds nothing
+        self.expect_error("not_found", "get", id="Widget-x")
+        g = self.verb("get", id=cid)
+        # and the epithet rides ONLY the blade's own text slot
+        self.assertEqual(g["blades"][0]["text"]["blade_epithet"], "Widget")
+
+    def test_body_autolink_still_works_alongside_epithets(self):
+        cid = self._chain("Alpha")
+        self.verb("chain_put", name="Widget")
+        r = self.verb("blade_insert", chain=cid, text="the Widget appears",
+                      epithet="Key")
+        # the BODY still autolinks exactly as before -- the epithet adds
+        # no alias source and disturbs nothing
+        self.assertEqual(len(r["minted"]), 1)
+        self.assertEqual(r["minted"][0]["kind"], "name-ref")
+
+    # -- recording ----------------------------------------------------------------
+
+    def test_family_row_carries_the_epithet_postimage(self):
+        self.attach_sidecar()
+        cid = self._chain("Alpha")
+        bid = self.verb("blade_insert", chain=cid, text="a",
+                        epithet="Key")["blade"]["blade_id"]
+        row = self.conn.execute(
+            "SELECT blade_epithet FROM hist.vHistorical_blades "
+            "WHERE blade_id = ?", (bid,)).fetchone()
+        self.assertEqual(row["blade_epithet"], "Key")
+        # the sidecar twin registered the text (its own sequence, never
+        # cross-file: the sidecar ordinal resolves to the SAME text)
+        twin = self.conn.execute(
+            "SELECT e.epithet FROM hist.historical_blades f "
+            "JOIN hist.historical_epithets e "
+            "ON e.epithet_ordinal = f.blade_epithet_ordinal "
+            "JOIN hist.historical_uuids g "
+            "ON g.uuid_ordinal = f.blade_uuid_ordinal WHERE g.uuid = ?",
+            (bid,)).fetchone()
+        self.assertEqual(twin["epithet"], "Key")
+
+    def test_footprint_unchanged_no_new_op_token(self):
+        # the epithet rides the EXISTING blade family rows -- the op-token
+        # footprint is IDENTICAL with and without an epithet (user ruling
+        # 2026-12-28: no new token mints under the shape rule)
+        self.attach_sidecar()
+        c1 = self._chain("Alpha")
+        c2 = self._chain("Beta")
+        plain = self.verb("blade_insert", chain=c1, text="p")
+        labeled = self.verb("blade_insert", chain=c2, text="l", epithet="Key")
+        mid_plain = self.verb("blade_insert", chain=c1, text="m", index=0)
+        mid_labeled = self.verb("blade_insert", chain=c2, text="m2",
+                                index=0, epithet="Key")
+        def ops_for(bid):
+            return [r["op"] for r in self.conn.execute(
+                "SELECT o.op_class || ' / ' || o.op_action || ' / ' || o.op_qualifier AS op "
+                "FROM hist.history h JOIN hist.historical_ops o "
+                "ON o.op_id = h.op_id "
+                "JOIN hist.historical_uuids u ON u.uuid_ordinal = h.subject_uuid_ordinal "
+                "WHERE u.uuid = ? ORDER BY h.history_ordinal", (bid,))]
+        self.assertEqual(ops_for(plain["blade"]["blade_id"]),
+                         ops_for(labeled["blade"]["blade_id"]))
+        self.assertEqual(ops_for(plain["blade"]["blade_id"]),
+                         ["blade / insert / simple"])
+        self.assertEqual(ops_for(mid_labeled["blade"]["blade_id"]),
+                         ["blade / insert / reordered"])
+        # the argument table fires exactly as it would without an epithet
+        n_ins = self.conn.execute(
+            "SELECT COUNT(*) c FROM hist.historical_blade_inserts").fetchone()["c"]
+        self.assertEqual(n_ins, 2)  # the two mid-chain inserts, no more
+
+    def test_edit_family_postimage_and_dedupe_recording(self):
+        self.attach_sidecar()
+        cid = self._chain("Alpha")
+        b1 = self.verb("blade_insert", chain=cid, text="a", epithet="X")["blade"]["blade_id"]
+        b2 = self.verb("blade_insert", chain=cid, text="b", epithet="Y")["blade"]["blade_id"]
+        r = self.verb("blade_edit", blade_id=b2, text="b", epithet="X")
+        self.assertTrue(r["epithet_deduped"])
+        # the family post-image carries the MANGLED stored form
+        row = self.conn.execute(
+            "SELECT blade_epithet FROM hist.vHistorical_blades "
+            "WHERE blade_id = ? ORDER BY history_ordinal DESC LIMIT 1",
+            (b2,)).fetchone()
+        self.assertEqual(row["blade_epithet"], f"X::{b2}")

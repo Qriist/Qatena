@@ -226,7 +226,7 @@ TOOLS = [
     },
     {
         "name": "chain_merge",
-        "description": "Fold one chain into a survivor. The dissolved chain's blades are appended to the survivor in their order; intention memberships are unioned into the survivor; reblades aimed at the dissolved header are retargeted onto the survivor AND the dissolved chain's outgoing reblades are re-sourced onto the survivor (user ruling 2026-12-07); the dissolved header's UUID stops resolving (recoverable via history on that UUID). Blade UUIDs and their reblades are unchanged. Returns the survivor composite, the retargeted reblades, and the minted write id.",
+        "description": "Fold one chain into a survivor. The dissolved chain's blades are appended to the survivor in their order; intention memberships are unioned into the survivor; reblades aimed at the dissolved header are retargeted onto the survivor AND the dissolved chain's outgoing reblades are re-sourced onto the survivor (user ruling 2026-12-07); the dissolved header's UUID stops resolving (recoverable via history on that UUID). Blade UUIDs and their reblades are unchanged. Folded blades whose epithets collide in the survivor auto-dedupe to `epithet::blade_id`; the response then carries epithet_deduped (the mangled blade ids). Returns the survivor composite, the retargeted reblades, and the minted write id.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -253,7 +253,7 @@ TOOLS = [
     },
     {
         "name": "blade_insert",
-        "description": "Insert a blade into a chain at a 0-based index (default: end). Runs auto-linking: exact name matches mint name-ref reblades; near-matches are returned as candidates (never linked). Rulings, if present, ride the write: each entry is upserted by name and gains the new blade as a live parent (a fresh ruling mints its `ruling / put` ride-along row). Returns the new blade UUID, its index, minted reblades, candidates, the upserted rulings (when supplied), and the minted write id.",
+        "description": "Insert a blade into a chain at a 0-based index (default: end). Runs auto-linking: exact name matches mint name-ref reblades; near-matches are returned as candidates (never linked). Rulings, if present, ride the write: each entry is upserted by name and gains the new blade as a live parent (a fresh ruling mints its `ruling / put` ride-along row). Optional `epithet`: a key-like working-reference label, unique per chain (case-sensitive; empty/whitespace == absent); a per-chain collision auto-dedupes to `epithet::blade_id` and sets the response flag epithet_deduped. A blade with an epithet renders its text slot as {blade_epithet, blade_body}. Returns the new blade UUID, its index, minted reblades, candidates, the upserted rulings (when supplied), and the minted write id.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -274,6 +274,10 @@ TOOLS = [
                     "type": "integer",
                     "minimum": 0,
                     "description": "0-based position; omitted = append. Must be <= current blade count."
+                },
+                "epithet": {
+                    "type": "string",
+                    "description": "Optional working-reference label for the blade (NOT summonable content -- no alias entry, no name-ref target, no name-based resolution; addressing stays uuid + position). Unique per chain, CASE-SENSITIVE; empty/whitespace-only == absent. On a per-chain collision the stored epithet auto-dedupes to `epithet::blade_id` and the response carries the epithet_deduped flag. A blade WITH an epithet renders its text slot as {blade_epithet, blade_body}; without one, the body string."
                 },
                 "rulings": {
                     "type": "array",
@@ -321,7 +325,7 @@ TOOLS = [
     },
     {
         "name": "blade_edit",
-        "description": "Replace a blade's text by UUID. Reconciles the blade's outgoing name-ref reblades: stale ones are deleted, new exact matches minted; near-matches returned as candidates. Returns the updated blade, minted/deleted reblades, candidates, and the minted write id.",
+        "description": "Replace a blade's text by UUID. Reconciles the blade's outgoing name-ref reblades: stale ones are deleted, new exact matches minted; near-matches returned as candidates. Optional `epithet`: renames the blade's working-reference label (a content change; empty/whitespace clears it); the same per-chain case-sensitive dedupe applies -- a collision retries as `epithet::blade_id` and sets the response flag epithet_deduped. Returns the updated blade, minted/deleted reblades, candidates, and the minted write id.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -338,7 +342,11 @@ TOOLS = [
                 "text": {
                     "type": "string",
                     "minLength": 1
-                }
+                },
+                "epithet": {
+                    "type": "string",
+                    "description": "Optional working-reference label for the blade (NOT summonable content -- no alias entry, no name-ref target, no name-based resolution; addressing stays uuid + position). Unique per chain, CASE-SENSITIVE; empty/whitespace-only == absent. On a per-chain collision the stored epithet auto-dedupes to `epithet::blade_id` and the response carries the epithet_deduped flag. A blade WITH an epithet renders its text slot as {blade_epithet, blade_body}; without one, the body string."
+                },
             },
             "required": [
                 "vambrace",
@@ -349,7 +357,7 @@ TOOLS = [
     },
     {
         "name": "blade_move",
-        "description": "Move a blade to a new position within its chain, or to another chain. blade_order is re-established gapless in the same transaction. The blade's UUID and reblades are unchanged. Returns the blade's new chain and index and the minted write id.",
+        "description": "Move a blade to a new position within its chain, or to another chain. blade_order is re-established gapless in the same transaction. The blade's UUID and reblades are unchanged. A cross-chain travel whose epithet collides in the destination auto-dedupes to `epithet::blade_id`; the response then carries the epithet_deduped flag. Returns the blade's new chain and index and the minted write id.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -612,6 +620,10 @@ TOOLS = [
                                         "minimum": 0,
                                         "description": "0-based position; omitted = append."
                                     },
+                                "epithet": {
+                                    "type": "string",
+                                    "description": "Optional working-reference label for the blade (NOT summonable content -- no alias entry, no name-ref target, no name-based resolution; addressing stays uuid + position). Unique per chain, CASE-SENSITIVE; empty/whitespace-only == absent. On a per-chain collision the stored epithet auto-dedupes to `epithet::blade_id` and the response carries the epithet_deduped flag. A blade WITH an epithet renders its text slot as {blade_epithet, blade_body}; without one, the body string."
+                                },
                                     "rulings": {
                                         "type": "array",
                                         "items": {
@@ -661,7 +673,11 @@ TOOLS = [
                                     "text": {
                                         "type": "string",
                                         "minLength": 1
-                                    }
+                                    },
+                                "epithet": {
+                                    "type": "string",
+                                    "description": "Optional working-reference label for the blade (NOT summonable content -- no alias entry, no name-ref target, no name-based resolution; addressing stays uuid + position). Unique per chain, CASE-SENSITIVE; empty/whitespace-only == absent. On a per-chain collision the stored epithet auto-dedupes to `epithet::blade_id` and the response carries the epithet_deduped flag. A blade WITH an epithet renders its text slot as {blade_epithet, blade_body}; without one, the body string."
+                                },
                                 }
                             },
                             "args_blade_move": {

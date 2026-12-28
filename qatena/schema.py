@@ -96,12 +96,37 @@ STATEMENTS = [
     # ordinalizes with it (this pass). Views + render boundaries
     # keep the external key `blade_id` (the uuid string -- the x_id
     # ruling).
+    # The epithets register (user ruling 2026-12-28): the blade's optional
+    # key-like label, ordinalized like every normalized value. VERB-ASSIGNED
+    # GROWTH (the uuids-registry pattern, NOT a seeded register): no seeds,
+    # the register starts empty and each write registers a new distinct
+    # epithet on demand (the resolvers _epithet_ordinal /
+    # _hist_epithet_ordinal). CASE-SENSITIVE -- a DELIBERATE break from the
+    # house NOCASE: the UNIQUE keeps SQLite's default BINARY collation, so
+    # "Name" and "name" are DISTINCT register entries / distinct ordinals
+    # (the other strata keep NOCASE; the whole-project case-sensitivity move
+    # is a separate consideration). The sidecar twin historical_epithets
+    # mirrors the shape (the self-contained-lookup pattern).
+    """CREATE TABLE IF NOT EXISTS epithets (
+  epithet_ordinal INTEGER PRIMARY KEY,  -- dense, verb-assigned (rowid alias)
+  epithet         TEXT NOT NULL UNIQUE  -- BINARY collation: case-SENSITIVE
+)""",
     """CREATE TABLE IF NOT EXISTS blades (
   blade_uuid_ordinal INTEGER PRIMARY KEY REFERENCES uuids(uuid_ordinal),
   chain_uuid_ordinal INTEGER NOT NULL REFERENCES chains(chain_uuid_ordinal) ON DELETE CASCADE,
   blade_body TEXT    NOT NULL,
+  blade_epithet_ordinal INTEGER REFERENCES epithets(epithet_ordinal),
   created  INTEGER NOT NULL,
-  updated  INTEGER NOT NULL
+  updated  INTEGER NOT NULL,
+  -- blade_epithet_ordinal (user ruling 2026-12-28): the optional
+  -- working-reference label -- NULL is the ABSENT sentinel (an
+  -- empty/whitespace-only epithet records as NULL). The per-chain UNIQUE
+  -- gives the label its key-like scope; the constraint is ordinal-based,
+  -- so case-sensitivity flows from the register's BINARY equality. A
+  -- collision retries once verb-side with the epithet mangled to
+  -- `epithet::blade_id` (the dedupe retry); NULLs are distinct in SQLite
+  -- UNIQUE, so unlabeled blades never collide.
+  UNIQUE (chain_uuid_ordinal, blade_epithet_ordinal)
 )""",
     "CREATE INDEX IF NOT EXISTS idx_blades_chain ON blades (chain_uuid_ordinal)",
     # walk 2 pass D: the blade side ordinalizes with the blades PK.
@@ -197,10 +222,12 @@ STATEMENTS = [
 SELECT u.uuid AS chain_id, c.chain_name, c.created, c.updated
 FROM chains c JOIN uuids u ON u.uuid_ordinal = c.chain_uuid_ordinal""",
     """CREATE VIEW IF NOT EXISTS vBlades AS
-SELECT g.uuid AS blade_id, u.uuid AS chain_id, b.blade_body, b.created, b.updated
+SELECT g.uuid AS blade_id, u.uuid AS chain_id, b.blade_body,
+       e.epithet AS blade_epithet, b.created, b.updated
 FROM blades b
 JOIN uuids u ON u.uuid_ordinal = b.chain_uuid_ordinal
-JOIN uuids g ON g.uuid_ordinal = b.blade_uuid_ordinal""",
+JOIN uuids g ON g.uuid_ordinal = b.blade_uuid_ordinal
+LEFT JOIN epithets e ON e.epithet_ordinal = b.blade_epithet_ordinal""",
     """CREATE VIEW IF NOT EXISTS vIntentions AS
 SELECT u.uuid AS intention_id, i.intention_name, i.no_autolink, i.created, i.updated
 FROM intentions i JOIN uuids u ON u.uuid_ordinal = i.intention_uuid_ordinal""",
@@ -1115,7 +1142,14 @@ JOIN historical_uuids s ON s.uuid_ordinal = h.subject_uuid_ordinal""",
     history_ordinal INTEGER PRIMARY KEY REFERENCES history(history_ordinal),
     chain_uuid_ordinal INTEGER NOT NULL,
     blade_uuid_ordinal INTEGER NOT NULL,
-    blade_body_ordinal INTEGER NOT NULL
+    blade_body_ordinal INTEGER NOT NULL,
+    -- blade_epithet_ordinal (user ruling 2026-12-28): the post-image
+    -- of the blade's epithet -- NULL = absent. The verb-aware ordinal
+    -- rides hist.historical_epithets (NO FK -- the history-car rule,
+    -- the blade_body_ordinal precedent). The RECORDING FOOTPRINT is
+    -- unchanged: the ordinal rides the EXISTING family row, no new
+    -- op token.
+    blade_epithet_ordinal INTEGER
 )""",
     # The view convention (user ruling 2026-12-19): `v<Table>` -- the
     # denormalized CHECK/REVIEW surface (the battery's family checks
@@ -1125,9 +1159,11 @@ JOIN historical_uuids s ON s.uuid_ordinal = h.subject_uuid_ordinal""",
     """CREATE VIEW IF NOT EXISTS vHistorical_blades AS
 SELECT f.history_ordinal, w.uuid AS write_id, s.uuid AS subject_uuid,
        c.uuid AS chain_id, g.uuid AS blade_id,
-       fr.freeform_value AS blade_body
+       fr.freeform_value AS blade_body,
+       e.epithet AS blade_epithet
 FROM historical_blades f
 LEFT JOIN historical_freeform fr ON fr.freeform_ordinal = f.blade_body_ordinal
+LEFT JOIN historical_epithets e ON e.epithet_ordinal = f.blade_epithet_ordinal
 JOIN historical_uuids w ON w.uuid_ordinal = h.write_uuid_ordinal
 JOIN historical_uuids c ON c.uuid_ordinal = f.chain_uuid_ordinal
 JOIN historical_uuids g ON g.uuid_ordinal = f.blade_uuid_ordinal
@@ -1212,6 +1248,16 @@ ON historical_freeform (typeof(freeform_value), freeform_value)""",
     # registration is ON-DEMAND (INSERT OR IGNORE + lookup) -- the
     # lookup finds existing registrations, so assignments stay
     # consistent. NO FK (the history-car rule).
+    # The epithets twin (user ruling 2026-12-28): the sidecar leg of the
+    # blade epithet register -- same shape, same BINARY (case-sensitive)
+    # uniqueness; VERB-ASSIGNED growth (no seeds -- the verb registers at
+    # write time, the _hist_epithet_ordinal resolver). Self-contained within
+    # the history db (the self-contained-lookup pattern); NEVER cross-file
+    # (sidecar reads join this register, main reads join `epithets`).
+    """CREATE TABLE IF NOT EXISTS historical_epithets (
+    epithet_ordinal INTEGER PRIMARY KEY,
+    epithet         TEXT NOT NULL UNIQUE  -- BINARY collation: case-SENSITIVE
+)""",
     """CREATE TABLE IF NOT EXISTS historical_uuids (
     uuid_ordinal INTEGER PRIMARY KEY,
     uuid         TEXT NOT NULL UNIQUE

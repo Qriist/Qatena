@@ -783,15 +783,20 @@ class SidecarDdl(unittest.TestCase):
             list(cols),
             ["history_ordinal", "chain_uuid_ordinal",
              "blade_uuid_ordinal",
-             "blade_body_ordinal"])
+             "blade_body_ordinal",
+             "blade_epithet_ordinal"])
         self.assertEqual(cols["chain_uuid_ordinal"], "INTEGER")
         self.assertEqual(cols["blade_uuid_ordinal"], "INTEGER")
         self.assertEqual(cols["blade_body_ordinal"], "INTEGER")
+        # the epithet post-image (user ruling 2026-12-28)
+        self.assertEqual(cols["blade_epithet_ordinal"], "INTEGER")
         notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
             "PRAGMA table_info(historical_blades)")}
         self.assertEqual(notnull["chain_uuid_ordinal"], 1)
         self.assertEqual(notnull["blade_uuid_ordinal"], 1)
         self.assertEqual(notnull["blade_body_ordinal"], 1)
+        # NULLable -- NULL is the ABSENT sentinel
+        self.assertEqual(notnull["blade_epithet_ordinal"], 0)
         # blade_body_ordinal carries NO FK (verb-aware -- the
         # history-car rule)
         sql = self.conn.execute(
@@ -1217,3 +1222,107 @@ class SidecarDdl(unittest.TestCase):
         self.assertIn("AS freeform_current", sql)
         self.assertIn("AS freeform_priority", sql)
         self.assertIn("historical_open_item_states", sql)
+
+
+class EpithetSchema(QatenaTestCase):
+    """The epithet register + the blade epithet column (user ruling
+    2026-12-28): verb-assigned growth (NO seeds), CASE-SENSITIVE (BINARY)
+    uniqueness -- a deliberate break from the house NOCASE -- per-chain
+    scope on the live blades, and the sidecar twin's shape."""
+
+    def test_epithets_register_columns(self):
+        cols = {r["name"]: r["type"] for r in self.conn.execute(
+            "PRAGMA table_info(epithets)")}
+        self.assertEqual(list(cols), ["epithet_ordinal", "epithet"])
+        self.assertEqual(cols["epithet_ordinal"], "INTEGER")
+        self.assertEqual(cols["epithet"], "TEXT")
+        notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
+            "PRAGMA table_info(epithets)")}
+        self.assertEqual(notnull["epithet"], 1)
+        # VERB-ASSIGNED growth: the register starts EMPTY (no seeds)
+        n = self.conn.execute("SELECT COUNT(*) c FROM epithets").fetchone()["c"]
+        self.assertEqual(n, 0)
+
+    def test_register_is_case_sensitive(self):
+        # BINARY collation: "Name" and "name" are DISTINCT entries
+        self.conn.execute("INSERT INTO epithets (epithet) VALUES ('Name')")
+        self.conn.execute("INSERT INTO epithets (epithet) VALUES ('name')")
+        rows = dict(self.conn.execute(
+            "SELECT epithet, epithet_ordinal FROM epithets").fetchall())
+        self.assertEqual(set(rows), {"Name", "name"})
+        self.assertNotEqual(rows["Name"], rows["name"])
+        # an exact re-add is the same entry (INSERT OR IGNORE culture)
+        self.conn.execute("INSERT OR IGNORE INTO epithets (epithet) VALUES ('Name')")
+        n = self.conn.execute("SELECT COUNT(*) c FROM epithets").fetchone()["c"]
+        self.assertEqual(n, 2)
+
+    def test_blades_epithet_column(self):
+        cols = {r["name"]: r["type"] for r in self.conn.execute(
+            "PRAGMA table_info(blades)")}
+        self.assertIn("blade_epithet_ordinal", cols)
+        self.assertEqual(cols["blade_epithet_ordinal"], "INTEGER")
+        notnull = {r["name"]: r["notnull"] for r in self.conn.execute(
+            "PRAGMA table_info(blades)")}
+        self.assertEqual(notnull["blade_epithet_ordinal"], 0)  # NULL = absent
+        sql = self.conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' "
+            "AND name='blades'").fetchone()["sql"]
+        self.assertIn("UNIQUE (chain_uuid_ordinal, blade_epithet_ordinal)", sql)
+        self.assertIn("REFERENCES epithets(epithet_ordinal)", sql)
+
+    def test_per_chain_uniqueness_is_functional(self):
+        import sqlite3
+        cid = self.verb("chain_put", name="Alpha")["chain_id"]
+        cid2 = self.verb("chain_put", name="Beta")["chain_id"]
+        def add(chain, ep):
+            bid = new_uuid7()
+            self.conn.execute("INSERT OR IGNORE INTO uuids (uuid) VALUES (?)", (bid,))
+            bo = self.conn.execute(
+                "SELECT uuid_ordinal FROM uuids WHERE uuid=?", (bid,)).fetchone()[0]
+            co = self.conn.execute(
+                "SELECT uuid_ordinal FROM uuids WHERE uuid=?", (chain,)).fetchone()[0]
+            eo = None
+            if ep is not None:
+                self.conn.execute(
+                    "INSERT OR IGNORE INTO epithets (epithet) VALUES (?)", (ep,))
+                eo = self.conn.execute(
+                    "SELECT epithet_ordinal FROM epithets WHERE epithet=?",
+                    (ep,)).fetchone()[0]
+            self.conn.execute(
+                "INSERT INTO blades (blade_uuid_ordinal, chain_uuid_ordinal, "
+                "blade_body, blade_epithet_ordinal, created, updated) "
+                "VALUES (?, ?, 'body', ?, 0, 0)", (bo, co, eo))
+            return bid
+        add(cid, "Key")
+        # the SAME epithet in ANOTHER chain: fine (per-chain scope)
+        add(cid2, "Key")
+        # case-distinct labels in ONE chain: fine (BINARY register)
+        add(cid, "key")
+        # NULL epithets never collide (SQLite UNIQUE: NULLs distinct)
+        add(cid, None)
+        add(cid, None)
+        # the collision: same chain, same epithet
+        with self.assertRaises(sqlite3.IntegrityError):
+            add(cid, "Key")
+
+    def test_vBlades_renders_epithet(self):
+        row = self.conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type='view' "
+            "AND name='vBlades'").fetchone()
+        self.assertIsNotNone(row)
+        self.assertIn("LEFT JOIN epithets", row["sql"])
+        self.assertIn("AS blade_epithet", row["sql"])
+
+    def test_sidecar_twin(self):
+        self.attach_sidecar()
+        cols = {r["name"]: r["type"] for r in self.conn.execute(
+            "SELECT name, type FROM pragma_table_info('historical_epithets', 'hist')")}
+        self.assertEqual(list(cols), ["epithet_ordinal", "epithet"])
+        hcols = {r["name"]: r["type"] for r in self.conn.execute(
+            "SELECT name, type FROM pragma_table_info('historical_blades', 'hist')")}
+        self.assertIn("blade_epithet_ordinal", hcols)
+        sql = self.conn.execute(
+            "SELECT sql FROM hist.sqlite_master WHERE type='view' "
+            "AND name='vHistorical_blades'").fetchone()["sql"]
+        self.assertIn("LEFT JOIN historical_epithets", sql)
+        self.assertIn("AS blade_epithet", sql)
