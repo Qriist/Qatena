@@ -35,7 +35,7 @@ import secrets
 import sqlite3
 
 from . import autoexport, db, schema, uuid7
-from .verbs import (_bare, _history_uuid_ordinal,
+from .verbs import (_bare, _epithet_ordinal, _history_uuid_ordinal,
                     _intention_names, _kind_ordinal,
                     _main_uuid_ordinal, _open_item_state_ordinal,
                     _op_id, _op_token, _register_write_id,
@@ -698,12 +698,21 @@ def import_mythos(vambrace_path, key, payload, source_path, saga=None):
             for rec in spaces["blades"]:
                 _need(rec, "blades", "id", "chain_id", "text", "pos",
                       "created", "updated")
+                # epithet restoration (user ruling 2026-12-28): the export
+                # renders the epithet; the import restores it -- resolved
+                # through the verb-assigned register growth (register on
+                # demand, live db only; acquire's timeline stays birth-only).
+                # absent / empty == NULL (the standing epithet contract).
+                epithet = rec.get("epithet")
+                epithet_ord = _epithet_ordinal(conn, epithet) if epithet else None
                 conn.execute(
                     "INSERT INTO blades "
-                    "(blade_uuid_ordinal, chain_uuid_ordinal, blade_body, created, updated) "
-                    "VALUES (?, ?, ?, ?, ?)",
+                    "(blade_uuid_ordinal, chain_uuid_ordinal, blade_body, "
+                    "blade_epithet_ordinal, created, updated) "
+                    "VALUES (?, ?, ?, ?, ?, ?)",
                     (_main_uuid_ordinal(conn, rec["id"]),
                      _main_uuid_ordinal(conn, rec["chain_id"]), rec["text"],
+                     epithet_ord,
                      db.iso_to_ns(rec["created"]),
                      db.iso_to_ns(rec["updated"])))
                 conn.execute(

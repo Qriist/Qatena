@@ -454,6 +454,85 @@ class EpithetExport(Base):
         self.assertEqual([r[8] for r in blades], ["", "Second Key"])
 
 
+class EpithetImport(Base):
+    """Epithet restoration on import (user ruling 2026-12-28): the export
+    renders the epithet; the acquire import restores it -- the round trip
+    is lossless. The epithets register grows verb-assigned on import; the
+    change is LIVE-ONLY (the sidecar timeline stays birth-only)."""
+
+    def _label(self, f, blade_key, epithet):
+        """Plant an epithet on one of the fixture's blades (direct SQL:
+        the register ordinal is DISCOVERED, never hardcoded)."""
+        self.conn.execute("INSERT INTO epithets (epithet) VALUES (?)",
+                          (epithet,))
+        ordinal = self.conn.execute(
+            "SELECT epithet_ordinal FROM epithets WHERE epithet = ?",
+            (epithet,)).fetchone()["epithet_ordinal"]
+        self.conn.execute(
+            "UPDATE blades SET blade_epithet_ordinal = ? "
+            "WHERE blade_uuid_ordinal = ?",
+            (ordinal, register_uuid(self.conn, f[blade_key])))
+        self.conn.commit()
+
+    def test_import_restores_the_epithet_every_format(self):
+        f = self.plant()
+        self._label(f, "blade2", "Second Key")
+        p = snapshot.compute_mythos(self.conn, self.key)
+        for fmt in snapshot.ALLOWED_FORMATS:
+            with self.subTest(fmt):
+                new_key = new_uuid7()
+                dst = os.path.join(self.armory, new_key + ".db")
+                payload = snapshot.parse_mythos(
+                    snapshot.render_mythos(p, fmt), fmt)
+                snapshot.import_mythos(dst, new_key, payload,
+                                       "<in-memory>")
+                conn = db.connect(dst)
+                try:
+                    rows = {r["uuid"]: r["epithet"] for r in conn.execute(
+                        "SELECT g.uuid AS uuid, e.epithet AS epithet "
+                        "FROM blades b JOIN uuids g "
+                        "ON g.uuid_ordinal = b.blade_uuid_ordinal "
+                        "LEFT JOIN epithets e "
+                        "ON e.epithet_ordinal = b.blade_epithet_ordinal")}
+                    # the labelled blade's epithet is restored ...
+                    self.assertEqual(rows[f["blade2"]], "Second Key")
+                    # ... the unlabelled blade stays NULL (the common case)
+                    self.assertIsNone(rows[f["blade1"]])
+                    # the register grew verb-assigned on import
+                    self.assertEqual(
+                        [r["epithet"] for r in conn.execute(
+                            "SELECT epithet FROM epithets")],
+                        ["Second Key"])
+                finally:
+                    conn.close()
+                # LIVE-ONLY: the sidecar timeline is birth-only (the
+                # epithet import writes no history rows)
+                sconn = db.connect(db.sidecar_path(dst))
+                try:
+                    self.assertEqual(
+                        sconn.execute("SELECT COUNT(*) c FROM history")
+                        .fetchone()["c"], 1)
+                finally:
+                    sconn.close()
+
+    def test_import_re_export_round_trip_is_lossless(self):
+        # export -> import -> export: the second snapshot renders the
+        # epithet exactly as the first did
+        f = self.plant()
+        self._label(f, "blade2", "Second Key")
+        first = snapshot.compute_mythos(self.conn, self.key)
+        new_key = new_uuid7()
+        dst = os.path.join(self.armory, new_key + ".db")
+        snapshot.import_mythos(dst, new_key, first, "<in-memory>")
+        conn = db.connect(dst)
+        try:
+            second = snapshot.compute_mythos(conn, new_key)
+        finally:
+            conn.close()
+        self.assertEqual(second["spaces"]["blades"],
+                         first["spaces"]["blades"])
+
+
 class ParseRejections(Base):
     def test_stack_shaped_payload_rejected(self):
         for text, fmt in (
@@ -611,13 +690,15 @@ class FurnishMythos(Base):
         p, e = self._furnish(new_uuid7(), out)
         self.assertTrue(e)
         self.assertEqual(self._code(p), "not_found")
-        # an unresolvable uppercase UUID is still UUID-shaped: the stack
-        # path decides (not_found), the malformed gate does not overreach
+        # conform ruling 2026-12-28: the root gate is v7-strict
+        # (lowercase-only) -- an uppercase UUID is no longer accepted as
+        # UUID-shaped; the malformed gate catches it (Qatena mints
+        # lowercase UUIDv7 exclusively, so uppercase never occurs in practice)
         cid = self.conn.execute(
             "SELECT chain_id FROM vChains LIMIT 1").fetchone()["chain_id"]
         p, e = self._furnish(cid.upper(), out)
         self.assertTrue(e)
-        self.assertEqual(self._code(p), "not_found")
+        self.assertEqual(self._code(p), "malformed")
         self.assertFalse(os.path.exists(out))
 
     def test_missing_or_empty_root_rejected_as_before(self):

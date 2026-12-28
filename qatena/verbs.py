@@ -115,11 +115,12 @@ def _resolve_endpoint(conn, uuid):
 
 # ------------------------------------------------------------ small helpers
 
-# The id property pattern of the tool schemas: a 36-char lowercase UUID.
-# Qatena mints UUIDv7; this check validates the SHAPE only, so a well-formed
-# but unknown uuid is not_found, never validation_failed.
+# The id property pattern of the tool schemas: a 36-char lowercase UUIDv7
+# (conform ruling 2026-12-28 -- core key identity validates the version
+# nibble, not just the shape: Qatena mints UUIDv7 exclusively, so a
+# wrong-version uuid is validation_failed, never not_found).
 _UUID_RE = re.compile(
-    r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$"
 )
 
 

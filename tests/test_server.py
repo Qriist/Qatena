@@ -19,7 +19,7 @@ import unittest
 
 from qatena.server import TOOLS
 from qatena.uuid7 import new_uuid7
-from helpers import REPO_ROOT, UUID7_RE
+from helpers import REPO_ROOT, UUID7_RE, QatenaTestCase
 
 ROUTED_TOOLS = {
     "chain_put", "chain_delete", "chain_split", "chain_merge",
@@ -393,3 +393,75 @@ class HostRulingsSchema(unittest.TestCase):
             and "rulings" in t["inputSchema"].get("properties", {})
         ]
         self.assertEqual(offenders, [])
+
+
+class UuidPatternConform(unittest.TestCase):
+    """UUID pattern conform (user ruling 2026-12-28): core key identity is
+    not sloppy -- EVERY uuid pattern checker site validates UUIDv7. Pins:
+    the schema patterns on BOTH surfaces (standalone + batch args) are the
+    v7-strict reference; the runtime checkers (verbs._UUID_RE,
+    server._ANY_UUID_RE / _VAMBRACE_KEY_RE) reject the wrong-version-
+    nibble uuids the old generic pattern accepted."""
+
+    STRICT = ("^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-"
+              "[0-9a-f]{4}-[0-9a-f]{12}$")
+    # well-formed shapes the old generic pattern accepted: version nibble 4
+    V4 = "550e8400-e29b-41d4-a716-446655440000"
+    # the old any-case pattern also accepted upper-case hex
+    V7_UPPER = "01A2A177-CD97-70AA-B48D-9B7C-AA67280FE4D5"
+
+    def test_schema_patterns_all_v7_strict(self):
+        found = []
+
+        def walk(node):
+            if isinstance(node, dict):
+                for k, v in node.items():
+                    if k == "pattern" and isinstance(v, str) \
+                            and "[0-9a-f]" in v:
+                        found.append(v)
+                    else:
+                        walk(v)
+            elif isinstance(node, list):
+                for x in node:
+                    walk(x)
+
+        walk(TOOLS)
+        # 23 routing-key schema sites + the 27 entity-id sites conformed
+        # (the audit's full split); every uuid-shaped pattern is the
+        # strict reference (_VAMBRACE_KEY_RE is compiled, not a schema
+        # literal -- pinned in test_runtime_checkers_v7_strict)
+        self.assertGreaterEqual(len(found), 50)
+        for p in found:
+            self.assertEqual(p, self.STRICT)
+
+    def test_wrong_version_nibble_rejected(self):
+        import re
+        pat = re.compile(self.STRICT)
+        # the shapes the OLD generic pattern accepted now fail
+        self.assertIsNone(pat.match(self.V4))
+        self.assertIsNone(pat.match(self.V7_UPPER))
+        # a minted UUIDv7 passes the reference shape
+        self.assertIsNotNone(pat.match(new_uuid7()))
+
+    def test_runtime_checkers_v7_strict(self):
+        from qatena import server, verbs
+        for rx in (verbs._UUID_RE, server._ANY_UUID_RE,
+                   server._VAMBRACE_KEY_RE):
+            with self.subTest(pattern=rx.pattern):
+                self.assertIsNone(rx.match(self.V4))
+                self.assertIsNotNone(rx.match(new_uuid7()))
+
+
+class UuidPatternRuntime(QatenaTestCase):
+    """The tightened verbs._UUID_RE is wired: a wrong-version-nibble id
+    reaching a verb site is validation_failed (not a silent shape pass)."""
+
+    V4 = "550e8400-e29b-41d4-a716-446655440000"
+
+    def test_open_item_delete_rejects_v4_id(self):
+        self.expect_error("validation_failed", "open_item",
+                          action="delete", open_item_id=self.V4)
+
+    def test_ruling_delete_rejects_v4_id(self):
+        self.expect_error("validation_failed", "ruling",
+                          action="delete", ruling_id=self.V4)
